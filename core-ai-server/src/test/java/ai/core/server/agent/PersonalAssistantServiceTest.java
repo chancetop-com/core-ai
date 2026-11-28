@@ -128,6 +128,39 @@ class PersonalAssistantServiceTest {
     }
 
     @Test
+    void forkEnablesPersistentWorkspaceWhenTheTemplateDoesNotDecide() {
+        var service = service();
+        var users = users();
+        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        when(agentDefinitionCollection.get(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID)).thenReturn(Optional.of(template()));
+        when(users.get("user-1")).thenReturn(Optional.of(platformUser("user-1")));
+
+        service.resolve(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID, "user-1");
+
+        var fork = capturedFork();
+        assertEquals(Boolean.TRUE, fork.sandboxConfig.workspaceEnabled);
+        assertEquals(Boolean.TRUE, fork.publishedConfig.sandboxConfig.workspaceEnabled);
+    }
+
+    @Test
+    void forkKeepsTheTemplateWorkspaceOptOut() {
+        var service = service();
+        var users = users();
+        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        var template = template();
+        template.sandboxConfig = new ai.core.server.domain.AgentSandboxConfig();
+        template.sandboxConfig.workspaceEnabled = Boolean.FALSE;
+        when(agentDefinitionCollection.get(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID)).thenReturn(Optional.of(template));
+        when(users.get("user-1")).thenReturn(Optional.of(platformUser("user-1")));
+
+        service.resolve(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID, "user-1");
+
+        var fork = capturedFork();
+        assertEquals(Boolean.FALSE, fork.sandboxConfig.workspaceEnabled);
+        assertEquals(Boolean.FALSE, fork.publishedConfig.sandboxConfig.workspaceEnabled);
+    }
+
+    @Test
     void resolveFallsBackToEmailLocalPartWhenDisplayNameIsMissing() {
         var service = service();
         var users = users();

@@ -4,6 +4,7 @@ import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentQualityReceipt;
+import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
@@ -187,9 +188,19 @@ public class PersonalAssistantService {
         config.systemPromptId = null;
         config.datasetConfig = null;
         config.enableMemory = Boolean.TRUE;
+        config.sandboxConfig = personalAssistantSandboxConfig(config.sandboxConfig);
         config.tools = usableTools(config.tools);
         config.skillIds = usableSkillIds(config.skillIds);
         config.subAgentIds = usableSubAgentIds(config.subAgentIds);
+        return config;
+    }
+
+    // A personal assistant is the user's everyday agent, so it keeps the persistent workspace unless the
+    // template author opted out explicitly.
+    private AgentSandboxConfig personalAssistantSandboxConfig(AgentSandboxConfig source) {
+        if (source != null && source.workspaceEnabled != null) return source;
+        var config = source != null ? source : new AgentSandboxConfig();
+        config.workspaceEnabled = Boolean.TRUE;
         return config;
     }
 
