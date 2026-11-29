@@ -567,8 +567,12 @@ public class InProcessAgentSession implements AgentSession {
 
     public void notifyTask(String taskId, String status, String toolName, String notificationXml) {
         taskRuns.taskSettled(taskId, 0L, outcomeOfStatus(status), true, status);
-        boolean accepted = commandQueue.enqueueTaskNotification(notificationXml);
-        taskRuns.notificationQueued(taskId, 0L, accepted);
+        // the record must precede the enqueue: the driver can drain and run the notification turn on
+        // its own thread the moment the message is queued
+        taskRuns.notificationQueued(taskId, 0L, true);
+        if (!commandQueue.enqueueTaskNotification(notificationXml)) {
+            taskRuns.notificationQueued(taskId, 0L, false);
+        }
         dispatch(TaskStatusEvent.of(sessionId, taskId, status, toolName));
     }
 

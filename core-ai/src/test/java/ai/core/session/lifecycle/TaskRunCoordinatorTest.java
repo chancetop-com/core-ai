@@ -128,6 +128,28 @@ class TaskRunCoordinatorTest {
     }
 
     @Test
+    void aNotificationTurnThatStartsBeforeItsQueueRecordStillEndsTheRun() {
+        var coordinator = new TaskRunCoordinator("session-1", "inc-1");
+        var recorder = new Recorder();
+        coordinator.setObserver(recorder);
+
+        coordinator.openRoot("request-1", "turn-1");
+        coordinator.executionStarted("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, List.of("turn-1"));
+        coordinator.taskLaunched("task-1", 3L);
+        coordinator.executionEnded("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, TaskRunOutcome.RETURNED, null);
+        coordinator.taskSettled("task-1", 3L, TaskRunOutcome.RETURNED, true, "completed");
+        assertTrue(recorder.ended.isEmpty());
+
+        // the driver drains the notification and runs the turn before the producer gets to record it
+        coordinator.executionStarted("turn-2", TaskRunCoordinator.ExecutionKind.TASK_NOTIFICATION, List.of());
+        coordinator.executionEnded("turn-2", TaskRunCoordinator.ExecutionKind.TASK_NOTIFICATION, TaskRunOutcome.RETURNED, null);
+        coordinator.notificationQueued("task-1", 3L, true);
+
+        assertEquals(1, recorder.ended.size());
+        assertEquals(TaskRunOutcome.RETURNED, recorder.ended.getFirst().outcome());
+    }
+
+    @Test
     void anUnhandledBackgroundFailureMakesTheRunFailed() {
         var coordinator = new TaskRunCoordinator("session-1", "inc-1");
         var recorder = new Recorder();

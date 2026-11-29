@@ -291,7 +291,10 @@ public final class TaskRunCoordinator {
                 if (run.turnId != null) claimRootTurn(run, run.turnId, merged);
                 run.anonymousQueuedRequests = Math.max(0, run.anonymousQueuedRequests - anonymous);
             } else if (kind == ExecutionKind.TASK_NOTIFICATION) {
-                run.continuations.values().removeIf(value -> value.state() == TaskRun.ContinuationState.QUEUED);
+                // a notification can be drained the instant it reaches the queue, before the producer
+                // records it; a continuation this turn has already run must not stay behind either way
+                run.continuations.values().removeIf(value -> value.state() == TaskRun.ContinuationState.QUEUED
+                        || value.state() == TaskRun.ContinuationState.PENDING);
                 run.unhandledFailure = false;
                 run.failureReason = null;
             }

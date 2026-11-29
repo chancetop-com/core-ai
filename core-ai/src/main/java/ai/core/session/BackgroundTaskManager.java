@@ -349,15 +349,23 @@ public class BackgroundTaskManager {
             taskRuns.taskSettled(taskId, generation, outcomeOfStatus(status), continuationExpected, status);
         }
         if (continuationExpected) {
-            var xml = TaskNotificationText.buildNotificationXml(taskId, status, outputRef, result, error, generation);
-            if (taskRuns != null) {
-                boolean accepted = commandQueue.enqueueTaskNotification(xml);
-                taskRuns.notificationQueued(taskId, generation, accepted);
-            } else {
-                commandQueue.enqueueTaskNotification(xml);
-            }
+            deliverNotification(taskId, generation,
+                    TaskNotificationText.buildNotificationXml(taskId, status, outputRef, result, error, generation));
         }
         dispatcher.accept(TaskStatusEvent.of(sessionId, taskId, status));
+    }
+
+    private void deliverNotification(String taskId, long generation, String xml) {
+        if (taskRuns == null) {
+            commandQueue.enqueueTaskNotification(xml);
+            return;
+        }
+        // the record must precede the enqueue: the driver can drain and run the notification turn on
+        // its own thread the moment the message is queued
+        taskRuns.notificationQueued(taskId, generation, true);
+        if (!commandQueue.enqueueTaskNotification(xml)) {
+            taskRuns.notificationQueued(taskId, generation, false);
+        }
     }
 
     public void cancelAll() {
