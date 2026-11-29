@@ -29,6 +29,7 @@ class WorkspaceAgentInitPropagationTest {
     private static final String START_SCRIPT = "#!/usr/bin/env bash\ndf -h /workspace\n";
 
     private WorkspaceService service;
+    private InMemoryVolumes volumes;
 
     @BeforeEach
     void setUp() {
@@ -36,9 +37,19 @@ class WorkspaceAgentInitPropagationTest {
         config.enabled = true;
         config.image = DEFAULT_IMAGE;
         config.idleSleepMinutes = 15;
-        var stores = new WorkspaceStores(new InMemoryWorkspaces(), new InMemoryVolumes(), new InMemoryBindings(),
+        volumes = new InMemoryVolumes();
+        var stores = new WorkspaceStores(new InMemoryWorkspaces(), volumes, new InMemoryBindings(),
                 new NoopEvents(), new NoopLeases(), new NoopUsage());
         service = new WorkspaceService(stores, new StubProvisioner(), new AvailableRuntimes(), config, Runnable::run);
+    }
+
+    @Test
+    void resolveDefaultProvisionsTheVolumeBeforeTheFirstTurn() {
+        var workspace = service.resolveDefault("user-fresh", "agent-fresh", WorkspacePolicy.inherit());
+
+        var volume = volumes.active(workspace.id).orElse(null);
+        assertNotNull(volume, "a session-created default workspace must have a provisioned volume");
+        assertEquals(WorkspaceVolumeStatus.READY, volume.status);
     }
 
     @Test

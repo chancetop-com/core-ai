@@ -62,11 +62,7 @@ class WorkspaceCreator {
             throw new WorkspaceException(WorkspaceException.NAME_CONFLICT, "workspace name already exists: " + workspaceName);
         }
         audit.append(workspace.id, "created", ownerUserId, Map.of("sizeGb", size, "profile", workspace.profile.id));
-        try {
-            volumeManager.ensure(workspace);
-        } catch (WorkspaceProvisioningException e) {
-            LOGGER.warn("workspace volume provisioning failed, workspace={}", workspace.id, e);
-        }
+        provisionVolume(workspace);
         return workspace;
     }
 
@@ -132,6 +128,7 @@ class WorkspaceCreator {
             workspace.startScript = effective.startScript();
             if (workspaces.insertIfAbsent(workspace)) {
                 audit.append(workspace.id, "created", ownerUserId, Map.of("sizeGb", size, "default", Boolean.TRUE));
+                provisionVolume(workspace);
                 return workspace;
             }
             // another request may have created the default first, or the name belongs to a detached workspace
@@ -140,6 +137,14 @@ class WorkspaceCreator {
         }
         throw new WorkspaceException(WorkspaceException.NAME_CONFLICT,
                 "cannot allocate a default workspace name for agent: " + agentId);
+    }
+
+    private void provisionVolume(WorkspaceRecord workspace) {
+        try {
+            volumeManager.ensure(workspace);
+        } catch (WorkspaceProvisioningException e) {
+            LOGGER.warn("workspace volume provisioning failed, workspace={}", workspace.id, e);
+        }
     }
 
     private WorkspaceProfile resolveAgentProfile(String agentId, String profileId) {
