@@ -64,9 +64,11 @@ class WorkspaceRuntimeStarter {
                     "workspace runtime failed to start: " + e.getMessage(), e);
         }
 
+        if (discardWhenDeleted(id, sandboxName)) return;
         if (bootstrapRunner != null) {
             runInitialization(workspace, ownerUserId, sandboxName, runtimeGeneration, forceRerunBootstrap);
         }
+        if (discardWhenDeleted(id, sandboxName)) return;
 
         var now = ZonedDateTime.now();
         var binding = WorkspaceBindingRecord.create(id, sandboxName, provisioner.provider(), runtimeGeneration);
@@ -102,6 +104,7 @@ class WorkspaceRuntimeStarter {
 
     void finalizeRestored(WorkspaceRecord workspace, String ownerUserId, StartedRuntime started) {
         var id = workspace.id;
+        if (discardWhenDeleted(id, started.sandboxName())) return;
         var now = ZonedDateTime.now();
         var binding = WorkspaceBindingRecord.create(id, started.sandboxName(), provisioner.provider(), started.runtimeGeneration());
         binding.runtimeStartedAt = now;
@@ -148,6 +151,18 @@ class WorkspaceRuntimeStarter {
             throw new WorkspaceException(WorkspaceException.BOOTSTRAP_FAILED,
                     "workspace initialization failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * A wake races with delete: the row can be soft-deleted while the runtime is still coming up.
+     * The runtime must not outlive the workspace, so drop it instead of writing a binding that
+     * makes the orphan reconciler treat the sandbox as live.
+     */
+    private boolean discardWhenDeleted(String id, String sandboxName) {
+        if (workspaces.get(id).map(row -> !row.deleted()).orElse(Boolean.FALSE)) return false;
+        LOGGER.info("workspace deleted while waking, discarding runtime, workspace={}, sandbox={}", id, sandboxName);
+        runtimeLifecycle.deleteQuietly(sandboxName);
+        return true;
     }
 
     private void sampleUsageAsync(String id) {

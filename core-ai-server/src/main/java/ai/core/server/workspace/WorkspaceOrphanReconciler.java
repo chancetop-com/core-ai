@@ -182,6 +182,8 @@ class WorkspaceOrphanReconciler {
     private String sandboxOrphanReason(String sandboxName, String workspaceId) {
         var workspace = workspaces.get(workspaceId).orElse(null);
         if (workspace == null) return "workspace missing";
+        // a soft-deleted workspace keeps its volume for the retention window, but never a runtime
+        if (workspace.deleted()) return "workspace deleted";
         var binding = bindings.get(workspaceId).orElse(null);
         if (binding != null && sandboxName.equals(binding.sandboxId)) return null;
         return "superseded sandbox";

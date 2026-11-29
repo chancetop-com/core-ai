@@ -144,6 +144,21 @@ class WorkspaceOrphanReconciliationTest {
     }
 
     @Test
+    void deletesSandboxOfSoftDeletedWorkspaceEvenWhenBindingStillMatches() {
+        var deleted = activeWorkspace("ws-soft-deleted");
+        deleted.runtimeStatus = WorkspaceRuntimeStatus.READY;
+        deleted.deletedAt = ZonedDateTime.now().minusMinutes(2);
+        workspaces.put(deleted);
+        bindings.upsert(WorkspaceBindingRecord.create(deleted.id, "ws-soft-deleted-1", "kubernetes", 1L));
+        scanner.sandboxes.add(sandbox("ws-soft-deleted-1", deleted.id, minutesAgo(60)));
+
+        var result = sweeper.run(config, sessionId -> false);
+
+        assertEquals(1, result.orphanSandboxesDeleted());
+        assertEquals(List.of("ws-soft-deleted-1"), scanner.deletedSandboxes);
+    }
+
+    @Test
     void listAndDeleteFailuresDoNotAbortSweepOrBlockSleepAndPurge() {
         var idle = activeWorkspace("ws-idle");
         idle.runtimeStatus = WorkspaceRuntimeStatus.READY;

@@ -36,6 +36,22 @@ class WorkspaceLifecycleTest {
     }
 
     @Test
+    void wakeDiscardsRuntimeWhenWorkspaceIsDeletedMidStart() {
+        var runtimes = new RaceRuntimes(workspaces);
+        var config = new WorkspaceConfig();
+        config.enabled = true;
+        var svc = new WorkspaceService(new WorkspaceStores(workspaces, volumes, bindings, events, leases, usage),
+                provisioner, runtimes, config, Runnable::run);
+        var workspace = svc.create("user-1", "race", null, 8, null, null);
+        runtimes.deleteDuringCreate = workspace.id;
+
+        svc.wake("user-1", workspace.id);
+
+        assertTrue(runtimes.live.isEmpty(), "runtime of a deleted workspace must be discarded");
+        assertTrue(bindings.get(workspace.id).isEmpty(), "no binding may be written after the workspace is gone");
+    }
+
+    @Test
     void createAppliesIdleSleepOverride() {
         var workspace = service.create("user-1", "scratch", null, null, null, 90);
 
@@ -499,6 +515,46 @@ class WorkspaceLifecycleTest {
         @Override
         public void delete(String workspaceId) {
             rows.remove(workspaceId);
+        }
+    }
+
+    private static final class RaceRuntimes extends WorkspaceRuntimeManager {
+        private final FakeWorkspaces workspaces;
+        private final Map<String, String> live = new HashMap<>();
+        private String deleteDuringCreate;
+
+        RaceRuntimes(FakeWorkspaces workspaces) {
+            super(null, null, null);
+            this.workspaces = workspaces;
+        }
+
+        @Override
+        public boolean available() {
+            return true;
+        }
+
+        @Override
+        public String create(WorkspaceRuntimeSpec spec) {
+            var name = name(spec);
+            live.put(name, "127.0.0.1");
+            if (spec.workspaceId.equals(deleteDuringCreate)) {
+                workspaces.softDelete(spec.workspaceId, ZonedDateTime.now());
+            }
+            return name;
+        }
+
+        @Override
+        public void waitReady(String name, int timeoutSeconds) {
+        }
+
+        @Override
+        public void delete(String name) {
+            live.remove(name);
+        }
+
+        @Override
+        public Optional<String> endpointHost(String name) {
+            return Optional.ofNullable(live.get(name));
         }
     }
 
