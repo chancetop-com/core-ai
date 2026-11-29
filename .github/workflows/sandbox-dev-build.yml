@@ -1,0 +1,87 @@
+name: Build Sandbox Dev
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'core-ai-sandbox-dev/**'
+  workflow_run:
+    workflows: ['Build Sandbox Runtime']
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  DOCKER_USER: chancetop
+  IMAGE_NAME: core-ai-sandbox-dev
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ env.DOCKER_USER }}
+          password: ${{ secrets.DOCKER_HUB_TOKEN }}
+
+      - name: Read version
+        id: version
+        run: |
+          VERSION="$(tr -d '\r\n ' < core-ai-sandbox-dev/VERSION)"
+          RUNTIME_VERSION="${VERSION%%-dev.*}"
+          echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "runtime=${RUNTIME_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: core-ai-sandbox-dev/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          build-args: |
+            RUNTIME_VERSION=${{ steps.version.outputs.runtime }}
+          tags: |
+            ${{ env.DOCKER_USER }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.value }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test image
+        run: |
+          docker run --rm --entrypoint bash \
+            "${{ env.DOCKER_USER }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.value }}" \
+            -c '
+              set -euo pipefail
+              export PATH="/usr/local/bin:/usr/bin:/bin"
+              java_ver="$(java -version 2>&1)"
+              echo "$java_ver"
+              grep -qE "version \"25(\\.|\")" <<< "$java_ver"
+              javac_ver="$(javac -version 2>&1)"
+              echo "$javac_ver"
+              grep -qE "javac 25(\\.|$)" <<< "$javac_ver"
+              go_ver="$(go version)"
+              echo "$go_ver"
+              grep -qE "go1\\.22\\." <<< "$go_ver"
+              gradle_ver="$(GRADLE_USER_HOME=/tmp/gradle-smoke gradle --version)"
+              echo "$gradle_ver"
+              grep -q "Gradle 9.3.0" <<< "$gradle_ver"
+              test -f /opt/gradle-dists/gradle-9.3.0-bin.zip
+              core-ai-sandbox --help >/dev/null
+            '
+
+      - name: Push image
+        run: |
+          IMAGE="${{ env.DOCKER_USER }}/${{ env.IMAGE_NAME }}"
+          VERSION="${{ steps.version.outputs.value }}"
+          docker tag "${IMAGE}:${VERSION}" "${IMAGE}:latest"
+          docker push "${IMAGE}:${VERSION}"
+          docker push "${IMAGE}:latest"

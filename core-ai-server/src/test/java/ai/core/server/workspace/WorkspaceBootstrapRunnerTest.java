@@ -131,7 +131,7 @@ class WorkspaceBootstrapRunnerTest {
                 new WorkspaceService.RuntimeDeps(provisioner, runtimes, null, runner), config, Runnable::run);
 
         var created = service.create("user-1", new WorkspaceCreateSpec("ws-err", "agent-1", 16, null, 15,
-                "echo boot", "exit 1"));
+                "echo boot", "exit 1", null));
         var volGen = created.activeVolumeGeneration;
 
         var wakeErr = assertThrows(WorkspaceException.class, () -> service.wake("user-1", created.id));

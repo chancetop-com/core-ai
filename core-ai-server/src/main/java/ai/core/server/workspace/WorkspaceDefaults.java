@@ -2,6 +2,8 @@ package ai.core.server.workspace;
 
 import ai.core.sandbox.SandboxConstants;
 
+import java.util.List;
+
 /**
  * Product defaults for the persistent workspace feature. Deployment-level overrides land in
  * {@code sys.workspace.*} properties; values here are the safe fallbacks used when a Property is
@@ -33,6 +35,7 @@ public final class WorkspaceDefaults {
     public static final String MOUNT_PATH = "/workspace";
     public static final String NETWORK_PROFILE = "public-egress";
     public static final String IMAGE = SandboxConstants.DEFAULT_IMAGE;
+    public static final List<String> ALLOWED_IMAGE_PREFIXES = List.of("chancetop/core-ai-sandbox-");
 
     private WorkspaceDefaults() {
     }

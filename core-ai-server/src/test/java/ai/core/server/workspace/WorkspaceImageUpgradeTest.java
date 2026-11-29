@@ -53,7 +53,7 @@ class WorkspaceImageUpgradeTest {
 
         var config = new WorkspaceConfig();
         config.enabled = true;
-        config.image = "core-ai-sandbox:v1";
+        config.image = "chancetop/core-ai-sandbox-runtime:1.0.60";
         config.archiveContainer = "workspace-archives";
 
         var stores = new WorkspaceStores(workspaces, volumes, bindings, events, leases, usage, archives);
@@ -73,9 +73,9 @@ class WorkspaceImageUpgradeTest {
         var originalRuntimeGen = workspaceService.get("user-1", ws.id).runtimeGeneration;
 
         var upgraded = workspaceService.update("user-1", ws.id,
-                new WorkspaceUpdateSpec(null, null, null, null, "core-ai-sandbox:v2", null));
+                new WorkspaceUpdateSpec(null, null, null, null, "chancetop/core-ai-sandbox-runtime:1.0.61", null));
 
-        assertEquals("core-ai-sandbox:v2", upgraded.image);
+        assertEquals("chancetop/core-ai-sandbox-runtime:1.0.61", upgraded.image);
         assertEquals(originalVolGen, upgraded.activeVolumeGeneration);
         assertTrue(upgraded.runtimeGeneration > originalRuntimeGen);
         assertEquals(WorkspaceRuntimeStatus.READY, upgraded.runtimeStatus);
@@ -87,8 +87,8 @@ class WorkspaceImageUpgradeTest {
         var upgradeEvent = events.list(ws.id, 10).stream()
                 .filter(e -> "image_upgraded".equals(e.eventType))
                 .findFirst().orElseThrow();
-        assertTrue(upgradeEvent.payloadJson.contains("core-ai-sandbox:v1"));
-        assertTrue(upgradeEvent.payloadJson.contains("core-ai-sandbox:v2"));
+        assertTrue(upgradeEvent.payloadJson.contains("chancetop/core-ai-sandbox-runtime:1.0.60"));
+        assertTrue(upgradeEvent.payloadJson.contains("chancetop/core-ai-sandbox-runtime:1.0.61"));
         assertTrue(upgradeEvent.payloadJson.contains(archives.getFirst().id));
     }
 
@@ -99,10 +99,23 @@ class WorkspaceImageUpgradeTest {
         storage.failUpload.set(true);
 
         var err = assertThrows(WorkspaceException.class, () -> workspaceService.update("user-1", ws.id,
-                new WorkspaceUpdateSpec(null, null, null, null, "core-ai-sandbox:v2", null)));
+                new WorkspaceUpdateSpec(null, null, null, null, "chancetop/core-ai-sandbox-runtime:1.0.61", null)));
         assertEquals(WorkspaceException.UPGRADE_REQUIRES_ARCHIVE, err.errorCode);
         assertTrue(err.getMessage().contains("checkpoint archive failed"));
-        assertEquals("core-ai-sandbox:v1", workspaceService.get("user-1", ws.id).image);
+        assertEquals("chancetop/core-ai-sandbox-runtime:1.0.60", workspaceService.get("user-1", ws.id).image);
+    }
+
+    @Test
+    void upgradeRejectsImageOutsideAllowedPrefixes() {
+        var ws = workspaceService.create("user-1", "dev", null, 32, null, 15);
+        workspaceService.wake("user-1", ws.id);
+
+        var err = assertThrows(WorkspaceException.class, () -> workspaceService.update("user-1", ws.id,
+                new WorkspaceUpdateSpec(null, null, null, null, "evil/custom-image:latest", null)));
+        assertEquals(WorkspaceException.INVALID_REQUEST, err.errorCode);
+        assertTrue(err.getMessage().contains("not allowed"));
+        assertEquals("chancetop/core-ai-sandbox-runtime:1.0.60", workspaceService.get("user-1", ws.id).image);
+        assertTrue(archiveService.list("user-1", ws.id).isEmpty());
     }
 
     @Test
@@ -111,14 +124,14 @@ class WorkspaceImageUpgradeTest {
         workspaceService.wake("user-1", ws.id);
         var olderArchive = archiveService.create("user-1", ws.id);
 
-        runtimes.failOnImage = "core-ai-sandbox:broken-v2";
+        runtimes.failOnImage = "chancetop/core-ai-sandbox-runtime:broken-v2";
         var wakeErr = assertThrows(WorkspaceException.class, () -> workspaceService.update("user-1", ws.id,
-                new WorkspaceUpdateSpec(null, null, null, null, "core-ai-sandbox:broken-v2", null)));
+                new WorkspaceUpdateSpec(null, null, null, null, "chancetop/core-ai-sandbox-runtime:broken-v2", null)));
         assertEquals(WorkspaceException.WAKE_FAILED, wakeErr.errorCode);
 
         var failedWs = workspaceService.get("user-1", ws.id);
         assertEquals(WorkspaceRuntimeStatus.ERROR, failedWs.runtimeStatus);
-        assertEquals("core-ai-sandbox:broken-v2", failedWs.image);
+        assertEquals("chancetop/core-ai-sandbox-runtime:broken-v2", failedWs.image);
 
         var checkpoint = archiveService.list("user-1", ws.id).stream()
                 .filter(a -> !a.id.equals(olderArchive.id))
@@ -136,7 +149,7 @@ class WorkspaceImageUpgradeTest {
 
         // Checkpoint archive with allowOverwrite=true rolls back to v1 and marks READY
         var rolledBack = archiveService.restore("user-1", ws.id, checkpoint.id, null, true);
-        assertEquals("core-ai-sandbox:v1", rolledBack.image);
+        assertEquals("chancetop/core-ai-sandbox-runtime:1.0.60", rolledBack.image);
         assertEquals(WorkspaceRuntimeStatus.READY, rolledBack.runtimeStatus);
         assertTrue(events.list(ws.id, 10).stream().anyMatch(e -> "image_rollback".equals(e.eventType)));
 

@@ -64,7 +64,7 @@ public class WorkspaceWebServiceImpl implements WorkspaceWebService {
     @Override
     public WorkspaceView create(WorkspaceCreateRequest request) {
         var spec = new WorkspaceCreateSpec(request.name, request.agentId, request.sizeGb, request.profile,
-                request.idleSleepMinutes, request.bootstrapScript, request.startScript);
+                request.idleSleepMinutes, request.bootstrapScript, request.startScript, request.image);
         return call(() -> view(workspaceService.create(userId(), spec)));
     }
 

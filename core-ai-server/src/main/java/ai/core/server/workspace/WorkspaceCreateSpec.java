@@ -12,5 +12,6 @@ public record WorkspaceCreateSpec(
         String profileId,
         Integer idleSleepMinutes,
         String bootstrapScript,
-        String startScript) {
+        String startScript,
+        String image) {
 }

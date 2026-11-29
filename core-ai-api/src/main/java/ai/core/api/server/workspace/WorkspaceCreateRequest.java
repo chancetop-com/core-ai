@@ -31,4 +31,7 @@ public class WorkspaceCreateRequest {
 
     @Property(name = "start_script")
     public String startScript;
+
+    @Property(name = "image")
+    public String image;
 }

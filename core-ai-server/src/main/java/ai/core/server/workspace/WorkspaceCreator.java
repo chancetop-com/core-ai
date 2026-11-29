@@ -33,7 +33,7 @@ class WorkspaceCreator {
 
     WorkspaceRecord create(String ownerUserId, String name, String agentId, Integer sizeGb, String profileId,
                            Integer idleSleepMinutes) {
-        return create(ownerUserId, new WorkspaceCreateSpec(name, agentId, sizeGb, profileId, idleSleepMinutes, null, null));
+        return create(ownerUserId, new WorkspaceCreateSpec(name, agentId, sizeGb, profileId, idleSleepMinutes, null, null, null));
     }
 
     WorkspaceRecord create(String ownerUserId, WorkspaceCreateSpec spec) {
@@ -49,7 +49,7 @@ class WorkspaceCreator {
         var workspace = WorkspaceRecord.create(ownerUserId, workspaceName, spec.agentId());
         workspace.sizeGb = size;
         workspace.storageClass = config.storageClass;
-        workspace.image = config.image;
+        workspace.image = spec.image() != null ? WorkspaceImages.requireAllowed(spec.image(), config) : config.image;
         workspace.idleSleepMinutes = validatedIdleSleep(spec.idleSleepMinutes());
         workspace.bootstrapScript = spec.bootstrapScript();
         workspace.startScript = spec.startScript();
@@ -104,7 +104,7 @@ class WorkspaceCreator {
      * Resolves the default workspace of (user, agent), creating it when absent. The name is not user
      * input, so a conflict moves to the next candidate instead of failing the session.
      */
-    WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId) {
+    WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId, String image) {
         if (agentId == null || agentId.isBlank()) {
             throw new WorkspaceException(WorkspaceException.INVALID_REQUEST, "agent id is required for a default workspace");
         }
@@ -120,13 +120,14 @@ class WorkspaceCreator {
             LOGGER.warn("unknown workspace profile in agent config, agent={}, profile={}", agentId, profileId);
             profile = WorkspaceProfile.DEFAULT;
         }
+        var resolvedImage = resolveAgentImage(agentId, image);
         for (var name : defaultNames(agentId)) {
             var workspace = WorkspaceRecord.create(ownerUserId, name, agentId);
             workspace.isDefault = true;
             workspace.sizeGb = size;
             workspace.profile = profile;
             workspace.storageClass = config.storageClass;
-            workspace.image = config.image;
+            workspace.image = resolvedImage;
             workspace.idleSleepMinutes = config.idleSleepMinutes;
             if (workspaces.insertIfAbsent(workspace)) {
                 audit.append(workspace.id, "created", ownerUserId, Map.of("sizeGb", size, "default", Boolean.TRUE));
@@ -138,6 +139,17 @@ class WorkspaceCreator {
         }
         throw new WorkspaceException(WorkspaceException.NAME_CONFLICT,
                 "cannot allocate a default workspace name for agent: " + agentId);
+    }
+
+    private String resolveAgentImage(String agentId, String image) {
+        try {
+            var normalized = WorkspaceImages.normalizeOptional(image, config);
+            return normalized != null ? normalized : config.image;
+        } catch (WorkspaceException e) {
+            // agent config is not a lifecycle request: a disallowed image falls back instead of failing the session
+            LOGGER.warn("disallowed workspace image in agent config, agent={}, image={}", agentId, image);
+            return config.image;
+        }
     }
 
     private List<String> defaultNames(String agentId) {

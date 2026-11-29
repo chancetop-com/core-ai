@@ -46,6 +46,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.Executors;
 
 /**
@@ -130,6 +132,7 @@ public class WorkspaceModule extends Module {
         config.storageClass = property("sys.workspace.storageClass").orElse(WorkspaceDefaults.STORAGE_CLASS);
         var image = property("sys.workspace.image").orElse("");
         config.image = image.isBlank() ? WorkspaceDefaults.IMAGE : image.trim();
+        config.allowedImagePrefixes = parsePrefixes(property("sys.workspace.allowedImagePrefixes").orElse(""));
         config.defaultSizeGb = intProperty("sys.workspace.sizeGb", WorkspaceDefaults.SIZE_GB);
         config.maxSizeGb = intProperty("sys.workspace.maxSizeGb", WorkspaceDefaults.MAX_SIZE_GB);
         config.maxWorkspacesPerUser = intProperty("sys.workspace.maxWorkspacesPerUser", WorkspaceDefaults.MAX_WORKSPACES_PER_USER);
@@ -154,5 +157,14 @@ public class WorkspaceModule extends Module {
     private int intProperty(String key, int defaultValue) {
         var value = property(key).orElse(null);
         return value == null ? defaultValue : Integer.parseInt(value.trim());
+    }
+
+    private List<String> parsePrefixes(String value) {
+        if (value == null || value.isBlank()) return WorkspaceDefaults.ALLOWED_IMAGE_PREFIXES;
+        var parsed = Arrays.stream(value.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        return parsed.isEmpty() ? WorkspaceDefaults.ALLOWED_IMAGE_PREFIXES : parsed;
     }
 }

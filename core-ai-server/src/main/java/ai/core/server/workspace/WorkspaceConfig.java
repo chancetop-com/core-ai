@@ -1,5 +1,7 @@
 package ai.core.server.workspace;
 
+import java.util.List;
+
 /**
  * Deployment knobs for the workspace feature, resolved once from {@code sys.workspace.*} so the
  * service and the API layer read the same numbers.
@@ -10,6 +12,7 @@ public class WorkspaceConfig {
     public boolean enabled;
     public String storageClass = WorkspaceDefaults.STORAGE_CLASS;
     public String image = WorkspaceDefaults.IMAGE;
+    public List<String> allowedImagePrefixes = WorkspaceDefaults.ALLOWED_IMAGE_PREFIXES;
     public String provider = KubernetesWorkspaceProvisioner.PROVIDER;
     public int defaultSizeGb = WorkspaceDefaults.SIZE_GB;
     public int maxSizeGb = WorkspaceDefaults.MAX_SIZE_GB;

@@ -81,9 +81,8 @@ public class WorkspaceService {
         return create(ownerUserId, name, agentId, sizeGb, profileId, null);
     }
 
-    public WorkspaceRecord create(String ownerUserId, String name, String agentId, Integer sizeGb, String profileId,
-                                  Integer idleSleepMinutes) {
-        return create(ownerUserId, new WorkspaceCreateSpec(name, agentId, sizeGb, profileId, idleSleepMinutes, null, null));
+    public WorkspaceRecord create(String ownerUserId, String name, String agentId, Integer sizeGb, String profileId, Integer idleSleepMinutes) {
+        return create(ownerUserId, new WorkspaceCreateSpec(name, agentId, sizeGb, profileId, idleSleepMinutes, null, null, null));
     }
 
     public WorkspaceRecord create(String ownerUserId, WorkspaceCreateSpec spec) {
@@ -131,20 +130,23 @@ public class WorkspaceService {
     }
 
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId) {
-        return resolveDefault(ownerUserId, agentId, null, null);
+        return resolveDefault(ownerUserId, agentId, null, null, null);
     }
 
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId) {
+        return resolveDefault(ownerUserId, agentId, sizeGb, profileId, null);
+    }
+
+    public WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId, String image) {
         requireEnabled();
-        return load(ownerUserId, creator.resolveDefault(ownerUserId, agentId, sizeGb, profileId).id);
+        return load(ownerUserId, creator.resolveDefault(ownerUserId, agentId, sizeGb, profileId, image).id);
     }
 
     public WorkspaceRecord update(String ownerUserId, String id, String name, Integer idleSleepMinutes) {
         return update(ownerUserId, id, new WorkspaceUpdateSpec(name, idleSleepMinutes, null, null, null, null));
     }
 
-    public WorkspaceRecord update(String ownerUserId, String id, String name, Integer idleSleepMinutes,
-                                  String bootstrapScript, String startScript) {
+    public WorkspaceRecord update(String ownerUserId, String id, String name, Integer idleSleepMinutes, String bootstrapScript, String startScript) {
         return update(ownerUserId, id, new WorkspaceUpdateSpec(name, idleSleepMinutes, bootstrapScript, startScript, null, null));
     }
 

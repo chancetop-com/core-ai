@@ -14,8 +14,6 @@ import java.util.Map;
  * @author stephen
  */
 final class WorkspaceImageUpgrader {
-    private static final int MAX_IMAGE_LENGTH = 256;
-
     static String resolveTargetImage(String image, String template) {
         if (image != null && !image.isBlank()) return image.trim();
         if (template != null && !template.isBlank()) return template.trim();
@@ -26,7 +24,7 @@ final class WorkspaceImageUpgrader {
                                    String ownerUserId, WorkspaceRecord workspace, String targetImage) {
         var access = service.archiveAccess();
         var currentImage = effectiveImage(workspace, access.config());
-        var normalized = validateImage(targetImage);
+        var normalized = validateImage(targetImage, access.config());
         if (normalized.equals(currentImage)) {
             return workspace;
         }
@@ -104,12 +102,8 @@ final class WorkspaceImageUpgrader {
         return config.image != null ? config.image.trim() : WorkspaceDefaults.IMAGE;
     }
 
-    private static String validateImage(String targetImage) {
-        var trimmed = targetImage == null ? "" : targetImage.trim();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_IMAGE_LENGTH || trimmed.chars().anyMatch(Character::isWhitespace)) {
-            throw new WorkspaceException(WorkspaceException.INVALID_REQUEST, "invalid workspace image");
-        }
-        return trimmed;
+    private static String validateImage(String targetImage, WorkspaceConfig config) {
+        return WorkspaceImages.requireAllowed(targetImage, config);
     }
 
     private WorkspaceImageUpgrader() {
