@@ -136,3 +136,9 @@ curl -sS "${CORE_AI_BASE_URL}/api/agents/<agent-id>/export" \
 ### 5. Hub Skill 现状与约定落点
 - 当前 Hub 仅存在 `Stephen/chancetop-github-workflow`（`69fef306c3f86b2df70917ad`），**不存在** `core-ai-cli-manual` 与 `core-ai-dev-conventions` 的 Hub 版本。
 - **决策**：`autodev.json` 仅挂载真实存在的 `Stephen/chancetop-github-workflow`，不引用不存在的 skill 名（避免导入产生 `unresolved_references` 告警和静默缺能力）；将 `core-ai` 各模块 CI 门禁命令、core-ng 强约束、长任务异步日志与 `NOTES.md` 检查点规范由 `bootstrap.sh` 幂等写入 `/workspace/AGENTS.md`，并在主 Prompt 中指引按需读取 `/workspace/repo/AGENTS.md` 与 `/workspace/repo/docs/skills/core-ai-cli-manual/SKILL.md`。
+- **注意**：该 skill 的 `user_id` 是 `stephenzeng@chancetop.com`，属于个人上传的 Domain skill；其他用户导入本模板时 `skill_ids` 可能解析不到，需要在目标环境按 `qualified_name` 重新解析或先共享该 skill。
+
+### 6. 调度容量前提（2026-11-29 dev 实测）
+- `workspace-build` 请求 **`4000m / 8192Mi`**。dev 集群实测**没有任何节点能腾出 4 核**（app 池单节点最大空闲约 `1831m`，`monitoring`/`menucrawler`/`uatops` 池空闲 `2000–3516m` 但带 taint），cluster-autoscaler 报 `NotTriggerScaleUp: Insufficient cpu` 也不扩容。
+- 因此 dev 上试跑时需把 Agent 的 `sandbox_config.workspace_profile` 临时降到 `workspace-small`（`1000m/2048Mi`，可用 `PUT /api/agents/:id` 修改并重建默认 Workspace）；**模板默认仍保持 `workspace-build`**，跑真实开发任务前必须先给 dev 扩出连续 4 核余量，否则 Workspace Pod 会一直 `Pending` 直到 `WORKSPACE_WAKE_FAILED`。
+- 判断方法：`kubectl get pod ws-<id>-1` 看到 `FailedScheduling ... Insufficient cpu`、`describe` 里 `0/31 nodes are available`，就是容量问题而不是 workspace 代码问题。
