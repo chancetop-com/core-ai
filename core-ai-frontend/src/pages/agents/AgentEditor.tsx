@@ -3137,6 +3137,9 @@ function SandboxConfigSection({ config, onChange, onEnvChange, inputStyle }: {
                 onChange('workspace_enabled', undefined);
                 onChange('workspace_size_gb', undefined);
                 onChange('workspace_profile', undefined);
+                onChange('workspace_idle_sleep_minutes', undefined);
+                onChange('workspace_bootstrap_script', undefined);
+                onChange('workspace_start_script', undefined);
                 return;
               }
               onChange('workspace_enabled', next === 'on');
@@ -3160,30 +3163,68 @@ function SandboxConfigSection({ config, onChange, onEnvChange, inputStyle }: {
                   Size and profile apply only when the agent's default workspace is first created; later changes do not resize it.
                 </p>
                 {mode === 'on' && (
-                  <div className="mt-2 grid grid-cols-2 gap-3">
+                  <div className="mt-2 space-y-3">
+                    <div className="grid grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Volume size (GB)</label>
+                        <input
+                          type="number" min={1} max={100}
+                          value={config?.workspace_size_gb ?? ''}
+                          onChange={e => onChange('workspace_size_gb', e.target.value ? Number(e.target.value) : undefined)}
+                          placeholder="32"
+                          className="w-full px-2 py-1.5 rounded-lg border text-sm outline-none"
+                          style={inputStyle}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Runtime profile</label>
+                        <select
+                          value={config?.workspace_profile ?? ''}
+                          onChange={e => onChange('workspace_profile', e.target.value || undefined)}
+                          className="w-full px-2 py-1.5 rounded-lg border text-sm outline-none"
+                          style={inputStyle}>
+                          <option value="">Default</option>
+                          <option value="workspace-small">Small (2 GiB / 1 CPU)</option>
+                          <option value="workspace-default">Default (4 GiB / 2 CPU)</option>
+                          <option value="workspace-build">Build (8 GiB / 4 CPU)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Idle sleep (min)</label>
+                        <input
+                          type="number" min={1} max={1440}
+                          value={config?.workspace_idle_sleep_minutes ?? ''}
+                          onChange={e => onChange('workspace_idle_sleep_minutes', e.target.value ? Number(e.target.value) : undefined)}
+                          placeholder="15"
+                          className="w-full px-2 py-1.5 rounded-lg border text-sm outline-none"
+                          style={inputStyle}
+                        />
+                      </div>
+                    </div>
                     <div>
-                      <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Volume size (GB)</label>
-                      <input
-                        type="number" min={1} max={100}
-                        value={config?.workspace_size_gb ?? ''}
-                        onChange={e => onChange('workspace_size_gb', e.target.value ? Number(e.target.value) : undefined)}
-                        placeholder="32"
-                        className="w-full px-2 py-1.5 rounded-lg border text-sm outline-none"
+                      <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Bootstrap script</label>
+                      <textarea
+                        rows={4}
+                        value={config?.workspace_bootstrap_script ?? ''}
+                        onChange={e => onChange('workspace_bootstrap_script', e.target.value || undefined)}
+                        placeholder="#!/usr/bin/env bash"
+                        className="w-full px-2 py-1.5 rounded-lg border text-xs font-mono outline-none resize-y"
                         style={inputStyle}
                       />
                     </div>
                     <div>
-                      <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Runtime profile</label>
-                      <select
-                        value={config?.workspace_profile ?? ''}
-                        onChange={e => onChange('workspace_profile', e.target.value || undefined)}
-                        className="w-full px-2 py-1.5 rounded-lg border text-sm outline-none"
-                        style={inputStyle}>
-                        <option value="">Default</option>
-                        <option value="workspace-small">Small (2 GiB / 1 CPU)</option>
-                        <option value="workspace-default">Default (4 GiB / 2 CPU)</option>
-                        <option value="workspace-build">Build (8 GiB / 4 CPU)</option>
-                      </select>
+                      <label className="block text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>Start script</label>
+                      <textarea
+                        rows={3}
+                        value={config?.workspace_start_script ?? ''}
+                        onChange={e => onChange('workspace_start_script', e.target.value || undefined)}
+                        placeholder="#!/usr/bin/env bash"
+                        className="w-full px-2 py-1.5 rounded-lg border text-xs font-mono outline-none resize-y"
+                        style={inputStyle}
+                      />
+                      <p className="text-xs mt-1" style={{ color: 'var(--color-text-tertiary)' }}>
+                        Bootstrap runs once per volume; start runs on every wake.
+                      </p>
                     </div>
                   </div>
                 )}

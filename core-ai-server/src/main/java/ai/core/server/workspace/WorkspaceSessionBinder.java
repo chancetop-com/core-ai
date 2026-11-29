@@ -29,10 +29,7 @@ public class WorkspaceSessionBinder {
         if (!workspaces.enabled() || !workspaces.runtimeAvailable()) return;
         if (policy != null && Boolean.FALSE.equals(policy.enabled())) return;
         try {
-            var workspace = workspaces.resolveDefault(session.userId, session.agentId,
-                    policy == null ? null : policy.sizeGb(),
-                    policy == null ? null : policy.profile(),
-                    policy == null ? null : policy.image());
+            var workspace = workspaces.resolveDefault(session.userId, session.agentId, policy);
             session.workspaceId = workspace.id;
             session.workspaceGeneration = workspace.activeVolumeGeneration;
         } catch (RuntimeException e) {

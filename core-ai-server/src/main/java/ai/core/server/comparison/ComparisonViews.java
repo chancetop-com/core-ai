@@ -105,6 +105,12 @@ public final class ComparisonViews {
         view.tmpSizeLimit = config.tmpSizeLimit;
         view.maxAsyncTasks = config.maxAsyncTasks;
         view.envVars = config.environmentVariables;
+        view.workspaceEnabled = config.workspaceEnabled;
+        view.workspaceSizeGb = config.workspaceSizeGb;
+        view.workspaceProfile = config.workspaceProfile;
+        view.workspaceBootstrapScript = config.workspaceBootstrapScript;
+        view.workspaceStartScript = config.workspaceStartScript;
+        view.workspaceIdleSleepMinutes = config.workspaceIdleSleepMinutes;
         return view;
     }
 
@@ -122,6 +128,12 @@ public final class ComparisonViews {
         config.tmpSizeLimit = view.tmpSizeLimit;
         config.maxAsyncTasks = view.maxAsyncTasks;
         config.environmentVariables = view.envVars;
+        config.workspaceEnabled = view.workspaceEnabled;
+        config.workspaceSizeGb = view.workspaceSizeGb;
+        config.workspaceProfile = view.workspaceProfile;
+        config.workspaceBootstrapScript = view.workspaceBootstrapScript;
+        config.workspaceStartScript = view.workspaceStartScript;
+        config.workspaceIdleSleepMinutes = view.workspaceIdleSleepMinutes;
         return config;
     }
 

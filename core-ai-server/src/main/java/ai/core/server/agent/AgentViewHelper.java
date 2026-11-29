@@ -225,6 +225,9 @@ final class AgentViewHelper {
         view.workspaceEnabled = config.workspaceEnabled;
         view.workspaceSizeGb = config.workspaceSizeGb;
         view.workspaceProfile = config.workspaceProfile;
+        view.workspaceBootstrapScript = config.workspaceBootstrapScript;
+        view.workspaceStartScript = config.workspaceStartScript;
+        view.workspaceIdleSleepMinutes = config.workspaceIdleSleepMinutes;
         return view;
     }
 
@@ -245,6 +248,9 @@ final class AgentViewHelper {
         config.workspaceEnabled = view.workspaceEnabled;
         config.workspaceSizeGb = view.workspaceSizeGb;
         config.workspaceProfile = view.workspaceProfile;
+        config.workspaceBootstrapScript = view.workspaceBootstrapScript;
+        config.workspaceStartScript = view.workspaceStartScript;
+        config.workspaceIdleSleepMinutes = view.workspaceIdleSleepMinutes;
         return config;
     }
 
@@ -289,6 +295,9 @@ final class AgentViewHelper {
             return definition.datasetConfig;
         }
         return null;
+    }
+
+    private AgentViewHelper() {
     }
 }
 

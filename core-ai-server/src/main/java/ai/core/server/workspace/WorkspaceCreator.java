@@ -105,22 +105,21 @@ class WorkspaceCreator {
      * input, so a conflict moves to the next candidate instead of failing the session.
      */
     WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId, String image) {
+        return resolveDefault(ownerUserId, agentId, new WorkspacePolicy(null, sizeGb, profileId, image));
+    }
+
+    WorkspaceRecord resolveDefault(String ownerUserId, String agentId, WorkspacePolicy policy) {
         if (agentId == null || agentId.isBlank()) {
             throw new WorkspaceException(WorkspaceException.INVALID_REQUEST, "agent id is required for a default workspace");
         }
         var existing = workspaces.findDefault(ownerUserId, agentId);
         if (existing.isPresent() && !existing.get().deleted()) return existing.get();
-        var size = sizeGb != null && sizeGb > 0 ? Math.min(sizeGb, config.maxSizeGb) : config.defaultSizeGb;
+        var effective = policy != null ? policy : WorkspacePolicy.inherit();
+        var size = effective.sizeGb() != null && effective.sizeGb() > 0 ? Math.min(effective.sizeGb(), config.maxSizeGb) : config.defaultSizeGb;
         WorkspaceQuotas.checkCreate(config, workspaces.listByOwner(ownerUserId), size);
-        WorkspaceProfile profile;
-        try {
-            profile = WorkspaceProfile.of(profileId);
-        } catch (IllegalArgumentException e) {
-            // agent config is not a lifecycle request: an unknown profile falls back instead of failing the session
-            LOGGER.warn("unknown workspace profile in agent config, agent={}, profile={}", agentId, profileId);
-            profile = WorkspaceProfile.DEFAULT;
-        }
-        var resolvedImage = resolveAgentImage(agentId, image);
+        var profile = resolveAgentProfile(agentId, effective.profile());
+        var resolvedImage = resolveAgentImage(agentId, effective.image());
+        var idleSleepMinutes = resolveAgentIdleSleep(agentId, effective.idleSleepMinutes());
         for (var name : defaultNames(agentId)) {
             var workspace = WorkspaceRecord.create(ownerUserId, name, agentId);
             workspace.isDefault = true;
@@ -128,7 +127,9 @@ class WorkspaceCreator {
             workspace.profile = profile;
             workspace.storageClass = config.storageClass;
             workspace.image = resolvedImage;
-            workspace.idleSleepMinutes = config.idleSleepMinutes;
+            workspace.idleSleepMinutes = idleSleepMinutes;
+            workspace.bootstrapScript = effective.bootstrapScript();
+            workspace.startScript = effective.startScript();
             if (workspaces.insertIfAbsent(workspace)) {
                 audit.append(workspace.id, "created", ownerUserId, Map.of("sizeGb", size, "default", Boolean.TRUE));
                 return workspace;
@@ -141,6 +142,15 @@ class WorkspaceCreator {
                 "cannot allocate a default workspace name for agent: " + agentId);
     }
 
+    private WorkspaceProfile resolveAgentProfile(String agentId, String profileId) {
+        try {
+            return WorkspaceProfile.of(profileId);
+        } catch (IllegalArgumentException e) {
+            LOGGER.warn("unknown workspace profile in agent config, agent={}, profile={}", agentId, profileId);
+            return WorkspaceProfile.DEFAULT;
+        }
+    }
+
     private String resolveAgentImage(String agentId, String image) {
         try {
             var normalized = WorkspaceImages.normalizeOptional(image, config);
@@ -149,6 +159,16 @@ class WorkspaceCreator {
             // agent config is not a lifecycle request: a disallowed image falls back instead of failing the session
             LOGGER.warn("disallowed workspace image in agent config, agent={}, image={}", agentId, image);
             return config.image;
+        }
+    }
+
+    private int resolveAgentIdleSleep(String agentId, Integer idleSleepMinutes) {
+        try {
+            return validatedIdleSleep(idleSleepMinutes);
+        } catch (WorkspaceException e) {
+            LOGGER.warn("invalid workspace idle sleep minutes in agent config, agent={}, idleSleepMinutes={}",
+                    agentId, idleSleepMinutes);
+            return config.idleSleepMinutes;
         }
     }
 

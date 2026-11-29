@@ -614,6 +614,9 @@ export interface SandboxConfig {
   workspace_enabled?: boolean;
   workspace_size_gb?: number;
   workspace_profile?: string;
+  workspace_bootstrap_script?: string;
+  workspace_start_script?: string;
+  workspace_idle_sleep_minutes?: number;
 }
 
 export interface AgentQualityReceipt {

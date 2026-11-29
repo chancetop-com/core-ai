@@ -50,4 +50,13 @@ public class SandboxConfigView {
 
     @Property(name = "workspace_profile")
     public String workspaceProfile;
+
+    @Property(name = "workspace_bootstrap_script")
+    public String workspaceBootstrapScript;
+
+    @Property(name = "workspace_start_script")
+    public String workspaceStartScript;
+
+    @Property(name = "workspace_idle_sleep_minutes")
+    public Integer workspaceIdleSleepMinutes;
 }

@@ -130,16 +130,17 @@ public class WorkspaceService {
     }
 
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId) {
-        return resolveDefault(ownerUserId, agentId, null, null, null);
+        return resolveDefault(ownerUserId, agentId, WorkspacePolicy.inherit());
     }
-
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId) {
-        return resolveDefault(ownerUserId, agentId, sizeGb, profileId, null);
+        return resolveDefault(ownerUserId, agentId, new WorkspacePolicy(null, sizeGb, profileId));
     }
-
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId, String image) {
+        return resolveDefault(ownerUserId, agentId, new WorkspacePolicy(null, sizeGb, profileId, image));
+    }
+    public WorkspaceRecord resolveDefault(String ownerUserId, String agentId, WorkspacePolicy policy) {
         requireEnabled();
-        return load(ownerUserId, creator.resolveDefault(ownerUserId, agentId, sizeGb, profileId, image).id);
+        return load(ownerUserId, creator.resolveDefault(ownerUserId, agentId, policy).id);
     }
 
     public WorkspaceRecord update(String ownerUserId, String id, String name, Integer idleSleepMinutes) {
