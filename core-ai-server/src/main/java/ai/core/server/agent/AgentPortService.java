@@ -97,6 +97,7 @@ public class AgentPortService {
         response.variables = definition.variables;
         response.responseSchema = definition.responseSchema;
         response.enableMemory = definition.enableMemory;
+        response.sandboxConfig = AgentViewHelper.toSandboxConfigView(definition.sandboxConfig);
         return response;
     }
 
@@ -275,6 +276,7 @@ public class AgentPortService {
         config.variables = envelope.variables;
         config.responseSchema = envelope.responseSchema;
         config.enableMemory = envelope.enableMemory;
+        config.sandboxConfig = envelope.sandboxConfig;
         return config;
     }
 
@@ -307,6 +309,7 @@ public class AgentPortService {
         request.variables = config.variables;
         request.responseSchema = config.responseSchema;
         request.enableMemory = config.enableMemory;
+        request.sandboxConfig = config.sandboxConfig;
         return request;
     }
 

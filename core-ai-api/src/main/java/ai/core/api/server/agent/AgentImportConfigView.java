@@ -64,4 +64,7 @@ public class AgentImportConfigView {
 
     @Property(name = "enable_memory")
     public Boolean enableMemory;
+
+    @Property(name = "sandbox_config")
+    public SandboxConfigView sandboxConfig;
 }

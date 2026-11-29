@@ -1,6 +1,8 @@
 package ai.core.server.github;
 
 import ai.core.tool.github.GitHubTokenProvider;
+import ai.core.utils.JsonUtil;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,9 +19,9 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 /**
  * @author stephen
@@ -122,6 +124,31 @@ public class GitHubInstallationTokenService implements GitHubTokenProvider {
                 .replaceAll("\\s+", "");
     }
 
+    static String extractRepoName(String repoFullName) {
+        if (repoFullName == null) {
+            throw new IllegalArgumentException("Invalid repo full name (expected owner/repo): null");
+        }
+        String trimmed = repoFullName.trim();
+        int slashIdx = trimmed.indexOf('/');
+        if (slashIdx <= 0 || slashIdx != trimmed.lastIndexOf('/') || slashIdx == trimmed.length() - 1) {
+            throw new IllegalArgumentException("Invalid repo full name (expected owner/repo): " + repoFullName);
+        }
+        String owner = trimmed.substring(0, slashIdx).trim();
+        String repo = trimmed.substring(slashIdx + 1).trim();
+        if (repo.endsWith(".git")) {
+            repo = repo.substring(0, repo.length() - ".git".length());
+        }
+        if (owner.isEmpty() || repo.isEmpty()) {
+            throw new IllegalArgumentException("Invalid repo full name (expected owner/repo): " + repoFullName);
+        }
+        return repo;
+    }
+
+    static String buildTokenRequestBody(String repoFullName) {
+        String repoName = extractRepoName(repoFullName);
+        return JsonUtil.toJson(Map.of("repositories", List.of(repoName)));
+    }
+
     private final HttpClient httpClient;
     private final String appId;
     private final PrivateKey privateKey;
@@ -131,12 +158,16 @@ public class GitHubInstallationTokenService implements GitHubTokenProvider {
     private final Map<String, Long> installationCache = new ConcurrentHashMap<>();
 
     public GitHubInstallationTokenService(String appId, String privateKeyPem, Long installationId) {
+        this(appId, privateKeyPem, installationId, HttpClient.newBuilder()
+                .connectTimeout(HTTP_TIMEOUT)
+                .build());
+    }
+
+    GitHubInstallationTokenService(String appId, String privateKeyPem, Long installationId, HttpClient httpClient) {
         this.appId = appId;
         this.privateKey = parsePrivateKey(privateKeyPem);
         this.installationId = installationId;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(HTTP_TIMEOUT)
-                .build();
+        this.httpClient = httpClient;
     }
 
     // ==================== Instance methods ====================
@@ -145,7 +176,7 @@ public class GitHubInstallationTokenService implements GitHubTokenProvider {
     public String getInstallationToken(String repoFullName) {
         try {
             long instId = installationId != null ? installationId : resolveInstallationId(repoFullName);
-            return createInstallationToken(instId);
+            return createInstallationToken(instId, repoFullName);
         } catch (Exception e) {
             throw new RuntimeException("Failed to get GitHub installation token for " + repoFullName, e);
         }
@@ -188,16 +219,20 @@ public class GitHubInstallationTokenService implements GitHubTokenProvider {
         return installationId;
     }
 
-    private String createInstallationToken(long installationId) throws Exception {
+    private String createInstallationToken(long installationId, String repoFullName) throws Exception {
         var jwt = createJwt();
+        // Scope to the requested repo only; omit permissions so the token inherits the GitHub App's
+        // installation grants (required by both AutoDev push/PR and Issue Reporter's issues:write).
+        var requestBody = buildTokenRequestBody(repoFullName);
 
         var request = HttpRequest.newBuilder()
                 .uri(URI.create(GITHUB_API_BASE + "/app/installations/" + installationId + "/access_tokens"))
                 .header("Authorization", "Bearer " + jwt)
                 .header("Accept", "application/vnd.github+json")
+                .header("Content-Type", "application/json")
                 .header("User-Agent", "core-ai-server")
                 .timeout(HTTP_TIMEOUT)
-                .POST(HttpRequest.BodyPublishers.noBody())
+                .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
                 .build();
 
         var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

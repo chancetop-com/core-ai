@@ -5,10 +5,12 @@ import ai.core.api.server.agent.CreateAgentRequest;
 import ai.core.api.server.agent.ExportAgentResponse;
 import ai.core.api.server.agent.ImportAgentResponse;
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.SkillDefinition;
 import ai.core.server.skill.SkillService;
 import ai.core.server.systemprompt.SystemPromptService;
+import core.framework.json.JSON;
 import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.BadRequestException;
 import org.bson.conversions.Bson;
@@ -16,9 +18,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,6 +51,28 @@ class AgentPortServiceTest {
         skill.name = name;
         skill.qualifiedName = namespace + "/" + name;
         return skill;
+    }
+
+    private static AgentSandboxConfig fullSandboxConfig() {
+        var sandbox = new AgentSandboxConfig();
+        sandbox.enabled = Boolean.TRUE;
+        sandbox.image = "chancetop/core-ai-sandbox-dev:1.0.61-dev.1";
+        sandbox.memoryLimitMb = 8192;
+        sandbox.cpuLimitMillicores = 4000;
+        sandbox.timeoutSeconds = 3600;
+        sandbox.networkEnabled = Boolean.TRUE;
+        sandbox.gitRepoUrl = "https://github.com/chancetop-com/core-ai.git";
+        sandbox.gitBranch = "master";
+        sandbox.tmpSizeLimit = "2Gi";
+        sandbox.maxAsyncTasks = 10;
+        sandbox.environmentVariables = Map.of("AUTODEV_REPO_SLUG", "chancetop-com/core-ai");
+        sandbox.workspaceEnabled = Boolean.TRUE;
+        sandbox.workspaceSizeGb = 48;
+        sandbox.workspaceProfile = "workspace-build";
+        sandbox.workspaceBootstrapScript = "#!/usr/bin/env bash\necho bootstrap\n";
+        sandbox.workspaceStartScript = "#!/usr/bin/env bash\necho start\n";
+        sandbox.workspaceIdleSleepMinutes = 30;
+        return sandbox;
     }
 
     @Test
@@ -159,6 +185,95 @@ class AgentPortServiceTest {
         assertNull(response.agent);
         assertEquals("portable", response.config.name);
         verify(service.definitionService, never()).create(any(), any());
+    }
+
+    @Test
+    void exportAndImportRoundTripPreservesSandboxConfig() {
+        var service = service();
+        var agent = new AgentDefinition();
+        agent.id = "agent-1";
+        agent.name = "Core AI AutoDev";
+        agent.type = DefinitionType.AGENT;
+        agent.sandboxConfig = fullSandboxConfig();
+        when(service.definitionService.getEntity("agent-1")).thenReturn(agent);
+        when(service.definitionService.create(any(), eq("user-1"))).thenReturn(new AgentDefinitionView());
+
+        ExportAgentResponse exported = service.port.export("agent-1");
+        String envelopeJson = JSON.toJSON(exported);
+
+        ImportAgentResponse imported = service.port.importAgent(envelopeJson, null, false, "user-1");
+
+        ArgumentCaptor<CreateAgentRequest> captor = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(service.definitionService).create(captor.capture(), eq("user-1"));
+        var importedSandbox = captor.getValue().sandboxConfig;
+        assertNotNull(importedSandbox);
+        assertEquals(Boolean.TRUE, importedSandbox.enabled);
+        assertEquals("chancetop/core-ai-sandbox-dev:1.0.61-dev.1", importedSandbox.image);
+        assertEquals(8192, importedSandbox.memoryLimitMb);
+        assertEquals(4000, importedSandbox.cpuLimitMillicores);
+        assertEquals(3600, importedSandbox.timeoutSeconds);
+        assertEquals(Boolean.TRUE, importedSandbox.networkEnabled);
+        assertEquals("https://github.com/chancetop-com/core-ai.git", importedSandbox.gitRepoUrl);
+        assertEquals("master", importedSandbox.gitBranch);
+        assertEquals("2Gi", importedSandbox.tmpSizeLimit);
+        assertEquals(10, importedSandbox.maxAsyncTasks);
+        assertEquals(Map.of("AUTODEV_REPO_SLUG", "chancetop-com/core-ai"), importedSandbox.envVars);
+        assertEquals(Boolean.TRUE, importedSandbox.workspaceEnabled);
+        assertEquals(48, importedSandbox.workspaceSizeGb);
+        assertEquals("workspace-build", importedSandbox.workspaceProfile);
+        assertEquals("#!/usr/bin/env bash\necho bootstrap\n", importedSandbox.workspaceBootstrapScript);
+        assertEquals("#!/usr/bin/env bash\necho start\n", importedSandbox.workspaceStartScript);
+        assertEquals(30, importedSandbox.workspaceIdleSleepMinutes);
+        assertNotNull(imported.config.sandboxConfig);
+        assertEquals("chancetop/core-ai-sandbox-dev:1.0.61-dev.1", imported.config.sandboxConfig.image);
+    }
+
+    @Test
+    void importWithoutSandboxConfigLeavesSandboxConfigNull() {
+        var service = service();
+        when(service.definitionService.create(any(), eq("user-1"))).thenReturn(new AgentDefinitionView());
+
+        ImportAgentResponse response = service.port.importAgent("""
+            {"format": "core-ai-agent-export/v1", "name": "legacy-no-sandbox", "model": "gpt-5.2"}
+            """, null, false, "user-1");
+
+        ArgumentCaptor<CreateAgentRequest> captor = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(service.definitionService).create(captor.capture(), eq("user-1"));
+        assertNull(captor.getValue().sandboxConfig);
+        assertNull(response.config.sandboxConfig);
+    }
+
+    @Test
+    void previewIncludesSandboxConfig() {
+        var service = service();
+
+        ImportAgentResponse response = service.port.importAgent("""
+            {
+              "format": "core-ai-agent-export/v1",
+              "name": "autodev-preview",
+              "sandbox_config": {
+                "enabled": true,
+                "image": "chancetop/core-ai-sandbox-dev:1.0.61-dev.1",
+                "network_enabled": true,
+                "workspace_enabled": true,
+                "workspace_profile": "workspace-build",
+                "workspace_size_gb": 48,
+                "workspace_bootstrap_script": "#!/usr/bin/env bash\\necho boot",
+                "workspace_start_script": "#!/usr/bin/env bash\\necho start",
+                "workspace_idle_sleep_minutes": 30
+              }
+            }
+            """, null, true, "user-1");
+
+        assertNull(response.agent);
+        verify(service.definitionService, never()).create(any(), any());
+        assertNotNull(response.config.sandboxConfig);
+        assertEquals("chancetop/core-ai-sandbox-dev:1.0.61-dev.1", response.config.sandboxConfig.image);
+        assertEquals("workspace-build", response.config.sandboxConfig.workspaceProfile);
+        assertEquals(48, response.config.sandboxConfig.workspaceSizeGb);
+        assertEquals("#!/usr/bin/env bash\necho boot", response.config.sandboxConfig.workspaceBootstrapScript);
+        assertEquals("#!/usr/bin/env bash\necho start", response.config.sandboxConfig.workspaceStartScript);
+        assertEquals(30, response.config.sandboxConfig.workspaceIdleSleepMinutes);
     }
 
     private static final class Fixture {
