@@ -1,15 +1,19 @@
 package ai.core.server.project;
 
-import ai.core.server.domain.AgentDefinition;
+import ai.core.server.agent.AgentDefinitionQuery;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentRunArtifact;
-import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.FileRecord;
 import ai.core.server.domain.Project;
 import ai.core.server.domain.ProjectMemberRef;
 import ai.core.server.domain.ProjectSubjectAttribution;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.file.FileRecordQuery;
+import ai.core.server.file.FileRecordStore;
+import ai.core.server.run.AgentRunQuery;
+import ai.core.server.run.AgentRunStore;
+import ai.core.server.session.ChatSessionQuery;
+import ai.core.server.session.ChatSessionStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +29,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -67,27 +72,25 @@ class ProjectReportQueryServiceTest {
 
     private ProjectReportQueryService service;
     private ProjectAttributionStore store;
-    private MongoCollection<FileRecord> files;
-    private MongoCollection<AgentRun> runs;
-    private MongoCollection<ChatSession> sessions;
+    private FileRecordStore fileRecordStore;
+    private AgentRunStore agentRunStore;
+    private ChatSessionStore chatSessionStore;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new ProjectReportQueryService();
         store = mock(ProjectAttributionStore.class);
-        files = (MongoCollection<FileRecord>) mock(MongoCollection.class);
-        runs = (MongoCollection<AgentRun>) mock(MongoCollection.class);
-        sessions = (MongoCollection<ChatSession>) mock(MongoCollection.class);
-        var projects = (MongoCollection<Project>) mock(MongoCollection.class);
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        fileRecordStore = mock(FileRecordStore.class);
+        agentRunStore = mock(AgentRunStore.class);
+        chatSessionStore = mock(ChatSessionStore.class);
+        var projectStore = mock(ProjectStore.class);
+        var agentDefinitionStore = mock(AgentDefinitionStore.class);
         service.attributionStore = store;
-        service.fileRecordStore = ai.core.server.file.MongoFileRecordStore.of(files);
-        service.agentRunStore = ai.core.server.run.MongoAgentRunStore.of(runs);
-        var chatSessionStore = ai.core.server.session.MongoChatSessionStore.of(sessions);
+        service.fileRecordStore = fileRecordStore;
+        service.agentRunStore = agentRunStore;
         service.chatSessionStore = chatSessionStore;
-        service.projectStore = ProjectStoreTestSupport.store(projects);
-        service.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(agents);
+        service.projectStore = projectStore;
+        service.agentDefinitionStore = agentDefinitionStore;
 
         var project = new Project();
         project.id = "p-1";
@@ -95,11 +98,11 @@ class ProjectReportQueryServiceTest {
         member.type = "agent";
         member.id = "agent-1";
         project.members = List.of(member);
-        when(projects.get("p-1")).thenReturn(Optional.of(project));
-        when(agents.find(any(Query.class))).thenReturn(List.of());
-        when(runs.find(any(Query.class))).thenReturn(List.of());
-        when(sessions.find(any(Query.class))).thenReturn(List.of());
-        when(files.find(any(Query.class))).thenReturn(List.of());
+        when(projectStore.get("p-1")).thenReturn(Optional.of(project));
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of());
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of());
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of());
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of());
         when(store.fileSubjects("p-1")).thenReturn(Map.of());
         when(store.filedFiles(anyString(), any(), any(), any(), anyInt(), anyInt())).thenReturn(List.of());
         when(store.filedFileCount(anyString(), any(), any(), any())).thenReturn(0L);
@@ -110,7 +113,7 @@ class ProjectReportQueryServiceTest {
         var at = ZonedDateTime.parse("2026-09-01T10:00:00Z");
         when(store.filedFiles("p-1", "s-1", null, null, 50, 25)).thenReturn(List.of(fileRow("f-1", "s-1", "agent-1", "inherited", at)));
         when(store.filedFileCount("p-1", "s-1", null, null)).thenReturn(120L);
-        when(files.find(any(Query.class))).thenReturn(List.of(file("f-1", "daily.html")));
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of(file("f-1", "daily.html")));
 
         var page = service.reports("p-1", new ProjectReportQueryService.ReportFilter("s-1", null, null, null, null), 50, 25);
 
@@ -122,8 +125,8 @@ class ProjectReportQueryServiceTest {
         assertEquals(at, report.createdAt());
         assertEquals("tok-f-1", report.shareToken());
         assertEquals(ProjectReportQueryService.SOURCE_AGENT, report.source());
-        verify(runs, never()).find(any(Query.class));
-        verify(sessions, never()).find(any(Query.class));
+        verify(agentRunStore, never()).find(any(AgentRunQuery.class));
+        verify(chatSessionStore, never()).find(any(ChatSessionQuery.class));
     }
 
     @Test
@@ -132,7 +135,7 @@ class ProjectReportQueryServiceTest {
             fileRow("f-up", "s-1", null, "upload", ZonedDateTime.parse("2026-09-02T00:00:00Z")),
             fileRow("f-gone", "s-1", null, "cascade", ZonedDateTime.parse("2026-09-01T00:00:00Z"))));
         when(store.filedFileCount("p-1", null, null, null)).thenReturn(2L);
-        when(files.find(any(Query.class))).thenReturn(List.of(file("f-up", "manual.pdf")));
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of(file("f-up", "manual.pdf")));
 
         var page = service.reports("p-1", new ProjectReportQueryService.ReportFilter(null, null, null, null, Boolean.FALSE), 0, 50);
 
@@ -150,7 +153,7 @@ class ProjectReportQueryServiceTest {
             artifact("f-old", ZonedDateTime.parse("2026-08-01T00:00:00Z")),
             artifact("f-homed", ZonedDateTime.parse("2026-08-02T00:00:00Z")),
             artifact("f-new", ZonedDateTime.parse("2026-08-03T00:00:00Z")));
-        when(runs.find(any(Query.class))).thenReturn(List.of(run));
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of(run));
         when(store.fileSubjects("p-1")).thenReturn(Map.of("f-homed", "s-1"));
 
         var firstPage = service.reports("p-1", new ProjectReportQueryService.ReportFilter(null, null, null, null, Boolean.TRUE), 0, 1);
@@ -161,8 +164,8 @@ class ProjectReportQueryServiceTest {
         assertEquals("f-old", secondPage.reports().getFirst().fileId());
         assertNull(firstPage.reports().getFirst().subjectId());
         // the member scan is bounded: newest artifact-bearing records only
-        var query = ArgumentCaptor.forClass(Query.class);
-        verify(runs, org.mockito.Mockito.atLeastOnce()).find(query.capture());
+        var query = ArgumentCaptor.forClass(AgentRunQuery.class);
+        verify(agentRunStore, atLeastOnce()).find(query.capture());
         assertEquals(ProjectReportQueryService.MAX_SOURCE_RECORDS, query.getValue().limit);
     }
 
@@ -172,7 +175,7 @@ class ProjectReportQueryServiceTest {
         run.id = "run-1";
         run.agentId = "agent-1";
         run.artifacts = List.of(artifact("f-1", ZonedDateTime.parse("2026-08-01T00:00:00Z")), artifact("f-2", ZonedDateTime.parse("2026-08-02T00:00:00Z")));
-        when(runs.find(any(Query.class))).thenReturn(List.of(run));
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of(run));
         when(store.fileSubjects("p-1")).thenReturn(Map.of("f-1", "s-1"));
         var latest = ZonedDateTime.parse("2026-08-01T00:00:00Z");
         when(store.fileStatsBySubject("p-1")).thenReturn(Map.of("s-1", new ProjectAttributionStore.SubjectFileStats(1, latest)));

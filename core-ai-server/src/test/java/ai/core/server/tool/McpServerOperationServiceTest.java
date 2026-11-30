@@ -4,7 +4,6 @@ import ai.core.server.domain.ToolRegistryEntry;
 import ai.core.server.domain.ToolType;
 import ai.core.mcp.client.McpClientManager;
 import io.modelcontextprotocol.spec.McpSchema;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,12 +26,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class McpServerOperationServiceTest {
-    @SuppressWarnings("unchecked")
-    private static MongoCollection<ToolRegistryEntry> collection() {
-        return (MongoCollection<ToolRegistryEntry>) mock(MongoCollection.class);
-    }
-
-    private final MongoCollection<ToolRegistryEntry> collection = collection();
+    private final ToolRegistryStore toolRegistryStore = mock(ToolRegistryStore.class);
     private final McpServerConnectionManager connectionManager = mock(McpServerConnectionManager.class);
     private final ApplicationMcpManager applicationMcpManager = mock(ApplicationMcpManager.class);
     private final Map<String, ToolRegistryEntry> tools = new HashMap<>();
@@ -45,7 +39,7 @@ class McpServerOperationServiceTest {
             connectionManager,
             applicationMcpManager
         );
-        service.setToolRegistryStore(MongoToolRegistryStore.of(collection));
+        service.setToolRegistryStore(toolRegistryStore);
     }
 
     @Test
@@ -140,7 +134,7 @@ class McpServerOperationServiceTest {
             () -> service.importMcpServers("{not-json", null, null, Boolean.FALSE));
 
         assertTrue(error.getMessage().contains("valid JSON"));
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -148,7 +142,7 @@ class McpServerOperationServiceTest {
         assertThrows(BadRequestException.class,
             () -> service.importMcpServers("null", null, null, Boolean.FALSE));
 
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -159,7 +153,7 @@ class McpServerOperationServiceTest {
 
         assertTrue(error.getMessage().contains("invalid"));
         assertFalse(error.getMessage().contains("secret"));
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -168,7 +162,7 @@ class McpServerOperationServiceTest {
             {"mcpServers":{" ":{"url":"https://example.com/mcp"}}}
             """, null, null, Boolean.FALSE));
 
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -178,7 +172,7 @@ class McpServerOperationServiceTest {
             """, null, null, Boolean.FALSE));
 
         assertTrue(error.getMessage().contains("name"));
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -187,7 +181,7 @@ class McpServerOperationServiceTest {
             () -> service.importMcpServers("{}", null, null, Boolean.FALSE));
 
         assertTrue(error.getMessage().contains("mcpServers"));
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -197,7 +191,7 @@ class McpServerOperationServiceTest {
             """, null, null, Boolean.FALSE));
 
         assertTrue(error.getMessage().contains("sandbox_hosted"));
-        verify(collection, never()).insert(any());
+        verify(toolRegistryStore, never()).insert(any());
     }
 
     @Test
@@ -207,7 +201,7 @@ class McpServerOperationServiceTest {
             """, null, "ops", Boolean.FALSE);
 
         var inserted = ArgumentCaptor.forClass(ToolRegistryEntry.class);
-        verify(collection).insert(inserted.capture());
+        verify(toolRegistryStore).insert(inserted.capture());
         assertEquals("remote", inserted.getValue().name);
         assertEquals("ops", inserted.getValue().category);
         assertFalse(inserted.getValue().enabled);

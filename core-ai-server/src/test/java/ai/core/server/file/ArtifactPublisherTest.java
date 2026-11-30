@@ -3,8 +3,6 @@ package ai.core.server.file;
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.domain.FileRecord;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,13 +31,13 @@ class ArtifactPublisherTest {
     private ArtifactPublisher publisher;
     private ObjectStorageService storage;
     private ObjectStorageServiceResolver resolver;
-    private MongoCollection<FileRecord> fileRecordCollection;
+    private FileRecordStore fileRecordStore;
 
     @BeforeEach
     void setUp() {
         var fileService = new FileService();
-        fileRecordCollection = fileRecordCollection();
-        fileService.fileRecordStore = MongoFileRecordStore.of(fileRecordCollection);
+        fileRecordStore = mock(FileRecordStore.class);
+        fileService.fileRecordStore = fileRecordStore;
         storage = mock(ObjectStorageService.class);
         resolver = mock(ObjectStorageServiceResolver.class);
         fileService.storageResolver = resolver;
@@ -56,14 +54,14 @@ class ArtifactPublisherTest {
         when(storage.headObject("static", "ai/uploads/x.mp4"))
                 .thenReturn(new ObjectStorageService.ObjectMetadata((long) payload.length, "etag", "video/mp4", "now"));
         downloadWrites("static", "ai/uploads/x.mp4", payload);
-        when(fileRecordCollection.find(any(Query.class))).thenReturn(List.of());
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of());
 
         var record = publisher.copyToArtifact("user-1", "promo.mp4", null, "static", "ai/uploads/x.mp4", true);
 
         assertEquals("public-artifacts/artifacts/" + record.id + ".mp4", record.storagePath);
         assertEquals("video/mp4", record.contentType);
         verify(storage).uploadObject(eq("public-artifacts"), eq("artifacts/" + record.id + ".mp4"), any(Path.class), eq("video/mp4"));
-        verify(fileRecordCollection).insert(record);
+        verify(fileRecordStore).insert(record);
     }
 
     @Test
@@ -75,12 +73,12 @@ class ArtifactPublisherTest {
         downloadWrites("static", "ai/uploads/x.mp4", "same video".getBytes(StandardCharsets.UTF_8));
         var existing = file("file-1");
         existing.storagePath = "public-artifacts/artifacts/file-1.mp4";
-        when(fileRecordCollection.find(any(Query.class))).thenReturn(List.of(existing));
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of(existing));
 
         var record = publisher.copyToArtifact("user-1", "promo.mp4", "video/mp4", "static", "ai/uploads/x.mp4", true);
 
         assertSame(existing, record);
-        verify(fileRecordCollection, never()).insert(any(FileRecord.class));
+        verify(fileRecordStore, never()).insert(any(FileRecord.class));
     }
 
     @Test
@@ -112,7 +110,7 @@ class ArtifactPublisherTest {
         when(storage.headObject("artifacts", "artifacts/file-1.mp4"))
                 .thenReturn(new ObjectStorageService.ObjectMetadata(10L, "etag", "video/mp4", "now"));
         downloadWrites("artifacts", "artifacts/file-1.mp4", "same video".getBytes(StandardCharsets.UTF_8));
-        when(fileRecordCollection.find(any(Query.class))).thenReturn(List.of());
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of());
 
         var published = publisher.publish(record, true);
 
@@ -126,11 +124,6 @@ class ArtifactPublisherTest {
             Files.write(target, content);
             return null;
         }).when(storage).downloadObjectToFile(eq(container), eq(blobName), any(Path.class));
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<FileRecord> fileRecordCollection() {
-        return (MongoCollection<FileRecord>) mock(MongoCollection.class);
     }
 
     private FileRecord file(String id) {

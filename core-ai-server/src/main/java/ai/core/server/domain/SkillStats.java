@@ -1,7 +1,5 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.Field;
-
 import java.time.ZonedDateTime;
 
 /**
@@ -11,12 +9,9 @@ import java.time.ZonedDateTime;
  * @author stephen
  */
 public class SkillStats {
-    @Field(name = "pull_count")
     public Integer pullCount;
 
-    @Field(name = "show_count")
     public Integer showCount;
 
-    @Field(name = "last_pulled_at")
     public ZonedDateTime lastPulledAt;
 }

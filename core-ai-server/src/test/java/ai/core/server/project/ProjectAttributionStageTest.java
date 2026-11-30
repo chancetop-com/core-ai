@@ -1,18 +1,22 @@
 package ai.core.server.project;
 
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
-import ai.core.server.domain.FileRecord;
 import ai.core.server.domain.Project;
 import ai.core.server.domain.ProjectMemberRef;
 import ai.core.server.domain.ProjectSubject;
-import ai.core.server.domain.ProjectSubjectAttribution;
-import ai.core.server.domain.WorkflowRun;
+import ai.core.server.file.FileRecordStore;
+import ai.core.server.run.AgentRunQuery;
+import ai.core.server.run.AgentRunStore;
 import ai.core.server.run.LLMCallExecutor;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.session.ChatMessageQuery;
+import ai.core.server.session.ChatMessageStore;
+import ai.core.server.session.ChatSessionQuery;
+import ai.core.server.session.ChatSessionStore;
+import ai.core.server.workflow.WorkflowRunStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -39,31 +43,29 @@ import static org.mockito.Mockito.when;
  */
 class ProjectAttributionStageTest {
     private ProjectAttributionStage stage;
-    private MongoCollection<Project> projects;
-    private MongoCollection<AgentRun> runs;
-    private MongoCollection<ChatSession> sessions;
-    private MongoCollection<ChatMessage> messages;
+    private ProjectStore projectStore;
+    private AgentRunStore agentRunStore;
+    private ChatSessionStore chatSessionStore;
+    private ChatMessageStore chatMessageStore;
     private ProjectService projectService;
     private LLMCallExecutor llmCallExecutor;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         stage = new ProjectAttributionStage();
-        projects = (MongoCollection<Project>) mock(MongoCollection.class);
-        stage.projectStore = ProjectStoreTestSupport.store(projects);
-        runs = (MongoCollection<AgentRun>) mock(MongoCollection.class);
-        stage.agentRunStore = ai.core.server.run.MongoAgentRunStore.of(runs);
-        sessions = (MongoCollection<ChatSession>) mock(MongoCollection.class);
-        var chatSessionStore = ai.core.server.session.MongoChatSessionStore.of(sessions);
+        projectStore = mock(ProjectStore.class);
+        stage.projectStore = projectStore;
+        agentRunStore = mock(AgentRunStore.class);
+        stage.agentRunStore = agentRunStore;
+        chatSessionStore = mock(ChatSessionStore.class);
         stage.chatSessionStore = chatSessionStore;
-        messages = (MongoCollection<ChatMessage>) mock(MongoCollection.class);
-        stage.chatMessageStore = ai.core.server.session.MongoChatMessageStore.of(messages);
-        stage.workflowRunStore = ai.core.server.workflow.MongoWorkflowRunStore.of((MongoCollection<WorkflowRun>) mock(MongoCollection.class));
-        stage.fileRecordStore = ai.core.server.file.MongoFileRecordStore.of((MongoCollection<FileRecord>) mock(MongoCollection.class));
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
-        stage.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(agents);
-        stage.attributionRepository = MongoProjectAttributionRepository.of((MongoCollection<ProjectSubjectAttribution>) mock(MongoCollection.class));
+        chatMessageStore = mock(ChatMessageStore.class);
+        stage.chatMessageStore = chatMessageStore;
+        stage.workflowRunStore = mock(WorkflowRunStore.class);
+        stage.fileRecordStore = mock(FileRecordStore.class);
+        var agentDefinitionStore = mock(AgentDefinitionStore.class);
+        stage.agentDefinitionStore = agentDefinitionStore;
+        stage.attributionRepository = mock(ProjectAttributionRepository.class);
         projectService = mock(ProjectService.class);
         stage.projectService = projectService;
         var scanStore = mock(ProjectTargetScanStore.class);
@@ -71,13 +73,13 @@ class ProjectAttributionStageTest {
         llmCallExecutor = mock(LLMCallExecutor.class);
         stage.llmCallExecutor = llmCallExecutor;
 
-        when(projects.get("p-1")).thenReturn(Optional.of(project(null)));
-        when(agents.get("builtin-" + ProjectBuiltinAgents.ATTRIBUTOR)).thenReturn(Optional.of(new AgentDefinition()));
+        when(projectStore.get("p-1")).thenReturn(Optional.of(project(null)));
+        when(agentDefinitionStore.get("builtin-" + ProjectBuiltinAgents.ATTRIBUTOR)).thenReturn(Optional.of(new AgentDefinition()));
         when(scanStore.states(anyString(), anyString(), any())).thenReturn(Map.of());
-        when(sessions.find(any(Query.class))).thenReturn(List.of());
-        when(messages.find(any(Query.class))).thenReturn(List.of());
-        when(runs.find(any(Query.class))).thenReturn(List.of(run("run-1")));
-        when(runs.get("run-1")).thenReturn(Optional.of(run("run-1")));
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of());
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of());
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of(run("run-1")));
+        when(agentRunStore.get("run-1")).thenReturn(Optional.of(run("run-1")));
     }
 
     @Test
@@ -109,7 +111,7 @@ class ProjectAttributionStageTest {
 
     @Test
     void skipsProposalsWhenModeIsOff() {
-        when(projects.get("p-1")).thenReturn(Optional.of(project(ProjectService.AUTO_SUBJECTS_OFF)));
+        when(projectStore.get("p-1")).thenReturn(Optional.of(project(ProjectService.AUTO_SUBJECTS_OFF)));
         when(projectService.subjects("p-1")).thenReturn(List.of());
         when(llmCallExecutor.execute(any(), any(), any(), any())).thenReturn(new LLMCallExecutor.Result(proposal("Acme Spa", "run-1", "run"), 1, 1));
 
@@ -120,9 +122,9 @@ class ProjectAttributionStageTest {
 
     @Test
     void dropsProposalBackedByChatAlone() {
-        when(runs.find(any(Query.class))).thenReturn(List.of());
-        when(sessions.find(any(Query.class))).thenReturn(List.of(session("session-1")));
-        when(messages.find(any(Query.class))).thenReturn(List.of(message("session-1", "tell me about acme spa")));
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of());
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(session("session-1")));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(message("session-1", "tell me about acme spa")));
         when(projectService.subjects("p-1")).thenReturn(List.of());
         when(llmCallExecutor.execute(any(), any(), any(), any())).thenReturn(new LLMCallExecutor.Result(proposal("Acme Spa", "session-1", "session"), 1, 1));
 
@@ -164,7 +166,7 @@ class ProjectAttributionStageTest {
 
     @Test
     void createsStartedSubjectInCreateMode() {
-        when(projects.get("p-1")).thenReturn(Optional.of(project(ProjectService.AUTO_SUBJECTS_CREATE)));
+        when(projectStore.get("p-1")).thenReturn(Optional.of(project(ProjectService.AUTO_SUBJECTS_CREATE)));
         when(projectService.subjects("p-1")).thenReturn(List.of());
         when(projectService.createAutoSubject(any(), any(), any(), any(), eq(ProjectService.SUBJECT_STARTED))).thenReturn(subject("s-1"));
         when(llmCallExecutor.execute(any(), any(), any(), any())).thenReturn(new LLMCallExecutor.Result(proposal("Acme Spa", "run-1", "run"), 1, 1));

@@ -1,23 +1,17 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.MongoEnumValue;
-
 /**
  * Governance tier for skills. Each tier owns an independent quality policy scope.
  *
  * @author stephen
  */
 public enum SkillTier {
-    @MongoEnumValue("IMPORTED")
     IMPORTED("skill:tier:imported"),
 
-    @MongoEnumValue("DOMAIN")
     DOMAIN("skill:tier:domain"),
 
-    @MongoEnumValue("CORE")
     CORE("skill:tier:core"),
 
-    @MongoEnumValue("ALWAYS_ON")
     ALWAYS_ON("skill:tier:always-on");
 
     public static final String SCOPE_IMPORTED = "skill:tier:imported";

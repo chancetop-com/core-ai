@@ -1,5 +1,6 @@
 package ai.core.server.workflow;
 
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
@@ -11,7 +12,6 @@ import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
 import ai.core.server.domain.WorkflowPublishedVersion;
 import core.framework.json.JSON;
-import core.framework.mongo.MongoCollection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -32,13 +32,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class WorkflowPrivateAgentSafetyValidatorTest {
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<AgentDefinition> agentCollection = mock(MongoCollection.class);
+    private final AgentDefinitionStore agentDefinitionStore = mock(AgentDefinitionStore.class);
     private final WorkflowPrivateAgentSafetyValidator validator = new WorkflowPrivateAgentSafetyValidator();
 
     @BeforeEach
     void setUp() {
-        validator.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(agentCollection);
+        validator.agentDefinitionStore = agentDefinitionStore;
     }
 
     @Test
@@ -213,7 +212,7 @@ class WorkflowPrivateAgentSafetyValidatorTest {
     @Test
     void fatalErrorFromOwnedSnapshotValidationPropagates() {
         var fatal = new LinkageError("fatal sub-agent lookup");
-        when(agentCollection.get("fatal-sub")).thenThrow(fatal);
+        when(agentDefinitionStore.get("fatal-sub")).thenThrow(fatal);
         var config = new AgentPublishedConfig();
         config.subAgentIds = List.of("fatal-sub");
 
@@ -229,9 +228,9 @@ class WorkflowPrivateAgentSafetyValidatorTest {
         var brokenPublished = new AgentDefinition();
         brokenPublished.id = "broken-published-sub";
         brokenPublished.status = AgentStatus.PUBLISHED;
-        when(agentCollection.get("missing-sub")).thenReturn(Optional.empty());
-        when(agentCollection.get("draft-sub")).thenReturn(Optional.of(draft));
-        when(agentCollection.get("broken-published-sub")).thenReturn(Optional.of(brokenPublished));
+        when(agentDefinitionStore.get("missing-sub")).thenReturn(Optional.empty());
+        when(agentDefinitionStore.get("draft-sub")).thenReturn(Optional.of(draft));
+        when(agentDefinitionStore.get("broken-published-sub")).thenReturn(Optional.of(brokenPublished));
         var config = new AgentPublishedConfig();
         config.subAgentIds = List.of("missing-sub");
 
@@ -248,7 +247,7 @@ class WorkflowPrivateAgentSafetyValidatorTest {
         published.type = DefinitionType.AGENT;
         published.status = AgentStatus.PUBLISHED;
         published.publishedConfig = new AgentPublishedConfig();
-        when(agentCollection.get("published-sub")).thenReturn(Optional.of(published));
+        when(agentDefinitionStore.get("published-sub")).thenReturn(Optional.of(published));
         config.subAgentIds = List.of("published-sub");
         assertTrue(validator.validate(ownedVersion("n1", config)).isEmpty());
     }
@@ -260,7 +259,7 @@ class WorkflowPrivateAgentSafetyValidatorTest {
         publishedLlm.type = DefinitionType.LLM_CALL;
         publishedLlm.status = AgentStatus.PUBLISHED;
         publishedLlm.publishedConfig = new AgentPublishedConfig();
-        when(agentCollection.get("published-llm")).thenReturn(Optional.of(publishedLlm));
+        when(agentDefinitionStore.get("published-llm")).thenReturn(Optional.of(publishedLlm));
         var config = new AgentPublishedConfig();
         config.subAgentIds = List.of("published-llm");
 
@@ -287,7 +286,7 @@ class WorkflowPrivateAgentSafetyValidatorTest {
         draft.id = "draft-sub";
         draft.type = DefinitionType.AGENT;
         draft.status = AgentStatus.DRAFT;
-        when(agentCollection.get("draft-sub")).thenReturn(Optional.of(draft));
+        when(agentDefinitionStore.get("draft-sub")).thenReturn(Optional.of(draft));
         var config = new AgentPublishedConfig();
         config.subAgentIds = List.of("draft-sub");
         WorkflowPublishedVersion version = publishedVersion("n1", config);

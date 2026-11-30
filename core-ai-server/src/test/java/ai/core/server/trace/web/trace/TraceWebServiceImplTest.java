@@ -6,8 +6,8 @@ import ai.core.server.trace.service.TraceAccessControl;
 import ai.core.server.trace.service.TraceService;
 import ai.core.server.trace.service.TraceVisibility;
 import ai.core.server.trace.service.TraceVisibilityResolver;
+import ai.core.server.user.UserStore;
 import ai.core.server.web.auth.AuthContext;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.WebContext;
 import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
@@ -88,8 +88,8 @@ class TraceWebServiceImplTest {
         service.traceService = mock(TraceService.class);
         service.traceAccessControl = mock(TraceAccessControl.class);
         service.traceVisibilityResolver = mock(TraceVisibilityResolver.class);
-        var users = userCollection();
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        var users = mock(UserStore.class);
+        service.userStore = users;
         service.webContext = mock(WebContext.class);
         when(service.webContext.get(AuthContext.USER_ID_KEY)).thenReturn(userId);
         when(users.get(userId)).thenReturn(Optional.empty());
@@ -103,10 +103,5 @@ class TraceWebServiceImplTest {
         trace.traceId = traceId;
         trace.userId = userId;
         return trace;
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<User> userCollection() {
-        return (MongoCollection<User>) mock(MongoCollection.class);
     }
 }

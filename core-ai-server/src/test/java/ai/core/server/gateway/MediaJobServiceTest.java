@@ -11,20 +11,15 @@ import ai.core.server.domain.MediaJob;
 import ai.core.server.domain.MediaJobInput;
 import ai.core.server.file.FileService;
 import ai.core.server.trace.service.MediaPricingService;
-import com.mongodb.MongoClientSettings;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.BadRequestException;
-import org.bson.BsonDocument;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.util.Base64;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -42,16 +37,15 @@ import static org.mockito.Mockito.when;
  */
 class MediaJobServiceTest {
     private MediaJobService service;
-    private MongoCollection<MediaJob> collection;
+    private MediaJobStore mediaJobStore;
     private MediaCostSettler costSettler;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new MediaJobService();
-        collection = (MongoCollection<MediaJob>) mock(MongoCollection.class);
+        mediaJobStore = mock(MediaJobStore.class);
         costSettler = mock(MediaCostSettler.class);
-        service.mediaJobStore = MongoMediaJobStore.of(collection);
+        service.mediaJobStore = mediaJobStore;
         service.costSettler = costSettler;
         service.fileService = mock(FileService.class);
     }
@@ -85,7 +79,7 @@ class MediaJobServiceTest {
         assertEquals("user-1", job.userId);
         assertEquals("session-1", job.sessionId);
         assertEquals("a cat surfing", job.prompt);
-        verify(collection).insert(job);
+        verify(mediaJobStore).insert(job);
     }
 
     @Test
@@ -115,7 +109,7 @@ class MediaJobServiceTest {
         assertEquals(List.of("file-1"), job.inputs.stream().map(value -> value.fileId).toList());
         assertNotNull(job.completedAt);
         assertNull(job.fileId);
-        verify(collection).insert(job);
+        verify(mediaJobStore).insert(job);
     }
 
     @Test
@@ -256,28 +250,21 @@ class MediaJobServiceTest {
 
     @Test
     void listFiltersVideoTypeIncludingLegacyNulls() {
-        when(collection.count(any(Bson.class))).thenReturn(2L);
-        when(collection.find(any(Query.class))).thenReturn(List.of());
+        when(mediaJobStore.list("video", null, null, 0, 20)).thenReturn(new MediaJobStore.MediaJobPage(2L, List.of()));
 
-        service.list(0, 20, "video", null, null);
+        var result = service.list(0, 20, "video", null, null);
 
-        ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
-        verify(collection).count(filter.capture());
-        var document = filter.getValue().toBsonDocument(BsonDocument.class, MongoClientSettings.getDefaultCodecRegistry());
-        assertEquals("video", document.getDocument("media_type").getArray("$in").get(0).asString().getValue());
+        assertEquals(2L, result.total());
+        verify(mediaJobStore).list("video", null, null, 0, 20);
     }
 
     @Test
     void listFiltersImageTypeExactly() {
-        when(collection.count(any(Bson.class))).thenReturn(0L);
-        when(collection.find(any(Query.class))).thenReturn(List.of());
+        when(mediaJobStore.list("image", null, null, 0, 20)).thenReturn(new MediaJobStore.MediaJobPage(0L, List.of()));
 
         service.list(0, 20, "image", null, null);
 
-        ArgumentCaptor<Bson> filter = ArgumentCaptor.forClass(Bson.class);
-        verify(collection).count(filter.capture());
-        var document = filter.getValue().toBsonDocument(BsonDocument.class, MongoClientSettings.getDefaultCodecRegistry());
-        assertEquals("image", document.getString("media_type").getValue());
+        verify(mediaJobStore).list("image", null, null, 0, 20);
     }
 
     @Test
@@ -292,7 +279,7 @@ class MediaJobServiceTest {
         job.id = "job-1";
         job.state = "completed";
         job.fileId = "file-1";
-        when(collection.get("job-1")).thenReturn(java.util.Optional.of(job));
+        when(mediaJobStore.get("job-1")).thenReturn(Optional.of(job));
         var record = new FileRecord();
         record.id = "file-1";
         when(service.fileService.get("file-1")).thenReturn(record);
@@ -308,13 +295,13 @@ class MediaJobServiceTest {
         assertTrue(service.fileRecordByHandle("file-1").isEmpty(), "plain file ids are not handles");
         assertTrue(service.fileRecordByHandle("gateway-media-v1.img.!!!").isEmpty(), "malformed handles never throw");
 
-        when(collection.get("job-2")).thenReturn(java.util.Optional.empty());
+        when(mediaJobStore.get("job-2")).thenReturn(Optional.empty());
         assertTrue(service.fileRecordByHandle(GatewayMediaHandle.encodeImage("job-2")).isEmpty());
 
         var pending = new MediaJob();
         pending.id = "job-3";
         pending.state = "submitted";
-        when(collection.get("job-3")).thenReturn(java.util.Optional.of(pending));
+        when(mediaJobStore.get("job-3")).thenReturn(Optional.of(pending));
         assertTrue(service.fileRecordByHandle(GatewayMediaHandle.encodeImage("job-3")).isEmpty());
     }
 

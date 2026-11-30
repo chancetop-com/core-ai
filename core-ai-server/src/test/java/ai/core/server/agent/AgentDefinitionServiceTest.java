@@ -3,8 +3,8 @@ package ai.core.server.agent;
 import ai.core.api.server.agent.CreateAgentRequest;
 import ai.core.api.server.agent.ListAgentsRequest;
 import ai.core.api.server.agent.UpdateAgentRequest;
-import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentDatasetConfig;
+import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
@@ -15,11 +15,8 @@ import ai.core.server.skill.SkillService;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.user.UserStore;
 import ai.core.skill.SkillMetadata;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -27,7 +24,10 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
@@ -45,7 +46,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class AgentDefinitionServiceTest {
-    private MongoCollection<User> userCollection;
+    private UserStore userStore;
 
     @Test
     void createRejectsUnknownSkillBeforeInsert() {
@@ -64,11 +65,11 @@ class AgentDefinitionServiceTest {
 
     @Test
     void publishAcceptsCallerOwnedSkillAndFreezesExactIds() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent-under-publish", "publisher", DefinitionType.AGENT, AgentStatus.DRAFT);
         agent.skillIds = List.of("owner-skill");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        var service = service(collection);
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        var service = service(store);
         when(service.skillService.resolveAccessibleSkills(List.of("owner-skill"), "publisher"))
                 .thenReturn(List.of(SkillMetadata.builder(
                         "owner-skill", "Owner skill", "owner/owner-skill").build()));
@@ -77,29 +78,29 @@ class AgentDefinitionServiceTest {
 
         assertEquals(List.of("owner-skill"), agent.publishedConfig.skillIds);
         assertEquals(1, agent.publishedConfig.skillValidationVersion);
-        verify(collection).replace(agent);
+        verify(store).replaceIfRevision(agent, 0);
     }
 
     @Test
     void rejectsLegacyPublishedLlmCallWithUnvalidatedSkills() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("legacy-llm", "other-user", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         target.publishedConfig = config("legacy published prompt");
         target.publishedConfig.skillIds = List.of("historical-skill");
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertRuntimeDependencyUnavailable(service(collection), target.id, "caller-1", "historical-skill");
+        assertRuntimeDependencyUnavailable(service(store), target.id, "caller-1", "historical-skill");
     }
 
     @Test
     void resolvesValidatedPublishedLlmCallSkillsWithoutViewerReauthorization() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("shared-llm", "other-user", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         target.publishedConfig = config("published prompt");
         target.publishedConfig.skillIds = List.of("frozen-skill");
         target.publishedConfig.skillValidationVersion = 1;
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
-        var service = service(collection);
+        when(store.get(target.id)).thenReturn(Optional.of(target));
+        var service = service(store);
 
         AgentDefinition executable = service.resolveLlmCallToolDefinition(target.id, "viewer");
 
@@ -112,7 +113,7 @@ class AgentDefinitionServiceTest {
         var service = new AgentDefinitionService();
         service.skillService = mock(SkillService.class);
 
-        when(service.skillService.batchResolve(java.util.Set.of("skill-1"))).thenReturn(java.util.Map.of("skill-1", "Skill One"));
+        when(service.skillService.batchResolve(Set.of("skill-1"))).thenReturn(Map.of("skill-1", "Skill One"));
 
         var entity = new AgentDefinition();
         entity.id = "agent-1";
@@ -129,7 +130,7 @@ class AgentDefinitionServiceTest {
         assertEquals(1, view.skills.size());
         assertEquals("skill-1", view.skills.get(0).id);
         assertEquals("Skill One", view.skills.get(0).name);
-        verify(service.skillService).batchResolve(java.util.Set.of("skill-1"));
+        verify(service.skillService).batchResolve(Set.of("skill-1"));
         verifyNoMoreInteractions(service.skillService);
     }
 
@@ -178,7 +179,7 @@ class AgentDefinitionServiceTest {
 
     @Test
     void listWithQueryMatchesNameAndDescriptionCaseInsensitively() {
-        var collection = agentCollection();
+        var store = agentStore();
         var nameMatch = definition("hr-agent", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         nameMatch.name = "HR Policy Agent";
         var descriptionMatch = definition("onboarding-agent", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
@@ -186,9 +187,9 @@ class AgentDefinitionServiceTest {
         descriptionMatch.description = "handles HR onboarding";
         var noMatch = definition("sales-agent", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         noMatch.name = "Sales Bot";
-        when(collection.find(any(Query.class))).thenReturn(List.of(nameMatch, descriptionMatch, noMatch));
-        var service = service(collection);
-        when(userCollection.find(any(org.bson.Document.class))).thenReturn(List.of());
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(nameMatch, descriptionMatch, noMatch));
+        var service = service(store);
+        when(userStore.listByIds(any())).thenReturn(List.of());
 
         var request = new ListAgentsRequest();
         request.query = "hr";
@@ -200,16 +201,16 @@ class AgentDefinitionServiceTest {
 
     @Test
     void listWithQueryPaginatesFilteredMatches() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agents = new ArrayList<AgentDefinition>();
         for (int i = 1; i <= 5; i++) {
             var entity = definition("agent-" + i, "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
             entity.name = "HR Agent " + entity.id;
             agents.add(entity);
         }
-        when(collection.find(any(Query.class))).thenReturn(agents);
-        var service = service(collection);
-        when(userCollection.find(any(org.bson.Document.class))).thenReturn(List.of());
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(agents);
+        var service = service(store);
+        when(userStore.listByIds(any())).thenReturn(List.of());
 
         var request = new ListAgentsRequest();
         request.query = "hr";
@@ -226,7 +227,7 @@ class AgentDefinitionServiceTest {
 
     @Test
     void listPrioritizesTheCallersPersonalAssistantCopy() {
-        var collection = agentCollection();
+        var store = agentStore();
         var recent = definition("recent-agent", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         recent.name = "Recent Agent";
         recent.updatedAt = ZonedDateTime.parse("2026-08-06T10:00:00Z");
@@ -234,10 +235,10 @@ class AgentDefinitionServiceTest {
         assistant.name = "Alice's Assistant";
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
         assistant.updatedAt = ZonedDateTime.parse("2026-08-01T10:00:00Z");
-        when(collection.find(any(Query.class))).thenReturn(new ArrayList<>(List.of(recent, assistant)));
-        when(collection.count(any(Bson.class))).thenReturn(2L);
-        when(collection.findOne(any(Bson.class))).thenReturn(Optional.of(assistant));
-        var service = service(collection);
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(new ArrayList<>(List.of(recent, assistant)));
+        when(store.count(any(AgentDefinitionQuery.class))).thenReturn(2L);
+        when(store.findOne(any(AgentDefinitionQuery.class))).thenReturn(Optional.of(assistant));
+        var service = service(store);
         when(service.personalAssistantService.findOrFork(any(), eq("user-1"))).thenReturn(assistant);
 
         var response = service.list("user-1", new ListAgentsRequest());
@@ -249,14 +250,14 @@ class AgentDefinitionServiceTest {
 
     @Test
     void sharedListingDoesNotForkOrPinTheCallersPersonalAssistant() {
-        var collection = agentCollection();
+        var store = agentStore();
         var shared = definition("shared-agent", "user-2", DefinitionType.AGENT, AgentStatus.PUBLISHED);
-        when(collection.find(any(Query.class))).thenReturn(new ArrayList<>(List.of(shared)));
-        when(collection.count(any(Bson.class))).thenReturn(1L);
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(new ArrayList<>(List.of(shared)));
+        when(store.count(any(AgentDefinitionQuery.class))).thenReturn(1L);
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.findOne(any(Bson.class))).thenReturn(Optional.of(assistant));
-        var service = service(collection);
+        when(store.findOne(any(AgentDefinitionQuery.class))).thenReturn(Optional.of(assistant));
+        var service = service(store);
         when(service.personalAssistantService.findOrFork(any(), eq("user-1"))).thenReturn(assistant);
         var request = new ListAgentsRequest();
         request.myAgents = "false";
@@ -295,213 +296,222 @@ class AgentDefinitionServiceTest {
 
     @Test
     void listLooksUpTheAssistantTemplateWithAFilterThatCanMatchIt() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.find(any(Query.class))).thenReturn(new ArrayList<>(List.of(assistant)));
-        when(collection.count(any(Bson.class))).thenReturn(1L);
-        var service = service(collection);
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(new ArrayList<>(List.of(assistant)));
+        when(store.count(any(AgentDefinitionQuery.class))).thenReturn(1L);
+        var service = service(store);
         when(service.personalAssistantService.findOrFork(any(), eq("user-1"))).thenReturn(assistant);
         var request = new ListAgentsRequest();
         request.myAgents = "true";
 
         service.list("user-1", request);
 
-        var queries = ArgumentCaptor.forClass(Query.class);
-        verify(collection, atLeastOnce()).find(queries.capture());
-        var lookupFilter = queries.getAllValues().stream()
-            .map(query -> query.filter.toBsonDocument().toJson())
-            .filter(filter -> filter.contains(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID))
+        var queries = ArgumentCaptor.forClass(AgentDefinitionQuery.class);
+        verify(store, atLeastOnce()).findOne(queries.capture());
+        var lookupQuery = queries.getAllValues().stream()
+            .filter(query -> query.ids != null && query.ids.contains(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID))
             .findFirst().orElseThrow();
-        assertFalse(lookupFilter.contains("$nin"),
-            "the chat selector hides the shared template, so the fork lookup must not re-apply that exclusion: " + lookupFilter);
+        assertTrue(lookupQuery.excludeIds == null || !lookupQuery.excludeIds.contains(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID),
+            "the chat selector hides the shared template, so the fork lookup must not re-apply that exclusion");
     }
 
     @Test
     void deleteRejectsPersonalAssistantForItsOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
-        var service = service(collection);
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
+        var service = service(store);
 
         var error = assertThrows(ForbiddenException.class, () -> service.delete(assistant.id, "user-1"));
 
         assertEquals("personal assistant cannot be deleted", error.getMessage());
-        verify(collection, never()).delete(assistant.id);
+        verify(store, never()).delete(assistant.id);
     }
 
     @Test
     void deleteAllowsPersonalAssistantForAdmin() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
-        var service = service(collection);
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
+        var service = service(store);
         var admin = new User();
         admin.id = "admin-1";
         admin.role = "admin";
-        when(userCollection.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
 
         service.delete(assistant.id, "admin-1");
 
-        verify(collection).delete(assistant.id);
+        verify(store).delete(assistant.id);
     }
 
     @Test
     void updateRejectsPersonalAssistantForNonOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
         var request = new UpdateAgentRequest();
         request.systemPrompt = "hijacked";
 
         var error = assertThrows(ForbiddenException.class,
-                () -> service(collection).update(assistant.id, request, "user-2"));
+                () -> service(store).update(assistant.id, request, "user-2"));
 
         assertEquals("personal assistant can only be changed by its owner or an admin", error.getMessage());
         assertNull(assistant.systemPrompt);
-        verify(collection, never()).replace(any());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 
     @Test
     void updateAllowsPersonalAssistantForItsOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
         var request = new UpdateAgentRequest();
         request.description = "my own assistant";
 
-        service(collection).update(assistant.id, request, "user-1");
+        service(store).update(assistant.id, request, "user-1");
 
         assertEquals("my own assistant", assistant.description);
-        verify(collection).replace(assistant);
+        verify(store).replaceIfRevision(assistant, 0);
     }
 
     @Test
     void updateAllowsPersonalAssistantForAdmin() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
-        var service = service(collection);
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
+        var service = service(store);
         var admin = new User();
         admin.id = "admin-1";
         admin.role = "admin";
-        when(userCollection.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
         var request = new UpdateAgentRequest();
         request.description = "support fix";
 
         service.update(assistant.id, request, "admin-1");
 
         assertEquals("support fix", assistant.description);
-        verify(collection).replace(assistant);
+        verify(store).replaceIfRevision(assistant, 0);
     }
 
     @Test
     void publishRejectsPersonalAssistantForNonOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.DRAFT);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
 
         var error = assertThrows(ForbiddenException.class,
-                () -> service(collection).publish(assistant.id, "user-2"));
+                () -> service(store).publish(assistant.id, "user-2"));
 
         assertEquals("personal assistant can only be changed by its owner or an admin", error.getMessage());
         assertEquals(AgentStatus.DRAFT, assistant.status);
         assertNull(assistant.publishedConfig);
-        verify(collection, never()).replace(any());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 
     @Test
     void publishAllowsPersonalAssistantForItsOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var assistant = definition("assistant:user-1", "user-1", DefinitionType.AGENT, AgentStatus.DRAFT);
         assistant.forkedFrom = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(assistant.id)).thenReturn(Optional.of(assistant));
+        when(store.get(assistant.id)).thenReturn(Optional.of(assistant));
 
-        service(collection).publish(assistant.id, "user-1");
+        service(store).publish(assistant.id, "user-1");
 
         assertEquals(AgentStatus.PUBLISHED, assistant.status);
-        verify(collection).replace(assistant);
+        verify(store).replaceIfRevision(assistant, 0);
     }
 
     @Test
     void deleteRejectsOrdinaryAgentForNonOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("team-agent", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
 
-        var error = assertThrows(ForbiddenException.class, () -> service(collection).delete(agent.id, "user-2"));
+        var error = assertThrows(ForbiddenException.class, () -> service(store).delete(agent.id, "user-2"));
 
         assertEquals("only the owner or an admin can delete this agent", error.getMessage());
-        verify(collection, never()).delete(agent.id);
+        verify(store, never()).delete(agent.id);
     }
 
     @Test
     void deleteAllowsOrdinaryAgentForItsOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("my-agent", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
 
-        service(collection).delete(agent.id, "user-1");
+        service(store).delete(agent.id, "user-1");
 
-        verify(collection).delete(agent.id);
+        verify(store).delete(agent.id);
     }
 
     @Test
     void favoriteAddsAgentIdToUser() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.PUBLISHED);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        var service = service(collection);
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        var service = service(store);
         var user = new User();
         user.id = "user-1";
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user));
+        when(userStore.update(eq("user-1"), any())).thenAnswer(invocation -> {
+            Consumer<User> mutator = invocation.getArgument(1);
+            mutator.accept(user);
+            return Boolean.TRUE;
+        });
 
         service.favorite(agent.id, "user-1");
 
-        verify(userCollection).update(any(Bson.class), any(Bson.class));
+        verify(userStore).update(eq("user-1"), any());
+        assertEquals(List.of("agent-1"), user.favoriteAgentIds);
     }
 
     @Test
     void favoriteRejectsMissingAgent() {
-        var collection = agentCollection();
-        when(collection.get("missing")).thenReturn(Optional.empty());
-        var service = service(collection);
+        var store = agentStore();
+        when(store.get("missing")).thenReturn(Optional.empty());
+        var service = service(store);
 
         assertThrows(RuntimeException.class, () -> service.favorite("missing", "user-1"));
 
-        verifyNoMoreInteractions(userCollection);
+        verifyNoMoreInteractions(userStore);
     }
 
     @Test
     void unfavoriteRemovesAgentIdFromUser() {
-        var service = service(agentCollection());
+        var service = service(agentStore());
         var user = new User();
         user.id = "user-1";
-        user.favoriteAgentIds = List.of("agent-1");
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user));
+        user.favoriteAgentIds = new ArrayList<>(List.of("agent-1"));
+        when(userStore.update(eq("user-1"), any())).thenAnswer(invocation -> {
+            Consumer<User> mutator = invocation.getArgument(1);
+            mutator.accept(user);
+            return Boolean.TRUE;
+        });
 
         service.unfavorite("agent-1", "user-1");
 
-        verify(userCollection).update(any(Bson.class), any(Bson.class));
+        verify(userStore).update(eq("user-1"), any());
+        assertTrue(user.favoriteAgentIds.isEmpty());
     }
 
     @Test
     void favoritesReturnsFavoritedAgentsNewestFirstWithFlag() {
-        var collection = agentCollection();
+        var store = agentStore();
         var first = definition("agent-first", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         var second = definition("agent-second", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
-        when(collection.find(any(Query.class))).thenReturn(List.of(first, second));
-        var service = service(collection);
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(first, second));
+        var service = service(store);
         var user = new User();
         user.id = "user-1";
         user.favoriteAgentIds = List.of("agent-first", "agent-second");
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user));
+        when(userStore.get("user-1")).thenReturn(Optional.of(user));
 
         var response = service.favorites("user-1");
 
@@ -512,29 +522,28 @@ class AgentDefinitionServiceTest {
 
     @Test
     void favoritesLookupExcludesOtherUsersPersonalAssistantForks() {
-        var collection = agentCollection();
-        when(collection.find(any(Query.class))).thenReturn(List.of());
-        var service = service(collection);
+        var store = agentStore();
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(List.of());
+        var service = service(store);
         var user = new User();
         user.id = "user-1";
         user.favoriteAgentIds = List.of("assistant:user-1", "assistant:user-2");
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user));
+        when(userStore.get("user-1")).thenReturn(Optional.of(user));
 
         service.favorites("user-1");
 
-        var queries = ArgumentCaptor.forClass(Query.class);
-        verify(collection).find(queries.capture());
-        var lookupFilter = queries.getValue().filter.toBsonDocument().toJson();
-        assertTrue(lookupFilter.contains("\"forked_from\": null"), lookupFilter);
-        assertTrue(lookupFilter.contains("\"user_id\": \"user-1\""), lookupFilter);
+        var queries = ArgumentCaptor.forClass(AgentDefinitionQuery.class);
+        verify(store).find(queries.capture());
+        assertEquals(List.of("assistant:user-1", "assistant:user-2"), queries.getValue().ids);
+        assertEquals("user-1", queries.getValue().forkVisibilityUserId);
     }
 
     @Test
     void favoritesReturnsEmptyWhenUserHasNone() {
-        var service = service(agentCollection());
+        var service = service(agentStore());
         var user = new User();
         user.id = "user-1";
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user));
+        when(userStore.get("user-1")).thenReturn(Optional.of(user));
 
         var response = service.favorites("user-1");
 
@@ -544,15 +553,15 @@ class AgentDefinitionServiceTest {
 
     @Test
     void listMarksFavoritedAgents() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent-1", "user-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
-        when(collection.find(any(Query.class))).thenReturn(List.of(agent));
-        var service = service(collection);
-        when(userCollection.find(any(org.bson.Document.class))).thenReturn(List.of());
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(agent));
+        var service = service(store);
+        when(userStore.listByIds(any())).thenReturn(List.of());
         var user = new User();
         user.id = "user-1";
         user.favoriteAgentIds = List.of("agent-1");
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user));
+        when(userStore.get("user-1")).thenReturn(Optional.of(user));
 
         var response = service.list("user-1", new ListAgentsRequest());
 
@@ -561,14 +570,14 @@ class AgentDefinitionServiceTest {
 
     @Test
     void resolvesCallerOwnedEditableLlmCallAsIsolatedExecutableConfig() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("llm-own", "caller-1", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         target.systemPrompt = "current editable prompt";
         target.timeoutSeconds = 42;
         target.publishedConfig = config("stale published prompt");
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        AgentDefinition executable = service(collection).resolveLlmCallToolDefinition(target.id, "caller-1");
+        AgentDefinition executable = service(store).resolveLlmCallToolDefinition(target.id, "caller-1");
 
         assertEquals("current editable prompt", executable.publishedConfig.systemPrompt);
         assertEquals(42, executable.publishedConfig.timeoutSeconds);
@@ -578,15 +587,15 @@ class AgentDefinitionServiceTest {
 
     @Test
     void resolvesOtherTenantPublishedLlmCallWithoutEditableFieldFallback() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("llm-shared", "other-user", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         target.systemPrompt = "private editable prompt";
         target.timeoutSeconds = 999;
         target.publishedConfig = config("published prompt");
         target.publishedConfig.timeoutSeconds = 30;
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        AgentDefinition executable = service(collection).resolveLlmCallToolDefinition(target.id, "caller-1");
+        AgentDefinition executable = service(store).resolveLlmCallToolDefinition(target.id, "caller-1");
 
         assertEquals("published prompt", executable.publishedConfig.systemPrompt);
         assertEquals(30, executable.publishedConfig.timeoutSeconds);
@@ -597,181 +606,181 @@ class AgentDefinitionServiceTest {
 
     @Test
     void rejectsOtherTenantPublishedLlmCallWithLiveSystemPromptReference() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("llm-shared", "other-user", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         target.publishedConfig = new AgentPublishedConfig();
         target.publishedConfig.systemPromptId = "mutable-prompt";
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertRuntimeDependencyUnavailable(service(collection), target.id, "caller-1", "mutable-prompt");
+        assertRuntimeDependencyUnavailable(service(store), target.id, "caller-1", "mutable-prompt");
     }
 
     @Test
     void rejectsOtherTenantDraftLlmCallAtRuntime() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("llm-private", "other-user", DefinitionType.LLM_CALL, AgentStatus.DRAFT);
         target.systemPrompt = "private target prompt";
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertRuntimeDependencyUnavailable(service(collection), target.id, "caller-1", "private target prompt");
+        assertRuntimeDependencyUnavailable(service(store), target.id, "caller-1", "private target prompt");
     }
 
     @Test
     void rejectsMissingLlmCallAtRuntime() {
-        var collection = agentCollection();
-        when(collection.get("missing")).thenReturn(Optional.empty());
+        var store = agentStore();
+        when(store.get("missing")).thenReturn(Optional.empty());
 
-        assertRuntimeDependencyUnavailable(service(collection), "missing", "caller-1", "missing");
+        assertRuntimeDependencyUnavailable(service(store), "missing", "caller-1", "missing");
     }
 
     @Test
     void rejectsWrongTypeLlmCallTargetAtRuntime() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("agent-target", "caller-1", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         target.publishedConfig = config("public agent config");
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertRuntimeDependencyUnavailable(service(collection), target.id, "caller-1", target.id);
+        assertRuntimeDependencyUnavailable(service(store), target.id, "caller-1", target.id);
     }
 
     @Test
     void rejectsSystemDraftLlmCallAtRuntimeEvenForRecordedOwner() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("system-llm", "caller-1", DefinitionType.LLM_CALL, AgentStatus.DRAFT);
         target.systemDefault = Boolean.TRUE;
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertRuntimeDependencyUnavailable(service(collection), target.id, "caller-1", target.id);
+        assertRuntimeDependencyUnavailable(service(store), target.id, "caller-1", target.id);
     }
 
     @Test
     void rejectsLlmCallRuntimeLookupWithoutCaller() {
-        var collection = agentCollection();
+        var store = agentStore();
         var target = definition("llm-own", "caller-1", DefinitionType.LLM_CALL, AgentStatus.DRAFT);
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertRuntimeDependencyUnavailable(service(collection), target.id, null, target.id);
+        assertRuntimeDependencyUnavailable(service(store), target.id, null, target.id);
     }
 
     @Test
     void agentPublishRejectsOwnDraftLlmCallDependencyBeforeMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = publishingAgent(ToolRef.fromLegacyToolId("llm-call:own-draft"));
         var target = definition("own-draft", "publisher", DefinitionType.LLM_CALL, AgentStatus.DRAFT);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertPublishDependencyUnavailable(service(collection), collection, agent);
+        assertPublishDependencyUnavailable(service(store), store, agent);
     }
 
     @Test
     void agentPublishRejectsOtherTenantDraftLlmCallDependencyBeforeMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = publishingAgent(ToolRef.fromLegacyToolId("llm-call:other-draft"));
         var target = definition("other-draft", "other-user", DefinitionType.LLM_CALL, AgentStatus.DRAFT);
         target.systemPrompt = "tenant secret";
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertPublishDependencyUnavailable(service(collection), collection, agent);
+        assertPublishDependencyUnavailable(service(store), store, agent);
     }
 
     @Test
     void agentPublishRejectsMissingLlmCallDependencyBeforeMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = publishingAgent(ToolRef.fromLegacyToolId("llm-call:missing"));
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get("missing")).thenReturn(Optional.empty());
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get("missing")).thenReturn(Optional.empty());
 
-        assertPublishDependencyUnavailable(service(collection), collection, agent);
+        assertPublishDependencyUnavailable(service(store), store, agent);
     }
 
     @Test
     void agentPublishRejectsMalformedLlmCallRefBeforeLookupOrMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = publishingAgent(ToolRef.of("forged-target", ToolSourceType.LLM_CALL));
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
 
-        assertPublishDependencyUnavailable(service(collection), collection, agent);
-        verify(collection, never()).get("forged-target");
+        assertPublishDependencyUnavailable(service(store), store, agent);
+        verify(store, never()).get("forged-target");
     }
 
     @Test
     void agentPublishRejectsWrongTypeLlmCallDependencyBeforeMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = publishingAgent(ToolRef.fromLegacyToolId("llm-call:not-an-llm"));
         var target = definition("not-an-llm", "other-user", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         target.publishedConfig = config("published agent config");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        assertPublishDependencyUnavailable(service(collection), collection, agent);
+        assertPublishDependencyUnavailable(service(store), store, agent);
     }
 
     @Test
     void agentPublishAcceptsUsablePublishedLlmCallDependency() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = publishingAgent(ToolRef.fromLegacyToolId("llm-call:shared-llm"));
         var target = definition("shared-llm", "other-user", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         target.publishedConfig = config("published llm config");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(target.id)).thenReturn(Optional.of(target));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(target.id)).thenReturn(Optional.of(target));
 
-        service(collection).publish(agent.id, "publisher");
+        service(store).publish(agent.id, "publisher");
 
         assertEquals(AgentStatus.PUBLISHED, agent.status);
         assertEquals(agent.tools, agent.publishedConfig.tools);
-        verify(collection).replace(agent);
+        verify(store).replaceIfRevision(agent, 0);
     }
 
     @Test
     void agentPublishRejectsDraftSubAgentDependencyBeforeMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent-under-publish", "publisher", DefinitionType.AGENT, AgentStatus.DRAFT);
         agent.subAgentIds = List.of("draft-sub");
         var subAgent = definition("draft-sub", "publisher", DefinitionType.AGENT, AgentStatus.DRAFT);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(subAgent.id)).thenReturn(Optional.of(subAgent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(subAgent.id)).thenReturn(Optional.of(subAgent));
 
-        assertPublishSubAgentUnavailable(service(collection), collection, agent);
+        assertPublishSubAgentUnavailable(service(store), store, agent);
     }
 
     @Test
     void agentPublishRejectsPublishedLlmCallDefinitionAsSubAgentBeforeMutation() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent-under-publish", "publisher", DefinitionType.AGENT, AgentStatus.DRAFT);
         agent.subAgentIds = List.of("published-llm");
         var subAgent = definition("published-llm", "other", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         subAgent.publishedConfig = config("public llm");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(subAgent.id)).thenReturn(Optional.of(subAgent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(subAgent.id)).thenReturn(Optional.of(subAgent));
 
-        assertPublishSubAgentUnavailable(service(collection), collection, agent);
+        assertPublishSubAgentUnavailable(service(store), store, agent);
     }
 
     @Test
     void agentPublishAcceptsUsablePublishedAgentDependency() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent-under-publish", "publisher", DefinitionType.AGENT, AgentStatus.DRAFT);
         agent.subAgentIds = List.of("published-sub");
         var subAgent = definition("published-sub", "other", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         subAgent.publishedConfig = config("public sub-agent");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        when(collection.get(subAgent.id)).thenReturn(Optional.of(subAgent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(subAgent.id)).thenReturn(Optional.of(subAgent));
 
-        service(collection).publish(agent.id, "publisher");
+        service(store).publish(agent.id, "publisher");
 
         assertEquals(List.of("published-sub"), agent.publishedConfig.subAgentIds);
-        verify(collection).replace(agent);
+        verify(store).replaceIfRevision(agent, 0);
     }
 
     @Test
     void publishMaterializesSystemPromptContentIntoImmutableConfig() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("llm-under-publish", "publisher", DefinitionType.LLM_CALL, AgentStatus.DRAFT);
         agent.systemPromptId = "prompt-1";
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        var service = service(collection);
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        var service = service(store);
         when(service.systemPromptService.resolveContent("prompt-1")).thenReturn("frozen prompt content");
 
         service.publish(agent.id, "publisher");
@@ -779,20 +788,20 @@ class AgentDefinitionServiceTest {
         assertEquals("frozen prompt content", agent.publishedConfig.systemPrompt);
         assertNull(agent.publishedConfig.systemPromptId);
         verify(service.systemPromptService).resolveContent("prompt-1");
-        verify(collection).replace(agent);
+        verify(store).replaceIfRevision(agent, 0);
     }
 
     @Test
     void publishAllowsNonOwnerAndRecordsLastModifier() {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("shared-agent", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
 
-        service(collection).publish(agent.id, "collaborator");
+        service(store).publish(agent.id, "collaborator");
 
         assertEquals(AgentStatus.PUBLISHED, agent.status);
         assertEquals("collaborator", agent.updatedBy);
-        verify(collection).replace(agent);
+        verify(store).replaceIfRevision(agent, 0);
     }
 
     @Test
@@ -813,19 +822,17 @@ class AgentDefinitionServiceTest {
         return agent;
     }
 
-    @SuppressWarnings("unchecked")
-    private MongoCollection<AgentDefinition> agentCollection() {
-        var collection = mock(MongoCollection.class);
-        when(collection.update(any(Bson.class), any(Bson.class))).thenReturn(1L);
-        return collection;
+    private AgentDefinitionStore agentStore() {
+        var store = mock(AgentDefinitionStore.class);
+        when(store.replaceIfRevision(any(), anyInt())).thenReturn(Boolean.TRUE);
+        return store;
     }
 
-    @SuppressWarnings("unchecked")
-    private AgentDefinitionService service(MongoCollection<AgentDefinition> collection) {
+    private AgentDefinitionService service(AgentDefinitionStore store) {
         var service = new AgentDefinitionService();
-        service.agentDefinitionStore = MongoAgentDefinitionStore.of(collection);
-        userCollection = mock(MongoCollection.class);
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        service.agentDefinitionStore = store;
+        userStore = mock(UserStore.class);
+        service.userStore = userStore;
         service.skillService = mock(SkillService.class);
         service.systemPromptService = mock(SystemPromptService.class);
         service.personalAssistantService = mock(PersonalAssistantService.class);
@@ -863,9 +870,9 @@ class AgentDefinitionServiceTest {
     }
 
     private void assertCreateSkillUnavailable(String skillId) {
-        var collection = agentCollection();
-        when(collection.findOne(any(Bson.class))).thenReturn(Optional.empty());
-        var service = service(collection);
+        var store = agentStore();
+        when(store.findOne(any(AgentDefinitionQuery.class))).thenReturn(Optional.empty());
+        var service = service(store);
         when(service.skillService.resolveAccessibleSkills(List.of(skillId), "owner"))
                 .thenThrow(new ForbiddenException("skill is unavailable"));
         var request = new CreateAgentRequest();
@@ -875,15 +882,15 @@ class AgentDefinitionServiceTest {
         var error = assertThrows(ForbiddenException.class, () -> service.create(request, "owner"));
 
         assertEquals("skill is unavailable", error.getMessage());
-        verify(collection, never()).insert(any());
+        verify(store, never()).insert(any());
     }
 
     private void assertUpdateSkillUnavailable(String skillId) {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
         agent.skillIds = List.of("existing-owner-skill");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        var service = service(collection);
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        var service = service(store);
         when(service.skillService.resolveAccessibleSkills(List.of(skillId), "owner"))
                 .thenThrow(new ForbiddenException("skill is unavailable"));
         var request = new UpdateAgentRequest();
@@ -894,15 +901,15 @@ class AgentDefinitionServiceTest {
 
         assertEquals("skill is unavailable", error.getMessage());
         assertEquals(List.of("existing-owner-skill"), agent.skillIds);
-        verify(collection, never()).replace(any());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 
     private void assertPublishSkillUnavailable(String skillId) {
-        var collection = agentCollection();
+        var store = agentStore();
         var agent = definition("agent", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
         agent.skillIds = List.of(skillId);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
-        var service = service(collection);
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        var service = service(store);
         when(service.skillService.resolveAccessibleSkills(List.of(skillId), "owner"))
                 .thenThrow(new ForbiddenException("skill is unavailable"));
 
@@ -912,7 +919,7 @@ class AgentDefinitionServiceTest {
         assertEquals("skill is unavailable", error.getMessage());
         assertEquals(AgentStatus.DRAFT, agent.status);
         assertNull(agent.publishedConfig);
-        verify(collection, never()).replace(any());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 
     private void assertRuntimeDependencyUnavailable(AgentDefinitionService service, String targetId,
@@ -924,24 +931,24 @@ class AgentDefinitionServiceTest {
     }
 
     private void assertPublishDependencyUnavailable(AgentDefinitionService service,
-                                                    MongoCollection<AgentDefinition> collection,
+                                                    AgentDefinitionStore store,
                                                     AgentDefinition agent) {
         var error = assertThrows(BadRequestException.class, () -> service.publish(agent.id, "publisher"));
         assertEquals("agent has an unavailable LLM call dependency", error.getMessage());
         assertEquals(AgentStatus.DRAFT, agent.status);
         assertNull(agent.publishedConfig);
         assertTrue(agent.tools.stream().noneMatch(tool -> error.getMessage().contains(tool.id)));
-        verify(collection, never()).replace(any());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 
     private void assertPublishSubAgentUnavailable(AgentDefinitionService service,
-                                                  MongoCollection<AgentDefinition> collection,
+                                                  AgentDefinitionStore store,
                                                   AgentDefinition agent) {
         var error = assertThrows(BadRequestException.class, () -> service.publish(agent.id, "publisher"));
         assertEquals("agent has an unavailable sub-agent dependency", error.getMessage());
         assertEquals(AgentStatus.DRAFT, agent.status);
         assertNull(agent.publishedConfig);
         assertTrue(agent.subAgentIds.stream().noneMatch(error.getMessage()::contains));
-        verify(collection, never()).replace(any());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 }

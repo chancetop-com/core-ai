@@ -31,7 +31,9 @@ class MongoStartupPathTest {
         var app = new PgModeApp();
 
         app.initialize();
-        assertDoesNotThrow(() -> app.startupTasks.getFirst().execute());
+        for (var task : app.startupTasks) {
+            assertDoesNotThrow(task::execute);
+        }
 
         assertTrue(app.configured.isEmpty(), "pg startup must not configure any external store, configured=" + app.configured);
         assertTrue(app.beanRequests.stream().noneMatch(type -> "Mongo".equals(type.getSimpleName())),

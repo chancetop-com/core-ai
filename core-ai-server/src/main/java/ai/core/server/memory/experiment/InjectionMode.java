@@ -1,7 +1,5 @@
 package ai.core.server.memory.experiment;
 
-import core.framework.mongo.MongoEnumValue;
-
 /**
  * How the selected memories reach the prompt.
  *
@@ -16,9 +14,7 @@ import core.framework.mongo.MongoEnumValue;
  * @author Xander
  */
 public enum InjectionMode {
-    @MongoEnumValue("layered")
     LAYERED,
-    @MongoEnumValue("full")
     FULL;
 
     public String mongoValue() {

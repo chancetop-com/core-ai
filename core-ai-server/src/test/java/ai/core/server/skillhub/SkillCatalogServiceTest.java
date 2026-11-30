@@ -3,12 +3,9 @@ package ai.core.server.skillhub;
 import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillResource;
 import ai.core.server.domain.SkillSourceType;
-import ai.core.server.skill.MongoSkillStore;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.skill.SkillStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -19,21 +16,20 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SkillCatalogServiceTest {
-    private MongoCollection<SkillDefinition> collection;
+    private SkillStore skillStore;
     private SkillCatalogService catalog;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
-        collection = (MongoCollection<SkillDefinition>) mock(MongoCollection.class);
+        skillStore = mock(SkillStore.class);
         catalog = new SkillCatalogService();
-        catalog.skillStore = MongoSkillStore.of(collection);
+        catalog.skillStore = skillStore;
     }
 
     @Test
@@ -45,9 +41,7 @@ class SkillCatalogServiceTest {
 
         var outcome = catalog.search("code-review", null, null, null);
 
-        var queryCaptor = ArgumentCaptor.forClass(Query.class);
-        verify(collection).find(queryCaptor.capture());
-        assertNotNull(queryCaptor.getValue().projection, "catalog query must exclude content");
+        verify(skillStore).listCatalog();
         assertEquals(1, outcome.skills().size());
         var skill = outcome.skills().getFirst().skill();
         assertEquals(2, skill.resourcePaths().size());
@@ -173,11 +167,11 @@ class SkillCatalogServiceTest {
         var def = definition("stephen", "code-review", "review");
         stubFind(def);
         assertEquals(1, catalog.search(null, null, null, 10).skills().size());
-        verify(collection, org.mockito.Mockito.times(1)).find(any(Query.class));
+        verify(skillStore, times(1)).listCatalog();
 
         catalog.invalidate();
         assertNotNull(catalog.find("stephen", "code-review"));
-        verify(collection, org.mockito.Mockito.times(2)).find(any(Query.class));
+        verify(skillStore, times(2)).listCatalog();
     }
 
     @Test
@@ -193,7 +187,7 @@ class SkillCatalogServiceTest {
     }
 
     private void stubFind(SkillDefinition... defs) {
-        when(collection.find(any(Query.class))).thenReturn(List.of(defs));
+        when(skillStore.listCatalog()).thenReturn(List.of(defs));
     }
 
     private SkillDefinition definition(String namespace, String name, String description) {

@@ -1,19 +1,15 @@
 package ai.core.server.workflow;
 
 import ai.core.api.server.workflow.ListWorkflowAgentOptionsRequest;
-import ai.core.server.agent.MongoAgentDefinitionStore;
+import ai.core.server.agent.AgentDefinitionQuery;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
-import com.mongodb.MongoClientSettings;
+import ai.core.utils.JsonUtil;
 import core.framework.json.JSON;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.BadRequestException;
-import org.bson.BsonDocument;
-import org.bson.BsonValue;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -33,49 +29,7 @@ import static org.mockito.Mockito.when;
 
 class WorkflowAgentOptionServiceTest {
     private static final String USER_ID = "user-1";
-    private MongoCollection<AgentDefinition> agentDefinitionCollection;
-
-    @Test
-    void mineFilterAllowsOwnedDraftsAndExcludesSystemDefaults() {
-        var filter = bson(WorkflowAgentOptionService.filter("mine", DefinitionType.AGENT, "rev", USER_ID));
-
-        assertEquals(USER_ID, field(filter, "user_id").getString("user_id").getValue());
-        assertEquals("AGENT", field(filter, "type").getString("type").getValue());
-        assertTrue(field(filter, "system_default").getDocument("system_default").getBoolean("$ne").getValue());
-        assertEquals("^\\Qrev\\E", field(filter, "name_key").getRegularExpression("name_key").getPattern());
-        assertFalse(filter.toJson().contains("\"status\""));
-        assertFalse(filter.toJson().contains("\"published_config\""));
-    }
-
-    @Test
-    void sharedFilterRequiresPublishedConfigAndExcludesOwnedNonSystemAgents() {
-        var filter = bson(WorkflowAgentOptionService.filter("shared", DefinitionType.LLM_CALL, "", USER_ID));
-        String json = filter.toJson();
-
-        assertTrue(json.contains("\"status\": \"PUBLISHED\""));
-        assertTrue(json.contains("\"type\": \"LLM_CALL\""));
-        var configConditions = filter.getArray("$and");
-        assertTrue(configConditions.stream().map(value -> value.asDocument().toJson())
-            .anyMatch(clause -> clause.contains("published_config") && clause.contains("$exists") && clause.contains("true")));
-        assertTrue(configConditions.stream().map(value -> value.asDocument().toJson())
-            .anyMatch(clause -> clause.contains("published_config") && clause.contains("$ne") && clause.contains("null")));
-        var accessAlternatives = field(filter, "$or").getArray("$or");
-        assertTrue(accessAlternatives.stream().map(BsonValue::asDocument)
-            .anyMatch(clause -> clause.containsKey("system_default") && clause.getBoolean("system_default").getValue()));
-        assertTrue(accessAlternatives.stream().map(BsonValue::asDocument)
-            .anyMatch(clause -> clause.containsKey("user_id")
-                                && USER_ID.equals(clause.getDocument("user_id").getString("$ne").getValue())));
-        assertTrue(field(filter, "forked_from").isNull("forked_from"),
-            "another user's personal assistant fork must stay out of the shared scope: " + json);
-        assertFalse(json.contains("\"name_key\""));
-    }
-
-    @Test
-    void queryPrefixUsesNormalizedLiteralPrefix() {
-        var filter = bson(WorkflowAgentOptionService.filter("mine", DefinitionType.AGENT, "  Rev.*  ", USER_ID));
-
-        assertEquals("^\\Qrev.*\\E", field(filter, "name_key").getRegularExpression("name_key").getPattern());
-    }
+    private AgentDefinitionStore agentDefinitionStore;
 
     @Test
     void invalidScopeAndTypeHaveBadRequestContract() {
@@ -101,20 +55,18 @@ class WorkflowAgentOptionServiceTest {
 
         service.list(USER_ID, request);
 
-        var query = ArgumentCaptor.forClass(Query.class);
-        verify(agentDefinitionCollection).find(query.capture());
-        assertEquals(20, query.getValue().skip);
+        var query = ArgumentCaptor.forClass(AgentDefinitionQuery.class);
+        verify(agentDefinitionStore).find(query.capture());
+        assertEquals(20, query.getValue().offset);
         assertEquals(20, query.getValue().limit);
-        var sort = bson(query.getValue().sort);
-        assertEquals(List.of("name_key", "_id"), sort.keySet().stream().toList());
-        assertEquals(1, sort.getInt32("name_key").getValue());
-        assertEquals(1, sort.getInt32("_id").getValue());
+        assertEquals("name_key", query.getValue().sortField);
+        assertTrue(query.getValue().ascending);
     }
 
     @Test
     void selectedResolutionDoesNotReturnInaccessibleDraft() {
         var service = service();
-        when(agentDefinitionCollection.get("private-agent"))
+        when(agentDefinitionStore.get("private-agent"))
             .thenReturn(Optional.of(agent("private-agent", "other", DefinitionType.AGENT, AgentStatus.DRAFT, false, false)));
         var request = request("mine", "AGENT");
         request.selectedId = "private-agent";
@@ -127,7 +79,7 @@ class WorkflowAgentOptionServiceTest {
     @Test
     void selectedResolutionAllowsOwnedDraftIndependentOfCurrentScope() {
         var service = service();
-        when(agentDefinitionCollection.get("owned-draft"))
+        when(agentDefinitionStore.get("owned-draft"))
             .thenReturn(Optional.of(agent("owned-draft", USER_ID, DefinitionType.AGENT, AgentStatus.DRAFT, false, false)));
         var request = request("shared", "AGENT");
         request.selectedId = "owned-draft";
@@ -141,7 +93,7 @@ class WorkflowAgentOptionServiceTest {
     @Test
     void selectedResolutionRequiresMatchingType() {
         var service = service();
-        when(agentDefinitionCollection.get("owned-llm"))
+        when(agentDefinitionStore.get("owned-llm"))
             .thenReturn(Optional.of(agent("owned-llm", USER_ID, DefinitionType.LLM_CALL, AgentStatus.DRAFT, false, false)));
         var request = request("mine", "AGENT");
         request.selectedId = "owned-llm";
@@ -154,9 +106,9 @@ class WorkflowAgentOptionServiceTest {
     @Test
     void selectedResolutionRequiresUsablePublishedConfigForOtherOwner() {
         var service = service();
-        when(agentDefinitionCollection.get("published-without-config"))
+        when(agentDefinitionStore.get("published-without-config"))
             .thenReturn(Optional.of(agent("published-without-config", "other", DefinitionType.AGENT, AgentStatus.PUBLISHED, false, false)));
-        when(agentDefinitionCollection.get("published-with-config"))
+        when(agentDefinitionStore.get("published-with-config"))
             .thenReturn(Optional.of(agent("published-with-config", "other", DefinitionType.AGENT, AgentStatus.PUBLISHED, false, true)));
 
         var unavailable = request("mine", "AGENT");
@@ -196,15 +148,15 @@ class WorkflowAgentOptionServiceTest {
         assertFalse(json.contains("system_prompt"));
         assertFalse(json.contains("must not leave the server"));
         assertFalse(json.contains("published_config"));
-        assertEquals(6, BsonDocument.parse(json).size());
+        assertEquals(6, JsonUtil.toMap(json).size());
     }
 
     @Test
     void listMapsMinimalItemsAndPagingMetadata() {
         var service = service();
         var item = agent("a1", USER_ID, DefinitionType.AGENT, AgentStatus.DRAFT, false, false);
-        when(agentDefinitionCollection.find(any(Query.class))).thenReturn(List.of(item));
-        when(agentDefinitionCollection.count(any(Bson.class))).thenReturn(7L);
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(item));
+        when(agentDefinitionStore.count(any(AgentDefinitionQuery.class))).thenReturn(7L);
 
         var response = service.list(USER_ID, request("mine", "AGENT"));
 
@@ -217,7 +169,7 @@ class WorkflowAgentOptionServiceTest {
     @Test
     void mineListDropsRowsOutsideOwnedEditableAndRequestedType() {
         var service = service();
-        when(agentDefinitionCollection.find(any(Query.class))).thenReturn(List.of(
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(
             agent("owned-agent", USER_ID, DefinitionType.AGENT, AgentStatus.DRAFT, false, false),
             agent("other-agent", "other", DefinitionType.AGENT, AgentStatus.DRAFT, false, false),
             agent("owned-system", USER_ID, DefinitionType.AGENT, AgentStatus.PUBLISHED, true, true),
@@ -231,7 +183,7 @@ class WorkflowAgentOptionServiceTest {
     @Test
     void sharedListDropsRowsOutsidePublishedSharedPlacementAndRequestedType() {
         var service = service();
-        when(agentDefinitionCollection.find(any(Query.class))).thenReturn(List.of(
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(
             agent("system-agent", USER_ID, DefinitionType.AGENT, AgentStatus.PUBLISHED, true, true),
             agent("other-agent", "other", DefinitionType.AGENT, AgentStatus.PUBLISHED, false, true),
             agent("owned-agent", USER_ID, DefinitionType.AGENT, AgentStatus.PUBLISHED, false, true),
@@ -246,7 +198,7 @@ class WorkflowAgentOptionServiceTest {
     }
 
     @Test
-    void rejectsPageOffsetBeyondMongoIntegerRange() {
+    void rejectsPageOffsetBeyondIntegerRange() {
         var request = request("mine", "AGENT");
         request.page = Integer.MAX_VALUE;
         request.limit = 50;
@@ -284,20 +236,19 @@ class WorkflowAgentOptionServiceTest {
 
         var response = service.list(USER_ID, request);
 
-        var query = ArgumentCaptor.forClass(Query.class);
-        verify(agentDefinitionCollection).find(query.capture());
+        var query = ArgumentCaptor.forClass(AgentDefinitionQuery.class);
+        verify(agentDefinitionStore).find(query.capture());
         assertEquals(expectedLimit, query.getValue().limit);
-        assertEquals((requestedPage - 1) * expectedSkipUnit, query.getValue().skip);
+        assertEquals((requestedPage - 1) * expectedSkipUnit, query.getValue().offset);
         assertEquals(expectedLimit, response.limit);
     }
 
-    @SuppressWarnings("unchecked")
     private WorkflowAgentOptionService service() {
         var service = new WorkflowAgentOptionService();
-        agentDefinitionCollection = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
-        service.agentDefinitionStore = MongoAgentDefinitionStore.of(agentDefinitionCollection);
-        when(agentDefinitionCollection.find(any(Query.class))).thenReturn(List.of());
-        when(agentDefinitionCollection.count(any(Bson.class))).thenReturn(0L);
+        agentDefinitionStore = mock(AgentDefinitionStore.class);
+        service.agentDefinitionStore = agentDefinitionStore;
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of());
+        when(agentDefinitionStore.count(any(AgentDefinitionQuery.class))).thenReturn(0L);
         return service;
     }
 
@@ -321,37 +272,5 @@ class WorkflowAgentOptionServiceTest {
         agent.publishedConfig = publishedConfig ? new AgentPublishedConfig() : null;
         agent.updatedAt = ZonedDateTime.parse("2026-08-05T10:00:00+08:00");
         return agent;
-    }
-
-    @SuppressWarnings("PMD.LooseCoupling")
-    private BsonDocument bson(Bson value) {
-        return value.toBsonDocument(BsonDocument.class, MongoClientSettings.getDefaultCodecRegistry());
-    }
-
-    @SuppressWarnings("PMD.LooseCoupling")
-    private BsonDocument field(BsonDocument document, String name) {
-        if (document.containsKey(name)) return document;
-        for (BsonValue value : document.values()) {
-            if (value.isDocument()) {
-                var match = nullableField(value.asDocument(), name);
-                if (match != null) return match;
-            } else if (value.isArray()) {
-                for (var item : value.asArray()) {
-                    if (!item.isDocument()) continue;
-                    var match = nullableField(item.asDocument(), name);
-                    if (match != null) return match;
-                }
-            }
-        }
-        throw new AssertionError("missing BSON field: " + name + " in " + document.toJson());
-    }
-
-    @SuppressWarnings("PMD.LooseCoupling")
-    private BsonDocument nullableField(BsonDocument document, String name) {
-        try {
-            return field(document, name);
-        } catch (AssertionError ignored) {
-            return null;
-        }
     }
 }

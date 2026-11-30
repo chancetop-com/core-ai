@@ -3,7 +3,7 @@ package ai.core.server.hub;
 import ai.core.api.server.hub.ListHubCallsRequest;
 import ai.core.api.server.hub.ListHubCallsResponse;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
+import ai.core.server.user.UserStore;
 import core.framework.web.WebContext;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.UnauthorizedException;
@@ -32,20 +32,19 @@ class HubCallWebServiceImplTest {
     private HubCallWebServiceImpl service;
     private HubCallQueryService queryService;
     private WebContext webContext;
-    private MongoCollection<User> userCollection;
+    private UserStore userStore;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new HubCallWebServiceImpl();
         queryService = mock(HubCallQueryService.class);
         webContext = mock(WebContext.class);
-        userCollection = (MongoCollection<User>) mock(MongoCollection.class);
+        userStore = mock(UserStore.class);
         service.queryService = queryService;
         service.webContext = webContext;
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        service.userStore = userStore;
         when(webContext.get("auth.userId")).thenReturn("u1");
-        when(userCollection.get(anyString())).thenReturn(Optional.empty());
+        when(userStore.get(anyString())).thenReturn(Optional.empty());
         when(queryService.list(any(HubCallListFilter.class))).thenReturn(new ListHubCallsResponse());
     }
 
@@ -127,7 +126,7 @@ class HubCallWebServiceImplTest {
         var admin = new User();
         admin.id = "u1";
         admin.role = "admin";
-        when(userCollection.get("u1")).thenReturn(Optional.of(admin));
+        when(userStore.get("u1")).thenReturn(Optional.of(admin));
         var request = new ListHubCallsRequest();
         request.userId = "someone-else";
 

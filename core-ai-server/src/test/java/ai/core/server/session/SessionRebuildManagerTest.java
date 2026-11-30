@@ -2,6 +2,7 @@ package ai.core.server.session;
 
 import ai.core.api.server.session.SessionConfig;
 import ai.core.media.MediaProvider;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
@@ -11,7 +12,6 @@ import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
-import ai.core.server.domain.User;
 import ai.core.server.artifact.ChatArtifactSetup;
 import ai.core.server.artifact.PublicUrlConfiguration;
 import ai.core.server.apiuser.ApiUserQuotaService;
@@ -25,8 +25,8 @@ import ai.core.server.sandbox.SandboxService;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.tool.ToolRegistryService;
+import ai.core.server.user.UserStore;
 import ai.core.session.InProcessAgentSession;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -50,14 +50,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SessionRebuildManagerTest {
-    @SuppressWarnings("unchecked")
-    private final ai.core.server.user.UserStore users = ai.core.server.user.MongoUserStore.of((MongoCollection<User>) mock(MongoCollection.class));
+    private final UserStore users = mock(UserStore.class);
 
     @Test
     void agentSnapshotPersistsCaptionRoutingPreferenceAcrossPodRebuilds() {
         var chatMessageService = mock(ChatMessageService.class);
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var meta = new ChatSession();
         meta.id = "session-1";
         meta.userId = "user-1";
@@ -75,7 +73,7 @@ class SessionRebuildManagerTest {
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var skillManager = mock(SessionSkillManager.class);
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
-                chatMessageService, ai.core.server.agent.MongoAgentDefinitionStore.of(agents), skillManager, null, null, null, null, null,
+                chatMessageService, agents, skillManager, null, null, null, null, null,
                 null, null, null, null, null, null, null, users, null, null, null, null, null, mock(ApiUserQuotaService.class), null, null, null, null, null, null));
 
         var state = manager.buildStateFromDb("session-1");
@@ -94,8 +92,7 @@ class SessionRebuildManagerTest {
     @Test
     void publishedAgentSnapshotNeverFallsBackToEditableFields() {
         var chatMessageService = mock(ChatMessageService.class);
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var meta = new ChatSession();
         meta.id = "session-1";
         meta.userId = "viewer";
@@ -114,7 +111,7 @@ class SessionRebuildManagerTest {
         definition.publishedConfig = new AgentPublishedConfig();
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
-            chatMessageService, ai.core.server.agent.MongoAgentDefinitionStore.of(agents), null, null, null, null, null, null,
+            chatMessageService, agents, null, null, null, null, null, null,
             null, null, null, null, null, null, null, users, null, null, null, null, null, mock(ApiUserQuotaService.class), null, null, null, null, null, null));
 
         var state = manager.buildStateFromDb("session-1");
@@ -131,8 +128,7 @@ class SessionRebuildManagerTest {
     @Test
     void agentSnapshotPreservesPublishedSandboxConfiguration() {
         var chatMessageService = mock(ChatMessageService.class);
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var meta = sessionMeta("viewer");
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(meta);
         var definition = definition("owner", AgentStatus.PUBLISHED);
@@ -152,8 +148,7 @@ class SessionRebuildManagerTest {
     void rebuildUsesSnapshottedSandboxConfiguration() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
@@ -173,7 +168,7 @@ class SessionRebuildManagerTest {
         when(toolRegistry.resolveToToolRegistryForChatSession(any(), any(), any()))
                 .thenReturn(ai.core.tool.registry.ToolRegistryFactory.createEmpty());
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
-            chatMessageService, ai.core.server.agent.MongoAgentDefinitionStore.of(agents), mock(SessionSkillManager.class), subAgentManager,
+            chatMessageService, agents, mock(SessionSkillManager.class), subAgentManager,
             sandboxService, artifactSetup, toolRegistry, mock(SystemPromptService.class),
             mock(DatasetService.class), mock(DatasetRecordService.class), mock(FileService.class),
             publicUrlConfiguration, null, null, systemSettingsService, users, memoryExperimentService(), agentMemoryService(), sessionSearchService(), mediaProvider,
@@ -212,8 +207,7 @@ class SessionRebuildManagerTest {
     void trustedSnapshotWithoutBindingProvenanceInvalidatesAndCreatesFreshSandbox() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
@@ -247,8 +241,7 @@ class SessionRebuildManagerTest {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("viewer"));
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var safeTool = ToolRef.of("builtin-safe", ToolSourceType.BUILTIN);
         when(agents.get("agent-1")).thenReturn(Optional.of(safePublishedDefinition(safeTool)));
         var safeSubAgent = definition("another-owner", AgentStatus.PUBLISHED);
@@ -306,8 +299,7 @@ class SessionRebuildManagerTest {
     void trustedAgentSnapshotFailsClosedWhenExplicitCallerDoesNotOwnPersistedState() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
@@ -337,8 +329,7 @@ class SessionRebuildManagerTest {
     void legacyBindingInvalidationFailureStopsBeforeDefinitionOrSandboxExecution() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("viewer"));
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         var sandboxService = mock(SandboxService.class);
         doThrow(new IllegalStateException("redis down"))
@@ -357,8 +348,7 @@ class SessionRebuildManagerTest {
     void legacyCallerMismatchFailsBeforeBindingInvalidation() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("session-owner"));
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var sandboxService = mock(SandboxService.class);
         var manager = runtimeRebuildManager(chatMessageService, agents, mock(SessionSkillManager.class),
                 mock(SessionSubAgentManager.class), sandboxService, mock(ToolRegistryService.class));
@@ -387,8 +377,7 @@ class SessionRebuildManagerTest {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("owner"));
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var definition = definition("owner", AgentStatus.DRAFT);
         definition.skillIds = java.util.List.of("missing-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
@@ -423,8 +412,7 @@ class SessionRebuildManagerTest {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("owner"));
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var definition = definition("owner", AgentStatus.DRAFT);
         definition.skillIds = java.util.List.of("missing-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
@@ -462,8 +450,7 @@ class SessionRebuildManagerTest {
     void databaseRebuildRejectsMissingSkillInOwnersEditableDefinition() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("owner"));
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var definition = definition("owner", AgentStatus.DRAFT);
         definition.skillIds = java.util.List.of("missing-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
@@ -471,7 +458,7 @@ class SessionRebuildManagerTest {
         when(skillManager.resolveAccessibleDefinitionSkills(any(), eq("owner")))
                 .thenThrow(new ForbiddenException("skill is unavailable"));
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
-                chatMessageService, ai.core.server.agent.MongoAgentDefinitionStore.of(agents), skillManager, null, null, null, null, null,
+                chatMessageService, agents, skillManager, null, null, null, null, null,
                 null, null, null, null, null, null, null, users, null, null, null, null, null, mock(ApiUserQuotaService.class), null, null, null, null, null, null));
 
         var error = assertThrows(ForbiddenException.class,
@@ -483,8 +470,7 @@ class SessionRebuildManagerTest {
     @Test
     void databaseRebuildRejectsAnotherUsersDraftAgent() {
         var chatMessageService = mock(ChatMessageService.class);
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var meta = sessionMeta("viewer");
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(meta);
         var definition = definition("owner", AgentStatus.DRAFT);
@@ -502,8 +488,7 @@ class SessionRebuildManagerTest {
     void databaseRebuildFailsClosedWhenAgentDefinitionIsMissing() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("viewer"));
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         when(agents.get("agent-1")).thenReturn(Optional.empty());
         var manager = rebuildManager(chatMessageService, agents);
 
@@ -521,8 +506,7 @@ class SessionRebuildManagerTest {
         when(sandboxService.getSandboxId("session-1")).thenReturn("legacy-sandbox");
         when(sandboxService.getEffectiveConfig(any(AgentSandboxConfig.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0, AgentSandboxConfig.class).toConfig());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var manager = runtimeRebuildManager(chatMessageService, agents, mock(SessionSkillManager.class),
                 subAgentManager, sandboxService, mock(ToolRegistryService.class));
         var state = new SessionState();
@@ -538,8 +522,7 @@ class SessionRebuildManagerTest {
     @Test
     void databaseRebuildRejectsOwnersUnpublishedSystemAgent() {
         var chatMessageService = mock(ChatMessageService.class);
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var meta = sessionMeta("owner");
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(meta);
         var definition = definition("owner", AgentStatus.DRAFT);
@@ -556,8 +539,7 @@ class SessionRebuildManagerTest {
     @Test
     void databaseRebuildRejectsLegacyMutablePublishedPromptForNonOwner() {
         var chatMessageService = mock(ChatMessageService.class);
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         var meta = sessionMeta("viewer");
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(meta);
         var definition = definition("owner", AgentStatus.PUBLISHED);
@@ -665,8 +647,7 @@ class SessionRebuildManagerTest {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta(callerUserId));
         when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
-        @SuppressWarnings("unchecked")
-        var agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var agents = mock(AgentDefinitionStore.class);
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenReturn(mock(ai.core.agent.Agent.class));
@@ -687,17 +668,16 @@ class SessionRebuildManagerTest {
     }
 
     private SessionRebuildManager runtimeRebuildManager(ChatMessageService chatMessageService,
-                                                         MongoCollection<AgentDefinition> agents,
+                                                         AgentDefinitionStore agents,
                                                          SessionSkillManager skillManager,
                                                          SessionSubAgentManager subAgentManager,
                                                          SandboxService sandboxService,
                                                          ToolRegistryService toolRegistryService) {
         when(toolRegistryService.resolveToToolRegistryForChatSession(any(), any(), any()))
                 .thenReturn(ai.core.tool.registry.ToolRegistryFactory.createEmpty());
-        @SuppressWarnings("unchecked")
-        var users = ai.core.server.user.MongoUserStore.of((MongoCollection<User>) mock(MongoCollection.class));
+        var users = mock(UserStore.class);
         return new SessionRebuildManager(new SessionRebuildManager.Deps(
-                chatMessageService, ai.core.server.agent.MongoAgentDefinitionStore.of(agents), skillManager, subAgentManager, sandboxService,
+                chatMessageService, agents, skillManager, subAgentManager, sandboxService,
                 mock(ChatArtifactSetup.class), toolRegistryService, mock(SystemPromptService.class),
                 mock(DatasetService.class), mock(DatasetRecordService.class), mock(FileService.class),
                 mock(PublicUrlConfiguration.class), null, null, mock(SystemSettingsService.class), users, memoryExperimentService(),
@@ -707,11 +687,10 @@ class SessionRebuildManagerTest {
     }
 
     private SessionRebuildManager rebuildManager(ChatMessageService chatMessageService,
-                                                 MongoCollection<AgentDefinition> agents) {
-        @SuppressWarnings("unchecked")
-        var users = ai.core.server.user.MongoUserStore.of((MongoCollection<User>) mock(MongoCollection.class));
+                                                 AgentDefinitionStore agents) {
+        var users = mock(UserStore.class);
         return new SessionRebuildManager(new SessionRebuildManager.Deps(
-            chatMessageService, ai.core.server.agent.MongoAgentDefinitionStore.of(agents), null, null, null, null, null, null,
+            chatMessageService, agents, null, null, null, null, null, null,
             null, null, null, null, null, null, null, users, memoryExperimentService(), null, null, null, null, mock(ApiUserQuotaService.class), null, null, null, null, null, null));
     }
 

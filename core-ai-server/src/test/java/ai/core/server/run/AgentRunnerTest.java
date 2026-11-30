@@ -1,6 +1,8 @@
 package ai.core.server.run;
 
 import ai.core.agent.Agent;
+import ai.core.api.server.run.LLMCallRequest;
+import ai.core.sandbox.Sandbox;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentRun;
@@ -10,14 +12,11 @@ import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
 import ai.core.server.domain.TriggerType;
-import ai.core.sandbox.Sandbox;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.skill.SkillService;
 import ai.core.server.tool.ToolRegistryService;
-import ai.core.api.server.run.LLMCallRequest;
 import ai.core.skill.SkillMetadata;
 import ai.core.tool.registry.ToolRegistryFactory;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -29,8 +28,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -214,7 +213,7 @@ class AgentRunnerTest {
         when(harness.skillService.resolveAccessibleSkills(List.of("owner-skill"), "owner"))
             .thenReturn(List.of(SkillMetadata.builder("Owner skill", "", "owner/skill").build()));
         var firstSideEffect = new IllegalStateException("run insert reached");
-        doThrow(firstSideEffect).when(harness.runCollection).insert(any());
+        doThrow(firstSideEffect).when(harness.runStore).insert(any());
 
         var error = assertThrows(IllegalStateException.class,
             () -> runScheduledWithChannel(harness.runner, definition));
@@ -231,7 +230,7 @@ class AgentRunnerTest {
         definition.publishedConfig.skillIds = List.of("frozen-skill");
         definition.publishedConfig.skillValidationVersion = 1;
         var firstSideEffect = new IllegalStateException("run insert reached");
-        doThrow(firstSideEffect).when(harness.runCollection).insert(any());
+        doThrow(firstSideEffect).when(harness.runStore).insert(any());
 
         var error = assertThrows(IllegalStateException.class,
             () -> runScheduledWithChannel(harness.runner, definition));
@@ -250,7 +249,7 @@ class AgentRunnerTest {
             () -> runScheduledWithChannel(harness.runner, definition));
 
         assertEquals("skill is unavailable", error.getMessage());
-        verifyNoInteractions(harness.runCollection, harness.sandboxService, harness.builder);
+        verifyNoInteractions(harness.runStore, harness.sandboxService, harness.builder);
     }
 
     private String runScheduledWithChannel(AgentRunner runner, AgentDefinition definition) {
@@ -266,28 +265,25 @@ class AgentRunnerTest {
         return definition;
     }
 
-    @SuppressWarnings("unchecked")
     private RunnerHarness runnerHarness() {
         var runner = new AgentRunner();
         runner.skillService = mock(SkillService.class);
-        var runCollection = mock(MongoCollection.class);
-        runner.agentRunStore = MongoAgentRunStore.of(runCollection);
+        var runStore = mock(AgentRunStore.class);
+        runner.agentRunStore = runStore;
         runner.artifactBinder = mock(ai.core.server.project.ProjectArtifactBinder.class);
         runner.sandboxService = mock(SandboxService.class);
         runner.builder = mock(AgentRunBuilder.class);
-        return new RunnerHarness(runner, runner.skillService, runCollection,
+        return new RunnerHarness(runner, runner.skillService, runStore,
             runner.sandboxService, runner.builder);
     }
 
-    @SuppressWarnings("unchecked")
     private ExecutionHarness executionHarness() {
         var runner = new AgentRunner();
         var agent = mock(Agent.class);
         var builder = new RecordingRunBuilder(agent);
         var tracer = mock(AgentRunTracer.class);
         runner.skillService = mock(SkillService.class);
-        var runCollection = mock(MongoCollection.class);
-        runner.agentRunStore = MongoAgentRunStore.of(runCollection);
+        runner.agentRunStore = mock(AgentRunStore.class);
         runner.artifactBinder = mock(ai.core.server.project.ProjectArtifactBinder.class);
         runner.sandboxService = mock(SandboxService.class);
         runner.builder = builder;
@@ -312,7 +308,7 @@ class AgentRunnerTest {
     }
 
     private record RunnerHarness(AgentRunner runner, SkillService skillService,
-                                 MongoCollection<AgentRun> runCollection, SandboxService sandboxService,
+                                 AgentRunStore runStore, SandboxService sandboxService,
                                  AgentRunBuilder builder) {
     }
 
@@ -364,4 +360,3 @@ class AgentRunnerTest {
         }
     }
 }
-

@@ -16,8 +16,6 @@ import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
-import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
 import ai.core.server.file.FileService;
 import ai.core.server.memory.experiment.AgentMemoryExperimentService;
 import ai.core.server.memory.experiment.MemoryInjectionResult;
@@ -29,6 +27,7 @@ import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillService;
+import ai.core.server.user.UserStore;
 import ai.core.server.workspace.WorkspacePolicy;
 import ai.core.skill.SkillMetadata;
 import ai.core.skill.SkillProvider;
@@ -40,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -259,7 +259,7 @@ class AgentSessionManagerCallerTest {
     void registryFailureReleasesPartiallyCreatedRuntime() {
         var harness = harness();
         when(harness.manager.sessionRegistry.create(any(SessionRegistry.SessionRegistration.class), any(WorkspacePolicy.class)))
-                .thenThrow(new IllegalStateException("mongo unavailable"));
+                .thenThrow(new IllegalStateException("store unavailable"));
 
         assertThrows(IllegalStateException.class,
                 () -> harness.manager.createSessionFromAgent(
@@ -371,10 +371,9 @@ class AgentSessionManagerCallerTest {
         when(manager.sessionAgentHelper.resolveDatasetConfig(any(AgentDefinition.class), any(), any())).thenReturn(null);
         when(manager.sessionAgentHelper.claimOwnership(anyString())).thenReturn(true);
         when(manager.sessionAgentHelper.claimOrConfirmOwnership(anyString())).thenReturn(true);
-        @SuppressWarnings("unchecked")
-        MongoCollection<User> users = (MongoCollection<User>) mock(MongoCollection.class);
-        when(users.get(anyString())).thenReturn(java.util.Optional.empty());
-        manager.userStore = ai.core.server.user.MongoUserStore.of(users);
+        var userStore = mock(UserStore.class);
+        when(userStore.get(anyString())).thenReturn(Optional.empty());
+        manager.userStore = userStore;
         return new Harness(manager, assembler);
     }
 

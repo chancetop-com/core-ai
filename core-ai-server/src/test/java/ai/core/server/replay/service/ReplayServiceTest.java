@@ -1,8 +1,8 @@
 package ai.core.server.replay.service;
 
 import ai.core.api.server.replay.CreateReplayRunRequest;
-import ai.core.server.replay.MongoReplayExperimentStore;
-import ai.core.server.replay.MongoReplayRunStore;
+import ai.core.server.replay.ReplayExperimentStore;
+import ai.core.server.replay.ReplayRunStore;
 import ai.core.server.replay.domain.ReplayExperiment;
 import ai.core.server.replay.domain.ReplayExperimentOrigin;
 import ai.core.server.replay.domain.ReplayRun;
@@ -16,8 +16,6 @@ import ai.core.server.trace.service.TraceAccessControl;
 import ai.core.server.trace.service.TraceService;
 import ai.core.server.trace.service.TraceVisibility;
 import ai.core.server.trace.service.TraceVisibilityResolver;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
@@ -33,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -96,10 +95,8 @@ class ReplayServiceTest {
         return run;
     }
 
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<ReplayExperiment> experimentCollection = mock(MongoCollection.class);
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<ReplayRun> runCollection = mock(MongoCollection.class);
+    private final ReplayExperimentStore experimentStore = mock(ReplayExperimentStore.class);
+    private final ReplayRunStore runStore = mock(ReplayRunStore.class);
     private final TraceService traceService = mock(TraceService.class);
     private final TraceAccessControl traceAccessControl = mock(TraceAccessControl.class);
     private final ReplayExecutor replayExecutor = mock(ReplayExecutor.class);
@@ -108,8 +105,8 @@ class ReplayServiceTest {
     ReplayServiceTest() {
         var traceVisibilityResolver = mock(TraceVisibilityResolver.class);
         service = new ReplayService();
-        service.experimentStore = MongoReplayExperimentStore.of(experimentCollection);
-        service.runStore = MongoReplayRunStore.of(runCollection);
+        service.experimentStore = experimentStore;
+        service.runStore = runStore;
         service.traceService = traceService;
         service.traceAccessControl = traceAccessControl;
         service.traceVisibilityResolver = traceVisibilityResolver;
@@ -145,7 +142,7 @@ class ReplayServiceTest {
         assertEquals(0.001D, experiment.originalUsage.costUsd);
         assertTrue(experiment.traceSnapshot.contains("span-1"));
         assertEquals(0, experiment.runCount);
-        verify(experimentCollection).insert(experiment);
+        verify(experimentStore).insert(experiment);
     }
 
     @Test
@@ -158,7 +155,7 @@ class ReplayServiceTest {
         when(traceAccessControl.canRead(any(Trace.class), any(), any(TraceVisibility.class))).thenReturn(Boolean.TRUE);
 
         assertThrows(BadRequestException.class, () -> service.create("user-1", "trace-1", "span-1"));
-        verify(experimentCollection, never()).insert(any(ReplayExperiment.class));
+        verify(experimentStore, never()).insert(any(ReplayExperiment.class));
     }
 
     @Test
@@ -196,26 +193,24 @@ class ReplayServiceTest {
         assertNull(experiment.traceSnapshot);
         assertEquals(ReplayService.BLANK_DRAFT, experiment.draftRequest);
         assertEquals(0, experiment.runCount);
-        verify(experimentCollection).insert(experiment);
+        verify(experimentStore).insert(experiment);
         verify(traceService, never()).get(any());
     }
 
     @Test
     void listFiltersByOrigin() {
-        when(experimentCollection.find(any(Query.class))).thenReturn(List.of());
+        when(experimentStore.find("user-1", false, null, ReplayExperimentOrigin.BLANK, 0, 20)).thenReturn(List.of());
 
         service.list("user-1", false, null, ReplayExperimentOrigin.BLANK, 0, 20);
 
-        var captor = org.mockito.ArgumentCaptor.forClass(Query.class);
-        verify(experimentCollection).find(captor.capture());
-        assertTrue(captor.getValue().filter.toString().contains("origin"));
+        verify(experimentStore).find("user-1", false, null, ReplayExperimentOrigin.BLANK, 0, 20);
     }
 
     @Test
     void createRejectsPartialSpanReference() {
         assertThrows(BadRequestException.class, () -> service.create("user-1", "trace-1", null));
         assertThrows(BadRequestException.class, () -> service.create("user-1", null, "span-1"));
-        verify(experimentCollection, never()).insert(any(ReplayExperiment.class));
+        verify(experimentStore, never()).insert(any(ReplayExperiment.class));
     }
 
     @Test
@@ -231,7 +226,7 @@ class ReplayServiceTest {
     @Test
     void createRunValidatesSampleCountAndRequest() {
         var experiment = experiment("exp-1", "user-1");
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         var badCount = new CreateReplayRunRequest();
         badCount.sampleCount = 6;
@@ -243,14 +238,14 @@ class ReplayServiceTest {
         badJson.request = "not json";
         assertThrows(BadRequestException.class, () -> service.createRun("exp-1", "user-1", false, badJson));
 
-        verify(runCollection, never()).insert(any(ReplayRun.class));
+        verify(runStore, never()).insert(any(ReplayRun.class));
         verify(replayExecutor, never()).submit(any(ReplayRun.class));
     }
 
     @Test
     void createRunInsertsRunAndSubmitsToExecutor() {
         var experiment = experiment("exp-1", "user-1");
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         var request = new CreateReplayRunRequest();
         request.request = CHATML_INPUT;
@@ -272,15 +267,15 @@ class ReplayServiceTest {
         assertEquals(3, run.samples.size());
         assertTrue(run.samples.stream().allMatch(sample -> sample.status == ReplaySampleStatus.RUNNING));
         assertEquals(ReplayRunStatus.RUNNING, run.status);
-        verify(runCollection).insert(run);
+        verify(runStore).insert(run);
         verify(replayExecutor).submit(run);
-        verify(experimentCollection).update(any(), any());
+        verify(experimentStore).incrementRunCount(eq("exp-1"), any());
     }
 
     @Test
     void createRunRejectsOtherUsersExperiment() {
         var experiment = experiment("exp-1", "other-user");
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         var request = new CreateReplayRunRequest();
         request.request = CHATML_INPUT;
@@ -292,12 +287,12 @@ class ReplayServiceTest {
     @Test
     void adminCanOperateOnAnyExperiment() {
         var experiment = experiment("exp-1", "other-user");
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         var updated = service.update("exp-1", "admin-1", true, "{\"messages\":[]}", "note");
         assertEquals("{\"messages\":[]}", updated.draftRequest);
         assertEquals("note", updated.note);
-        verify(experimentCollection).replace(experiment);
+        verify(experimentStore).replace(experiment);
     }
 
     @Test
@@ -305,7 +300,7 @@ class ReplayServiceTest {
         var experiment = experiment("exp-1", "user-1");
         experiment.draftRequest = "{\"messages\":[]}";
         experiment.note = "old note";
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         var afterNoteSave = service.update("exp-1", "user-1", false, null, "new note");
         assertEquals("{\"messages\":[]}", afterNoteSave.draftRequest);
@@ -318,17 +313,17 @@ class ReplayServiceTest {
 
     @Test
     void cleanupReturnsDeletedCount() {
-        when(experimentCollection.delete(any(org.bson.conversions.Bson.class))).thenReturn(3L);
+        when(experimentStore.deleteUntouchedBlankBefore(any(), eq(ReplayService.BLANK_DRAFT))).thenReturn(3);
 
         assertEquals(3L, service.cleanupAbandonedBlankExperiments());
 
-        verify(experimentCollection).delete(any(org.bson.conversions.Bson.class));
+        verify(experimentStore).deleteUntouchedBlankBefore(any(), eq(ReplayService.BLANK_DRAFT));
     }
 
     @Test
     void nonAdminCannotUpdateOthersExperiment() {
         var experiment = experiment("exp-1", "other-user");
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         assertThrows(NotFoundException.class, () -> service.update("exp-1", "user-1", false, null, null));
     }
@@ -336,17 +331,17 @@ class ReplayServiceTest {
     @Test
     void deleteCascadesToRuns() {
         var experiment = experiment("exp-1", "user-1");
-        when(experimentCollection.get("exp-1")).thenReturn(Optional.of(experiment));
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
 
         service.delete("exp-1", "user-1", false);
 
-        verify(runCollection).delete(any());
-        verify(experimentCollection).delete("exp-1");
+        verify(runStore).deleteByExperiment("exp-1");
+        verify(experimentStore).delete("exp-1");
     }
 
     @Test
     void getRunSummaryExcludesHeavyPayloads() {
-        when(runCollection.find(any(Query.class))).thenReturn(List.of(run("run-1", "exp-1")));
+        when(runStore.summaries("exp-1")).thenReturn(List.of(run("run-1", "exp-1")));
 
         var runs = service.runSummaries("exp-1");
 
@@ -356,7 +351,7 @@ class ReplayServiceTest {
 
     @Test
     void cancelRunRequiresOwner() {
-        when(runCollection.get("run-1")).thenReturn(Optional.of(run("run-1", "exp-1")));
+        when(runStore.get("run-1")).thenReturn(Optional.of(run("run-1", "exp-1")));
 
         assertThrows(NotFoundException.class, () -> service.cancelRun("run-1", "user-2", false));
         verify(replayExecutor, never()).cancel(any());
@@ -364,7 +359,7 @@ class ReplayServiceTest {
 
     @Test
     void cancelRunDelegatesToExecutor() {
-        when(runCollection.get("run-1")).thenReturn(Optional.of(run("run-1", "exp-1")));
+        when(runStore.get("run-1")).thenReturn(Optional.of(run("run-1", "exp-1")));
 
         service.cancelRun("run-1", "user-1", false);
 

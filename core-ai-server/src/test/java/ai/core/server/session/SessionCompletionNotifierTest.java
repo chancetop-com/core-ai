@@ -14,7 +14,7 @@ import ai.core.server.channel.ChannelRegistry;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.SessionNotice;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
+import ai.core.server.user.UserStore;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -181,8 +181,7 @@ class SessionCompletionNotifierTest {
     private Harness harness() {
         var notifier = new SessionCompletionNotifier();
         var registry = mock(SessionRegistry.class);
-        @SuppressWarnings("unchecked")
-        var users = (MongoCollection<User>) mock(MongoCollection.class);
+        var users = mock(UserStore.class);
         var channelConfigStore = mock(ChannelConfigStore.class);
         var channelRegistry = mock(ChannelRegistry.class);
         var adapter = mock(ChannelOutboundAdapter.class);
@@ -213,7 +212,7 @@ class SessionCompletionNotifierTest {
 
         var now = new AtomicLong(START);
         notifier.sessionRegistry = registry;
-        notifier.userStore = ai.core.server.user.MongoUserStore.of(users);
+        notifier.userStore = users;
         notifier.channelConfigStore = channelConfigStore;
         notifier.channelRegistry = channelRegistry;
         notifier.publicUrlConfiguration = new PublicUrlConfiguration("https://core.example");

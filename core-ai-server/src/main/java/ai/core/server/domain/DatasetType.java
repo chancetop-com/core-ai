@@ -1,7 +1,5 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.MongoEnumValue;
-
 /**
  * Dataset usage type.
  * GENERAL: records produced by agent runs, accessed via query/insert/update/delete dataset tools.
@@ -10,8 +8,6 @@ import core.framework.mongo.MongoEnumValue;
  * @author stephen
  */
 public enum DatasetType {
-    @MongoEnumValue("GENERAL")
     GENERAL,
-    @MongoEnumValue("SESSION")
     SESSION
 }

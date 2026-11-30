@@ -1,25 +1,23 @@
 package ai.core.server.trace.service;
 
-import ai.core.server.domain.AgentRun;
-import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.GatewayModelConfig;
+import ai.core.server.gateway.GatewayModelStore;
+import ai.core.server.run.AgentRunStore;
+import ai.core.server.session.ChatSessionStore;
+import ai.core.server.trace.SpanStore;
+import ai.core.server.trace.TraceIdentityField;
+import ai.core.server.trace.TraceStore;
+import ai.core.server.trace.TraceUpdate;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.SpanType;
 import ai.core.server.trace.domain.Trace;
 import ai.core.server.trace.domain.TraceStatus;
 import com.google.protobuf.ByteString;
-import com.mongodb.MongoClientSettings;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-import core.framework.mongo.impl.ZonedDateTimeCodec;
 import io.opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest;
 import io.opentelemetry.proto.common.v1.AnyValue;
 import io.opentelemetry.proto.common.v1.KeyValue;
 import io.opentelemetry.proto.trace.v1.ResourceSpans;
 import io.opentelemetry.proto.trace.v1.ScopeSpans;
-import org.bson.BsonDocument;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -32,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -40,15 +40,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class OTLPIngestServiceTest {
-    private MongoCollection<GatewayModelConfig> gatewayModelCollection;
-    private MongoCollection<Trace> traceCollection;
-    private MongoCollection<Span> spanCollection;
+    private GatewayModelStore gatewayModelStore;
+    private TraceStore traceStore;
+    private SpanStore spanStore;
 
     @Test
     void calculatesGpt6LunaCatalogCostAndRollsUpTraceCost() {
         var service = service();
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of());
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(gatewayModelStore.listByModelId(anyString())).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "gpt-6-luna"),
@@ -57,20 +57,17 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.output_tokens", "200"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals(0.000164, inserted.getValue().costUsd, 1e-12);
         assertEquals("model_catalog", inserted.getValue().costSource);
         assertEquals("gpt-6-luna", inserted.getValue().pricingModelId);
 
-        var updates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection, atLeastOnce()).update(any(Bson.class), updates.capture());
-        var codecs = CodecRegistries.fromRegistries(CodecRegistries.fromCodecs(new ZonedDateTimeCodec()), MongoClientSettings.getDefaultCodecRegistry());
+        var updates = ArgumentCaptor.forClass(TraceUpdate.class);
+        verify(traceStore, atLeastOnce()).update(updates.capture());
         var costUpdate = updates.getAllValues().stream()
-            .map(update -> update.toBsonDocument(BsonDocument.class, codecs))
-            .map(update -> update.getDocument("$inc", new BsonDocument()))
-            .filter(update -> update.containsKey("cost_usd"))
+            .filter(update -> update.costUsdDelta != null)
             .findFirst().orElseThrow();
-        assertEquals(0.000164, costUpdate.getDouble("cost_usd").getValue(), 1e-12);
+        assertEquals(0.000164, costUpdate.costUsdDelta, 1e-12);
     }
 
     @Test
@@ -80,8 +77,8 @@ class OTLPIngestServiceTest {
         model.modelId = "gpt-5.6-terra";
         model.inputPricePer1MTokens = 2D;
         model.outputPricePer1MTokens = 8D;
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of(model));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(gatewayModelStore.listByModelId("gpt-5.6-terra")).thenReturn(List.of(model));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "gpt-5.6-terra"),
@@ -89,7 +86,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.output_tokens", "500000"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals(6D, inserted.getValue().costUsd);
         assertEquals("gateway_model", inserted.getValue().costSource);
         assertEquals("gpt-5.6-terra", inserted.getValue().pricingModelId);
@@ -98,8 +95,8 @@ class OTLPIngestServiceTest {
     @Test
     void recordsTheModelThatServedAfterGatewayFailover() {
         var service = service();
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of());
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(gatewayModelStore.listByModelId(anyString())).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "deepseek-flash"),
@@ -108,7 +105,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.output_tokens", "100"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals("deepseek-flash", inserted.getValue().model);
         assertEquals("gpt-6-luna", inserted.getValue().resolvedModel);
     }
@@ -122,10 +119,9 @@ class OTLPIngestServiceTest {
         model.outputPricePer1MTokens = 1.956522D;
         model.cacheReadInputPricePer1MTokens = 2.173913e-02D;
         model.peakPriceMultiplier = 2D;
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of(model));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(gatewayModelStore.listByModelId("deepseek-v4-pro")).thenReturn(List.of(model));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
-        // start time 2026-08-18T02:00:00Z = Beijing 10:00, peak hour
         long startNanos = Instant.parse("2026-08-18T02:00:00Z").toEpochMilli() * 1_000_000L;
         service.ingest(request(span(startNanos, "chat",
             attr("gen_ai.request.model", "deepseek-v4-pro"),
@@ -134,8 +130,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.output_tokens", "100000"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
-        // (100K uncached * 0.6521739 + 900K cached * 0.02173913 + 100K * 1.956522) * 2
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals((0.06521739 + 0.019565217 + 0.1956522) * 2, inserted.getValue().costUsd, 1e-9);
         assertEquals("gateway_model", inserted.getValue().costSource);
     }
@@ -147,8 +142,8 @@ class OTLPIngestServiceTest {
         model.modelId = "deepseek-v4-pro";
         model.inputPricePer1MTokens = 1D;
         model.outputPricePer1MTokens = 2D;
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of(model));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(gatewayModelStore.listByModelId("deepseek-v4-pro")).thenReturn(List.of(model));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "deepseek-v4-pro"),
@@ -157,7 +152,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.cost_usd", "0.001"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals(2D, inserted.getValue().costUsd);
         assertEquals("gateway_model", inserted.getValue().costSource);
     }
@@ -165,8 +160,7 @@ class OTLPIngestServiceTest {
     @Test
     void rootOperationSpanUsesAgentNameForTraceTitle() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("agent.run",
             attr("langfuse.observation.type", "agent"),
@@ -174,7 +168,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.agent.id", "agent-123"))));
 
         var inserted = ArgumentCaptor.forClass(Trace.class);
-        verify(traceCollection).insert(inserted.capture());
+        verify(traceStore).insertIfAbsent(inserted.capture());
         assertEquals("Xander-test (1)", inserted.getValue().name);
         assertEquals("Xander-test (1)", inserted.getValue().agentName);
     }
@@ -182,8 +176,7 @@ class OTLPIngestServiceTest {
     @Test
     void stripsDuplicatedPayloadAttributesFromStoredSpan() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         var input = "{\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}";
         var output = "{\"role\":\"assistant\",\"content\":\"hi\"}";
@@ -197,7 +190,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.output_tokens", "5"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         var span = inserted.getValue();
         assertEquals(input, span.input);
         assertEquals(output, span.output);
@@ -211,8 +204,7 @@ class OTLPIngestServiceTest {
     @Test
     void keepsLangfuseAttributeWhenItDiffersFromSpanPayload() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         var attributeInput = "{\"messages\":[{\"role\":\"user\",\"content\":\"from attribute\"}]}";
         var spanInput = "{\"messages\":[{\"role\":\"user\",\"content\":\"from prompt\"}]}";
@@ -221,7 +213,7 @@ class OTLPIngestServiceTest {
             attr("langfuse.observation.input", attributeInput))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals(spanInput, inserted.getValue().input);
         assertEquals(attributeInput, inserted.getValue().attributes.get("langfuse.observation.input"));
     }
@@ -229,10 +221,8 @@ class OTLPIngestServiceTest {
     @Test
     void gatewaySpansWithSameSessionIdMergeIntoSameTrace() {
         var service = service();
-        // first ingest creates the trace, the second one finds it by the derived session trace id
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of()).thenReturn(List.of(new Trace()));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.existsByTraceId(anyString())).thenReturn(Boolean.FALSE).thenReturn(Boolean.TRUE);
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("gateway.chat.completions",
             attr("client.type", "gateway"),
@@ -244,20 +234,18 @@ class OTLPIngestServiceTest {
             attr("user.id", "user-1"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection, times(2)).insert(inserted.capture());
+        verify(spanStore, times(2)).insertIfAbsent(inserted.capture());
         var spans = inserted.getAllValues();
         assertEquals(spans.get(0).traceId, spans.get(1).traceId);
-        // derived trace id replaces the random proto trace id (16 zero bytes in this test)
         assertNotEquals("0".repeat(32), spans.get(0).traceId);
-        // only one trace doc is created for the whole session
-        verify(traceCollection).insert(any(Trace.class));
+        verify(traceStore).insertIfAbsent(any(Trace.class));
+        verify(traceStore, never()).insert(any(Trace.class));
     }
 
     @Test
     void gatewaySpansWithDifferentSessionIdsKeepSeparateTraces() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("gateway.chat.completions",
             attr("client.type", "gateway"),
@@ -269,7 +257,7 @@ class OTLPIngestServiceTest {
             attr("user.id", "user-1"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection, times(2)).insert(inserted.capture());
+        verify(spanStore, times(2)).insertIfAbsent(inserted.capture());
         var spans = inserted.getAllValues();
         assertNotEquals(spans.get(0).traceId, spans.get(1).traceId);
     }
@@ -277,30 +265,26 @@ class OTLPIngestServiceTest {
     @Test
     void nonGatewaySpansKeepProtoTraceId() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("agent.run",
             attr("session.id", "chat-session-1"),
             attr("user.id", "user-1"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
-        // agent spans with a session.id keep their real trace id (16 zero bytes in this test)
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals("0".repeat(32), inserted.getValue().traceId);
     }
 
     @Test
     void mediaSpanKeepsSettledPriceAndBecomesMediaTrace() {
         var service = service();
-        // a media model may also exist as a gateway chat model; its token price must NOT price the media span
         var model = new GatewayModelConfig();
         model.modelId = "seedance-2";
         model.inputPricePer1MTokens = 1D;
         model.outputPricePer1MTokens = 2D;
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of(model));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(gatewayModelStore.listByModelId("seedance-2")).thenReturn(List.of(model));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("flash_to_video",
             attr("media.type", "video"),
@@ -312,14 +296,14 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.pricing_model_id", "seedance-2"))));
 
         var insertedSpan = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(insertedSpan.capture());
+        verify(spanStore).insertIfAbsent(insertedSpan.capture());
         assertEquals(SpanType.MEDIA, insertedSpan.getValue().type);
         assertEquals(0.42D, insertedSpan.getValue().costUsd, 1e-9);
         assertEquals("upstream", insertedSpan.getValue().costSource);
         assertEquals("seedance-2", insertedSpan.getValue().pricingModelId);
 
         var insertedTrace = ArgumentCaptor.forClass(Trace.class);
-        verify(traceCollection).insert(insertedTrace.capture());
+        verify(traceStore).insertIfAbsent(insertedTrace.capture());
         assertEquals("media", insertedTrace.getValue().type);
         assertEquals("seedance-2", insertedTrace.getValue().model);
     }
@@ -327,8 +311,7 @@ class OTLPIngestServiceTest {
     @Test
     void mediaSpanPayloadBecomesSpanAndTraceInputOutput() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("Video generation",
             attr("media.type", "video"),
@@ -338,31 +321,28 @@ class OTLPIngestServiceTest {
             attr("langfuse.observation.output", "/api/media-jobs/job-1/content"))));
 
         var insertedSpan = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(insertedSpan.capture());
+        verify(spanStore).insertIfAbsent(insertedSpan.capture());
         assertEquals("a cat surfing", insertedSpan.getValue().input);
         assertEquals("/api/media-jobs/job-1/content", insertedSpan.getValue().output);
 
         var insertedTrace = ArgumentCaptor.forClass(Trace.class);
-        verify(traceCollection).insert(insertedTrace.capture());
+        verify(traceStore).insertIfAbsent(insertedTrace.capture());
         assertEquals("a cat surfing", insertedTrace.getValue().input);
 
-        var traceUpdates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection, atLeastOnce()).update(any(Bson.class), traceUpdates.capture());
+        var traceUpdates = ArgumentCaptor.forClass(TraceUpdate.class);
+        verify(traceStore, atLeastOnce()).update(traceUpdates.capture());
         assertTrue(traceUpdates.getAllValues().stream()
-            .map(Object::toString)
-            .anyMatch(update -> update.contains("/api/media-jobs/job-1/content")));
+            .anyMatch(update -> "/api/media-jobs/job-1/content".equals(update.output)));
     }
 
     @Test
     void agentRootSpanReplacesProvisionalTraceInput() {
         var service = service();
-        // the trace doc was created by the first LLM call, so its input holds that full request payload
         var provisional = new Trace();
         provisional.traceId = "0".repeat(32);
         provisional.input = "{\"messages\":[{\"role\":\"user\",\"content\":\"full request payload\"}]}";
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of(provisional));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(provisional));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.existsByTraceId(anyString())).thenReturn(Boolean.TRUE);
+        when(traceStore.findByTraceId(anyString())).thenReturn(provisional);
 
         service.ingest(request(span("agent.turn",
             attr("langfuse.observation.type", "agent"),
@@ -370,23 +350,20 @@ class OTLPIngestServiceTest {
             attr("gen_ai.prompt", "remove the black frame from image 1"),
             attr("session.id", "session-1"))));
 
-        var updates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection, atLeastOnce()).update(any(Bson.class), updates.capture());
+        var updates = ArgumentCaptor.forClass(TraceUpdate.class);
+        verify(traceStore, atLeastOnce()).update(updates.capture());
         assertTrue(updates.getAllValues().stream()
-            .map(Object::toString)
-            .anyMatch(update -> update.contains("remove the black frame from image 1")));
+            .anyMatch(update -> "remove the black frame from image 1".equals(update.input)));
     }
 
     @Test
     void gatewayRootSpanDoesNotReplaceExistingTraceInput() {
         var service = service();
-        // a merged gateway session trace keeps the first request payload as its input
         var trace = new Trace();
         trace.traceId = "0".repeat(32);
         trace.input = "first request body";
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of(trace));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(trace));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.existsByTraceId(anyString())).thenReturn(Boolean.TRUE);
+        when(traceStore.findByTraceId(anyString())).thenReturn(trace);
 
         service.ingest(request(span("gateway.chat.completions",
             attr("client.type", "gateway"),
@@ -394,11 +371,10 @@ class OTLPIngestServiceTest {
             attr("user.id", "user-1"),
             attr("langfuse.observation.input", "second request body"))));
 
-        var updates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection, atLeastOnce()).update(any(Bson.class), updates.capture());
+        var updates = ArgumentCaptor.forClass(TraceUpdate.class);
+        verify(traceStore, atLeastOnce()).update(updates.capture());
         assertTrue(updates.getAllValues().stream()
-            .map(Object::toString)
-            .noneMatch(update -> update.contains("second request body")));
+            .noneMatch(update -> "second request body".equals(update.input)));
     }
 
     @Test
@@ -406,25 +382,23 @@ class OTLPIngestServiceTest {
         var service = service();
         var trace = new Trace();
         trace.traceId = "0".repeat(32);
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of(trace));
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(trace));
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.existsByTraceId(anyString())).thenReturn(Boolean.TRUE);
+        when(traceStore.findByTraceId(anyString())).thenReturn(trace);
 
         service.ingest(request(span("agent.turn",
             attr("session.id", "session-1"),
             attr("langfuse.observation.input", "{\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"))));
 
-        var updates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection, atLeastOnce()).update(any(Bson.class), updates.capture());
+        var updates = ArgumentCaptor.forClass(TraceUpdate.class);
+        verify(traceStore, atLeastOnce()).update(updates.capture());
         assertTrue(updates.getAllValues().stream()
-            .map(Object::toString)
-            .anyMatch(update -> update.contains("hello")));
+            .anyMatch(update -> update.input != null && update.input.contains("hello")));
     }
 
     @Test
     void recordsTtftFromGenAiAttributeOnTheSpan() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "gpt-5.6-terra"),
@@ -433,14 +407,14 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.output_tokens", "20"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals(1840L, inserted.getValue().ttftMs);
     }
 
     @Test
     void recordsFirstContentAndReasoningTokensFromGenAiAttributes() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "gpt-6-luna"),
@@ -450,7 +424,7 @@ class OTLPIngestServiceTest {
             attr("gen_ai.usage.reasoning_tokens", "14500"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals(1200L, inserted.getValue().ttftMs);
         assertEquals(240000L, inserted.getValue().firstContentMs);
         assertEquals(14500L, inserted.getValue().reasoningTokens);
@@ -459,40 +433,39 @@ class OTLPIngestServiceTest {
     @Test
     void recordsServingProviderOnSpanAndTrace() {
         var service = service();
-        when(gatewayModelCollection.find(any(Bson.class))).thenReturn(List.of());
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(gatewayModelStore.listByModelId(anyString())).thenReturn(List.of());
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat",
             attr("gen_ai.request.model", "deepseek-flash"),
             attr("gateway.provider.id", "provider-1"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertEquals("provider-1", inserted.getValue().providerId);
 
-        var updates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection, atLeastOnce()).update(any(Bson.class), updates.capture());
+        var updates = ArgumentCaptor.forClass(TraceUpdate.class);
+        verify(traceStore, atLeastOnce()).update(updates.capture());
         assertTrue(updates.getAllValues().stream()
-            .map(Object::toString)
-            .anyMatch(update -> update.contains("provider_id") && update.contains("provider-1")));
+            .anyMatch(update -> "provider-1".equals(update.providerId)));
     }
 
     @Test
     void leavesTtftNullWhenTheCallDidNotReportIt() {
         var service = service();
-        when(traceCollection.find(any(Bson.class))).thenReturn(List.of(new Trace()));
+        when(traceStore.findByTraceId(anyString())).thenReturn(new Trace());
 
         service.ingest(request(span("chat", attr("gen_ai.request.model", "gpt-5.6-terra"))));
 
         var inserted = ArgumentCaptor.forClass(Span.class);
-        verify(spanCollection).insert(inserted.capture());
+        verify(spanStore).insertIfAbsent(inserted.capture());
         assertNull(inserted.getValue().ttftMs);
     }
 
     @Test
     void startedRootSpanCreatesAttributedTrace() {
         var service = service();
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of());
+        when(traceStore.existsByTraceId(anyString())).thenReturn(Boolean.FALSE);
 
         service.traceStarted("0".repeat(32), "agent.run", 1_000L,
             Map.of("session.id", "run:2de32893", "user.id", "api:c1791592", "client.type", "api",
@@ -500,7 +473,7 @@ class OTLPIngestServiceTest {
             Map.of("service.name", "core-ai-server", "deployment.environment", "uat"));
 
         var inserted = ArgumentCaptor.forClass(Trace.class);
-        verify(traceCollection).insert(inserted.capture());
+        verify(traceStore).insertIfAbsent(inserted.capture());
         var trace = inserted.getValue();
         assertEquals("0".repeat(32), trace.traceId);
         assertEquals("SEO - GBP Content Agent", trace.name);
@@ -519,51 +492,48 @@ class OTLPIngestServiceTest {
     @Test
     void startedSpanLeavesExistingTraceAlone() {
         var service = service();
-        var existing = new Trace();
-        existing.traceId = "0".repeat(32);
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of(existing));
+        when(traceStore.existsByTraceId("0".repeat(32))).thenReturn(Boolean.TRUE);
 
         service.traceStarted("0".repeat(32), "agent.run", 1_000L, Map.of("user.id", "u-1"), Map.of());
 
-        verify(traceCollection, never()).insert(any(Trace.class));
+        verify(traceStore, never()).insert(any(Trace.class));
+        verify(traceStore, never()).insertIfAbsent(any(Trace.class));
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void startedRootSpanBackfillsIdentityWhenAChildSpanCreatedTheTraceFirst() {
         var service = service();
-        var existing = new Trace();
-        existing.traceId = "0".repeat(32);
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of(existing));
+        when(traceStore.existsByTraceId("0".repeat(32))).thenReturn(Boolean.TRUE);
 
         service.traceStarted("0".repeat(32), "agent.run", 1_000L,
             Map.of("user.id", "u-1", "session.id", "run:1", "gen_ai.agent.name", "agent-1"), Map.of());
 
-        verify(traceCollection, never()).insert(any(Trace.class));
-        var updates = ArgumentCaptor.forClass(Bson.class);
-        verify(traceCollection).update(any(Bson.class), updates.capture());
-        var update = updates.getValue().toString();
-        assertTrue(update.contains("user_id"));
-        assertTrue(update.contains("session_id"));
-        assertTrue(update.contains("agent_name"));
+        verify(traceStore, never()).insert(any(Trace.class));
+        verify(traceStore, never()).insertIfAbsent(any(Trace.class));
+        ArgumentCaptor<Map<TraceIdentityField, String>> values = ArgumentCaptor.forClass(Map.class);
+        verify(traceStore).backfillIdentity(eq("0".repeat(32)), values.capture());
+        assertEquals("u-1", values.getValue().get(TraceIdentityField.USER_ID));
+        assertEquals("run:1", values.getValue().get(TraceIdentityField.SESSION_ID));
+        assertEquals("agent-1", values.getValue().get(TraceIdentityField.AGENT_NAME));
     }
 
     private OTLPIngestService service() {
         var service = new OTLPIngestService();
-        traceCollection = traceCollection();
-        service.traceStore = ai.core.server.trace.MongoTraceStore.of(traceCollection);
-        spanCollection = spanCollection();
-        service.spanStore = ai.core.server.trace.MongoSpanStore.of(spanCollection);
-        service.agentRunStore = ai.core.server.run.MongoAgentRunStore.of(agentRunCollection());
-        var chatSessionCollection = chatSessionCollection();
-        var chatSessionStore = ai.core.server.session.MongoChatSessionStore.of(chatSessionCollection);
-        service.chatSessionStore = chatSessionStore;
+        traceStore = mock(TraceStore.class);
+        service.traceStore = traceStore;
+        spanStore = mock(SpanStore.class);
+        service.spanStore = spanStore;
+        service.agentRunStore = mock(AgentRunStore.class);
+        service.chatSessionStore = mock(ChatSessionStore.class);
         service.modelPricingService = new ModelPricingService();
         service.bodyStore = new TraceBodyStore();
-        gatewayModelCollection = gatewayModelCollection();
-        service.modelPricingService.gatewayModelStore = ai.core.server.gateway.MongoGatewayModelStore.of(gatewayModelCollection);
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of());
-        when(spanCollection.find(any(Query.class))).thenReturn(List.of());
-        when(spanCollection.aggregate(any())).thenReturn(List.of());
+        gatewayModelStore = mock(GatewayModelStore.class);
+        service.modelPricingService.gatewayModelStore = gatewayModelStore;
+        when(traceStore.existsByTraceId(anyString())).thenReturn(Boolean.FALSE);
+        when(traceStore.insertIfAbsent(any(Trace.class))).thenReturn(Boolean.TRUE);
+        when(spanStore.insertIfAbsent(any(Span.class))).thenReturn(Boolean.TRUE);
+        when(spanStore.tokenTotals(any())).thenReturn(List.of());
         return service;
     }
 
@@ -597,30 +567,4 @@ class OTLPIngestServiceTest {
             .setValue(AnyValue.newBuilder().setStringValue(value))
             .build();
     }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<GatewayModelConfig> gatewayModelCollection() {
-        return (MongoCollection<GatewayModelConfig>) mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<Trace> traceCollection() {
-        return (MongoCollection<Trace>) mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<Span> spanCollection() {
-        return (MongoCollection<Span>) mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<AgentRun> agentRunCollection() {
-        return (MongoCollection<AgentRun>) mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<ChatSession> chatSessionCollection() {
-        return (MongoCollection<ChatSession>) mock(MongoCollection.class);
-    }
 }
-

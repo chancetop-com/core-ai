@@ -4,12 +4,11 @@ import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.trace.SpanStore;
 import ai.core.server.trace.TraceDailyStatsStore;
+import ai.core.server.trace.TraceQuery;
+import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
 import ai.core.utils.JsonUtil;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -110,17 +109,16 @@ class TraceArchiveServiceTest {
         var remainingSpans = new ArrayList<>(spans);
         var tracePageSize = new int[]{0};
 
-        MongoCollection<Trace> traceCollection = mockCollection();
-        service.traceStore = ai.core.server.trace.MongoTraceStore.of(traceCollection);
-        when(traceCollection.find(any(Query.class))).thenAnswer(invocation -> {
-            Query query = invocation.getArgument(0);
+        service.traceStore = mock(TraceStore.class);
+        when(service.traceStore.list(any(TraceQuery.class))).thenAnswer(invocation -> {
+            TraceQuery query = invocation.getArgument(0);
             tracePageSize[0] = query.limit;
             assertNull(query.skip, "deletion must page by started_at, not by skip, to avoid re-scanning the collection");
             int to = Math.min(query.limit, remainingTraces.size());
             return new ArrayList<>(remainingTraces.subList(0, to));
         });
-        when(traceCollection.delete(any(Bson.class))).thenAnswer(invocation -> {
-            var ids = inValues(invocation.getArgument(0), "_id");
+        when(service.traceStore.deleteByIds(any())).thenAnswer(invocation -> {
+            List<String> ids = invocation.getArgument(0);
             int before = remainingTraces.size();
             remainingTraces.removeIf(t -> ids.contains(t.id));
             return (long) (before - remainingTraces.size());
@@ -142,15 +140,8 @@ class TraceArchiveServiceTest {
                 "traces are read in small pages");
     }
 
-    private List<String> inValues(Bson filter, String field) {
-        var doc = filter.toBsonDocument();
-        return doc.getDocument(field).getArray("$in").stream()
-                .map(value -> value.asString().getValue())
-                .toList();
-    }
-
     private TraceArchiveService archiveService(CapturingStorage storage, List<Trace> traces,
-                                                      Map<String, List<Span>> spansByTrace, List<String> spanQueries) {
+                                               Map<String, List<Span>> spansByTrace, List<String> spanQueries) {
         var resolver = mock(ObjectStorageServiceResolver.class);
         when(resolver.resolve()).thenReturn(storage);
         when(resolver.artifactContainer()).thenReturn("artifacts");
@@ -160,13 +151,11 @@ class TraceArchiveServiceTest {
 
         service.statsStore = mock(TraceDailyStatsStore.class);
         when(service.statsStore.countByDate(any())).thenReturn(1L);
-        MongoCollection<Trace> traceCollection = mockCollection();
-        service.traceStore = ai.core.server.trace.MongoTraceStore.of(traceCollection);
-        when(traceCollection.count(any(Bson.class))).thenReturn((long) traces.size());
-        when(traceCollection.find(any(Query.class))).thenAnswer(invocation -> {
-            Query query = invocation.getArgument(0);
-            // PostgreSQL stores return immutable lists (Stream.toList()); the archiver must not mutate them.
-            return query.skip == 0 ? traces : List.of();
+        service.traceStore = mock(TraceStore.class);
+        when(service.traceStore.countStartedBefore(any())).thenReturn((long) traces.size());
+        when(service.traceStore.list(any(TraceQuery.class))).thenAnswer(invocation -> {
+            TraceQuery query = invocation.getArgument(0);
+            return query.skip != null && query.skip == 0 ? traces : List.of();
         });
 
         service.spanStore = mock(SpanStore.class);
@@ -211,11 +200,6 @@ class TraceArchiveServiceTest {
 
         assertEquals(traceCount, archivedTraceIds.size());
         assertEquals(spanCount, archivedSpanIds.size());
-    }
-
-    @SuppressWarnings("unchecked")
-    private <T> MongoCollection<T> mockCollection() {
-        return mock(MongoCollection.class);
     }
 
     private Trace trace(String traceId) {

@@ -5,31 +5,14 @@ import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.DatasetPermission;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
-import com.mongodb.MongoWriteException;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
-import org.bson.BsonDocument;
-import org.bson.BsonArray;
-import org.bson.BsonNull;
-import org.bson.BsonReader;
-import org.bson.BsonWriter;
-import org.bson.codecs.Codec;
-import org.bson.codecs.DecoderContext;
-import org.bson.codecs.EncoderContext;
-import org.bson.codecs.BsonValueCodecProvider;
-import org.bson.codecs.ValueCodecProvider;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.ZonedDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -38,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -51,18 +38,17 @@ class SessionRegistryTest {
         session.id = "s-1";
         session.userId = "user-1";
         session.notifyOnComplete = Boolean.TRUE;
-        when(collection(registry).get("s-1")).thenReturn(Optional.of(session));
-        // core-ng's update reports the MODIFIED count, so writing the value a row already holds is 0
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(0L);
+        when(store(registry).get("s-1")).thenReturn(Optional.of(session));
 
         registry.updateNotifyOnComplete("user-1", "s-1", true);
 
-        verify(collection(registry)).update(any(Bson.class), any(Bson.class));
+        verify(store(registry)).updateNotifyOnComplete("s-1", true);
     }
 
     @Test
     void createPersistsCompleteSessionIdentityBeforeReturning() {
         var registry = registry();
+        when(store(registry).insertIfAbsent(any(ChatSession.class))).thenReturn(Boolean.TRUE);
         var datasetConfig = new AgentDatasetConfig();
         datasetConfig.datasetId = "dataset-1";
         datasetConfig.permission = DatasetPermission.WRITE;
@@ -73,7 +59,7 @@ class SessionRegistryTest {
         var created = registry.create(registration);
 
         var captor = ArgumentCaptor.forClass(ChatSession.class);
-        verify(collection(registry)).insert(captor.capture());
+        verify(store(registry)).insertIfAbsent(captor.capture());
         var persisted = captor.getValue();
         assertSame(persisted, created);
         assertEquals("s-1", persisted.id);
@@ -93,14 +79,12 @@ class SessionRegistryTest {
     @Test
     void createAcceptsDuplicateOnlyWhenPersistedIdentityMatches() {
         var registry = registry();
-        var duplicate = mock(MongoWriteException.class);
-        when(duplicate.getCode()).thenReturn(11000);
         var registration = new SessionRegistry.SessionRegistration(
                 "s-1", "user-1", "agent-1", "chat", null, null, null);
         var existing = session("s-1", "user-1", "agent-1");
         existing.source = "chat";
-        when(collection(registry).get("s-1")).thenReturn(Optional.of(existing));
-        org.mockito.Mockito.doThrow(duplicate).when(collection(registry)).insert(any(ChatSession.class));
+        when(store(registry).insertIfAbsent(any(ChatSession.class))).thenReturn(Boolean.FALSE);
+        when(store(registry).get("s-1")).thenReturn(Optional.of(existing));
 
         assertSame(existing, registry.create(registration));
     }
@@ -108,25 +92,22 @@ class SessionRegistryTest {
     @Test
     void createRejectsDuplicateWithDifferentIdentity() {
         var registry = registry();
-        var duplicate = mock(MongoWriteException.class);
-        when(duplicate.getCode()).thenReturn(11000);
         var registration = new SessionRegistry.SessionRegistration(
                 "s-1", "user-1", "agent-1", "chat", null, null, null);
-        when(collection(registry).get("s-1"))
+        when(store(registry).insertIfAbsent(any(ChatSession.class))).thenReturn(Boolean.FALSE);
+        when(store(registry).get("s-1"))
                 .thenReturn(Optional.of(session("s-1", "another-user", "agent-1")));
-        org.mockito.Mockito.doThrow(duplicate).when(collection(registry)).insert(any(ChatSession.class));
 
         assertThrows(IllegalStateException.class, () -> registry.create(registration));
     }
 
     @Test
-    void createPropagatesNonDuplicateMongoFailure() {
+    void createPropagatesNonDuplicateStoreFailure() {
         var registry = registry();
-        var failure = mock(MongoWriteException.class);
-        when(failure.getCode()).thenReturn(91);
-        org.mockito.Mockito.doThrow(failure).when(collection(registry)).insert(any(ChatSession.class));
+        doThrow(new IllegalStateException("store unavailable"))
+                .when(store(registry)).insertIfAbsent(any(ChatSession.class));
 
-        assertThrows(MongoWriteException.class, () -> registry.create(
+        assertThrows(IllegalStateException.class, () -> registry.create(
                 new SessionRegistry.SessionRegistration("s-1", "user-1", null, "chat", null, null, null)));
     }
 
@@ -136,9 +117,9 @@ class SessionRegistryTest {
         var active = session("active", "user-1", "agent-1");
         var deleted = session("deleted", "user-1", "agent-1");
         deleted.deletedAt = ZonedDateTime.now();
-        when(collection(registry).get("active")).thenReturn(Optional.of(active));
-        when(collection(registry).get("deleted")).thenReturn(Optional.of(deleted));
-        when(collection(registry).get("missing")).thenReturn(Optional.empty());
+        when(store(registry).get("active")).thenReturn(Optional.of(active));
+        when(store(registry).get("deleted")).thenReturn(Optional.of(deleted));
+        when(store(registry).get("missing")).thenReturn(Optional.empty());
 
         assertSame(active, registry.requireAccessible("active", "user-1"));
         assertThrows(ForbiddenException.class, () -> registry.requireAccessible("active", "user-2"));
@@ -150,29 +131,25 @@ class SessionRegistryTest {
     @Test
     void recordUserMessageUpdatesExistingRowWithoutCreatingStub() {
         var registry = registry();
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(1L);
 
         registry.recordUserMessage("s-1", "  hello   registry  ");
 
-        var captor = ArgumentCaptor.forClass(Bson.class);
-        verify(collection(registry)).update(any(Bson.class), captor.capture());
-        var update = bson(captor.getValue());
-        assertEquals("hello registry", update.getDocument("$set").getString("title").getValue());
-        assertTrue(update.getDocument("$set").containsKey("last_message_at"));
-        assertEquals(1L, update.getDocument("$inc").getInt64("message_count").getValue());
-        verify(collection(registry), never()).insert(any(ChatSession.class));
+        verify(store(registry)).recordUserMessage(eq("s-1"), eq("hello registry"), any(ZonedDateTime.class));
+        verify(store(registry), never()).insertIfAbsent(any(ChatSession.class));
+        verify(store(registry), never()).upsert(any(ChatSession.class));
     }
 
     @Test
     void dependencyUpdateFailsWhenRegistryRowIsMissingInsteadOfInsertingStub() {
         var registry = registry();
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(0L);
         var tool = ToolRef.of("tool-1", ToolSourceType.BUILTIN, null);
+        doThrow(new IllegalStateException("session registry row missing"))
+                .when(store(registry)).addLoadedTools("missing", List.of(tool));
 
         assertThrows(IllegalStateException.class,
                 () -> registry.addLoadedTools("missing", List.of(tool)));
 
-        verify(collection(registry), never()).insert(any(ChatSession.class));
+        verify(store(registry), never()).insertIfAbsent(any(ChatSession.class));
     }
 
     @Test
@@ -181,8 +158,8 @@ class SessionRegistryTest {
         var active = session("active", "user-1", "agent-1");
         var deleted = session("deleted", "user-1", "agent-1");
         deleted.deletedAt = ZonedDateTime.now();
-        when(collection(registry).get("active")).thenReturn(Optional.of(active));
-        when(collection(registry).get("deleted")).thenReturn(Optional.of(deleted));
+        when(store(registry).get("active")).thenReturn(Optional.of(active));
+        when(store(registry).get("deleted")).thenReturn(Optional.of(deleted));
 
         assertEquals("user-1", registry.requireUserId("active"));
         assertEquals("agent-1", registry.requireAgentId("active"));
@@ -192,43 +169,65 @@ class SessionRegistryTest {
     @Test
     void recordAgentMessageRequiresAnExistingRegistryRow() {
         var registry = registry();
-        when(collection(registry).update(any(Bson.class), any(Bson.class)))
-                .thenReturn(1L, 0L);
+        doNothing().when(store(registry)).recordAgentMessage(eq("active"), any(ZonedDateTime.class));
+        doThrow(new IllegalStateException("session registry row missing"))
+                .when(store(registry)).recordAgentMessage(eq("missing"), any(ZonedDateTime.class));
 
         registry.recordAgentMessage("active");
         assertThrows(IllegalStateException.class, () -> registry.recordAgentMessage("missing"));
     }
 
     @Test
-    void addLoadedToolsInitializesNullCollectionBeforeAdding() {
+    void addLoadedToolsForwardsRefsAndSkipsEmptyInput() {
+        var registry = registry();
         var tool = ToolRef.of("tool-1", ToolSourceType.BUILTIN, null);
 
-        assertInitializesNullCollectionBeforeMutation(
-                "loaded_tools", registry -> registry.addLoadedTools("s-1", List.of(tool)));
+        registry.addLoadedTools("s-1", List.of());
+        registry.addLoadedTools("s-1", List.of(tool));
+
+        verify(store(registry)).addLoadedTools("s-1", List.of(tool));
+        verify(store(registry), never()).addLoadedTools("s-1", List.of());
     }
 
     @Test
-    void addLoadedSkillIdsInitializesNullCollectionBeforeAdding() {
-        assertInitializesNullCollectionBeforeMutation(
-                "loaded_skill_ids", registry -> registry.addLoadedSkillIds("s-1", List.of("skill-1")));
+    void addLoadedSkillIdsNormalizesAndDeduplicatesBeforeStoring() {
+        var registry = registry();
+
+        registry.addLoadedSkillIds("s-1", List.of(" ", ""));
+        registry.addLoadedSkillIds("s-1", List.of(" skill-1 ", "skill-1", ""));
+
+        verify(store(registry)).addLoadedSkillIds("s-1", List.of("skill-1"));
+        verify(store(registry), never()).addLoadedSkillIds("s-1", List.of());
     }
 
     @Test
-    void addLoadedSubAgentIdsInitializesNullCollectionBeforeAdding() {
-        assertInitializesNullCollectionBeforeMutation(
-                "loaded_sub_agent_ids", registry -> registry.addLoadedSubAgentIds("s-1", List.of("agent-1")));
+    void addLoadedSubAgentIdsNormalizesAndDeduplicatesBeforeStoring() {
+        var registry = registry();
+
+        registry.addLoadedSubAgentIds("s-1", List.of(" ", ""));
+        registry.addLoadedSubAgentIds("s-1", List.of(" agent-1 ", "agent-1", ""));
+
+        verify(store(registry)).addLoadedSubAgentIds("s-1", List.of("agent-1"));
+        verify(store(registry), never()).addLoadedSubAgentIds("s-1", List.of());
     }
 
     @Test
-    void removeLoadedSkillIdsInitializesNullCollectionBeforeRemoving() {
-        assertInitializesNullCollectionBeforeMutation(
-                "loaded_skill_ids", registry -> registry.removeLoadedSkillIds("s-1", List.of("skill-1")));
+    void removeLoadedSkillIdsNormalizesBeforeRemoving() {
+        var registry = registry();
+
+        registry.removeLoadedSkillIds("s-1", List.of(" ", ""));
+        registry.removeLoadedSkillIds("s-1", List.of(" skill-1 ", "skill-1", ""));
+
+        verify(store(registry)).removeLoadedSkillIds("s-1", List.of("skill-1"));
+        verify(store(registry), never()).removeLoadedSkillIds("s-1", List.of());
     }
 
     @Test
     void loadedResourceMutationsRejectMissingRegistryRowWithoutInsertingStub() {
         var registry = registry();
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(0L);
+        doThrow(new IllegalStateException("missing")).when(store(registry)).addLoadedSkillIds(eq("missing"), anyList());
+        doThrow(new IllegalStateException("missing")).when(store(registry)).addLoadedSubAgentIds(eq("missing"), anyList());
+        doThrow(new IllegalStateException("missing")).when(store(registry)).removeLoadedSkillIds(eq("missing"), anyList());
 
         assertThrows(IllegalStateException.class,
                 () -> registry.addLoadedSkillIds("missing", List.of(" skill-1 ", "skill-1", "")));
@@ -237,49 +236,48 @@ class SessionRegistryTest {
         assertThrows(IllegalStateException.class,
                 () -> registry.removeLoadedSkillIds("missing", List.of(" skill-1 ")));
 
-        verify(collection(registry), never()).insert(any(ChatSession.class));
+        verify(store(registry), never()).insertIfAbsent(any(ChatSession.class));
     }
 
     @Test
     void softDeleteOnlyDeletesOwnedSession() {
         var registry = registry();
-        when(collection(registry).get("owned"))
+        when(store(registry).get("owned"))
                 .thenReturn(Optional.of(session("owned", "user-1", null)));
-        when(collection(registry).get("foreign"))
+        when(store(registry).get("foreign"))
                 .thenReturn(Optional.of(session("foreign", "user-2", null)));
-        when(collection(registry).get("missing")).thenReturn(Optional.empty());
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(1L);
+        when(store(registry).get("missing")).thenReturn(Optional.empty());
+        when(store(registry).softDelete(eq("owned"), any(ZonedDateTime.class))).thenReturn(Boolean.TRUE);
 
         assertTrue(registry.softDelete("user-1", "owned"));
         assertFalse(registry.softDelete("user-1", "foreign"));
         assertFalse(registry.softDelete("user-1", "missing"));
-        verify(collection(registry)).update(any(Bson.class), any(Bson.class));
+        verify(store(registry)).softDelete(eq("owned"), any(ZonedDateTime.class));
+        verify(store(registry), never()).softDelete(eq("foreign"), any(ZonedDateTime.class));
     }
 
     @Test
     void updateTitleNormalizesTextAndEnforcesOwnership() {
         var registry = registry();
-        when(collection(registry).get("s-1"))
+        when(store(registry).get("s-1"))
                 .thenReturn(Optional.of(session("s-1", "user-1", null)));
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(1L);
 
         assertTrue(registry.updateTitle("user-1", "s-1", "  My  renamed  chat "));
         assertFalse(registry.updateTitle("user-2", "s-1", "not allowed"));
 
-        var captor = ArgumentCaptor.forClass(Bson.class);
-        verify(collection(registry)).update(any(Bson.class), captor.capture());
-        assertEquals("My renamed chat", bson(captor.getValue()).getDocument("$set").getString("title").getValue());
+        verify(store(registry)).updateTitle("s-1", "My renamed chat");
+        verify(store(registry), never()).updateTitle("s-1", "not allowed");
     }
 
     @Test
     void batchSoftDeleteReturnsOnlyOwnedExistingIds() {
         var registry = registry();
-        when(collection(registry).get("owned"))
+        when(store(registry).get("owned"))
                 .thenReturn(Optional.of(session("owned", "user-1", null)));
-        when(collection(registry).get("foreign"))
+        when(store(registry).get("foreign"))
                 .thenReturn(Optional.of(session("foreign", "user-2", null)));
-        when(collection(registry).get("missing")).thenReturn(Optional.empty());
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(1L);
+        when(store(registry).get("missing")).thenReturn(Optional.empty());
+        when(store(registry).softDelete(eq("owned"), any(ZonedDateTime.class))).thenReturn(Boolean.TRUE);
 
         assertEquals(List.of("owned"),
                 registry.batchSoftDelete("user-1", List.of("owned", "foreign", "missing")));
@@ -290,28 +288,38 @@ class SessionRegistryTest {
         var registry = registry();
         var stored = session("s-1", "user-1", "agent-1");
         var listed = List.of(stored);
-        when(collection(registry).get("s-1")).thenReturn(Optional.of(stored));
-        when(collection(registry).count(any(Bson.class))).thenReturn(1L);
-        when(collection(registry).find(any(Query.class))).thenReturn(listed);
+        when(store(registry).get("s-1")).thenReturn(Optional.of(stored));
+        when(store(registry).count(any(ChatSessionQuery.class))).thenReturn(1L);
+        when(store(registry).find(any(ChatSessionQuery.class))).thenReturn(listed);
 
         assertSame(stored, registry.get("s-1"));
         assertEquals(1L, registry.countSessions("user-1", List.of("chat"), List.of("agent-1")));
         assertSame(listed, registry.listSessions(
                 "user-1", List.of("chat"), List.of("agent-1"), 0, 20, "created_at"));
+
+        var countQuery = ArgumentCaptor.forClass(ChatSessionQuery.class);
+        verify(store(registry)).count(countQuery.capture());
+        assertEquals("user-1", countQuery.getValue().userId);
+        assertEquals(List.of("chat"), countQuery.getValue().sources);
+        assertEquals(List.of("agent-1"), countQuery.getValue().agentIds);
+        assertTrue(countQuery.getValue().excludeComparisonVariantB);
+
+        var findQuery = ArgumentCaptor.forClass(ChatSessionQuery.class);
+        verify(store(registry)).find(findQuery.capture());
+        assertEquals(0, findQuery.getValue().offset);
+        assertEquals(20, findQuery.getValue().limit);
+        assertEquals("created_at", findQuery.getValue().sortField);
+        assertTrue(findQuery.getValue().excludeComparisonVariantB);
     }
 
     private SessionRegistry registry() {
         var registry = new SessionRegistry();
-        @SuppressWarnings("unchecked")
-        MongoCollection<ChatSession> collection = mock(MongoCollection.class);
-        var store = new MongoChatSessionStore();
-        store.chatSessionCollection = collection;
-        registry.chatSessionStore = store;
+        registry.chatSessionStore = mock(ChatSessionStore.class);
         return registry;
     }
 
-    private MongoCollection<ChatSession> collection(SessionRegistry registry) {
-        return ((MongoChatSessionStore) registry.chatSessionStore).chatSessionCollection;
+    private ChatSessionStore store(SessionRegistry registry) {
+        return registry.chatSessionStore;
     }
 
     private ChatSession session(String id, String userId, String agentId) {
@@ -320,48 +328,5 @@ class SessionRegistryTest {
         session.userId = userId;
         session.agentId = agentId;
         return session;
-    }
-
-    private void assertInitializesNullCollectionBeforeMutation(String field, Consumer<SessionRegistry> mutation) {
-        var registry = registry();
-        when(collection(registry).update(any(Bson.class), any(Bson.class))).thenReturn(1L);
-
-        mutation.accept(registry);
-
-        var filterCaptor = ArgumentCaptor.forClass(Bson.class);
-        var updateCaptor = ArgumentCaptor.forClass(Bson.class);
-        verify(collection(registry), org.mockito.Mockito.times(2))
-                .update(filterCaptor.capture(), updateCaptor.capture());
-        var normalizationFilter = bson(filterCaptor.getAllValues().getFirst());
-        assertEquals("s-1", normalizationFilter.getArray("$and").getFirst()
-                .asDocument().getString("_id").getValue());
-        assertEquals(BsonNull.VALUE, normalizationFilter.getArray("$and").get(1).asDocument().get(field));
-        assertEquals(new BsonArray(), bson(updateCaptor.getAllValues().getFirst())
-                .getDocument("$set").getArray(field));
-    }
-
-    @SuppressWarnings("PMD.LooseCoupling")
-    private BsonDocument bson(Bson value) {
-        return value.toBsonDocument(BsonDocument.class,
-                CodecRegistries.fromRegistries(
-                        CodecRegistries.fromCodecs(new ZonedDateTimeCodec()),
-                        CodecRegistries.fromProviders(new ValueCodecProvider(), new BsonValueCodecProvider())));
-    }
-
-    private static final class ZonedDateTimeCodec implements Codec<ZonedDateTime> {
-        @Override
-        public ZonedDateTime decode(BsonReader reader, DecoderContext decoderContext) {
-            return ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(reader.readDateTime()), ZoneOffset.UTC);
-        }
-
-        @Override
-        public void encode(BsonWriter writer, ZonedDateTime value, EncoderContext encoderContext) {
-            writer.writeDateTime(value.toInstant().toEpochMilli());
-        }
-
-        @Override
-        public Class<ZonedDateTime> getEncoderClass() {
-            return ZonedDateTime.class;
-        }
     }
 }

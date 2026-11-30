@@ -2,12 +2,10 @@ package ai.core.server.gateway;
 
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-
 import java.util.List;
+import java.util.Objects;
 
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -15,18 +13,46 @@ import static org.mockito.Mockito.when;
  * @author stephen
  */
 public final class GatewayStoreTestSupport {
-    @SuppressWarnings("unchecked")
     public static GatewayProviderStore providerStore(List<GatewayProviderConfig> providers) {
-        var collection = (MongoCollection<GatewayProviderConfig>) mock(MongoCollection.class);
-        when(collection.find(any(Query.class))).thenReturn(providers);
-        return MongoGatewayProviderStore.of(collection);
+        var list = providers == null ? List.<GatewayProviderConfig>of() : providers;
+        var store = mock(GatewayProviderStore.class);
+        when(store.listAll()).thenReturn(list);
+        when(store.get(anyString())).thenAnswer(invocation -> {
+            String id = invocation.getArgument(0);
+            return list.stream().filter(provider -> Objects.equals(provider.id, id)).findFirst();
+        });
+        return store;
     }
 
-    @SuppressWarnings("unchecked")
     public static GatewayModelStore modelStore(List<GatewayModelConfig> models) {
-        var collection = (MongoCollection<GatewayModelConfig>) mock(MongoCollection.class);
-        when(collection.find(any(Query.class))).thenReturn(models);
-        return MongoGatewayModelStore.of(collection);
+        var list = models == null ? List.<GatewayModelConfig>of() : models;
+        var store = mock(GatewayModelStore.class);
+        when(store.listAll()).thenReturn(list);
+        when(store.get(anyString())).thenAnswer(invocation -> {
+            String id = invocation.getArgument(0);
+            return list.stream().filter(model -> Objects.equals(model.id, id)).findFirst();
+        });
+        when(store.listByProviderId(anyString())).thenAnswer(invocation -> {
+            String providerId = invocation.getArgument(0);
+            return list.stream().filter(model -> Objects.equals(model.providerId, providerId)).toList();
+        });
+        when(store.listByModelId(anyString())).thenAnswer(invocation -> {
+            String modelId = invocation.getArgument(0);
+            return list.stream().filter(model -> Objects.equals(model.modelId, modelId)).toList();
+        });
+        when(store.existsEnabledModel(anyString())).thenAnswer(invocation -> {
+            String modelId = invocation.getArgument(0);
+            return list.stream().anyMatch(model -> Objects.equals(model.modelId, modelId) && !Boolean.FALSE.equals(model.enabled));
+        });
+        when(store.existsEnabledModelWithEndpoint(anyString(), anyString())).thenAnswer(invocation -> {
+            String modelId = invocation.getArgument(0);
+            String endpointType = invocation.getArgument(1);
+            return list.stream().anyMatch(model -> model.endpointTypes != null
+                    && model.endpointTypes.contains(endpointType)
+                    && !Boolean.FALSE.equals(model.enabled)
+                    && Objects.equals(model.modelId, modelId));
+        });
+        return store;
     }
 
     private GatewayStoreTestSupport() {

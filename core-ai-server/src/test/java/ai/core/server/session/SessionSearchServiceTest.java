@@ -2,25 +2,17 @@ package ai.core.server.session;
 
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
-import com.mongodb.MongoClientSettings;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-import core.framework.mongo.impl.ZonedDateTimeCodec;
-import org.bson.BsonDocument;
-import org.bson.BsonValue;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.codecs.configuration.CodecRegistry;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.ZonedDateTime;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
@@ -30,13 +22,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SessionSearchServiceTest {
-    private static final CodecRegistry CODECS = CodecRegistries.fromRegistries(
-            CodecRegistries.fromCodecs(new ZonedDateTimeCodec()),
-            MongoClientSettings.getDefaultCodecRegistry());
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<ChatSession> chatSessionCollection = mock(MongoCollection.class);
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<ChatMessage> chatMessageCollection = mock(MongoCollection.class);
+    private final ChatSessionStore chatSessionStore = mock(ChatSessionStore.class);
+    private final ChatMessageStore chatMessageStore = mock(ChatMessageStore.class);
     private final SessionSearchService service = service();
     private final ZonedDateTime now = ZonedDateTime.now();
 
@@ -47,63 +34,63 @@ class SessionSearchServiceTest {
         assertEquals(List.of(), service.search(search("  ", "user-1")));
         assertEquals(List.of(), service.search(search("the and for", "user-1")));
 
-        verify(chatSessionCollection, never()).find(any(Query.class));
+        verify(chatSessionStore, never()).find(any(ChatSessionQuery.class));
     }
 
     @Test
     void noCandidateConversationSkipsTheMessageQuery() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of());
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of());
 
         assertEquals(List.of(), service.search(search("terraform", "user-1")));
 
-        verify(chatMessageCollection, never()).find(any(Query.class));
+        verify(chatMessageStore, never()).find(any(ChatMessageQuery.class));
     }
 
     @Test
     void candidateConversationsAreScopedToOwnerAgentAndWindow() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of());
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of());
         var request = search("terraform", "user-1");
         request.agentId = "agent-1";
 
         service.search(request);
 
-        var filter = capturedSessionFilter();
-        assertEquals("user-1", filter.get("user_id").asString().getValue());
-        assertEquals("agent-1", filter.get("agent_id").asString().getValue());
-        assertTrue(filter.containsKey("deleted_at"), "a deleted conversation must stay out of the search");
-        assertTrue(filter.containsKey("last_message_at"), "without a bound window the scan has no anchor");
-        assertFalse(filter.containsKey("_id"), "a plain search looks at every conversation of the agent");
+        var query = capturedSessionQuery();
+        assertEquals("user-1", query.userId);
+        assertEquals(List.of("agent-1"), query.agentIds);
+        assertFalse(query.includeDeleted, "a deleted conversation must stay out of the search");
+        assertNotNull(query.from, "without a bound window the scan has no anchor");
+        assertNull(query.ids, "a plain search looks at every conversation of the agent");
     }
 
     @Test
     void widenedSearchDropsTheAgentScopeOnly() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of());
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of());
 
         service.search(search("terraform", "user-1"));
 
-        assertFalse(capturedSessionFilter().containsKey("agent_id"));
+        assertNull(capturedSessionQuery().agentIds);
     }
 
     @Test
     void drillDownPinsOneConversationById() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(session("session-2", "old chat", now.minusDays(1))));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(message("session-2", "user", "terraform notes", now.minusDays(1))));
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(session("session-2", "old chat", now.minusDays(1))));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(message("session-2", "user", "terraform notes", now.minusDays(1))));
         var request = search("terraform", "user-1");
         request.sessionId = "session-2";
 
         service.search(request);
 
-        var filter = capturedSessionFilter();
-        assertEquals("session-2", filter.get("_id").asString().getValue());
-        assertFalse(filter.containsKey("last_message_at"), "a pinned conversation is searched whatever its age");
+        var query = capturedSessionQuery();
+        assertEquals(List.of("session-2"), query.ids);
+        assertNull(query.from, "a pinned conversation is searched whatever its age");
     }
 
     @Test
     void onlyConversationsWithAMatchingMessageAreReported() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(
                 session("session-1", "terraform run", now.minusMinutes(10)),
                 session("session-2", "other chat", now.minusDays(2))));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(
                 message("session-1", "user", "apply the terraform stack", now.minusMinutes(12)),
                 message("session-2", "assistant", "unrelated answer", now.minusDays(2))));
 
@@ -120,10 +107,10 @@ class SessionSearchServiceTest {
 
     @Test
     void currentConversationIsExcluded() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(
                 session("session-current", "current chat", now),
                 session("session-old", "old chat", now.minusDays(3))));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(
                 message("session-current", "user", "terraform now", now),
                 message("session-old", "user", "terraform before", now.minusDays(3))));
         var request = search("terraform", "user-1");
@@ -137,10 +124,10 @@ class SessionSearchServiceTest {
 
     @Test
     void conversationsRankByMatchCountThenRecency() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(
                 session("session-old-many", "many", now.minusDays(5)),
                 session("session-recent", "recent", now)));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(
                 message("session-old-many", "user", "terraform and aks again", now.minusDays(5)),
                 message("session-old-many", "assistant", "the aks terraform plan", now.minusDays(5)),
                 message("session-recent", "user", "terraform only", now)));
@@ -154,10 +141,10 @@ class SessionSearchServiceTest {
 
     @Test
     void limitCapsTheReturnedConversations() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(
                 session("session-1", "one", now),
                 session("session-2", "two", now.minusMinutes(1))));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(
                 message("session-1", "user", "terraform", now),
                 message("session-2", "user", "terraform", now.minusMinutes(1))));
         var request = search("terraform", "user-1");
@@ -168,8 +155,8 @@ class SessionSearchServiceTest {
 
     @Test
     void pinnedConversationReturnsMoreExcerptsThanAPlainSearch() {
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(session("session-1", "many matches", now)));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(messages("session-1", 8));
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(session("session-1", "many matches", now)));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(messages("session-1", 8));
 
         var hits = service.search(search("terraform", "user-1"));
         assertEquals(8, hits.getFirst().matchCount);
@@ -184,8 +171,8 @@ class SessionSearchServiceTest {
     @Test
     void everyExcerptIsShortenedAroundTheMatch() {
         var longLine = "terraform".repeat(200);
-        when(chatSessionCollection.find(any(Query.class))).thenReturn(List.of(session("session-1", "long", now)));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(message("session-1", "user", longLine, now)));
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(session("session-1", "long", now)));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(message("session-1", "user", longLine, now)));
 
         var snippet = service.search(search("terraform", "user-1")).getFirst().snippets.getFirst();
 
@@ -195,10 +182,8 @@ class SessionSearchServiceTest {
 
     private SessionSearchService service() {
         var service = new SessionSearchService();
-        var store = new MongoChatSessionStore();
-        store.chatSessionCollection = chatSessionCollection;
-        service.chatSessionStore = store;
-        service.chatMessageStore = MongoChatMessageStore.of(chatMessageCollection);
+        service.chatSessionStore = chatSessionStore;
+        service.chatMessageStore = chatMessageStore;
         return service;
     }
 
@@ -209,17 +194,10 @@ class SessionSearchServiceTest {
         return request;
     }
 
-    private Map<String, BsonValue> capturedSessionFilter() {
-        var captor = ArgumentCaptor.forClass(Query.class);
-        verify(chatSessionCollection, atLeastOnce()).find(captor.capture());
-        var document = captor.getValue().filter.toBsonDocument(BsonDocument.class, CODECS);
-        var flat = new HashMap<String, BsonValue>();
-        if (document.containsKey("$and")) {
-            document.getArray("$and").forEach(clause -> clause.asDocument().forEach(flat::put));
-        } else {
-            document.forEach(flat::put);
-        }
-        return flat;
+    private ChatSessionQuery capturedSessionQuery() {
+        var captor = ArgumentCaptor.forClass(ChatSessionQuery.class);
+        verify(chatSessionStore, atLeastOnce()).find(captor.capture());
+        return captor.getValue();
     }
 
     private List<ChatMessage> messages(String sessionId, int count) {

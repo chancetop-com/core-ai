@@ -2,7 +2,6 @@ package ai.core.server.comparison.domain;
 
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.ToolRef;
-import core.framework.mongo.Field;
 
 import java.util.List;
 
@@ -13,12 +12,9 @@ import java.util.List;
  * @author stephen
  */
 public class ComparisonVariant {
-    @Field(name = "label")
     public String label;
 
-    @Field(name = "config")
     public AgentPublishedConfig config;
 
-    @Field(name = "effective_tools")
     public List<ToolRef> effectiveTools;
 }

@@ -1,9 +1,5 @@
 package ai.core.server.asynctask;
 
-import core.framework.mongo.Collection;
-import core.framework.mongo.Field;
-import core.framework.mongo.Id;
-
 import java.time.ZonedDateTime;
 
 /**
@@ -12,14 +8,10 @@ import java.time.ZonedDateTime;
  *
  * @author stephen
  */
-@Collection(name = "async_tool_tasks")
 public class AsyncToolTaskRecord {
-    @Id
     public String id;
 
-    @Field(name = "data")
     public String data;
 
-    @Field(name = "updated_at")
     public ZonedDateTime updatedAt;
 }

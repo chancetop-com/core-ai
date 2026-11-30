@@ -1,18 +1,16 @@
 package ai.core.server.settings;
 
 import ai.core.api.server.settings.SystemSettingsRequest;
-import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.domain.User;
+import ai.core.server.gateway.GatewayModelStore;
 import ai.core.server.gateway.GatewaySecretProtector;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
-import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,23 +26,22 @@ import static org.mockito.Mockito.when;
 class SystemSettingsServiceTest {
     private SystemSettingsService service;
     private SystemSettingsStore settings;
-    private MongoCollection<GatewayModelConfig> models;
+    private GatewayModelStore models;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new SystemSettingsService();
         settings = mock(SystemSettingsStore.class);
-        var users = (MongoCollection<User>) mock(MongoCollection.class);
-        models = (MongoCollection<GatewayModelConfig>) mock(MongoCollection.class);
+        var users = mock(UserStore.class);
+        models = mock(GatewayModelStore.class);
 
         var admin = new User();
         admin.role = "admin";
         when(users.get("admin")).thenReturn(Optional.of(admin));
 
         service.systemSettingsStore = settings;
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
-        service.gatewayModelStore = ai.core.server.gateway.MongoGatewayModelStore.of(models);
+        service.userStore = users;
+        service.gatewayModelStore = models;
         service.secretProtector = mock(GatewaySecretProtector.class);
     }
 
@@ -100,7 +97,9 @@ class SystemSettingsServiceTest {
         existing.imageGenerationModel = "gemini-3.1-flash-image";
         existing.videoGenerationModel = "bytedance-seedance-2-5";
         when(settings.get("default")).thenReturn(Optional.of(existing));
-        when(models.find(any(Query.class))).thenReturn(List.of(mediaModel("gemini-3.1-flash-image")));
+        when(models.existsEnabledModel("deepseek-v4-pro")).thenReturn(Boolean.TRUE);
+        when(models.existsEnabledModel("gemini-3.1-flash-image")).thenReturn(Boolean.TRUE);
+        when(models.existsEnabledModel("bytedance-seedance-2-5")).thenReturn(Boolean.TRUE);
 
         assertEquals("deepseek-v4-pro", service.configuredLlmModel());
         assertEquals("gemini-3.1-flash-image", service.imageGenerationModel());
@@ -114,7 +113,7 @@ class SystemSettingsServiceTest {
         existing.llmModel = "deepseek-v4-pro";
         existing.imageGenerationModel = "gemini-3.1-flash-image";
         when(settings.get("default")).thenReturn(Optional.of(existing));
-        when(models.find(any(Query.class))).thenReturn(List.of());
+        when(models.existsEnabledModel(any())).thenReturn(Boolean.FALSE);
 
         assertNull(service.configuredLlmModel());
         assertNull(service.imageGenerationModel());
@@ -123,7 +122,8 @@ class SystemSettingsServiceTest {
     @Test
     void persistsSpeechDefaultsWhenModelsAreEnabled() {
         when(settings.get("default")).thenReturn(Optional.empty());
-        when(models.find(any(Query.class))).thenReturn(List.of(mediaModel("asr-1"), mediaModel("tts-1")));
+        when(models.existsEnabledModelWithEndpoint("asr-1", "audio.transcriptions")).thenReturn(Boolean.TRUE);
+        when(models.existsEnabledModelWithEndpoint("tts-1", "audio.speech")).thenReturn(Boolean.TRUE);
         var request = new SystemSettingsRequest();
         request.speechTranscriptionModel = "asr-1";
         request.speechSynthesisModel = "tts-1";
@@ -141,7 +141,7 @@ class SystemSettingsServiceTest {
     @Test
     void rejectsSpeechDefaultsForUnknownModels() {
         when(settings.get("default")).thenReturn(Optional.empty());
-        when(models.find(any(Query.class))).thenReturn(List.of());
+        when(models.existsEnabledModelWithEndpoint("missing-asr", "audio.transcriptions")).thenReturn(Boolean.FALSE);
         var request = new SystemSettingsRequest();
         request.speechTranscriptionModel = "missing-asr";
 
@@ -160,16 +160,13 @@ class SystemSettingsServiceTest {
     @Test
     void mediaModelGuardAcceptsLegacyRowsWithoutTheEnabledField() {
         when(settings.get("default")).thenReturn(Optional.empty());
-        when(models.find(any(Query.class))).thenReturn(List.of(mediaModel("legacy-image")));
+        when(models.existsEnabledModel("legacy-image")).thenReturn(Boolean.TRUE);
         var request = new SystemSettingsRequest();
         request.imageGenerationModel = "legacy-image";
 
         service.update(request, "admin");
 
-        var query = ArgumentCaptor.forClass(Query.class);
-        verify(models).find(query.capture());
-        var filter = query.getValue().filter.toBsonDocument().toJson().replaceAll("\\s+", "");
-        assertTrue(filter.contains("\"$ne\":false"), "a model without the enabled field still routes, so the settings guard must not require enabled=true: " + filter);
+        verify(models).existsEnabledModel("legacy-image");
     }
 
     @Test
@@ -335,11 +332,5 @@ class SystemSettingsServiceTest {
         var tooLarge = new SystemSettingsRequest();
         tooLarge.sandboxAttachmentMaxBytes = SandboxAttachmentLimit.MAX_BYTES + 1;
         assertThrows(BadRequestException.class, () -> service.update(tooLarge, "admin"));
-    }
-
-    private GatewayModelConfig mediaModel(String modelId) {
-        var config = new GatewayModelConfig();
-        config.modelId = modelId;
-        return config;
     }
 }

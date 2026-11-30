@@ -1,12 +1,12 @@
 package ai.core.server.workflow;
 
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.WorkflowDefinition;
 import ai.core.server.domain.WorkflowDefinitionStatus;
-import core.framework.mongo.MongoCollection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -25,17 +25,16 @@ class WorkflowPublishServiceTest {
     private WorkflowVersionStore versionStore;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         WorkflowDefinitionStore definitionStore = mock(WorkflowDefinitionStore.class);
-        MongoCollection<AgentDefinition> agentCollection = mock(MongoCollection.class);
+        AgentDefinitionStore agentDefinitionStore = mock(AgentDefinitionStore.class);
         versionStore = mock(WorkflowVersionStore.class);
         var workflow = workflow();
         var agent = agent();
         when(definitionStore.get(workflow.id)).thenReturn(Optional.of(workflow));
-        when(agentCollection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get(agent.id)).thenReturn(Optional.of(agent));
         var snapshots = new WorkflowAgentSnapshotService();
-        snapshots.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(agentCollection);
+        snapshots.agentDefinitionStore = agentDefinitionStore;
         snapshots.qualityGate = new ai.core.server.quality.PassThroughQualityGate();
         snapshots.skillService = mock(ai.core.server.skill.SkillService.class);
         publishService = new WorkflowPublishService();

@@ -1,7 +1,5 @@
 package ai.core.server.skill;
 
-import ai.core.server.domain.SkillDefinition;
-import core.framework.mongo.MongoCollection;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -111,7 +109,7 @@ class SkillRepoManagerTest {
     }
 
     private SkillRepoManager manager() {
-        return new SkillRepoManager(MongoSkillStore.of(skillCollection()), mock(SkillBlobStore.class));
+        return new SkillRepoManager(mock(SkillStore.class), mock(SkillBlobStore.class));
     }
 
     private void gitPack(Path dir, FileTime lastModified) throws IOException {
@@ -123,10 +121,5 @@ class SkillRepoManagerTest {
             }
         }
         pack.toFile().setWritable(false);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<SkillDefinition> skillCollection() {
-        return (MongoCollection<SkillDefinition>) mock(MongoCollection.class);
     }
 }

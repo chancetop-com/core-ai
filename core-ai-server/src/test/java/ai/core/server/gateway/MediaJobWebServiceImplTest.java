@@ -4,12 +4,12 @@ import ai.core.api.server.media.ListMediaJobsRequest;
 import ai.core.server.domain.MediaJob;
 import ai.core.server.domain.MediaJobInput;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.user.UserStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -26,31 +26,30 @@ import static org.mockito.Mockito.when;
 class MediaJobWebServiceImplTest {
     private MediaJobWebServiceImpl service;
     private MediaJobService mediaJobService;
-    private MongoCollection<User> userCollection;
+    private UserStore userStore;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new MediaJobWebServiceImpl();
         mediaJobService = mock(MediaJobService.class);
-        userCollection = (MongoCollection<User>) mock(MongoCollection.class);
+        userStore = mock(UserStore.class);
         service.mediaJobService = mediaJobService;
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
-        when(userCollection.find(any(Query.class))).thenReturn(List.of());
+        service.userStore = userStore;
+        when(userStore.listByIds(any())).thenReturn(List.of());
     }
 
     @Test
     void listResolvesOwnerDisplayNames() {
         when(mediaJobService.list(anyInt(), anyInt(), any(), any(), any()))
             .thenReturn(new MediaJobService.MediaJobList(2, List.of(job("job-1", "user-1"), job("job-2", "user-2"))));
-        when(userCollection.find(any(Query.class))).thenReturn(List.of(user("user-1", "Alice")));
+        when(userStore.listByIds(any())).thenReturn(List.of(user("user-1", "Alice")));
 
         var response = service.list(new ListMediaJobsRequest());
 
         assertEquals(2, response.total);
         assertEquals("Alice", response.jobs.getFirst().userName);
         assertNull(response.jobs.get(1).userName);
-        verify(userCollection).find(any(Query.class));
+        verify(userStore).listByIds(Set.of("user-1", "user-2"));
     }
 
     @Test
@@ -61,7 +60,7 @@ class MediaJobWebServiceImplTest {
         var response = service.list(new ListMediaJobsRequest());
 
         assertNull(response.jobs.getFirst().userName);
-        verify(userCollection, never()).find(any(Query.class));
+        verify(userStore, never()).listByIds(any());
     }
 
     @Test

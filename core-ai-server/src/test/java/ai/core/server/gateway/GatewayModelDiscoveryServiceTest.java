@@ -1,12 +1,10 @@
 package ai.core.server.gateway;
 
-import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.domain.User;
+import ai.core.server.user.UserStore;
 import core.framework.http.HTTPRequest;
 import core.framework.http.HTTPResponse;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -18,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -139,22 +136,21 @@ class GatewayModelDiscoveryServiceTest {
         assertEquals("2023-06-01", service.captured.headers.get("anthropic-version"));
     }
 
-    @SuppressWarnings("unchecked")
     private CapturingGatewayModelDiscoveryService service(GatewayProviderConfig provider, String responseBody) {
         var service = new CapturingGatewayModelDiscoveryService(responseBody);
-        var providers = (MongoCollection<GatewayProviderConfig>) mock(MongoCollection.class);
-        var models = (MongoCollection<GatewayModelConfig>) mock(MongoCollection.class);
-        service.providerStore = MongoGatewayProviderStore.of(providers);
-        service.modelStore = MongoGatewayModelStore.of(models);
-        var users = (MongoCollection<User>) mock(MongoCollection.class);
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        var providerStore = mock(GatewayProviderStore.class);
+        var modelStore = mock(GatewayModelStore.class);
+        var userStore = mock(UserStore.class);
+        service.providerStore = providerStore;
+        service.modelStore = modelStore;
+        service.userStore = userStore;
         service.secretProtector = new GatewaySecretProtector("test-secret");
-        when(providers.get(provider.id)).thenReturn(Optional.of(provider));
-        when(models.find(any(Query.class))).thenReturn(List.of());
+        when(providerStore.get(provider.id)).thenReturn(Optional.of(provider));
+        when(modelStore.listByProviderId(provider.id)).thenReturn(List.of());
         var admin = new User();
         admin.id = "admin-1";
         admin.role = "admin";
-        when(users.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
         return service;
     }
 

@@ -5,8 +5,7 @@ import ai.core.api.server.gateway.ImportGatewayModelsRequest;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
@@ -28,8 +27,8 @@ import static org.mockito.Mockito.when;
 
 @SuppressWarnings("PMD.SingularField")
 class GatewayModelServiceTest {
-    private MongoCollection<GatewayModelConfig> gatewayModelCollection;
-    private MongoCollection<GatewayProviderConfig> gatewayProviderCollection;
+    private GatewayModelStore modelStore;
+    private GatewayProviderStore providerStore;
 
     @Test
     void createAppliesDefaultsAndNormalizesEndpointTypes() {
@@ -48,7 +47,7 @@ class GatewayModelServiceTest {
         assertEquals(100L, view.priority);
 
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).insert(captor.capture());
+        verify(modelStore).insert(captor.capture());
         assertEquals(Boolean.TRUE, captor.getValue().enabled);
     }
 
@@ -64,7 +63,7 @@ class GatewayModelServiceTest {
         var view = service.create(request, "admin-1");
 
         assertEquals(Boolean.TRUE, view.messagesFallback);
-        verify(gatewayModelCollection).update(any(org.bson.conversions.Bson.class), any(org.bson.conversions.Bson.class));
+        verify(modelStore).clearMessagesFallbackExcept(view.id);
     }
 
     @Test
@@ -96,7 +95,7 @@ class GatewayModelServiceTest {
         var backup = new GatewayModelConfig();
         backup.id = "backup-1";
         backup.modelId = "gpt-6";
-        when(gatewayModelCollection.find(any(org.bson.conversions.Bson.class))).thenReturn(List.of(backup));
+        when(modelStore.listByModelId("gpt-6")).thenReturn(List.of(backup));
 
         var request = new GatewayModelRequest();
         request.modelId = "deepseek-chat";
@@ -108,7 +107,7 @@ class GatewayModelServiceTest {
 
         assertEquals(List.of("gpt-6"), view.fallbackModelIds);
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).insert(captor.capture());
+        verify(modelStore).insert(captor.capture());
         assertEquals(List.of("gpt-6"), captor.getValue().fallbackModelIds);
     }
 
@@ -150,7 +149,7 @@ class GatewayModelServiceTest {
         existing.contextWindow = 128_000L;
         existing.inputPricePer1MTokens = 1.25D;
         existing.outputPricePer1MTokens = 5D;
-        when(gatewayModelCollection.get("model-1")).thenReturn(Optional.of(existing));
+        when(modelStore.get("model-1")).thenReturn(Optional.of(existing));
 
         var request = new GatewayModelRequest();
         request.fields = Map.of("priority", Boolean.TRUE, "contextWindow", Boolean.TRUE, "inputPricePer1MTokens", Boolean.TRUE, "outputPricePer1MTokens", Boolean.TRUE);
@@ -158,7 +157,7 @@ class GatewayModelServiceTest {
         service.update("model-1", request, "admin-1");
 
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).replace(captor.capture());
+        verify(modelStore).replace(captor.capture());
         assertEquals(100L, captor.getValue().priority);
         assertNull(captor.getValue().contextWindow);
         assertNull(captor.getValue().inputPricePer1MTokens);
@@ -178,7 +177,7 @@ class GatewayModelServiceTest {
 
         assertEquals("json_object", view.responseFormat);
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).insert(captor.capture());
+        verify(modelStore).insert(captor.capture());
         assertEquals("json_object", captor.getValue().responseFormat);
     }
 
@@ -205,7 +204,7 @@ class GatewayModelServiceTest {
         existing.endpointTypes = List.of("chat.completions");
         existing.enabled = Boolean.TRUE;
         existing.responseFormat = "json_object";
-        when(gatewayModelCollection.get("model-1")).thenReturn(Optional.of(existing));
+        when(modelStore.get("model-1")).thenReturn(Optional.of(existing));
 
         var request = new GatewayModelRequest();
         request.fields = Map.of("responseFormat", Boolean.TRUE);
@@ -213,7 +212,7 @@ class GatewayModelServiceTest {
         service.update("model-1", request, "admin-1");
 
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).replace(captor.capture());
+        verify(modelStore).replace(captor.capture());
         assertNull(captor.getValue().responseFormat);
     }
 
@@ -230,7 +229,7 @@ class GatewayModelServiceTest {
 
         assertEquals(1D, view.temperature);
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).insert(captor.capture());
+        verify(modelStore).insert(captor.capture());
         assertEquals(1D, captor.getValue().temperature);
     }
 
@@ -257,7 +256,7 @@ class GatewayModelServiceTest {
         existing.endpointTypes = List.of("chat.completions");
         existing.enabled = Boolean.TRUE;
         existing.temperature = 1D;
-        when(gatewayModelCollection.get("model-1")).thenReturn(Optional.of(existing));
+        when(modelStore.get("model-1")).thenReturn(Optional.of(existing));
 
         var request = new GatewayModelRequest();
         request.fields = Map.of("temperature", Boolean.TRUE);
@@ -265,7 +264,7 @@ class GatewayModelServiceTest {
         service.update("model-1", request, "admin-1");
 
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).replace(captor.capture());
+        verify(modelStore).replace(captor.capture());
         assertNull(captor.getValue().temperature);
     }
 
@@ -280,13 +279,13 @@ class GatewayModelServiceTest {
         existing.endpointTypes = List.of("chat.completions");
         existing.enabled = Boolean.TRUE;
         existing.isDefault = Boolean.TRUE;
-        when(gatewayModelCollection.get("model-1")).thenReturn(Optional.of(existing));
+        when(modelStore.get("model-1")).thenReturn(Optional.of(existing));
 
         var view = service.updateDefault("model-1", false, "admin-1");
 
         assertEquals(Boolean.FALSE, view.isDefault);
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).replace(captor.capture());
+        verify(modelStore).replace(captor.capture());
         assertEquals(Boolean.FALSE, captor.getValue().isDefault);
     }
 
@@ -301,12 +300,12 @@ class GatewayModelServiceTest {
         existing.endpointTypes = List.of("chat.completions");
         existing.enabled = Boolean.TRUE;
         existing.isDefault = Boolean.FALSE;
-        when(gatewayModelCollection.get("model-1")).thenReturn(Optional.of(existing));
+        when(modelStore.get("model-1")).thenReturn(Optional.of(existing));
 
         var view = service.updateDefault("model-1", false, "admin-1");
 
         assertEquals(Boolean.FALSE, view.isDefault);
-        verify(gatewayModelCollection, never()).replace(any(GatewayModelConfig.class));
+        verify(modelStore, never()).replace(any(GatewayModelConfig.class));
     }
 
     @Test
@@ -320,7 +319,7 @@ class GatewayModelServiceTest {
     void importUsesOfficialModelIdAsDefaultAlias() {
         var service = serviceWithUser(admin("admin-1"), provider("provider-1", "LiteLLM"));
         service.gatewayModelDiscoveryService = new StubModelDiscoveryService();
-        when(gatewayModelCollection.find(any(Query.class))).thenReturn(List.of());
+        when(modelStore.listByProviderId("provider-1")).thenReturn(List.of());
         var request = new ImportGatewayModelsRequest();
         var model = new ImportGatewayModelsRequest.Model();
         model.upstreamModel = "deepseek/deepseek-chat";
@@ -338,7 +337,7 @@ class GatewayModelServiceTest {
         assertEquals(1D, response.models.get(0).inputPricePer1MTokens);
 
         var captor = ArgumentCaptor.forClass(GatewayModelConfig.class);
-        verify(gatewayModelCollection).insert(captor.capture());
+        verify(modelStore).insert(captor.capture());
         assertEquals("deepseek/deepseek-chat", captor.getValue().modelId);
     }
 
@@ -494,23 +493,22 @@ class GatewayModelServiceTest {
         return provider;
     }
 
-    @SuppressWarnings("unchecked")
     private GatewayModelService serviceWithUser(User user, GatewayProviderConfig provider) {
         var service = new GatewayModelService();
-        gatewayModelCollection = (MongoCollection<GatewayModelConfig>) mock(MongoCollection.class);
-        gatewayProviderCollection = (MongoCollection<GatewayProviderConfig>) mock(MongoCollection.class);
-        service.modelStore = MongoGatewayModelStore.of(gatewayModelCollection);
-        service.providerStore = MongoGatewayProviderStore.of(gatewayProviderCollection);
-        var users = (MongoCollection<User>) mock(MongoCollection.class);
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
-        when(users.get(user.id)).thenReturn(Optional.of(user));
-        when(gatewayModelCollection.find(any(Query.class))).thenReturn(List.of());
+        modelStore = mock(GatewayModelStore.class);
+        providerStore = mock(GatewayProviderStore.class);
+        var userStore = mock(UserStore.class);
+        service.modelStore = modelStore;
+        service.providerStore = providerStore;
+        service.userStore = userStore;
+        when(userStore.get(user.id)).thenReturn(Optional.of(user));
+        when(modelStore.listByProviderId(any())).thenReturn(List.of());
         if (provider != null) {
-            when(gatewayProviderCollection.get(provider.id)).thenReturn(Optional.of(provider));
-            when(gatewayProviderCollection.find(any(Query.class))).thenReturn(List.of(provider));
+            when(providerStore.get(provider.id)).thenReturn(Optional.of(provider));
+            when(providerStore.listAll()).thenReturn(List.of(provider));
         } else {
-            when(gatewayProviderCollection.get("missing")).thenReturn(Optional.empty());
-            when(gatewayProviderCollection.find(any(Query.class))).thenReturn(List.of());
+            when(providerStore.get("missing")).thenReturn(Optional.empty());
+            when(providerStore.listAll()).thenReturn(List.of());
         }
         return service;
     }

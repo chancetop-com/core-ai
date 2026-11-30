@@ -8,14 +8,9 @@ import ai.core.api.server.workflow.WorkflowAgentOptionView;
 import ai.core.server.agent.AgentDefinitionQuery;
 import ai.core.server.agent.AgentNameKey;
 import ai.core.server.domain.AgentDefinition;
-import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
-import com.mongodb.client.model.Filters;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
-import org.bson.conversions.Bson;
-
-import java.util.regex.Pattern;
 
 /**
  * @author Xander
@@ -23,27 +18,6 @@ import java.util.regex.Pattern;
 public class WorkflowAgentOptionService {
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 50;
-
-    static Bson filter(String scope, DefinitionType type, String query, String userId) {
-        Bson scopeFilter = switch (scope) {
-            case "mine" -> Filters.and(
-                Filters.eq("user_id", userId),
-                Filters.ne("system_default", Boolean.TRUE),
-                Filters.eq("type", type));
-            case "shared" -> Filters.and(
-                Filters.eq("status", AgentStatus.PUBLISHED),
-                Filters.exists("published_config", true),
-                Filters.ne("published_config", null),
-                Filters.eq("type", type),
-                Filters.eq("forked_from", null),
-                Filters.or(Filters.eq("system_default", Boolean.TRUE), Filters.ne("user_id", userId)));
-            default -> throw new BadRequestException("invalid scope: " + scope);
-        };
-        var prefix = AgentNameKey.normalize(query);
-        if (prefix.isEmpty()) return scopeFilter;
-        return Filters.and(scopeFilter,
-            Filters.regex("name_key", Pattern.compile("^" + Pattern.quote(prefix))));
-    }
 
     static WorkflowAgentOptionView toView(AgentDefinition agent, String userId) {
         var view = new WorkflowAgentOptionView();

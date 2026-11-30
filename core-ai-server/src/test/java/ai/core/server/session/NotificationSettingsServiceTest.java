@@ -8,7 +8,8 @@ import ai.core.server.channel.ChannelOutboundAdapter;
 import ai.core.server.channel.ChannelRegistry;
 import ai.core.server.channel.UserChannelTargetStore;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
+import ai.core.server.domain.UserChannelTarget;
+import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.Test;
 
@@ -69,7 +70,7 @@ class NotificationSettingsServiceTest {
         var harness = harness();
         harness.channels.put("qq", channel("qq", "openclaw", Boolean.TRUE, USER_ID));
         when(harness.registry.outbound("openclaw")).thenReturn(mock(ChannelOutboundAdapter.class));
-        var target = new ai.core.server.domain.UserChannelTarget();
+        var target = new UserChannelTarget();
         target.userId = USER_ID;
         target.channelId = "qq";
         target.recipient = "qqbot:c2c:OPENID";
@@ -160,10 +161,9 @@ class NotificationSettingsServiceTest {
         return channel;
     }
 
-    @SuppressWarnings("unchecked")
     private Harness harness() {
         var service = new NotificationSettingsService();
-        var users = (MongoCollection<User>) mock(MongoCollection.class);
+        var users = mock(UserStore.class);
         var store = mock(ChannelConfigStore.class);
         var registry = mock(ChannelRegistry.class);
         var targets = mock(UserChannelTargetStore.class);
@@ -174,14 +174,14 @@ class NotificationSettingsServiceTest {
         when(store.all()).thenAnswer(invocation -> Map.copyOf(channels));
         when(store.load(anyString())).thenAnswer(invocation -> channels.get((String) invocation.getArgument(0)));
 
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        service.userStore = users;
         service.channelConfigStore = store;
         service.channelRegistry = registry;
         service.userChannelTargetStore = targets;
         return new Harness(service, users, targets, user, channels, registry);
     }
 
-    private record Harness(NotificationSettingsService service, MongoCollection<User> users,
+    private record Harness(NotificationSettingsService service, UserStore users,
                            UserChannelTargetStore targetStore, User user,
                            Map<String, ChannelConfigView> channels, ChannelRegistry registry) {
     }

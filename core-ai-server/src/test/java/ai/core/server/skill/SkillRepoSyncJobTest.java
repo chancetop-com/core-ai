@@ -6,8 +6,6 @@ import ai.core.server.domain.SkillSourceType;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.skill.quality.SkillQualityGateException;
 import ai.core.server.skill.quality.SkillQualityReport;
-import core.framework.mongo.MongoCollection;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -24,12 +22,12 @@ class SkillRepoSyncJobTest {
 
     @Test
     void syncsRepoSkillsAndDefersARepoThatKeepsFailing() {
-        var collection = skillCollection();
-        when(collection.find(any(Bson.class))).thenReturn(List.of(repoSkill()));
+        var skillStore = mock(SkillStore.class);
+        when(skillStore.listBySourceType(SkillSourceType.REPO)).thenReturn(List.of(repoSkill()));
         var service = mock(SkillService.class);
         when(service.syncFromRepoIfChanged("repo-1")).thenThrow(new RuntimeException("cannot read remote head"));
         // interval 0 keeps every tick due so the backoff behavior is isolated from the interval throttle
-        var job = job(service, collection, settingsService(true, 0));
+        var job = job(service, skillStore, settingsService(true, 0));
 
         job.execute(null);
         job.execute(null);
@@ -40,10 +38,10 @@ class SkillRepoSyncJobTest {
 
     @Test
     void syncsEveryRepoSkillInTheCatalog() {
-        var collection = skillCollection();
-        when(collection.find(any(Bson.class))).thenReturn(List.of(repoSkill(), repoSkill("repo-2")));
+        var skillStore = mock(SkillStore.class);
+        when(skillStore.listBySourceType(SkillSourceType.REPO)).thenReturn(List.of(repoSkill(), repoSkill("repo-2")));
         var service = mock(SkillService.class);
-        var job = job(service, collection, settingsService(true, 30));
+        var job = job(service, skillStore, settingsService(true, 30));
 
         job.execute(null);
 
@@ -53,23 +51,23 @@ class SkillRepoSyncJobTest {
 
     @Test
     void scheduledSyncStopsWhenDisabledButTempDirHousekeepingContinues() {
-        var collection = skillCollection();
+        var skillStore = mock(SkillStore.class);
         var service = mock(SkillService.class);
-        var job = job(service, collection, settingsService(false, 30));
+        var job = job(service, skillStore, settingsService(false, 30));
 
         job.execute(null);
 
         verify(service, times(1)).sweepStaleRepoTempDirs();
         verify(service, never()).syncFromRepoIfChanged(any());
-        verify(collection, never()).find(any(Bson.class));
+        verify(skillStore, never()).listBySourceType(any());
     }
 
     @Test
     void waitsForTheConfiguredIntervalBetweenSweeps() {
-        var collection = skillCollection();
-        when(collection.find(any(Bson.class))).thenReturn(List.of(repoSkill()));
+        var skillStore = mock(SkillStore.class);
+        when(skillStore.listBySourceType(SkillSourceType.REPO)).thenReturn(List.of(repoSkill()));
         var service = mock(SkillService.class);
-        var job = job(service, collection, settingsService(true, 30));
+        var job = job(service, skillStore, settingsService(true, 30));
 
         job.execute(null);
         job.execute(null);
@@ -79,12 +77,12 @@ class SkillRepoSyncJobTest {
 
     @Test
     void qualityRejectionIsolatesBadSkillWithoutBackingOffSiblingInSameRepo() {
-        var collection = skillCollection();
-        when(collection.find(any(Bson.class))).thenReturn(List.of(repoSkill("bad-skill"), repoSkill("good-skill")));
+        var skillStore = mock(SkillStore.class);
+        when(skillStore.listBySourceType(SkillSourceType.REPO)).thenReturn(List.of(repoSkill("bad-skill"), repoSkill("good-skill")));
         var service = mock(SkillService.class);
         var report = new SkillQualityReport();
         when(service.syncFromRepoIfChanged("bad-skill")).thenThrow(SkillQualityGateException.rejected(report));
-        var job = job(service, collection, settingsService(true, 0));
+        var job = job(service, skillStore, settingsService(true, 0));
 
         job.execute(null);
 
@@ -92,10 +90,10 @@ class SkillRepoSyncJobTest {
         verify(service, times(1)).syncFromRepoIfChanged("good-skill");
     }
 
-    private SkillRepoSyncJob job(SkillService service, MongoCollection<SkillDefinition> collection, SystemSettingsService settings) {
+    private SkillRepoSyncJob job(SkillService service, SkillStore skillStore, SystemSettingsService settings) {
         var job = new SkillRepoSyncJob();
         job.skillService = service;
-        job.skillStore = MongoSkillStore.of(collection);
+        job.skillStore = skillStore;
         job.systemSettingsService = settings;
         return job;
     }
@@ -124,10 +122,5 @@ class SkillRepoSyncJobTest {
         config.branch = "main";
         skill.repoConfig = config;
         return skill;
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<SkillDefinition> skillCollection() {
-        return (MongoCollection<SkillDefinition>) mock(MongoCollection.class);
     }
 }

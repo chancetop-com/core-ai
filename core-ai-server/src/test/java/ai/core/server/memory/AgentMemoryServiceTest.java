@@ -2,9 +2,11 @@ package ai.core.server.memory;
 
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.memory.experiment.MemoryLayer;
+import ai.core.server.session.ChatMessageQuery;
+import ai.core.server.session.ChatMessageStore;
+import ai.core.server.trace.TraceQuery;
+import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.domain.Trace;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import org.junit.jupiter.api.Test;
 
 import java.time.ZonedDateTime;
@@ -24,14 +26,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentMemoryServiceTest {
-    private final MongoCollection<AgentMemory> memoryCollection = memoryCollection();
-    private final MongoCollection<Trace> traceCollection = traceCollection();
-    private final MongoCollection<ChatMessage> chatMessageCollection = chatMessageCollection();
+    private final AgentMemoryStore memoryStore = mock(AgentMemoryStore.class);
+    private final TraceStore traceStore = mock(TraceStore.class);
+    private final ChatMessageStore chatMessageStore = mock(ChatMessageStore.class);
     private final AgentMemoryService service = service();
 
     @Test
     void rememberKnowledgeStoresTheStatementAsKnowledge() {
-        when(memoryCollection.find(any(Query.class))).thenReturn(List.of());
+        when(memoryStore.findByAgentIdAndLayer("agent-1", "knowledge")).thenReturn(List.of());
 
         var result = service.rememberKnowledge("agent-1", "  The user prefers metric units  ", "USER_PREFERENCE");
 
@@ -41,12 +43,12 @@ class AgentMemoryServiceTest {
         assertEquals("USER_PREFERENCE", stored.type);
         assertEquals(MemoryLayer.KNOWLEDGE, stored.layer);
         assertEquals("The user prefers metric units", stored.content);
-        verify(memoryCollection).insert(stored);
+        verify(memoryStore).insert(stored);
     }
 
     @Test
     void unknownTypeFallsBackToDomainKnowledge() {
-        when(memoryCollection.find(any(Query.class))).thenReturn(List.of());
+        when(memoryStore.findByAgentIdAndLayer("agent-1", "knowledge")).thenReturn(List.of());
 
         var result = service.rememberKnowledge("agent-1", "the tenant is acme-prod", "SOMETHING_ELSE");
 
@@ -56,19 +58,19 @@ class AgentMemoryServiceTest {
     @Test
     void repeatedStatementIsNotStoredTwice() {
         var existing = knowledge("agent-1", "The user prefers metric units");
-        when(memoryCollection.find(any(Query.class))).thenReturn(List.of(existing));
+        when(memoryStore.findByAgentIdAndLayer("agent-1", "knowledge")).thenReturn(List.of(existing));
 
         var result = service.rememberKnowledge("agent-1", "  the user   prefers metric units ", "USER_PREFERENCE");
 
         assertEquals(RememberResult.Status.ALREADY_EXISTS, result.status());
         assertSame(existing, result.memory());
-        verify(memoryCollection, never()).insert(any());
+        verify(memoryStore, never()).insert(any());
     }
 
     @Test
     void findIsScopedToTheOwningAgent() {
         var memory = knowledge("agent-1", "the user prefers metric units");
-        when(memoryCollection.get("memory-1")).thenReturn(Optional.of(memory));
+        when(memoryStore.get("memory-1")).thenReturn(Optional.of(memory));
 
         assertSame(memory, service.find("agent-1", "memory-1"));
         assertNull(service.find("agent-2", "memory-1"));
@@ -79,7 +81,7 @@ class AgentMemoryServiceTest {
     void sourceTracesAreResolvedByStartTime() {
         var later = trace("trace-2", ZonedDateTime.parse("2026-09-17T10:00:00Z"));
         var earlier = trace("trace-1", ZonedDateTime.parse("2026-09-17T09:00:00Z"));
-        when(traceCollection.find(any(Query.class))).thenReturn(List.of(later, earlier));
+        when(traceStore.list(any(TraceQuery.class))).thenReturn(List.of(later, earlier));
 
         var traces = service.sourceTraces(List.of("trace-1", "trace-2", "trace-archived"));
 
@@ -87,17 +89,17 @@ class AgentMemoryServiceTest {
     }
 
     @Test
-    void sourceTracesWithoutIdsDoesNotQueryMongo() {
+    void sourceTracesWithoutIdsDoesNotQueryStore() {
         assertTrue(service.sourceTraces(null).isEmpty());
         assertTrue(service.sourceTraces(List.of()).isEmpty());
-        verify(traceCollection, never()).find(any(Query.class));
+        verify(traceStore, never()).list(any(TraceQuery.class));
     }
 
     @Test
     void evidenceKeepsTheConversationAndToolCalls() {
         var trace = trace("trace-1", ZonedDateTime.parse("2026-09-17T09:00:00Z"));
         trace.completedAt = ZonedDateTime.parse("2026-09-17T09:05:00Z");
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(
                 message("user", "deploy the tenant", null),
                 message("agent", "deployed it", List.of(toolCall("bash", "{\"command\":\"kubectl apply\"}", "ok")))
         ));
@@ -118,7 +120,7 @@ class AgentMemoryServiceTest {
             messages.add(message("user", "message-" + i, null));
         }
         messages.add(message("agent", "last turn", List.of(toolCall("bash", "{}", "x".repeat(600)))));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(messages);
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(messages);
 
         var evidence = service.renderEvidence(trace);
 
@@ -131,7 +133,7 @@ class AgentMemoryServiceTest {
 
     @Test
     void evidenceWithoutRetainedConversationSaysSo() {
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of());
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of());
 
         var evidence = service.renderEvidence(trace("trace-1", ZonedDateTime.now()));
 
@@ -139,21 +141,22 @@ class AgentMemoryServiceTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void dedupeExactDuplicatesKeepsTheNewestRowPerLayer() {
         var older = knowledge("agent-1", "same fact");
         older.id = "old";
         var newer = knowledge("agent-1", "  Same   Fact ");
         newer.id = "new";
-        when(memoryCollection.find(any(Query.class))).thenReturn(
-                List.of(older, newer),
-                List.of(),
-                List.of());
+        when(memoryStore.findByAgentIdAndLayer("agent-1", "knowledge"))
+                .thenReturn(List.of(older, newer));
+        when(memoryStore.findByAgentIdAndLayer("agent-1", "methods"))
+                .thenReturn(List.of());
+        when(memoryStore.findByAgentIdAndLayer("agent-1", "trajectories"))
+                .thenReturn(List.of());
 
         int removed = service.dedupeExactDuplicates("agent-1");
 
         assertEquals(1, removed);
-        verify(memoryCollection).delete("old");
+        verify(memoryStore).delete("old");
     }
 
     private AgentMemory knowledge(String agentId, String content) {
@@ -196,31 +199,9 @@ class AgentMemoryServiceTest {
 
     private AgentMemoryService service() {
         var service = new AgentMemoryService();
-        service.memoryStore = MongoAgentMemoryStore.of(memoryCollection, cursorCollection());
-        service.traceStore = ai.core.server.trace.MongoTraceStore.of(traceCollection);
-        service.chatMessageStore = ai.core.server.session.MongoChatMessageStore.of(chatMessageCollection);
+        service.memoryStore = memoryStore;
+        service.traceStore = traceStore;
+        service.chatMessageStore = chatMessageStore;
         return service;
     }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<AgentMemory> memoryCollection() {
-        return mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<AgentMemoryExtractionCursor> cursorCollection() {
-        return mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<Trace> traceCollection() {
-        return mock(MongoCollection.class);
-    }
-
-    @SuppressWarnings("unchecked")
-    private MongoCollection<ChatMessage> chatMessageCollection() {
-        return mock(MongoCollection.class);
-    }
 }
-
-

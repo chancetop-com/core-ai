@@ -4,10 +4,10 @@ import ai.core.api.server.gateway.GatewayProviderRequest;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
+import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -24,8 +24,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class GatewayProviderServiceTest {
-    private MongoCollection<GatewayProviderConfig> gatewayProviderCollection;
-    private MongoCollection<GatewayModelConfig> gatewayModelCollection;
+    private GatewayProviderStore providerStore;
+    private GatewayModelStore modelStore;
 
     @Test
     void createMasksApiKeyAndAppliesDefaults() {
@@ -48,7 +48,7 @@ class GatewayProviderServiceTest {
         assertEquals(10L, view.connectTimeoutSeconds);
 
         var captor = ArgumentCaptor.forClass(GatewayProviderConfig.class);
-        verify(gatewayProviderCollection).insert(captor.capture());
+        verify(providerStore).insert(captor.capture());
         assertNull(captor.getValue().apiKey);
         assertTrue(service.secretProtector.isProtected(captor.getValue().apiKeyEncrypted));
         assertEquals("sk-test-123456", service.secretProtector.unprotect(captor.getValue().apiKeyEncrypted));
@@ -94,7 +94,7 @@ class GatewayProviderServiceTest {
         existing.baseUrl = "https://api.deepseek.com/v1";
         existing.apiKey = "old-secret";
         existing.enabled = Boolean.TRUE;
-        when(gatewayProviderCollection.get("provider-1")).thenReturn(Optional.of(existing));
+        when(providerStore.get("provider-1")).thenReturn(Optional.of(existing));
 
         var request = new GatewayProviderRequest();
         request.name = "DeepSeek Updated";
@@ -103,7 +103,7 @@ class GatewayProviderServiceTest {
         service.update("provider-1", request, "admin-1");
 
         var captor = ArgumentCaptor.forClass(GatewayProviderConfig.class);
-        verify(gatewayProviderCollection).replace(captor.capture());
+        verify(providerStore).replace(captor.capture());
         assertEquals("DeepSeek Updated", captor.getValue().name);
         assertEquals("old-secret", captor.getValue().apiKey);
     }
@@ -190,10 +190,10 @@ class GatewayProviderServiceTest {
     @Test
     void deleteRejectsProviderWithModelsUnlessCascading() {
         var service = serviceWithUser(admin("admin-1"));
-        when(gatewayProviderCollection.get("provider-1")).thenReturn(Optional.of(provider("provider-1")));
+        when(providerStore.get("provider-1")).thenReturn(Optional.of(provider("provider-1")));
         var model = new GatewayModelConfig();
         model.id = "model-1";
-        when(gatewayModelCollection.find(any(org.bson.conversions.Bson.class))).thenReturn(List.of(model));
+        when(modelStore.listByProviderId("provider-1")).thenReturn(List.of(model));
 
         assertThrows(BadRequestException.class, () -> service.delete("provider-1", "admin-1", false));
     }
@@ -201,37 +201,36 @@ class GatewayProviderServiceTest {
     @Test
     void deleteCascadesModelsWhenRequested() {
         var service = serviceWithUser(admin("admin-1"));
-        when(gatewayProviderCollection.get("provider-1")).thenReturn(Optional.of(provider("provider-1")));
+        when(providerStore.get("provider-1")).thenReturn(Optional.of(provider("provider-1")));
         var model = new GatewayModelConfig();
         model.id = "model-1";
-        when(gatewayModelCollection.find(any(org.bson.conversions.Bson.class))).thenReturn(List.of(model));
+        when(modelStore.listByProviderId("provider-1")).thenReturn(List.of(model));
 
         service.delete("provider-1", "admin-1", true);
 
-        verify(gatewayModelCollection).delete(any(org.bson.conversions.Bson.class));
-        verify(gatewayProviderCollection).delete("provider-1");
+        verify(modelStore).deleteByProviderId("provider-1");
+        verify(providerStore).delete("provider-1");
     }
 
     @Test
     void deleteRejectsMissingProvider() {
         var service = serviceWithUser(admin("admin-1"));
-        when(gatewayProviderCollection.get("missing")).thenReturn(Optional.empty());
+        when(providerStore.get("missing")).thenReturn(Optional.empty());
 
-        assertThrows(core.framework.web.exception.NotFoundException.class, () -> service.delete("missing", "admin-1", false));
+        assertThrows(NotFoundException.class, () -> service.delete("missing", "admin-1", false));
     }
 
-    @SuppressWarnings("unchecked")
     private GatewayProviderService serviceWithUser(User user) {
         var service = new GatewayProviderService();
-        gatewayProviderCollection = (MongoCollection<GatewayProviderConfig>) mock(MongoCollection.class);
-        gatewayModelCollection = (MongoCollection<GatewayModelConfig>) mock(MongoCollection.class);
-        service.providerStore = MongoGatewayProviderStore.of(gatewayProviderCollection);
-        service.modelStore = MongoGatewayModelStore.of(gatewayModelCollection);
-        var users = (MongoCollection<User>) mock(MongoCollection.class);
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        providerStore = mock(GatewayProviderStore.class);
+        modelStore = mock(GatewayModelStore.class);
+        var userStore = mock(UserStore.class);
+        service.providerStore = providerStore;
+        service.modelStore = modelStore;
+        service.userStore = userStore;
         service.secretProtector = new GatewaySecretProtector("test-secret");
-        when(users.get(user.id)).thenReturn(Optional.of(user));
-        when(gatewayModelCollection.find(any(Query.class))).thenReturn(List.of());
+        when(userStore.get(user.id)).thenReturn(Optional.of(user));
+        when(modelStore.listByProviderId(any())).thenReturn(List.of());
         return service;
     }
 

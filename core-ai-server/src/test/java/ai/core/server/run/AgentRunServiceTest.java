@@ -3,6 +3,7 @@ package ai.core.server.run;
 import ai.core.api.server.run.AgentCallRequest;
 import ai.core.api.server.run.LLMCallRequest;
 import ai.core.api.server.run.TriggerRunRequest;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantStubs;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
@@ -13,7 +14,6 @@ import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
 import ai.core.server.skill.SkillService;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
 
@@ -57,10 +57,9 @@ class AgentRunServiceTest {
         completed.id = "run-1";
         completed.status = RunStatus.COMPLETED;
         completed.output = "done";
-        @SuppressWarnings("unchecked")
-        MongoCollection<AgentRun> runCollection = mock(MongoCollection.class);
-        when(runCollection.get("run-1")).thenReturn(Optional.of(completed));
-        var service = service(definition, runner, runCollection);
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        when(runStore.get("run-1")).thenReturn(Optional.of(completed));
+        var service = service(definition, runner, runStore);
         var request = new AgentCallRequest();
         request.input = "hello";
 
@@ -223,15 +222,14 @@ class AgentRunServiceTest {
         verify(service.apiUserQuotaService).recordUsage("caller-1", 200L, 50L);
     }
 
-    @SuppressWarnings("unchecked")
     private AgentRunService service(AgentDefinition definition, AgentRunner runner,
-                                    MongoCollection<AgentRun> runCollection) {
-        MongoCollection<AgentDefinition> definitionCollection = mock(MongoCollection.class);
-        when(definitionCollection.get(definition.id)).thenReturn(Optional.of(definition));
+                                    AgentRunStore runStore) {
+        AgentDefinitionStore definitionStore = mock(AgentDefinitionStore.class);
+        when(definitionStore.get(definition.id)).thenReturn(Optional.of(definition));
         var service = new AgentRunService();
         service.agentRunner = runner;
-        service.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(definitionCollection);
-        service.agentRunStore = MongoAgentRunStore.of(runCollection);
+        service.agentDefinitionStore = definitionStore;
+        service.agentRunStore = runStore != null ? runStore : mock(AgentRunStore.class);
         service.skillService = mock(SkillService.class);
         service.permissionService = mock(ai.core.server.apiuser.PermissionService.class);
         service.apiUserQuotaService = mock(ai.core.server.apiuser.ApiUserQuotaService.class);

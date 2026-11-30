@@ -2,15 +2,8 @@ package ai.core.server.hub;
 
 import ai.core.server.domain.HubCall;
 import ai.core.server.domain.User;
-import com.mongodb.MongoClientSettings;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-import core.framework.mongo.impl.ZonedDateTimeCodec;
+import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
-import org.bson.BsonDocument;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.codecs.configuration.CodecRegistry;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -20,7 +13,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -35,22 +27,17 @@ import static org.mockito.Mockito.when;
  * @author stephen
  */
 class HubCallQueryServiceTest {
-    private static final CodecRegistry CODEC_REGISTRY = CodecRegistries.fromRegistries(
-            CodecRegistries.fromCodecs(new ZonedDateTimeCodec()),
-            MongoClientSettings.getDefaultCodecRegistry());
-
     private HubCallQueryService service;
-    private MongoCollection<HubCall> callCollection;
-    private MongoCollection<User> userCollection;
+    private HubCallStore hubCallStore;
+    private UserStore userStore;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new HubCallQueryService();
-        callCollection = (MongoCollection<HubCall>) mock(MongoCollection.class);
-        userCollection = (MongoCollection<User>) mock(MongoCollection.class);
-        service.hubCallStore = MongoHubCallStore.of(callCollection);
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        hubCallStore = mock(HubCallStore.class);
+        userStore = mock(UserStore.class);
+        service.hubCallStore = hubCallStore;
+        service.userStore = userStore;
     }
 
     @Test
@@ -63,60 +50,55 @@ class HubCallQueryServiceTest {
         filter.startFrom = ZonedDateTime.now().minusDays(7);
         filter.offset = 20;
         filter.limit = 50;
-        when(callCollection.count(any(Bson.class))).thenReturn(3L);
-        when(callCollection.find(any(Query.class))).thenReturn(List.of());
+        when(hubCallStore.list(any(HubCallListFilter.class))).thenReturn(new HubCallStore.HubCallPage(3L, List.of()));
 
         var response = service.list(filter);
 
         assertEquals(3L, response.total.longValue());
         assertTrue(response.calls.isEmpty());
-        var query = capturedQuery();
-        var json = toJson(query.filter);
-        assertTrue(json.contains("\"kind\": \"mcp_tool\""), json);
-        assertTrue(json.contains("\"source\": \"cli\""), json);
-        assertTrue(json.contains("\"user_id\": \"u1\""), json);
-        assertTrue(json.contains("\"success\": false"), json);
-        assertTrue(json.contains("\"created_at\""), json);
-        assertEquals(20, query.skip);
-        assertEquals(50, query.limit);
-        assertEquals("{\"created_at\": -1}", toJson(query.sort));
+        var captured = capturedFilter();
+        assertEquals("mcp_tool", captured.kind);
+        assertEquals("cli", captured.source);
+        assertEquals("u1", captured.userId);
+        assertEquals("failed", captured.state);
+        assertNotNull(captured.startFrom);
+        assertEquals(20, captured.offset);
+        assertEquals(50, captured.limit);
     }
 
     @Test
     void listWithoutKindOrStateKeepsTheWindowOnly() {
-        when(callCollection.count(any(Bson.class))).thenReturn(0L);
-        when(callCollection.find(any(Query.class))).thenReturn(List.of());
+        when(hubCallStore.list(any(HubCallListFilter.class))).thenReturn(new HubCallStore.HubCallPage(0L, List.of()));
 
         service.list(filter());
 
-        var json = toJson(capturedQuery().filter);
-        assertFalse(json.contains("kind"), json);
-        assertFalse(json.contains("success"), json);
+        var captured = capturedFilter();
+        assertNull(captured.kind);
+        assertNull(captured.state);
     }
 
     @Test
     void listFiltersIncompleteCallsByNullSuccess() {
         var filter = filter();
         filter.state = "unknown";
-        when(callCollection.count(any(Bson.class))).thenReturn(0L);
-        when(callCollection.find(any(Query.class))).thenReturn(List.of());
+        when(hubCallStore.list(any(HubCallListFilter.class))).thenReturn(new HubCallStore.HubCallPage(0L, List.of()));
 
         service.list(filter);
 
-        var json = toJson(capturedQuery().filter);
-        assertTrue(json.contains("\"success\": null"), json);
+        assertEquals("unknown", capturedFilter().state);
     }
 
     @Test
     void listAcceptsMediaAndDecisionKinds() {
-        when(callCollection.count(any(Bson.class))).thenReturn(0L);
-        when(callCollection.find(any(Query.class))).thenReturn(List.of());
+        when(hubCallStore.list(any(HubCallListFilter.class))).thenReturn(new HubCallStore.HubCallPage(0L, List.of()));
         var filter = filter();
 
         filter.kind = HubCallAuditService.KIND_MEDIA;
         service.list(filter);
         filter.kind = HubCallAuditService.KIND_DECISION;
         service.list(filter);
+
+        verify(hubCallStore, times(2)).list(any(HubCallListFilter.class));
     }
 
     @Test
@@ -137,14 +119,14 @@ class HubCallQueryServiceTest {
 
     @Test
     void listMapsRowsAndResolvesAccounts() {
-        when(callCollection.count(any(Bson.class))).thenReturn(3L);
-        when(callCollection.find(any(Query.class))).thenReturn(List.of(call("c1", "u1"), call("c2", "u1"), call("c3", "ghost")));
+        when(hubCallStore.list(any(HubCallListFilter.class)))
+                .thenReturn(new HubCallStore.HubCallPage(3L, List.of(call("c1", "u1"), call("c2", "u1"), call("c3", "ghost"))));
         var user = new User();
         user.id = "u1";
         user.name = "Alice";
         user.email = "alice@example.com";
-        when(userCollection.get("u1")).thenReturn(Optional.of(user));
-        when(userCollection.get("ghost")).thenReturn(Optional.empty());
+        when(userStore.get("u1")).thenReturn(Optional.of(user));
+        when(userStore.get("ghost")).thenReturn(Optional.empty());
 
         var response = service.list(filter());
 
@@ -174,7 +156,7 @@ class HubCallQueryServiceTest {
         assertNotNull(view.createdAt);
         assertNull(response.calls.get(2).userName);
         assertNull(response.calls.get(2).userEmail);
-        verify(userCollection, times(1)).get("u1");
+        verify(userStore, times(1)).get("u1");
     }
 
     private HubCallListFilter filter() {
@@ -209,14 +191,10 @@ class HubCallQueryServiceTest {
         return call;
     }
 
-    private Query capturedQuery() {
-        var captor = ArgumentCaptor.forClass(Query.class);
-        verify(callCollection).find(captor.capture());
+    private HubCallListFilter capturedFilter() {
+        var captor = ArgumentCaptor.forClass(HubCallListFilter.class);
+        verify(hubCallStore).list(captor.capture());
         return captor.getValue();
-    }
-
-    private String toJson(Bson bson) {
-        return bson.toBsonDocument(BsonDocument.class, CODEC_REGISTRY).toJson();
     }
 }
 

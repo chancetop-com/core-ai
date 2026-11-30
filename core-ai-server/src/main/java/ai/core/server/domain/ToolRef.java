@@ -1,7 +1,5 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.Field;
-
 import java.util.Objects;
 
 /**
@@ -69,13 +67,10 @@ public class ToolRef {
         return ref;
     }
 
-    @Field(name = "id")
     public String id;
 
-    @Field(name = "type")
     public ToolSourceType type;
 
-    @Field(name = "source")
     public String source;
 
     public void inferTypeFromId() {

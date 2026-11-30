@@ -7,8 +7,6 @@ import ai.core.server.domain.FileRecord;
 import ai.core.server.domain.MediaJob;
 import ai.core.server.domain.MediaJobInput;
 import ai.core.server.file.FileService;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -30,18 +28,17 @@ import static org.mockito.Mockito.when;
  * @author stephen
  */
 class MediaJobInputRecorderTest {
-    private MongoCollection<MediaJob> mediaJobs;
+    private MediaJobStore mediaJobStore;
     private FileService fileService;
     private RemoteMediaLoader remoteMediaLoader;
     private MediaJobInputRecorder recorder;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         var mediaJobService = new MediaJobService();
-        mediaJobs = (MongoCollection<MediaJob>) mock(MongoCollection.class);
+        mediaJobStore = mock(MediaJobStore.class);
         fileService = mock(FileService.class);
-        mediaJobService.mediaJobStore = MongoMediaJobStore.of(mediaJobs);
+        mediaJobService.mediaJobStore = mediaJobStore;
         mediaJobService.fileService = fileService;
         remoteMediaLoader = mock(RemoteMediaLoader.class);
         recorder = new MediaJobInputRecorder(mediaJobService, remoteMediaLoader);
@@ -49,7 +46,7 @@ class MediaJobInputRecorderTest {
 
     @Test
     void symbolicReferenceIsAnchoredToTheProducingJobWithoutMovingBytes() {
-        when(mediaJobs.get("job-1")).thenReturn(Optional.of(completedImage("job-1", "file-9")));
+        when(mediaJobStore.get("job-1")).thenReturn(Optional.of(completedImage("job-1", "file-9")));
 
         var inputs = recorder.capture(owner(), List.of(MediaReference.ofMediaId(GatewayMediaHandle.encodeImage("job-1"),
                 "char_lin", MediaReferenceRole.SUBJECT)), null, null);
@@ -67,7 +64,8 @@ class MediaJobInputRecorderTest {
 
     @Test
     void lastResolvesToTheSessionsNewestCompletedGeneration() {
-        when(mediaJobs.find(any(Query.class))).thenReturn(List.of(completedImage("job-2", "file-2")));
+        when(mediaJobStore.findLatestCompleted("session-1", "user-1", "image"))
+                .thenReturn(Optional.of(completedImage("job-2", "file-2")));
 
         var inputs = recorder.capture(owner(), List.of(new MediaReference(null, null, "last", null, null, null)), null, null);
 
@@ -126,7 +124,7 @@ class MediaJobInputRecorderTest {
 
     @Test
     void unresolvableReferenceIsDroppedInsteadOfFailingTheGeneration() {
-        when(mediaJobs.get("job-gone")).thenReturn(Optional.empty());
+        when(mediaJobStore.get("job-gone")).thenReturn(Optional.empty());
 
         var inputs = recorder.capture(owner(), List.of(
                 MediaReference.ofMediaId(GatewayMediaHandle.encodeImage("job-gone"), null, null),

@@ -1,5 +1,6 @@
 package ai.core.server.workflow;
 
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentSnapshotSource;
@@ -11,7 +12,6 @@ import ai.core.server.skill.SkillService;
 import ai.core.server.workflow.engine.WorkflowGraph;
 import ai.core.skill.SkillMetadata;
 import core.framework.json.JSON;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,14 +35,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class WorkflowAgentSnapshotServiceTest {
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<AgentDefinition> collection = mock(MongoCollection.class);
+    private final AgentDefinitionStore agentDefinitionStore = mock(AgentDefinitionStore.class);
     private final SkillService skillService = mock(SkillService.class);
     private final WorkflowAgentSnapshotService service = new WorkflowAgentSnapshotService();
 
     @BeforeEach
     void setUp() {
-        service.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(collection);
+        service.agentDefinitionStore = agentDefinitionStore;
         service.skillService = skillService;
         service.qualityGate = new ai.core.server.quality.PassThroughQualityGate();
     }
@@ -52,7 +51,7 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition agent = agent("a1", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         agent.systemPrompt = "current editable";
         agent.skillIds = List.of("owner-skill");
-        when(collection.get("a1")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("a1")).thenReturn(Optional.of(agent));
         when(skillService.resolveAccessibleSkills(List.of("owner-skill"), "owner"))
             .thenReturn(List.of(SkillMetadata.builder("Owner skill", "", "owner/skill").build()));
 
@@ -76,7 +75,7 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition agent = agent("a2", "owner", AgentStatus.PUBLISHED, DefinitionType.AGENT);
         agent.systemPrompt = "new editable value";
         agent.publishedConfig = config("old public value");
-        when(collection.get("a2")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("a2")).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n2", "AGENT", "a2"), "owner");
 
@@ -93,7 +92,7 @@ class WorkflowAgentSnapshotServiceTest {
         agent.publishedConfig = config("published value");
         agent.publishedConfig.skillIds = List.of("frozen-published-skill");
         agent.publishedConfig.skillValidationVersion = 1;
-        when(collection.get("a3")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("a3")).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n3", "LLM", "a3"), "owner");
 
@@ -109,7 +108,7 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition agent = agent("legacy", "other", AgentStatus.PUBLISHED, DefinitionType.AGENT);
         agent.publishedConfig = config("legacy published value");
         agent.publishedConfig.skillIds = List.of("historical-skill");
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get(agent.id)).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n1", "AGENT", agent.id), "owner");
 
@@ -125,7 +124,7 @@ class WorkflowAgentSnapshotServiceTest {
         agent.systemDefault = Boolean.TRUE;
         agent.systemPrompt = "system draft edit";
         agent.publishedConfig = config("system published value");
-        when(collection.get("system")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("system")).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n4", "AGENT", "system"), "owner");
 
@@ -137,7 +136,7 @@ class WorkflowAgentSnapshotServiceTest {
     @Test
     void rejectsOtherUsersDraft() {
         AgentDefinition agent = agent("other-draft", "other", AgentStatus.DRAFT, DefinitionType.AGENT);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get(agent.id)).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n1", "AGENT", agent.id), "owner");
 
@@ -148,7 +147,7 @@ class WorkflowAgentSnapshotServiceTest {
 
     @Test
     void rejectsMissingDefinition() {
-        when(collection.get("missing")).thenReturn(Optional.empty());
+        when(agentDefinitionStore.get("missing")).thenReturn(Optional.empty());
 
         Capture capture = capture(graph("n1", "AGENT", "missing"), "owner");
 
@@ -158,7 +157,7 @@ class WorkflowAgentSnapshotServiceTest {
     @Test
     void rejectsDefinitionWithWrongType() {
         AgentDefinition agent = agent("wrong-type", "owner", AgentStatus.DRAFT, DefinitionType.LLM_CALL);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get(agent.id)).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n1", "AGENT", agent.id), "owner");
 
@@ -180,8 +179,8 @@ class WorkflowAgentSnapshotServiceTest {
     void ownedEditableAgentRejectsMissingSubAgentDependency() {
         AgentDefinition top = agent("top", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         top.subAgentIds = List.of("missing-sub");
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("missing-sub")).thenReturn(Optional.empty());
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("missing-sub")).thenReturn(Optional.empty());
 
         Capture capture = capture(graph("n1", "AGENT", "top"), "owner");
 
@@ -195,8 +194,8 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition top = agent("top", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         top.subAgentIds = List.of("private-sub");
         AgentDefinition sub = agent("private-sub", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("private-sub")).thenReturn(Optional.of(sub));
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("private-sub")).thenReturn(Optional.of(sub));
 
         Capture capture = capture(graph("n1", "AGENT", "top"), "owner");
 
@@ -210,8 +209,8 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition top = agent("top", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         top.subAgentIds = List.of("broken-sub");
         AgentDefinition sub = agent("broken-sub", "other", AgentStatus.PUBLISHED, DefinitionType.AGENT);
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("broken-sub")).thenReturn(Optional.of(sub));
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("broken-sub")).thenReturn(Optional.of(sub));
 
         Capture capture = capture(graph("n1", "AGENT", "top"), "owner");
 
@@ -226,8 +225,8 @@ class WorkflowAgentSnapshotServiceTest {
         top.subAgentIds = List.of("published-sub");
         AgentDefinition sub = agent("published-sub", "other", AgentStatus.PUBLISHED, DefinitionType.AGENT);
         sub.publishedConfig = config("sub public value");
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("published-sub")).thenReturn(Optional.of(sub));
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("published-sub")).thenReturn(Optional.of(sub));
 
         Capture capture = capture(graph("n1", "AGENT", "top"), "owner");
 
@@ -242,8 +241,8 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition top = agent("top", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         top.tools = List.of(ToolRef.fromLegacyToolId("llm-call:own-llm"));
         AgentDefinition target = agent("own-llm", "owner", AgentStatus.DRAFT, DefinitionType.LLM_CALL);
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("own-llm")).thenReturn(Optional.of(target));
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("own-llm")).thenReturn(Optional.of(target));
 
         assertLlmCallToolRejected(capture(graph("n1", "AGENT", "top"), "owner"));
     }
@@ -254,8 +253,8 @@ class WorkflowAgentSnapshotServiceTest {
         top.tools = List.of(ToolRef.fromLegacyToolId("llm-call:published-llm"));
         AgentDefinition target = agent("published-llm", "other", AgentStatus.PUBLISHED, DefinitionType.LLM_CALL);
         target.publishedConfig = config("public target");
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("published-llm")).thenReturn(Optional.of(target));
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("published-llm")).thenReturn(Optional.of(target));
 
         assertLlmCallToolRejected(capture(graph("n1", "AGENT", "top"), "owner"));
     }
@@ -265,7 +264,7 @@ class WorkflowAgentSnapshotServiceTest {
         AgentDefinition top = agent("shared-top", "other", AgentStatus.PUBLISHED, DefinitionType.AGENT);
         top.publishedConfig = config("public top");
         top.publishedConfig.tools = List.of(ToolRef.of("llm-call:other-private", ToolSourceType.LLM_CALL));
-        when(collection.get("shared-top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("shared-top")).thenReturn(Optional.of(top));
 
         assertLlmCallToolRejected(capture(graph("n1", "AGENT", "shared-top"), "owner"));
     }
@@ -276,8 +275,8 @@ class WorkflowAgentSnapshotServiceTest {
         top.publishedConfig = config("public top");
         top.publishedConfig.subAgentIds = List.of("draft-sub");
         AgentDefinition sub = agent("draft-sub", "other", AgentStatus.DRAFT, DefinitionType.AGENT);
-        when(collection.get("shared-top")).thenReturn(Optional.of(top));
-        when(collection.get("draft-sub")).thenReturn(Optional.of(sub));
+        when(agentDefinitionStore.get("shared-top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("draft-sub")).thenReturn(Optional.of(sub));
 
         Capture capture = capture(graph("n1", "AGENT", "shared-top"), "owner");
 
@@ -294,8 +293,8 @@ class WorkflowAgentSnapshotServiceTest {
         top.publishedConfig.subAgentIds = List.of("published-llm");
         AgentDefinition sub = agent("published-llm", "other", AgentStatus.PUBLISHED, DefinitionType.LLM_CALL);
         sub.publishedConfig = config("public llm");
-        when(collection.get("shared-top")).thenReturn(Optional.of(top));
-        when(collection.get("published-llm")).thenReturn(Optional.of(sub));
+        when(agentDefinitionStore.get("shared-top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("published-llm")).thenReturn(Optional.of(sub));
 
         Capture capture = capture(graph("n1", "AGENT", "shared-top"), "owner");
 
@@ -311,8 +310,8 @@ class WorkflowAgentSnapshotServiceTest {
         top.subAgentIds = List.of("published-llm");
         AgentDefinition sub = agent("published-llm", "other", AgentStatus.PUBLISHED, DefinitionType.LLM_CALL);
         sub.publishedConfig = config("public llm config");
-        when(collection.get("top")).thenReturn(Optional.of(top));
-        when(collection.get("published-llm")).thenReturn(Optional.of(sub));
+        when(agentDefinitionStore.get("top")).thenReturn(Optional.of(top));
+        when(agentDefinitionStore.get("published-llm")).thenReturn(Optional.of(sub));
 
         Capture capture = capture(graph("n1", "AGENT", "top"), "owner");
 
@@ -329,7 +328,7 @@ class WorkflowAgentSnapshotServiceTest {
         var sourceSkills = new ArrayList<>(List.of("skill-1"));
         agent.variables = sourceVariables;
         agent.skillIds = sourceSkills;
-        when(collection.get("copy")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("copy")).thenReturn(Optional.of(agent));
         when(skillService.resolveAccessibleSkills(List.of("skill-1"), "owner"))
             .thenReturn(List.of(SkillMetadata.builder("Skill one", "", "owner/skill-1").build()));
 
@@ -348,7 +347,7 @@ class WorkflowAgentSnapshotServiceTest {
     void captureRecordsAgentAndSourceTimestamps() {
         AgentDefinition agent = agent("timestamped", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         agent.updatedAt = ZonedDateTime.parse("2026-08-04T15:16:17+08:00[Asia/Shanghai]");
-        when(collection.get("timestamped")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("timestamped")).thenReturn(Optional.of(agent));
         ZonedDateTime before = ZonedDateTime.now();
 
         Capture capture = capture(graph("n1", "AGENT", "timestamped"), "owner");
@@ -366,7 +365,7 @@ class WorkflowAgentSnapshotServiceTest {
     @SuppressWarnings("unchecked")
     void captureSerializesStableSnakeCaseProvenanceKeys() {
         AgentDefinition agent = agent("provenance", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
-        when(collection.get("provenance")).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get("provenance")).thenReturn(Optional.of(agent));
 
         Capture capture = capture(graph("n1", "AGENT", "provenance"), "owner");
         Map<String, Object> raw = JSON.fromJSON(Map.class, capture.sources.get("n1"));
@@ -381,8 +380,8 @@ class WorkflowAgentSnapshotServiceTest {
     @Test
     void captureKeepsValidEntriesWhenAnotherNodeFails() {
         AgentDefinition valid = agent("valid", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
-        when(collection.get("valid")).thenReturn(Optional.of(valid));
-        when(collection.get("missing")).thenReturn(Optional.empty());
+        when(agentDefinitionStore.get("valid")).thenReturn(Optional.of(valid));
+        when(agentDefinitionStore.get("missing")).thenReturn(Optional.empty());
         WorkflowGraph graph = WorkflowGraphParser.parse("""
             {"nodes":[
               {"id":"bad","type":"AGENT","config":{"agent_id":"missing"}},
@@ -410,7 +409,7 @@ class WorkflowAgentSnapshotServiceTest {
     private void assertUnavailableOwnedEditableSkill(String skillId) {
         AgentDefinition agent = agent("private", "owner", AgentStatus.DRAFT, DefinitionType.AGENT);
         agent.skillIds = List.of(skillId);
-        when(collection.get(agent.id)).thenReturn(Optional.of(agent));
+        when(agentDefinitionStore.get(agent.id)).thenReturn(Optional.of(agent));
         when(skillService.resolveAccessibleSkills(List.of(skillId), "owner"))
             .thenThrow(new ForbiddenException("skill is unavailable"));
 

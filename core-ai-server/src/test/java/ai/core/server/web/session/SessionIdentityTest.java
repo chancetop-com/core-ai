@@ -2,11 +2,12 @@ package ai.core.server.web.session;
 
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.User;
+import ai.core.server.user.UserStore;
 import ai.core.utils.JsonUtil;
 import core.framework.internal.web.session.ReadOnlySession;
 import core.framework.internal.web.session.SessionImpl;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.Request;
+import core.framework.web.Session;
 import core.framework.web.WebContext;
 import org.junit.jupiter.api.Test;
 
@@ -69,7 +70,7 @@ class SessionIdentityTest {
         assertEquals(fresh.permissions, identity.permissions);
     }
 
-    private SessionIdentity service(core.framework.web.Session session) {
+    private SessionIdentity service(Session session) {
         var service = new SessionIdentity();
         var webContext = mock(WebContext.class);
         var request = mock(Request.class);
@@ -77,7 +78,7 @@ class SessionIdentityTest {
         when(webContext.request()).thenReturn(request);
         service.webContext = webContext;
         service.permissionService = permissionService();
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection());
+        service.userStore = userStore();
         return service;
     }
 
@@ -91,21 +92,19 @@ class SessionIdentityTest {
         return identity;
     }
 
-    @SuppressWarnings("unchecked")
     private PermissionService permissionService() {
         var service = mock(PermissionService.class);
         when(service.permissionsOf(USER_ID)).thenReturn(List.of("chat.use"));
         return service;
     }
 
-    @SuppressWarnings("unchecked")
-    private MongoCollection<User> userCollection() {
+    private UserStore userStore() {
         var user = new User();
         user.id = USER_ID;
         user.name = "test";
         user.role = "user";
-        var collection = mock(MongoCollection.class);
-        when(collection.get(USER_ID)).thenReturn(Optional.of(user));
-        return collection;
+        var store = mock(UserStore.class);
+        when(store.get(USER_ID)).thenReturn(Optional.of(user));
+        return store;
     }
 }

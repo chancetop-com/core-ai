@@ -6,10 +6,13 @@ import ai.core.server.domain.AgentSchedule;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ProjectSubject;
 import ai.core.server.domain.ProjectSubjectAttribution;
-import core.framework.mongo.MongoCollection;
+import ai.core.server.run.AgentRunStore;
+import ai.core.server.schedule.AgentScheduleStore;
+import ai.core.server.session.ChatSessionStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -50,23 +53,21 @@ class ProjectArtifactBinderTest {
 
     private ProjectArtifactBinder binder;
     private ProjectAttributionStore store;
-    private MongoCollection<AgentSchedule> schedules;
-    private MongoCollection<ChatSession> sessions;
-    private MongoCollection<AgentRun> runs;
+    private AgentScheduleStore scheduleStore;
+    private ChatSessionStore chatSessionStore;
+    private AgentRunStore agentRunStore;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         binder = new ProjectArtifactBinder();
         store = mock(ProjectAttributionStore.class);
-        schedules = (MongoCollection<AgentSchedule>) mock(MongoCollection.class);
-        sessions = (MongoCollection<ChatSession>) mock(MongoCollection.class);
-        runs = (MongoCollection<AgentRun>) mock(MongoCollection.class);
+        scheduleStore = mock(AgentScheduleStore.class);
+        chatSessionStore = mock(ChatSessionStore.class);
+        agentRunStore = mock(AgentRunStore.class);
         binder.store = store;
-        binder.scheduleStore = ai.core.server.schedule.MongoAgentScheduleStore.of(schedules);
-        var chatSessionStore = ai.core.server.session.MongoChatSessionStore.of(sessions);
+        binder.scheduleStore = scheduleStore;
         binder.chatSessionStore = chatSessionStore;
-        binder.agentRunStore = ai.core.server.run.MongoAgentRunStore.of(runs);
+        binder.agentRunStore = agentRunStore;
         when(store.byTarget(anyString(), anyString())).thenReturn(List.of());
         when(store.attribute(any(), any(), any(), any(), any())).thenReturn(ProjectAttributionStore.Result.INSERTED);
         when(store.attributeFile(any(), any(), any(), any(), any(), any())).thenReturn(ProjectAttributionStore.Result.INSERTED);
@@ -79,7 +80,7 @@ class ProjectArtifactBinderTest {
         schedule.id = "sch-1";
         schedule.projectId = "p-1";
         schedule.subjectId = "s-1";
-        when(schedules.get("sch-1")).thenReturn(Optional.of(schedule));
+        when(scheduleStore.get("sch-1")).thenReturn(Optional.of(schedule));
         when(store.subject("s-1")).thenReturn(Optional.of(subject("s-1", "p-1")));
         var run = new AgentRun();
         run.id = "run-1";
@@ -94,7 +95,7 @@ class ProjectArtifactBinderTest {
     void unboundOrStaleScheduleIsIgnored() {
         var unbound = new AgentSchedule();
         unbound.id = "sch-1";
-        when(schedules.get("sch-1")).thenReturn(Optional.of(unbound));
+        when(scheduleStore.get("sch-1")).thenReturn(Optional.of(unbound));
         var run = new AgentRun();
         run.id = "run-1";
         run.scheduleId = "sch-1";
@@ -105,7 +106,7 @@ class ProjectArtifactBinderTest {
         stale.id = "sch-2";
         stale.projectId = "p-1";
         stale.subjectId = "s-1";
-        when(schedules.get("sch-2")).thenReturn(Optional.of(stale));
+        when(scheduleStore.get("sch-2")).thenReturn(Optional.of(stale));
         when(store.subject("s-1")).thenReturn(Optional.of(subject("s-1", "p-other")));
         run.scheduleId = "sch-2";
         binder.bindRun(run);
@@ -118,7 +119,7 @@ class ProjectArtifactBinderTest {
     void artifactInheritsSingleSubjectOfItsSession() {
         when(store.byTarget("session", "sess-1")).thenReturn(List.of(row("p-1", "s-1", "session", "sess-1")));
 
-        var at = java.time.ZonedDateTime.parse("2026-09-01T10:00:00Z");
+        var at = ZonedDateTime.parse("2026-09-01T10:00:00Z");
         binder.onArtifact("session", "sess-1", "f-1", "agent-1", at);
 
         verify(store).attributeFile("p-1", "s-1", "f-1", ProjectAttributionStore.SOURCE_INHERITED, "agent-1", at);
@@ -141,11 +142,11 @@ class ProjectArtifactBinderTest {
         var run = new AgentRun();
         run.id = "run-1";
         run.scheduleId = "sch-1";
-        when(runs.get("run-1")).thenReturn(Optional.of(run));
+        when(agentRunStore.get("run-1")).thenReturn(Optional.of(run));
         var schedule = new AgentSchedule();
         schedule.id = "sch-1";
         schedule.subjectId = "s-1";
-        when(schedules.get("sch-1")).thenReturn(Optional.of(schedule));
+        when(scheduleStore.get("sch-1")).thenReturn(Optional.of(schedule));
         when(store.subject("s-1")).thenReturn(Optional.of(subject("s-1", "p-1")));
         // first lookup: nothing; after bindRun the run row exists
         var bound = List.of(row("p-1", "s-1", "run", "run-1"));
@@ -163,7 +164,7 @@ class ProjectArtifactBinderTest {
         run.id = "run-1";
         run.agentId = "agent-1";
         run.artifacts = List.of(artifact("f-1"), artifact("f-2"), artifact("f-1"));
-        when(runs.get("run-1")).thenReturn(Optional.of(run));
+        when(agentRunStore.get("run-1")).thenReturn(Optional.of(run));
         when(store.byTarget("run", "run-1")).thenReturn(List.of(row("p-1", "s-1", "run", "run-1")));
         when(store.attributeFile("p-1", "s-1", "f-2", ProjectAttributionStore.SOURCE_CASCADE, "agent-1", null)).thenReturn(ProjectAttributionStore.Result.CONFLICT);
 
@@ -180,7 +181,7 @@ class ProjectArtifactBinderTest {
         var session = new ChatSession();
         session.id = "sess-1";
         session.artifacts = List.of(artifact("f-1"));
-        when(sessions.get("sess-1")).thenReturn(Optional.of(session));
+        when(chatSessionStore.get("sess-1")).thenReturn(Optional.of(session));
         when(store.byTarget("session", "sess-1")).thenReturn(List.of(row("p-1", "s-1", "session", "sess-1"), row("p-1", "s-2", "session", "sess-1")));
 
         assertEquals(0, binder.cascade("p-1", "s-2", "session", "sess-1"));

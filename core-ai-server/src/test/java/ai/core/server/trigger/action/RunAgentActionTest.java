@@ -1,5 +1,6 @@
 package ai.core.server.trigger.action;
 
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantStubs;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
@@ -10,7 +11,6 @@ import ai.core.server.run.AgentRunner;
 import ai.core.server.skill.SkillService;
 import ai.core.server.trigger.domain.Trigger;
 import ai.core.skill.SkillMetadata;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
 
@@ -81,13 +81,12 @@ class RunAgentActionTest {
     }
 
     private Harness harness(AgentDefinition definition) {
-        @SuppressWarnings("unchecked")
-        MongoCollection<AgentDefinition> collection = mock(MongoCollection.class);
-        when(collection.get(definition.id)).thenReturn(Optional.of(definition));
+        AgentDefinitionStore store = mock(AgentDefinitionStore.class);
+        when(store.get(definition.id)).thenReturn(Optional.of(definition));
         var runner = mock(AgentRunner.class);
         var skillService = mock(SkillService.class);
         var action = new RunAgentAction();
-        action.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(collection);
+        action.agentDefinitionStore = store;
         action.agentRunner = runner;
         action.skillService = skillService;
         action.personalAssistantService = PersonalAssistantStubs.passThrough();

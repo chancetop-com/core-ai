@@ -3,7 +3,7 @@ package ai.core.server.web.auth;
 import ai.core.server.apiuser.ApiUserKeyService;
 import ai.core.server.apiuser.ApiUserService;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
+import ai.core.server.user.UserStore;
 import core.framework.web.Request;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.UnauthorizedException;
@@ -116,15 +116,14 @@ class SubUserDelegationResolverTest {
         assertEquals(MANAGER_ID, delegation.delegatorUserId());
     }
 
-    private SubUserDelegationResolver resolver(MongoCollection<User> users) {
+    private SubUserDelegationResolver resolver(UserStore users) {
         var resolver = new SubUserDelegationResolver();
-        resolver.userStore = ai.core.server.user.MongoUserStore.of(users);
+        resolver.userStore = users;
         return resolver;
     }
 
-    @SuppressWarnings("unchecked")
-    private MongoCollection<User> users() {
-        return (MongoCollection<User>) mock(MongoCollection.class);
+    private UserStore users() {
+        return mock(UserStore.class);
     }
 
     private Request request(String subUserId) {

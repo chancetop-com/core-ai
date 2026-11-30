@@ -32,7 +32,6 @@ import ai.core.server.skill.SkillToolAssembler;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.tool.ToolCall;
 import ai.core.tool.registry.ToolRegistryFactory;
-import core.framework.mongo.MongoCollection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -174,12 +173,11 @@ class SubAgentAssemblerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void runtimeAssemblerRejectsDraftAgentDependency() {
-        MongoCollection<AgentDefinition> collection = mock(MongoCollection.class);
+        var store = mock(AgentDefinitionStore.class);
         var draft = definition("draft-sub", DefinitionType.AGENT, AgentStatus.DRAFT);
-        when(collection.get(draft.id)).thenReturn(Optional.of(draft));
-        assembler.agentDefinitionStore = MongoAgentDefinitionStore.of(collection);
+        when(store.get(draft.id)).thenReturn(Optional.of(draft));
+        assembler.agentDefinitionStore = store;
         assembler.toolRegistryService = mock(ToolRegistryService.class);
 
         var tools = assembler.assemble(List.of(draft.id), "run-1", "caller-1");
@@ -189,16 +187,15 @@ class SubAgentAssemblerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void assemblyDefersSubAgentToolResolution() {
         var definition = definition("devops-sub", DefinitionType.AGENT, AgentStatus.PUBLISHED);
         definition.name = "devops-sub";
         definition.description = "devops helper";
         definition.publishedConfig = new AgentPublishedConfig();
         definition.publishedConfig.tools = List.of(ToolRef.fromLegacyToolId("builtin-all"));
-        MongoCollection<AgentDefinition> collection = mock(MongoCollection.class);
-        when(collection.get(definition.id)).thenReturn(Optional.of(definition));
-        assembler.agentDefinitionStore = MongoAgentDefinitionStore.of(collection);
+        var store = mock(AgentDefinitionStore.class);
+        when(store.get(definition.id)).thenReturn(Optional.of(definition));
+        assembler.agentDefinitionStore = store;
         var registryService = mock(ToolRegistryService.class);
         assembler.toolRegistryService = registryService;
 
@@ -211,13 +208,12 @@ class SubAgentAssemblerTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void runtimeAssemblerRejectsPublishedLlmCallInSubAgentSlot() {
-        MongoCollection<AgentDefinition> collection = mock(MongoCollection.class);
+        var store = mock(AgentDefinitionStore.class);
         var llm = definition("llm-sub", DefinitionType.LLM_CALL, AgentStatus.PUBLISHED);
         llm.publishedConfig = new AgentPublishedConfig();
-        when(collection.get(llm.id)).thenReturn(Optional.of(llm));
-        assembler.agentDefinitionStore = MongoAgentDefinitionStore.of(collection);
+        when(store.get(llm.id)).thenReturn(Optional.of(llm));
+        assembler.agentDefinitionStore = store;
         assembler.toolRegistryService = mock(ToolRegistryService.class);
 
         var tools = assembler.assemble(List.of(llm.id), "run-1", "caller-1");

@@ -3,8 +3,7 @@ package ai.core.server.trace.service;
 import ai.core.server.domain.User;
 import ai.core.server.rbac.RoleRegistry;
 import ai.core.server.rbac.TraceScopeMode;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
+import ai.core.server.user.UserStore;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -15,27 +14,29 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class TraceVisibilityResolverTest {
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<User> userCollection = mock(MongoCollection.class);
+    private final UserStore userStore = mock(UserStore.class);
     private final RoleRegistry roleRegistry = mock(RoleRegistry.class);
     private final TraceVisibilityResolver resolver = resolver();
 
     @Test
     void adminIsUnrestricted() {
-        when(userCollection.get("admin")).thenReturn(Optional.of(user("admin", "admin", "internal")));
+        when(userStore.get("admin")).thenReturn(Optional.of(user("admin", "admin", "internal")));
 
         assertTrue(resolver.resolve("admin").unrestricted());
     }
 
     @Test
     void unconfiguredRoleSeesItselfOnly() {
-        when(userCollection.get("u1")).thenReturn(Optional.of(user("u1", "user", "internal")));
+        when(userStore.get("u1")).thenReturn(Optional.of(user("u1", "user", "internal")));
         when(roleRegistry.traceScope("user")).thenReturn(TraceScopeMode.SELF);
 
         var visibility = resolver.resolve("u1");
@@ -48,22 +49,20 @@ class TraceVisibilityResolverTest {
 
     @Test
     void apiScopeAddsEveryApiUserAndCachesTheSet() {
-        when(userCollection.get("developer")).thenReturn(Optional.of(user("developer", "developer", "internal")));
+        when(userStore.get("developer")).thenReturn(Optional.of(user("developer", "developer", "internal")));
         when(roleRegistry.traceScope("developer")).thenReturn(TraceScopeMode.API);
-        when(userCollection.find(any(Query.class))).thenReturn(List.of(
-                user("api:a", "api", "api"),
-                user("api:b", "api", "api")));
+        when(userStore.listUserIdsByType(eq("api"), anyInt())).thenReturn(List.of("api:a", "api:b"));
 
         var visibility = resolver.resolve("developer");
         resolver.resolve("developer");
 
         assertEquals(Set.of("developer", "api:a", "api:b"), Set.copyOf(visibility.scopedUserIdsOrNull()));
-        verify(userCollection, times(1)).find(any(Query.class));
+        verify(userStore, times(1)).listUserIdsByType(eq("api"), anyInt());
     }
 
     @Test
     void allScopeIsUnrestricted() {
-        when(userCollection.get("ops")).thenReturn(Optional.of(user("ops", "ops-lead", "internal")));
+        when(userStore.get("ops")).thenReturn(Optional.of(user("ops", "ops-lead", "internal")));
         when(roleRegistry.traceScope("ops-lead")).thenReturn(TraceScopeMode.ALL);
 
         assertTrue(resolver.resolve("ops").unrestricted());
@@ -71,28 +70,30 @@ class TraceVisibilityResolverTest {
 
     @Test
     void unknownUserFallsBackToSelf() {
-        when(userCollection.get("ghost")).thenReturn(Optional.empty());
+        when(userStore.get("ghost")).thenReturn(Optional.empty());
 
         assertEquals(List.of("ghost"), resolver.resolve("ghost").scopedUserIdsOrNull());
     }
 
     @Test
     void visibleUsersReturnsTheScopedSet() {
-        when(userCollection.get("developer")).thenReturn(Optional.of(user("developer", "developer", "internal")));
+        when(userStore.get("developer")).thenReturn(Optional.of(user("developer", "developer", "internal")));
         when(roleRegistry.traceScope("developer")).thenReturn(TraceScopeMode.API);
-        when(userCollection.find(any(Query.class))).thenReturn(List.of(
+        when(userStore.listUserIdsByType(eq("api"), anyInt())).thenReturn(List.of("api:a"));
+        when(userStore.listByIds(any())).thenReturn(List.of(
                 user("api:a", "api", "api"),
                 user("developer", "developer", "internal")));
 
         var users = resolver.visibleUsers("developer");
 
         assertEquals(2, users.size());
-        verify(userCollection, times(2)).find(any(Query.class));
+        verify(userStore).listUserIdsByType(eq("api"), anyInt());
+        verify(userStore).listByIds(argThat(ids -> Set.copyOf(ids).equals(Set.of("api:a", "developer"))));
     }
 
     private TraceVisibilityResolver resolver() {
         var resolver = new TraceVisibilityResolver();
-        resolver.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        resolver.userStore = userStore;
         resolver.roleRegistry = roleRegistry;
         return resolver;
     }

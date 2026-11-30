@@ -1,7 +1,5 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.Field;
-
 import java.util.List;
 
 /**
@@ -27,12 +25,9 @@ public class ScopeFrame {
         return builder.toString();
     }
 
-    @Field(name = "scope_type")
     public ScopeType scopeType;
 
-    @Field(name = "container_node_id")
     public String containerNodeId;
 
-    @Field(name = "index")
     public Integer index;
 }

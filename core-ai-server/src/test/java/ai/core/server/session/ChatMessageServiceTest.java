@@ -9,18 +9,15 @@ import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -30,12 +27,11 @@ class ChatMessageServiceTest {
     @Test
     void userMessagePersistsContentAndUpdatesExistingRegistryRow() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
 
         service.writeUserMessage("s-1", "hello");
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         assertEquals("s-1", captor.getValue().sessionId);
         assertEquals("user", captor.getValue().role);
         assertEquals("hello", captor.getValue().content);
@@ -46,12 +42,11 @@ class ChatMessageServiceTest {
     @Test
     void completedAgentTurnPersistsContentAndUpdatesExistingRegistryRow() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
 
         service.listener("s-1").onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         assertEquals("agent", captor.getValue().role);
         assertEquals("done", captor.getValue().content);
         verify(service.sessionRegistry).recordAgentMessage("s-1");
@@ -60,7 +55,6 @@ class ChatMessageServiceTest {
     @Test
     void flushPendingTurnSavesWorkFromATurnThatNeverCompleted() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
         listener.onToolStart(ToolStartEvent.of("s-1", "call-1", "run_bash_command", "{}"));
 
@@ -68,7 +62,7 @@ class ChatMessageServiceTest {
         service.flushPendingTurn("s-1");
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         assertEquals("agent", captor.getValue().role);
         assertEquals(1, captor.getValue().tools.size());
         assertEquals("run_bash_command", captor.getValue().tools.getFirst().name);
@@ -77,18 +71,16 @@ class ChatMessageServiceTest {
     @Test
     void flushPendingTurnWritesNothingWhenTheTurnAlreadyPersisted() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         service.listener("s-1").onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         service.flushPendingTurn("s-1");
 
-        verify(collection(service), times(1)).insert(any(ChatMessage.class));
+        verify(service.chatMessageStore, times(1)).insertIfAbsent(any(ChatMessage.class));
     }
 
     @Test
     void completedAgentTurnPersistsLatestSandboxStateForHistoryReload() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
 
         listener.onSandbox(SandboxEvent.creating("s-1", "sandbox-1"));
@@ -97,7 +89,7 @@ class ChatMessageServiceTest {
         listener.onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         var sandbox = captor.getValue().sandbox;
         assertNotNull(sandbox);
         assertEquals("ready", sandbox.sandboxType);
@@ -112,7 +104,6 @@ class ChatMessageServiceTest {
     @Test
     void finishedCompressionIsPersistedWithTheTurnItShortened() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
 
         listener.onCompression(CompressionEvent.of("s-1", 16, 16, false));
@@ -120,7 +111,7 @@ class ChatMessageServiceTest {
         listener.onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         var compression = captor.getValue().compression;
         assertNotNull(compression);
         assertEquals(16, compression.beforeCount);
@@ -134,21 +125,19 @@ class ChatMessageServiceTest {
     @Test
     void unfinishedCompressionIsNotPersisted() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
 
         listener.onCompression(CompressionEvent.of("s-1", 16, 16, false));
         listener.onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         assertNull(captor.getValue().compression);
     }
 
     @Test
     void reasoningSectionsAndToolOriginSurviveHistoryReload() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
 
         listener.onReasoningComplete(ReasoningCompleteEvent.of("s-1", "first"));
@@ -166,7 +155,7 @@ class ChatMessageServiceTest {
         listener.onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         var message = captor.getValue();
         assertEquals("first\n\nsecond", message.thinking);
         assertNotNull(message.thinkingBlocks);
@@ -190,14 +179,13 @@ class ChatMessageServiceTest {
     @Test
     void customEventsAreBufferedAndPersistedWithTheTurn() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
 
         listener.onCustomEvent(CustomEvent.of("s-1", "menu_table", "{\"rows\":[]}", "{\"blocks\":[{\"type\":\"divider\"}]}", "call-1"));
         listener.onTurnComplete(TurnCompleteEvent.of("s-1", "done"));
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         var events = captor.getValue().events;
         assertNotNull(events);
         assertEquals(1, events.size());
@@ -210,14 +198,13 @@ class ChatMessageServiceTest {
     @Test
     void flushPendingTurnSavesBufferedEventsFromATurnThatNeverCompleted() {
         var service = service();
-        when(collection(service).find(any(Query.class))).thenReturn(List.of());
         var listener = service.listener("s-1");
         listener.onCustomEvent(CustomEvent.of("s-1", "state_update", "{}", null, null));
 
         service.flushPendingTurn("s-1");
 
         var captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(collection(service)).insert(captor.capture());
+        verify(service.chatMessageStore).insertIfAbsent(captor.capture());
         var events = captor.getValue().events;
         assertNotNull(events, "an events-only buffer must not be treated as empty");
         assertEquals("state_update", events.getFirst().name);
@@ -225,16 +212,11 @@ class ChatMessageServiceTest {
 
     private ChatMessageService service() {
         var service = new ChatMessageService();
-        @SuppressWarnings("unchecked")
-        MongoCollection<ChatMessage> collection = mock(MongoCollection.class);
-        var store = new MongoChatMessageStore();
-        store.chatMessageCollection = collection;
+        var store = mock(ChatMessageStore.class);
+        when(store.latestSeq(anyString())).thenReturn(0L);
+        when(store.insertIfAbsent(any(ChatMessage.class))).thenReturn(Boolean.TRUE);
         service.chatMessageStore = store;
         service.sessionRegistry = mock(SessionRegistry.class);
         return service;
-    }
-
-    private MongoCollection<ChatMessage> collection(ChatMessageService service) {
-        return ((MongoChatMessageStore) service.chatMessageStore).chatMessageCollection;
     }
 }

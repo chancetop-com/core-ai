@@ -1,7 +1,5 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.Field;
-
 import java.util.ArrayList;
 import java.util.List;
 
@@ -41,24 +39,17 @@ public class ArtifactRef {
         return merged;
     }
 
-    @Field(name = "file_id")
     public String fileId;
 
-    @Field(name = "file_name")
     public String fileName;
 
-    @Field(name = "content_type")
     public String contentType;
 
-    @Field(name = "size")
     public Long size;
 
-    @Field(name = "url")
     public String url;
 
-    @Field(name = "title")
     public String title;
 
-    @Field(name = "description")
     public String description;
 }

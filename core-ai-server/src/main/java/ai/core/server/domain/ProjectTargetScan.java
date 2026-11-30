@@ -1,9 +1,5 @@
 package ai.core.server.domain;
 
-import core.framework.mongo.Collection;
-import core.framework.mongo.Field;
-import core.framework.mongo.Id;
-
 import java.time.ZonedDateTime;
 
 /**
@@ -14,25 +10,18 @@ import java.time.ZonedDateTime;
  *
  * @author stephen
  */
-@Collection(name = "project_target_scans")
 public class ProjectTargetScan {
-    @Id
     public String id;
 
-    @Field(name = "project_id")
     public String projectId;
 
     // session | run | workflow_run
-    @Field(name = "target_type")
     public String targetType;
 
-    @Field(name = "target_id")
     public String targetId;
 
     // material time of the record when it was offered (session.last_message_at / run.started_at)
-    @Field(name = "material_at")
     public ZonedDateTime materialAt;
 
-    @Field(name = "scanned_at")
     public ZonedDateTime scannedAt;
 }

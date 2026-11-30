@@ -4,18 +4,16 @@ import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillResource;
 import ai.core.server.domain.SkillSourceType;
 import ai.core.server.domain.SkillTier;
-import ai.core.server.skill.MongoSkillStore;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillBlobStore;
+import ai.core.server.skill.SkillStore;
 import ai.core.server.skillhub.SkillCatalogService.CatalogSkill;
 import ai.core.server.skillhub.SkillCatalogService.ScoredSkill;
 import ai.core.server.skillhub.SkillCatalogService.SearchOutcome;
 import ai.core.utils.JsonUtil;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ConflictException;
 import core.framework.web.exception.NotFoundException;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -32,27 +30,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SkillHubServiceTest {
     private SkillCatalogService catalog;
-    private MongoCollection<SkillDefinition> collection;
+    private SkillStore skillStore;
     private SkillBlobStore blobStore;
     private SkillHubService hubService;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         catalog = mock(SkillCatalogService.class);
-        collection = (MongoCollection<SkillDefinition>) mock(MongoCollection.class);
+        skillStore = mock(SkillStore.class);
         blobStore = mock(SkillBlobStore.class);
         hubService = new SkillHubService();
         hubService.catalog = catalog;
         hubService.accessPolicy = new SkillHubAccessPolicy();
-        hubService.skillStore = MongoSkillStore.of(collection);
+        hubService.skillStore = skillStore;
         hubService.archiveBuilder = new SkillArchiveBuilder();
         hubService.blobStore = blobStore;
     }
@@ -107,7 +103,7 @@ class SkillHubServiceTest {
         def.content = "# Code review";
         def.resources = List.of(resource("references/style.md", "style body"));
         when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
-        when(collection.get("id-1")).thenReturn(Optional.of(def));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
 
         var detail = hubService.show("stephen", "code-review");
 
@@ -117,7 +113,7 @@ class SkillHubServiceTest {
         assertEquals("text", detail.resources.getFirst().kind);
         assertEquals("style body".getBytes(StandardCharsets.UTF_8).length, detail.resources.getFirst().size);
         assertNotNull(detail.resources.getFirst().sha256);
-        verify(collection).update(any(Bson.class), any(Bson.class));
+        verify(skillStore).recordShow("stephen/code-review");
     }
 
     @Test
@@ -131,7 +127,7 @@ class SkillHubServiceTest {
         blob.sha256 = "hash-1";
         def.resources = List.of(blob);
         when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
-        when(collection.get("id-1")).thenReturn(Optional.of(def));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
 
         var detail = hubService.show("stephen", "code-review");
 
@@ -146,7 +142,7 @@ class SkillHubServiceTest {
         def.content = "# Code review";
         def.resources = List.of(resource("references/style.md", "style body"));
         when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
-        when(collection.get("id-1")).thenReturn(Optional.of(def));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
 
         var response = hubService.resource("stephen", "code-review", "references/style.md");
         assertEquals("style body", response.content);
@@ -168,7 +164,7 @@ class SkillHubServiceTest {
         blob.size = 4L;
         def.resources = List.of(blob);
         when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
-        when(collection.get("id-1")).thenReturn(Optional.of(def));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
         var bytes = new byte[]{1, 2, 3, 4};
         when(blobStore.fetch("artifacts/skills/id-1/resources/abc")).thenReturn(bytes);
 
@@ -189,7 +185,7 @@ class SkillHubServiceTest {
         blob.size = 2 * 1024 * 1024L;
         def.resources = List.of(blob);
         when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
-        when(collection.get("id-1")).thenReturn(Optional.of(def));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
 
         var error = assertThrows(BadRequestException.class,
                 () -> hubService.resource("stephen", "code-review", "canvas-fonts/font.ttf"));
@@ -203,14 +199,14 @@ class SkillHubServiceTest {
         def.content = "# Code review";
         def.digest = "digest-1";
         when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
-        when(collection.get("id-1")).thenReturn(Optional.of(def));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
 
         var bundle = hubService.archive("stephen", "code-review");
 
         assertNotNull(bundle.bytes());
         assertTrue(bundle.bytes().length > 0);
         assertEquals("digest-1", bundle.definition().digest);
-        verify(collection).update(any(Bson.class), any(Bson.class));
+        verify(skillStore).recordPull("id-1");
     }
 
     @Test

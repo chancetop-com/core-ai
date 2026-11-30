@@ -1,7 +1,8 @@
 package ai.core.server.project;
 
+import ai.core.server.agent.AgentDefinitionQuery;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDefinition;
-import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
@@ -10,13 +11,18 @@ import ai.core.server.domain.Project;
 import ai.core.server.domain.ProjectMemberRef;
 import ai.core.server.domain.ProjectSubject;
 import ai.core.server.domain.WorkflowDefinition;
-import ai.core.server.workflow.MongoWorkflowDefinitionStore;
-import ai.core.server.workflow.MongoWorkflowRunStore;
-import ai.core.server.domain.WorkflowRun;
+import ai.core.server.file.FileRecordQuery;
+import ai.core.server.file.FileRecordStore;
+import ai.core.server.run.AgentRunQuery;
+import ai.core.server.run.AgentRunStore;
 import ai.core.server.run.LLMCallExecutor;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-import org.bson.conversions.Bson;
+import ai.core.server.session.ChatMessageQuery;
+import ai.core.server.session.ChatMessageStore;
+import ai.core.server.session.ChatSessionQuery;
+import ai.core.server.session.ChatSessionStore;
+import ai.core.server.workflow.WorkflowDefinitionStore;
+import ai.core.server.workflow.WorkflowRunQuery;
+import ai.core.server.workflow.WorkflowRunStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -42,61 +49,59 @@ import static org.mockito.Mockito.when;
  */
 class ProjectPlaybookServiceTest {
     private ProjectPlaybookService service;
-    private MongoCollection<ChatSession> sessions;
-    private MongoCollection<ChatMessage> messages;
-    private MongoCollection<FileRecord> files;
-    private MongoCollection<AgentDefinition> agents;
-    private MongoCollection<WorkflowDefinition> workflows;
+    private ChatSessionStore chatSessionStore;
+    private ChatMessageStore chatMessageStore;
+    private FileRecordStore fileRecordStore;
+    private AgentDefinitionStore agentDefinitionStore;
+    private WorkflowDefinitionStore workflowDefinitionStore;
     private ProjectService projectService;
     private LLMCallExecutor executor;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new ProjectPlaybookService();
-        var projects = (MongoCollection<Project>) mock(MongoCollection.class);
-        service.projectStore = ProjectStoreTestSupport.store(projects);
-        sessions = (MongoCollection<ChatSession>) mock(MongoCollection.class);
-        var chatSessionStore = ai.core.server.session.MongoChatSessionStore.of(sessions);
+        var projectStore = mock(ProjectStore.class);
+        service.projectStore = projectStore;
+        chatSessionStore = mock(ChatSessionStore.class);
         service.chatSessionStore = chatSessionStore;
-        messages = (MongoCollection<ChatMessage>) mock(MongoCollection.class);
-        service.chatMessageStore = ai.core.server.session.MongoChatMessageStore.of(messages);
-        var runs = (MongoCollection<AgentRun>) mock(MongoCollection.class);
-        service.agentRunStore = ai.core.server.run.MongoAgentRunStore.of(runs);
-        var workflowRuns = (MongoCollection<WorkflowRun>) mock(MongoCollection.class);
-        service.workflowRunStore = MongoWorkflowRunStore.of(workflowRuns);
-        files = (MongoCollection<FileRecord>) mock(MongoCollection.class);
-        service.fileRecordStore = ai.core.server.file.MongoFileRecordStore.of(files);
-        agents = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
-        service.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(agents);
-        workflows = (MongoCollection<WorkflowDefinition>) mock(MongoCollection.class);
-        service.workflowDefinitionStore = MongoWorkflowDefinitionStore.of(workflows);
+        chatMessageStore = mock(ChatMessageStore.class);
+        service.chatMessageStore = chatMessageStore;
+        var agentRunStore = mock(AgentRunStore.class);
+        service.agentRunStore = agentRunStore;
+        var workflowRunStore = mock(WorkflowRunStore.class);
+        service.workflowRunStore = workflowRunStore;
+        fileRecordStore = mock(FileRecordStore.class);
+        service.fileRecordStore = fileRecordStore;
+        agentDefinitionStore = mock(AgentDefinitionStore.class);
+        service.agentDefinitionStore = agentDefinitionStore;
+        workflowDefinitionStore = mock(WorkflowDefinitionStore.class);
+        service.workflowDefinitionStore = workflowDefinitionStore;
         projectService = mock(ProjectService.class);
         service.projectService = projectService;
         executor = mock(LLMCallExecutor.class);
         service.llmCallExecutor = executor;
 
-        when(projects.get("p-1")).thenReturn(Optional.of(project()));
-        when(agents.get("builtin-" + ProjectBuiltinAgents.PLAYBOOK_WRITER)).thenReturn(Optional.of(new AgentDefinition()));
-        when(agents.find(any(Query.class))).thenReturn(List.of());
-        when(workflows.find(any(Bson.class))).thenReturn(List.of());
-        when(sessions.find(any(Query.class))).thenReturn(List.of());
-        when(runs.find(any(Query.class))).thenReturn(List.of());
-        when(workflowRuns.find(any(Query.class))).thenReturn(List.of());
-        when(files.find(any(Query.class))).thenReturn(List.of());
+        when(projectStore.get("p-1")).thenReturn(Optional.of(project()));
+        when(agentDefinitionStore.get("builtin-" + ProjectBuiltinAgents.PLAYBOOK_WRITER)).thenReturn(Optional.of(new AgentDefinition()));
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of());
+        when(workflowDefinitionStore.findByIds(anyList())).thenReturn(List.of());
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of());
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of());
+        when(workflowRunStore.find(any(WorkflowRunQuery.class))).thenReturn(List.of());
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of());
         when(projectService.subjects("p-1")).thenReturn(List.of());
     }
 
     @Test
     void draftIsBuiltFromMembersSubjectsAndMaterial() {
         when(projectService.subjects("p-1")).thenReturn(List.of(subject("Acme Spa", "monthly spa ads")));
-        when(agents.find(any(Query.class))).thenReturn(List.of(agent("a-1", "runs Meta campaigns for spa clients")));
-        when(workflows.find(any(Bson.class))).thenReturn(List.of(workflow("w-1", "collects weekly performance data")));
-        when(sessions.find(any(Query.class))).thenReturn(List.of(session("c-1", "Acme Spa campaign", "a-1")));
-        when(messages.find(any(Query.class))).thenReturn(List.of(
+        when(agentDefinitionStore.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(agent("a-1", "runs Meta campaigns for spa clients")));
+        when(workflowDefinitionStore.findByIds(anyList())).thenReturn(List.of(workflow("w-1", "collects weekly performance data")));
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(session("c-1", "Acme Spa campaign", "a-1")));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(
             message("user", "run the monthly report for Acme Spa"),
             message("assistant", "done")));
-        when(files.find(any(Query.class))).thenReturn(List.of(file("f-1", "Acme Spa 2026-08 report.html")));
+        when(fileRecordStore.find(any(FileRecordQuery.class))).thenReturn(List.of(file("f-1", "Acme Spa 2026-08 report.html")));
         when(executor.execute(any(), anyString(), any(), any())).thenReturn(new LLMCallExecutor.Result("# Playbook\n...", 10, 20));
 
         assertEquals("# Playbook\n...", service.generate("p-1"));
@@ -119,7 +124,7 @@ class ProjectPlaybookServiceTest {
 
     @Test
     void missingDefinitionPointsAtTheResetAction() {
-        when(agents.get("builtin-" + ProjectBuiltinAgents.PLAYBOOK_WRITER)).thenReturn(Optional.empty());
+        when(agentDefinitionStore.get("builtin-" + ProjectBuiltinAgents.PLAYBOOK_WRITER)).thenReturn(Optional.empty());
 
         var failure = assertThrows(IllegalStateException.class, () -> service.generate("p-1"));
         assertTrue(failure.getMessage().contains("reset builtin agents"), failure.getMessage());

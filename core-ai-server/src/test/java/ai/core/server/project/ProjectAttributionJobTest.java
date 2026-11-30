@@ -1,11 +1,7 @@
 package ai.core.server.project;
 
 import ai.core.server.domain.Project;
-import ai.core.server.domain.ProjectSubject;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.scheduler.JobContext;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +9,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -35,20 +32,18 @@ class ProjectAttributionJobTest {
     }
 
     private ProjectAttributionJob job;
-    private MongoCollection<Project> projects;
-    private MongoCollection<ProjectSubject> subjects;
+    private ProjectStore projectStore;
+    private ProjectSubjectStore subjectStore;
     private ProjectAnalysisService analysisService;
     private JobContext context;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         job = new ProjectAttributionJob();
-        projects = (MongoCollection<Project>) mock(MongoCollection.class);
-        job.projectStore = ProjectStoreTestSupport.store(projects);
-        subjects = (MongoCollection<ProjectSubject>) mock(MongoCollection.class);
-        job.subjectStore = MongoProjectSubjectStore.of(subjects);
-        
+        projectStore = mock(ProjectStore.class);
+        job.projectStore = projectStore;
+        subjectStore = mock(ProjectSubjectStore.class);
+        job.subjectStore = subjectStore;
         analysisService = mock(ProjectAnalysisService.class);
         job.analysisService = analysisService;
         when(analysisService.claimAnalysis(anyString())).thenReturn(Boolean.TRUE);
@@ -57,8 +52,8 @@ class ProjectAttributionJobTest {
 
     @Test
     void runsWithoutStartedSubjectWhenAutoDiscoveryOn() {
-        when(projects.find(any(Query.class))).thenReturn(List.of(project(null)));
-        when(subjects.count(any(Bson.class))).thenReturn(0L);
+        when(projectStore.listForAttribution(any(ZonedDateTime.class), anyInt())).thenReturn(List.of(project(null)));
+        when(subjectStore.countStarted("p-1")).thenReturn(0L);
 
         job.execute(context);
 
@@ -68,8 +63,8 @@ class ProjectAttributionJobTest {
 
     @Test
     void skipsWithoutStartedSubjectWhenAutoDiscoveryOff() {
-        when(projects.find(any(Query.class))).thenReturn(List.of(project(ProjectService.AUTO_SUBJECTS_OFF)));
-        when(subjects.count(any(Bson.class))).thenReturn(0L);
+        when(projectStore.listForAttribution(any(ZonedDateTime.class), anyInt())).thenReturn(List.of(project(ProjectService.AUTO_SUBJECTS_OFF)));
+        when(subjectStore.countStarted("p-1")).thenReturn(0L);
 
         job.execute(context);
 
@@ -79,8 +74,8 @@ class ProjectAttributionJobTest {
 
     @Test
     void runsWithStartedSubjectWhenAutoDiscoveryOff() {
-        when(projects.find(any(Query.class))).thenReturn(List.of(project(ProjectService.AUTO_SUBJECTS_OFF)));
-        when(subjects.count(any(Bson.class))).thenReturn(1L);
+        when(projectStore.listForAttribution(any(ZonedDateTime.class), anyInt())).thenReturn(List.of(project(ProjectService.AUTO_SUBJECTS_OFF)));
+        when(subjectStore.countStarted("p-1")).thenReturn(1L);
 
         job.execute(context);
 

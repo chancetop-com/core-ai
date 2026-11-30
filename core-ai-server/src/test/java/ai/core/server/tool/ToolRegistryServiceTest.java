@@ -4,10 +4,6 @@ import ai.core.api.server.tool.UpdateMcpServerRequest;
 import ai.core.server.domain.ToolRegistryEntry;
 import ai.core.server.domain.ToolType;
 import ai.core.server.gateway.GatewayRoutingEngine;
-import com.mongodb.MongoClientSettings;
-import core.framework.mongo.MongoCollection;
-import org.bson.BsonDocument;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,20 +13,19 @@ import org.mockito.MockedConstruction;
 import org.mockito.MockitoAnnotations;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 
 /**
  * @author xander
@@ -47,39 +42,20 @@ class ToolRegistryServiceTest {
         return entry;
     }
 
-    private static boolean matches(Bson filter, ToolRegistryEntry entry) {
-        var query = filter.toBsonDocument(BsonDocument.class, MongoClientSettings.getDefaultCodecRegistry());
-        if (query.containsKey("$or")) {
-            return query.getArray("$or").stream().anyMatch(condition -> matches(condition.asDocument(), entry));
-        }
-        if (query.containsKey("enabled") && query.getBoolean("enabled").getValue() != entry.enabled) return false;
-        return !query.containsKey("type") || query.getString("type").getValue().equals(entry.type.name());
-    }
-
-    @Mock
-    private MongoCollection<ToolRegistryEntry> collection;
     @Mock
     private GatewayRoutingEngine gatewayRoutingEngine;
     @InjectMocks
     private ToolRegistryService service;
     private final Map<String, ToolRegistryEntry> database = new HashMap<>();
+    private final ToolRegistryStore toolRegistryStore = new InMemoryToolRegistryStore(database);
     private AutoCloseable mocks;
     private MockedConstruction<McpServerConnectionManager> connections;
 
     @BeforeEach
     void setUp() {
         mocks = MockitoAnnotations.openMocks(this);
-        service.toolRegistryStore = MongoToolRegistryStore.of(collection);
+        service.toolRegistryStore = toolRegistryStore;
         connections = mockConstruction(McpServerConnectionManager.class);
-        when(collection.find(any(Bson.class))).thenAnswer(invocation -> {
-            Bson filter = invocation.getArgument(0);
-            return database.values().stream().filter(entry -> matches(filter, entry)).toList();
-        });
-        doAnswer(invocation -> {
-            ToolRegistryEntry entry = invocation.getArgument(0);
-            database.put(entry.id, entry);
-            return null;
-        }).when(collection).replace(any(ToolRegistryEntry.class));
     }
 
     @AfterEach
@@ -181,4 +157,52 @@ class ToolRegistryServiceTest {
         return connections.constructed().getFirst();
     }
 
+    private static final class InMemoryToolRegistryStore implements ToolRegistryStore {
+        private final Map<String, ToolRegistryEntry> entries;
+
+        private InMemoryToolRegistryStore(Map<String, ToolRegistryEntry> entries) {
+            this.entries = entries;
+        }
+
+        @Override
+        public Optional<ToolRegistryEntry> get(String id) {
+            return Optional.ofNullable(entries.get(id));
+        }
+
+        @Override
+        public List<ToolRegistryEntry> listEnabledOrMcp() {
+            return entries.values().stream()
+                .filter(entry -> Boolean.TRUE.equals(entry.enabled) || entry.type == ToolType.MCP)
+                .toList();
+        }
+
+        @Override
+        public List<ToolRegistryEntry> listByType(ToolType type) {
+            return entries.values().stream()
+                .filter(entry -> entry.type == type)
+                .toList();
+        }
+
+        @Override
+        public Optional<ToolRegistryEntry> findMcpServerByName(String name) {
+            return entries.values().stream()
+                .filter(entry -> entry.type == ToolType.MCP && name.equals(entry.name))
+                .findFirst();
+        }
+
+        @Override
+        public void insert(ToolRegistryEntry entry) {
+            entries.put(entry.id, entry);
+        }
+
+        @Override
+        public void replace(ToolRegistryEntry entry) {
+            entries.put(entry.id, entry);
+        }
+
+        @Override
+        public void delete(String id) {
+            entries.remove(id);
+        }
+    }
 }

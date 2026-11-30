@@ -197,7 +197,6 @@ project(":core-ai-server") {
         runtimeOnly(project(":core-ai-vectorstore-milvus"))
         runtimeOnly(project(":core-ai-vectorstore-hnswlib"))
         implementation("core.framework:core-ng:${Versions.CORE_FRAMEWORK_VERSION}")
-        implementation("core.framework:core-ng-mongo:${Versions.CORE_FRAMEWORK_VERSION}")
         // BouncyCastle for password hashing
         implementation("org.bouncycastle:bcprov-jdk18on:1.79")
         // Jackson for trace JSON serialization

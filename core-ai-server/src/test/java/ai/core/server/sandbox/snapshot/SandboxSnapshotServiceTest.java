@@ -2,10 +2,6 @@ package ai.core.server.sandbox.snapshot;
 
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.settings.SandboxSnapshotSettingsService;
-import com.mongodb.MongoClientSettings;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -29,10 +25,12 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -41,23 +39,22 @@ import static org.mockito.Mockito.when;
 
 class SandboxSnapshotServiceTest {
     private SandboxSnapshotService service;
-    private MongoCollection<SandboxSnapshotDoc> snapshots;
-    private MongoCollection<SandboxEpochDoc> epochs;
+    private SandboxSnapshotStore snapshotStore;
+    private SandboxEpochStore epochStore;
     private ObjectStorageService storage;
     private SandboxSnapshotClient client;
     private SandboxSnapshotPolicy policy;
     private SandboxSnapshotSettingsService settings;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         service = new SandboxSnapshotService();
-        snapshots = mock(MongoCollection.class);
-        epochs = mock(MongoCollection.class);
+        snapshotStore = mock(SandboxSnapshotStore.class);
+        epochStore = mock(SandboxEpochStore.class);
         storage = mock(ObjectStorageService.class);
         client = mock(SandboxSnapshotClient.class);
-        service.snapshotStore = MongoSandboxSnapshotStore.of(snapshots);
-        service.epochStore = MongoSandboxEpochStore.of(epochs);
+        service.snapshotStore = snapshotStore;
+        service.epochStore = epochStore;
         service.client = client;
         policy = mock(SandboxSnapshotPolicy.class);
         when(policy.decision()).thenReturn(decision(true, storage));
@@ -101,42 +98,37 @@ class SandboxSnapshotServiceTest {
 
     @Test
     void beginEpochInsertsOnFirstUse() {
-        when(epochs.get("s1")).thenReturn(Optional.empty());
+        when(epochStore.get("s1")).thenReturn(Optional.empty());
+        when(epochStore.insertIfAbsent(any(SandboxEpochDoc.class))).thenReturn(Boolean.TRUE);
 
         var epoch = service.beginEpoch("s1");
 
         assertEquals(1, epoch);
-        verify(epochs).insert(any(SandboxEpochDoc.class));
+        verify(epochStore).insertIfAbsent(any(SandboxEpochDoc.class));
     }
 
     @Test
     void beginEpochIncrementsExisting() {
-        when(epochs.update(any(Bson.class), any(Bson.class))).thenReturn(1L);
-        when(epochs.get("s1")).thenReturn(Optional.of(epochDoc(4)));
+        when(epochStore.get("s1")).thenReturn(Optional.of(epochDoc(4)));
+        when(epochStore.compareAndIncrement("s1", 4L, 5L)).thenReturn(Boolean.TRUE);
 
         assertEquals(5, service.beginEpoch("s1"));
-        verify(epochs, never()).insert(any(SandboxEpochDoc.class));
+        verify(epochStore, never()).insertIfAbsent(any(SandboxEpochDoc.class));
     }
 
     @Test
     void concurrentBeginEpochAllocatesDistinctOwners() throws Exception {
         var storedEpoch = new AtomicLong(4);
         var firstReads = new CountDownLatch(2);
-        var unfencedUpdates = new CountDownLatch(2);
-        when(epochs.get("s1")).thenAnswer(invocation -> {
+        when(epochStore.get("s1")).thenAnswer(invocation -> {
             firstReads.countDown();
             assertTrue(firstReads.await(5, TimeUnit.SECONDS));
             return Optional.of(epochDoc(storedEpoch.get()));
         });
-        when(epochs.update(any(Bson.class), any(Bson.class))).thenAnswer(invocation -> {
-            var expected = expectedEpoch(invocation.getArgument(0));
-            if (expected == null) {
-                storedEpoch.incrementAndGet();
-                unfencedUpdates.countDown();
-                assertTrue(unfencedUpdates.await(5, TimeUnit.SECONDS));
-                return 1L;
-            }
-            return storedEpoch.compareAndSet(expected, expected + 1) ? 1L : 0L;
+        when(epochStore.compareAndIncrement(eq("s1"), anyLong(), anyLong())).thenAnswer(invocation -> {
+            long expected = invocation.getArgument(1);
+            long next = invocation.getArgument(2);
+            return storedEpoch.compareAndSet(expected, next);
         });
         var first = CompletableFuture.supplyAsync(() -> service.beginEpoch("s1"));
         var second = CompletableFuture.supplyAsync(() -> service.beginEpoch("s1"));
@@ -147,30 +139,19 @@ class SandboxSnapshotServiceTest {
         assertEquals(Set.of(5L, 6L), Set.of(firstEpoch, secondEpoch));
     }
 
-    private Long expectedEpoch(Bson filter) {
-        var document = filter.toBsonDocument(
-                org.bson.BsonDocument.class, MongoClientSettings.getDefaultCodecRegistry());
-        if (!document.containsKey("$and")) return null;
-        for (var value : document.getArray("$and")) {
-            var clause = value.asDocument();
-            if (clause.containsKey("epoch")) return clause.getNumber("epoch").longValue();
-        }
-        return null;
-    }
-
     @Test
     void beginEpochReturnsZeroWithoutWritingWhenPolicyIsInactive() {
         when(policy.decision()).thenReturn(decision(false, storage));
 
         assertEquals(0, service.beginEpoch("s1"));
 
-        verify(epochs, never()).update(any(Bson.class), any(Bson.class));
-        verify(epochs, never()).insert(any(SandboxEpochDoc.class));
+        verify(epochStore, never()).compareAndIncrement(anyString(), anyLong(), anyLong());
+        verify(epochStore, never()).insertIfAbsent(any(SandboxEpochDoc.class));
     }
 
     @Test
     void restoreReturnsNoneWithoutSnapshot() {
-        when(snapshots.find(any(Query.class))).thenReturn(List.of());
+        when(snapshotStore.findLatestAvailable("s1")).thenReturn(null);
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.NONE, service.restoreLatest("s1", "u1", "10.0.0.1", 8080));
     }
@@ -181,21 +162,21 @@ class SandboxSnapshotServiceTest {
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.NONE, service.restoreLatest("s1", "u1", "10.0.0.1", 8080));
 
-        verify(snapshots, never()).find(any(Query.class));
+        verify(snapshotStore, never()).findLatestAvailable(anyString());
         verify(client, never()).fetchRuntimeVersion(anyString(), anyInt());
         verify(client, never()).restore(anyString(), anyInt(), any(Path.class), anyString());
     }
 
     @Test
     void restoreReturnsNoneOnUserMismatch() {
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(availableDoc("1.0.27")));
+        when(snapshotStore.findLatestAvailable("s1")).thenReturn(availableDoc("1.0.27"));
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.NONE, service.restoreLatest("s1", "other-user", "10.0.0.1", 8080));
     }
 
     @Test
     void restoreReturnsNoneOnRuntimeMajorMismatch() {
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(availableDoc("1.0.27")));
+        when(snapshotStore.findLatestAvailable("s1")).thenReturn(availableDoc("1.0.27"));
         when(client.fetchRuntimeVersion("10.0.0.1", 8080)).thenReturn("2.0.0");
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.NONE, service.restoreLatest("s1", "u1", "10.0.0.1", 8080));
@@ -204,9 +185,9 @@ class SandboxSnapshotServiceTest {
     @Test
     void restoreDegradesAfterTwoFailedAttempts() {
         var doc = availableDoc("1.0.27");
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(doc));
+        when(snapshotStore.findLatestAvailable("s1")).thenReturn(doc);
         when(client.fetchRuntimeVersion("10.0.0.1", 8080)).thenReturn("1.0.30");
-        org.mockito.Mockito.doThrow(new RuntimeException("blob down"))
+        doThrow(new RuntimeException("blob down"))
             .when(storage).downloadObjectToFile(anyString(), anyString(), any(Path.class));
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.DEGRADED, service.restoreLatest("s1", "u1", "10.0.0.1", 8080));
@@ -219,14 +200,14 @@ class SandboxSnapshotServiceTest {
             Files.writeString(inv.getArgument(2), "x");
             return result;
         });
-        when(epochs.get("s1")).thenReturn(Optional.of(epochDoc(7))); // current epoch is 7, capture recorded 5
+        when(epochStore.get("s1")).thenReturn(Optional.of(epochDoc(7)));
 
         service.captureBeforeRelease("s1", "u1", 5, "10.0.0.1", 8080, "img:latest");
 
-        verify(snapshots).insert(any(SandboxSnapshotDoc.class));
-        verify(snapshots, never()).update(any(Bson.class), eq(com.mongodb.client.model.Updates.set("status", SandboxSnapshotDoc.STATUS_AVAILABLE)));
-        // Stale doc must be tombstoned so cleanup retries the blob deletion.
-        verify(snapshots).update(any(Bson.class), any(Bson.class));
+        var inserted = ArgumentCaptor.forClass(SandboxSnapshotDoc.class);
+        verify(snapshotStore).insert(inserted.capture());
+        verify(snapshotStore, never()).markAvailable(anyString());
+        verify(snapshotStore).tombstone(inserted.getValue().id);
     }
 
     @Test
@@ -235,7 +216,7 @@ class SandboxSnapshotServiceTest {
 
         service.captureBeforeRelease("s1", "u1", 5, "10.0.0.1", 8080, "img:latest");
 
-        verify(snapshots, never()).insert(any(SandboxSnapshotDoc.class));
+        verify(snapshotStore, never()).insert(any(SandboxSnapshotDoc.class));
     }
 
     @Test
@@ -250,11 +231,11 @@ class SandboxSnapshotServiceTest {
         var expired = availableDoc("1.0.27");
         expired.expiresAt = ZonedDateTime.now().minusMinutes(1);
         when(policy.decision()).thenReturn(decision(false, storage));
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(expired));
+        when(snapshotStore.listExpired(any(ZonedDateTime.class), eq(100))).thenReturn(List.of(expired));
 
         assertEquals(1, service.cleanupExpired());
         verify(storage).deleteObject("sandbox-snapshots", expired.blobKey);
-        verify(snapshots).delete(expired.id);
+        verify(snapshotStore).delete(expired.id);
     }
 
     @Test
@@ -262,19 +243,19 @@ class SandboxSnapshotServiceTest {
         when(policy.decision()).thenReturn(decision(false, null));
 
         assertEquals(0, service.cleanupExpired());
-        verify(snapshots, never()).find(any(Query.class));
+        verify(snapshotStore, never()).listExpired(any(), anyInt());
     }
 
     @Test
     void deleteForSessionRunsWhenFeatureIsDisabled() {
         var doc = availableDoc("1.0.27");
         when(policy.decision()).thenReturn(decision(false, storage));
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(doc));
+        when(snapshotStore.listBySession("s1")).thenReturn(List.of(doc));
 
         service.deleteForSession("s1");
 
         verify(storage).deleteObject("sandbox-snapshots", doc.blobKey);
-        verify(snapshots).delete(doc.id);
+        verify(snapshotStore).delete(doc.id);
     }
 
     @Test
@@ -284,24 +265,21 @@ class SandboxSnapshotServiceTest {
             Files.writeString(inv.getArgument(2), "x");
             return result;
         });
-        when(epochs.get("s1")).thenReturn(Optional.of(epochDoc(5))); // current epoch still matches recorded 5
-        when(snapshots.update(any(Bson.class), any(Bson.class))).thenReturn(1L);
+        when(epochStore.get("s1")).thenReturn(Optional.of(epochDoc(5)));
+        when(snapshotStore.markAvailable(anyString())).thenReturn(Boolean.TRUE);
         var oldDoc = availableDoc("1.0.27");
         oldDoc.id = "old-snap";
         oldDoc.blobKey = "u1/s1/old-snap.tar.gz";
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(oldDoc));
+        when(snapshotStore.listBySession("s1")).thenReturn(List.of(oldDoc));
 
         service.captureBeforeRelease("s1", "u1", 5, "10.0.0.1", 8080, "img:latest");
 
-        verify(snapshots).insert(any(SandboxSnapshotDoc.class));
+        var inserted = ArgumentCaptor.forClass(SandboxSnapshotDoc.class);
+        verify(snapshotStore).insert(inserted.capture());
         verify(storage).uploadObject(eq("sandbox-snapshots"), argThat(key -> key.startsWith("u1/s1/") && key.endsWith(".tar.gz")), any(Path.class));
-        // The only update in this flow is the UPLOADING -> AVAILABLE CAS.
-        var updateCaptor = ArgumentCaptor.forClass(Bson.class);
-        verify(snapshots).update(any(Bson.class), updateCaptor.capture());
-        assertTrue(updateCaptor.getValue().toString().contains(SandboxSnapshotDoc.STATUS_AVAILABLE));
-        // Previous-generation cleanup ran for the old doc.
+        verify(snapshotStore).markAvailable(inserted.getValue().id);
         verify(storage).deleteObject("sandbox-snapshots", "u1/s1/old-snap.tar.gz");
-        verify(snapshots).delete("old-snap");
+        verify(snapshotStore).delete("old-snap");
     }
 
     @Test
@@ -312,14 +290,14 @@ class SandboxSnapshotServiceTest {
             Files.writeString(inv.getArgument(2), "x");
             return result;
         });
-        when(epochs.get("s1")).thenReturn(Optional.of(epochDoc(5)));
-        when(snapshots.update(any(Bson.class), any(Bson.class))).thenReturn(1L);
+        when(epochStore.get("s1")).thenReturn(Optional.of(epochDoc(5)));
+        when(snapshotStore.markAvailable(anyString())).thenReturn(Boolean.TRUE);
 
         service.captureBeforeRelease("s1", "u1", 5, "10.0.0.1", 8080, "img:latest");
         service.captureBeforeRelease("s1", "u1", 5, "10.0.0.1", 8080, "img:latest");
 
         var captured = ArgumentCaptor.forClass(SandboxSnapshotDoc.class);
-        verify(snapshots, times(2)).insert(captured.capture());
+        verify(snapshotStore, times(2)).insert(captured.capture());
         var first = captured.getAllValues().getFirst();
         var second = captured.getAllValues().getLast();
         assertEquals(first.createdAt.plusDays(30), first.expiresAt);
@@ -334,7 +312,7 @@ class SandboxSnapshotServiceTest {
         doc.createdAt = ZonedDateTime.now().minusDays(10);
         when(settings.retentionDays()).thenReturn(1);
         doc.sha256 = sha;
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(doc));
+        when(snapshotStore.findLatestAvailable("s1")).thenReturn(doc);
         when(client.fetchRuntimeVersion("10.0.0.1", 8080)).thenReturn("1.0.30");
         doAnswer(inv -> {
             Files.write(inv.getArgument(2), content);
@@ -350,8 +328,8 @@ class SandboxSnapshotServiceTest {
 
     @Test
     void restoreDegradesOnShaMismatch() {
-        var doc = availableDoc("1.0.27"); // stored sha256 is all zeros, downloaded bytes hash differently
-        when(snapshots.find(any(Query.class))).thenReturn(List.of(doc));
+        var doc = availableDoc("1.0.27");
+        when(snapshotStore.findLatestAvailable("s1")).thenReturn(doc);
         when(client.fetchRuntimeVersion("10.0.0.1", 8080)).thenReturn("1.0.30");
         doAnswer(inv -> {
             Files.writeString(inv.getArgument(2), "corrupted");
@@ -359,8 +337,6 @@ class SandboxSnapshotServiceTest {
         }).when(storage).downloadObjectToFile(anyString(), anyString(), any(Path.class));
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.DEGRADED, service.restoreLatest("s1", "u1", "10.0.0.1", 8080));
-        // Corrupt data must never reach the runtime.
         verify(client, never()).restore(anyString(), anyInt(), any(Path.class), anyString());
     }
 }
-

@@ -5,9 +5,9 @@ import ai.core.server.apiuser.ApiUserService;
 import ai.core.server.channel.ChannelConfigStore;
 import ai.core.server.domain.User;
 import ai.core.server.sandbox.SandboxService;
+import ai.core.server.user.UserStore;
 import ai.core.server.web.session.SessionIdentity;
 import ai.core.server.web.session.UserIdentity;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.Invocation;
 import core.framework.web.Request;
 import core.framework.web.Response;
@@ -36,22 +36,21 @@ class AuthInterceptorTest {
 
     private RequestAuthenticator requestAuthenticator;
     private SessionIdentity sessionIdentity;
-    private MongoCollection<User> userCollection;
+    private UserStore userStore;
     private AuthInterceptor interceptor;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         requestAuthenticator = mock(RequestAuthenticator.class);
         sessionIdentity = mock(SessionIdentity.class);
-        userCollection = (MongoCollection<User>) mock(MongoCollection.class);
+        userStore = mock(UserStore.class);
         var delegationResolver = new SubUserDelegationResolver();
-        delegationResolver.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        delegationResolver.userStore = userStore;
 
         interceptor = new AuthInterceptor();
         interceptor.requestAuthenticator = requestAuthenticator;
         interceptor.channelConfigStore = mock(ChannelConfigStore.class);
-        interceptor.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        interceptor.userStore = userStore;
         interceptor.sessionIdentity = sessionIdentity;
         interceptor.sandboxService = mock(SandboxService.class);
         interceptor.delegationResolver = delegationResolver;
@@ -60,7 +59,7 @@ class AuthInterceptorTest {
     @Test
     void delegatesManagementKeyCallToOwnedSubUser() throws Exception {
         when(requestAuthenticator.authenticateFromApiKeyRecord(any())).thenReturn(manageKey());
-        when(userCollection.get(SUB_USER_ID)).thenReturn(Optional.of(activeSubUser()));
+        when(userStore.get(SUB_USER_ID)).thenReturn(Optional.of(activeSubUser()));
         var invocation = invocation("/api/agents/order-assistant/call", Map.of(
                 "Authorization", "Bearer cmk_test",
                 SubUserDelegationResolver.HEADER, SUB_USER_ID));

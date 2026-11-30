@@ -3,8 +3,6 @@ package ai.core.server.session;
 import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +12,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,14 +22,13 @@ import static org.mockito.Mockito.when;
 
 class SessionReadServiceTest {
     private final SessionRegistry sessionRegistry = mock(SessionRegistry.class);
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<ChatMessage> chatMessageCollection = mock(MongoCollection.class);
+    private final ChatMessageStore chatMessageStore = mock(ChatMessageStore.class);
     private final SessionReadService service = new SessionReadService();
 
     @BeforeEach
     void wire() {
         service.sessionRegistry = sessionRegistry;
-        service.chatMessageStore = MongoChatMessageStore.of(chatMessageCollection);
+        service.chatMessageStore = chatMessageStore;
     }
 
     @Test
@@ -51,7 +49,7 @@ class SessionReadServiceTest {
         when(sessionRegistry.requireAccessible("s-1", "u-1")).thenReturn(session());
         var newest = message("agent", "draft is ready", 7L);
         newest.tools = List.of(tool("submit_artifacts"), tool("generate_image"));
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of(newest, message("user", "publish it?", 6L)));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(newest, message("user", "publish it?", 6L)));
 
         var read = service.read("u-1", "s-1", 2);
 
@@ -67,19 +65,20 @@ class SessionReadServiceTest {
     @Test
     void tailIsClampedAndAskedForNewestFirst() {
         when(sessionRegistry.requireAccessible("s-1", "u-1")).thenReturn(session());
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of());
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of());
 
         service.read("u-1", "s-1", 500);
 
-        var captor = ArgumentCaptor.forClass(Query.class);
-        verify(chatMessageCollection).find(captor.capture());
+        var captor = ArgumentCaptor.forClass(ChatMessageQuery.class);
+        verify(chatMessageStore).find(captor.capture());
         assertEquals(SessionReadService.MAX_TAIL, captor.getValue().limit);
+        assertFalse(captor.getValue().ascending);
     }
 
     @Test
     void anEmptyConversationStillNamesItself() {
         when(sessionRegistry.requireAccessible("s-1", "u-1")).thenReturn(session());
-        when(chatMessageCollection.find(any(Query.class))).thenReturn(List.of());
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of());
 
         var read = service.read("u-1", "s-1", 0);
 
