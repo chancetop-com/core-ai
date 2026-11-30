@@ -104,9 +104,15 @@ export default function SkillHealthPanel({ skillId, canManage }: Props) {
 
       {!loading && telemetry && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-4">
             <MetricCard label="Invocations" value={String(telemetry.total_invoke_count)} testId="metric-invocations" />
             <MetricCard label="Resource Reads" value={String(telemetry.total_resource_read_count)} testId="metric-resource-reads" />
+            <MetricCard
+              label="Materialize Fails"
+              value={String(telemetry.total_materialize_fail_count)}
+              testId="metric-materialize-fails"
+              highlight={telemetry.total_materialize_fail_count > 0}
+            />
             <MetricCard
               label="Script Errors"
               value={`${telemetry.total_attributed_script_errors} / ${telemetry.total_attributed_script_calls}`}
@@ -122,7 +128,7 @@ export default function SkillHealthPanel({ skillId, canManage }: Props) {
             <MetricCard label="Last Invoked" value={formatTime(telemetry.last_invoked_at)} testId="metric-last-invoked" />
           </div>
 
-          {(telemetry.total_attributed_script_errors > 0 || telemetry.open_papercut_count > 0) && (
+          {(telemetry.total_materialize_fail_count > 0 || telemetry.total_attributed_script_errors > 0 || telemetry.open_papercut_count > 0) && (
             <div
               data-testid="skill-health-alert"
               className="mb-4 px-3 py-2 rounded-lg border text-xs flex items-center gap-2"
@@ -130,8 +136,63 @@ export default function SkillHealthPanel({ skillId, canManage }: Props) {
             >
               <AlertTriangle size={14} style={{ color: '#fbbf24' }} />
               <span>
-                Runtime friction detected ({telemetry.total_attributed_script_errors} script error(s), {telemetry.open_papercut_count} open papercut(s)). Review and update the skill if needed.
+                Runtime friction detected (
+                {telemetry.total_materialize_fail_count > 0 ? `${telemetry.total_materialize_fail_count} materialize fail(s), ` : ''}
+                {telemetry.total_attributed_script_errors} script error(s), {telemetry.open_papercut_count} open papercut(s)). Review and update the skill if needed.
               </span>
+            </div>
+          )}
+
+          {telemetry.versions && telemetry.versions.length > 0 && (
+            <div className="mb-4" data-testid="telemetry-versions">
+              <div className="text-xs font-medium mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+                By Package Version ({telemetry.versions.length})
+              </div>
+              <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--color-border)' }}>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left" style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
+                      <th className="px-3 py-1.5 font-medium">Digest</th>
+                      <th className="px-3 py-1.5 font-medium">Invocations</th>
+                      <th className="px-3 py-1.5 font-medium">Resource Reads</th>
+                      <th className="px-3 py-1.5 font-medium">Materialize Fails</th>
+                      <th className="px-3 py-1.5 font-medium">Script Errors</th>
+                      <th className="px-3 py-1.5 font-medium">Last Invoked</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {telemetry.versions.map(v => {
+                      const isCurrent = Boolean(telemetry.current_digest && v.package_digest === telemetry.current_digest);
+                      return (
+                        <tr key={v.package_digest} className="border-t" style={{ borderColor: 'var(--color-border)' }}>
+                          <td className="px-3 py-1.5 font-mono" title={v.package_digest}>
+                            <span>{v.package_digest.slice(0, 12)}</span>
+                            {isCurrent && (
+                              <span
+                                className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-sans"
+                                style={{ background: 'rgba(16,185,129,0.16)', color: '#6ee7b7' }}
+                              >
+                                current
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5">{v.invoke_count}</td>
+                          <td className="px-3 py-1.5">{v.resource_read_count}</td>
+                          <td className="px-3 py-1.5" style={v.materialize_fail_count > 0 ? { color: '#fbbf24' } : undefined}>
+                            {v.materialize_fail_count}
+                          </td>
+                          <td className="px-3 py-1.5" style={v.attributed_script_errors > 0 ? { color: '#fbbf24' } : undefined}>
+                            {v.attributed_script_errors} / {v.attributed_script_calls}
+                          </td>
+                          <td className="px-3 py-1.5" style={{ color: 'var(--color-text-secondary)' }}>
+                            {formatTime(v.last_invoked_at)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 

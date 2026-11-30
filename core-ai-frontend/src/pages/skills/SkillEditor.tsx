@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Save, Sparkles, FileText, FolderOpen, Plus, Trash2, Upload, X, ChevronRight, ChevronDown, RefreshCw, Download, ShieldCheck, Shield } from 'lucide-react';
+import { ArrowLeft, Save, Sparkles, FileText, FolderOpen, Plus, Trash2, Upload, X, ChevronRight, ChevronDown, RefreshCw, Download, ShieldCheck, Shield, Activity } from 'lucide-react';
 import { api, ApiRequestError, type SkillDefinition } from '../../api/client';
 import { useAuth } from '../../api/auth';
 import { ApiError as QualityApiError, skillQualityApi, type QualityReport } from '../../api/quality';
@@ -8,6 +8,7 @@ import JSZip from 'jszip';
 import CodeMirrorEditor from '../../components/CodeMirrorEditor';
 import QualityReportPanel from '../agents/QualityReportPanel';
 import { parseFrontmatter, buildSkillMdContent, type FrontmatterKey } from './skillFrontmatter';
+import SkillHealthPanel from './SkillHealthPanel';
 import SkillTierBadge from './SkillTierBadge';
 import SkillTierModal from './SkillTierModal';
 
@@ -64,6 +65,7 @@ export default function SkillEditor() {
   const isAdmin = user?.role === 'admin';
   const [skillRecord, setSkillRecord] = useState<SkillDefinition | null>(null);
   const [showTierModal, setShowTierModal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'editor' | 'health'>('editor');
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -96,6 +98,7 @@ export default function SkillEditor() {
 
   useEffect(() => {
     if (!id) return;
+    setActiveTab('editor');
     setLoading(true);
     Promise.all([api.skills.get(id), api.skills.download(id)])
       .then(([skill, downloaded]) => {
@@ -378,143 +381,182 @@ export default function SkillEditor() {
         </div>
       </div>
 
-      {saveReport && (
-        <QualityReportPanel report={saveReport} note={reportNote} onClose={() => setSaveReport(null)} />
-      )}
-
-      {saveError && (
-        <div className="mb-3 p-3 rounded-lg text-sm" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--color-error)' }}>
-          {saveError}
-        </div>
-      )}
-
-      {/* Metadata form */}
-      <div className="rounded-xl border p-4 mb-4" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-        <div className="grid grid-cols-3 gap-3 mb-3">
-          <div>
-            <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Name</label>
-            <input value={name} onChange={e => setName(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg border text-sm" style={inputStyle} />
-          </div>
-          <div>
-            <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Namespace</label>
-            <input value={namespace} readOnly
-              className="w-full px-3 py-1.5 rounded-lg border text-sm opacity-60" style={inputStyle} />
-          </div>
-          <div>
-            <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Version</label>
-            <input value={version} onChange={e => setVersion(e.target.value)}
-              className="w-full px-3 py-1.5 rounded-lg border text-sm" style={inputStyle}
-              placeholder="e.g. 1.0" />
-          </div>
-        </div>
-        <div className="mb-3">
-          <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Description</label>
-          <input value={description} onChange={e => setDescription(e.target.value)}
-            className="w-full px-3 py-1.5 rounded-lg border text-sm" style={inputStyle} />
-        </div>
-        <div>
-          <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Allowed Tools</label>
-          <div className="flex flex-wrap items-center gap-2">
-            {allowedTools.map(t => (
-              <span key={t} className="flex items-center gap-1 px-2 py-0.5 rounded text-xs"
-                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
-                {t}
-                <button onClick={() => setAllowedTools(allowedTools.filter(x => x !== t))}
-                  className="cursor-pointer hover:opacity-70"><X size={10} /></button>
-              </span>
-            ))}
-            <div className="flex items-center gap-1">
-              <input value={newTool} onChange={e => setNewTool(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && handleAddTool()}
-                className="px-2 py-0.5 rounded border text-xs w-36" style={inputStyle}
-                placeholder="Add tool..." />
-              <button onClick={handleAddTool}
-                className="px-2 py-0.5 rounded text-xs border cursor-pointer"
-                style={{ borderColor: 'var(--color-border)' }}>
-                <Plus size={12} />
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Tabs */}
+      <div className="flex items-center gap-4 border-b mb-4" style={{ borderColor: 'var(--color-border)' }}>
+        <button
+          type="button"
+          data-testid="skill-editor-tab"
+          onClick={() => setActiveTab('editor')}
+          className="pb-2 text-sm font-medium cursor-pointer"
+          style={{
+            borderBottom: activeTab === 'editor' ? '2px solid var(--color-primary)' : '2px solid transparent',
+            color: activeTab === 'editor' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+          }}
+        >
+          Editor
+        </button>
+        <button
+          type="button"
+          data-testid="skill-health-tab"
+          onClick={() => setActiveTab('health')}
+          className="flex items-center gap-1.5 pb-2 text-sm font-medium cursor-pointer"
+          style={{
+            borderBottom: activeTab === 'health' ? '2px solid var(--color-primary)' : '2px solid transparent',
+            color: activeTab === 'health' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+          }}
+        >
+          <Activity size={14} /> Runtime Health
+        </button>
       </div>
 
-      {/* IDE area: file tree + editor */}
-      <div className="flex-1 flex rounded-xl border overflow-hidden" style={{ borderColor: 'var(--color-border)', minHeight: 0 }}>
-        {/* File tree */}
-        <div className="w-56 flex-shrink-0 border-r flex flex-col"
-          style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-          <div className="px-3 py-2 text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>FILES</div>
-          <div className="flex-1 overflow-auto">
-            <FileItem name={SKILL_MD} icon={<FileText size={14} />}
-              selected={selectedFile === SKILL_MD}
-              onClick={() => setSelectedFile(SKILL_MD)} />
+      {activeTab === 'health' && skillRecord ? (
+        <div className="flex-1 overflow-auto">
+          <SkillHealthPanel
+            skillId={skillRecord.id}
+            canManage={isAdmin || user?.userId === skillRecord.user_id}
+          />
+        </div>
+      ) : (
+        <>
+          {saveReport && (
+            <QualityReportPanel report={saveReport} note={reportNote} onClose={() => setSaveReport(null)} />
+          )}
 
-            {rootFiles.map(f => (
-              <FileItem key={f.path} name={f.path} icon={<FileText size={14} />}
-                selected={selectedFile === f.path}
-                onClick={() => setSelectedFile(f.path)}
-                onDelete={() => handleDeleteFile(f.path)} />
-            ))}
+          {saveError && (
+            <div className="mb-3 p-3 rounded-lg text-sm" style={{ background: 'rgba(239,68,68,0.1)', color: 'var(--color-error)' }}>
+              {saveError}
+            </div>
+          )}
 
-            {folders.map(folder => (
-              <div key={folder.name}>
-                <FolderItem name={folder.name} expanded={isFolderExpanded(folder.name)}
-                  onToggle={() => toggleFolder(folder.name)} count={folder.files.length} />
-                {isFolderExpanded(folder.name) && folder.files.map(f => (
-                  <FileItem key={f.path} name={f.path.slice(folder.name.length + 1)} indent
+          {/* Metadata form */}
+          <div className="rounded-xl border p-4 mb-4" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
+            <div className="grid grid-cols-3 gap-3 mb-3">
+              <div>
+                <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Name</label>
+                <input value={name} onChange={e => setName(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border text-sm" style={inputStyle} />
+              </div>
+              <div>
+                <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Namespace</label>
+                <input value={namespace} readOnly
+                  className="w-full px-3 py-1.5 rounded-lg border text-sm opacity-60" style={inputStyle} />
+              </div>
+              <div>
+                <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Version</label>
+                <input value={version} onChange={e => setVersion(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-lg border text-sm" style={inputStyle}
+                  placeholder="e.g. 1.0" />
+              </div>
+            </div>
+            <div className="mb-3">
+              <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Description</label>
+              <input value={description} onChange={e => setDescription(e.target.value)}
+                className="w-full px-3 py-1.5 rounded-lg border text-sm" style={inputStyle} />
+            </div>
+            <div>
+              <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>Allowed Tools</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {allowedTools.map(t => (
+                  <span key={t} className="flex items-center gap-1 px-2 py-0.5 rounded text-xs"
+                    style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
+                    {t}
+                    <button onClick={() => setAllowedTools(allowedTools.filter(x => x !== t))}
+                      className="cursor-pointer hover:opacity-70"><X size={10} /></button>
+                  </span>
+                ))}
+                <div className="flex items-center gap-1">
+                  <input value={newTool} onChange={e => setNewTool(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleAddTool()}
+                    className="px-2 py-0.5 rounded border text-xs w-36" style={inputStyle}
+                    placeholder="Add tool..." />
+                  <button onClick={handleAddTool}
+                    className="px-2 py-0.5 rounded text-xs border cursor-pointer"
+                    style={{ borderColor: 'var(--color-border)' }}>
+                    <Plus size={12} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* IDE area: file tree + editor */}
+          <div className="flex-1 flex rounded-xl border overflow-hidden" style={{ borderColor: 'var(--color-border)', minHeight: 0 }}>
+            {/* File tree */}
+            <div className="w-56 flex-shrink-0 border-r flex flex-col"
+              style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
+              <div className="px-3 py-2 text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>FILES</div>
+              <div className="flex-1 overflow-auto">
+                <FileItem name={SKILL_MD} icon={<FileText size={14} />}
+                  selected={selectedFile === SKILL_MD}
+                  onClick={() => setSelectedFile(SKILL_MD)} />
+
+                {rootFiles.map(f => (
+                  <FileItem key={f.path} name={f.path} icon={<FileText size={14} />}
                     selected={selectedFile === f.path}
                     onClick={() => setSelectedFile(f.path)}
                     onDelete={() => handleDeleteFile(f.path)} />
                 ))}
-              </div>
-            ))}
-          </div>
 
-          <div className="border-t p-2 flex flex-col gap-1" style={{ borderColor: 'var(--color-border)' }}>
-            <button onClick={() => setShowNewFile(true)}
-              className="flex items-center gap-1.5 px-2 py-1.5 rounded text-xs w-full cursor-pointer"
-              style={{ color: 'var(--color-text-secondary)' }}
-              onMouseEnter={e => e.currentTarget.style.background = 'var(--color-bg-tertiary)'}
-              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-              <Plus size={12} /> New File
-            </button>
-            <label
-              className="flex items-center gap-1.5 px-2 py-1.5 rounded text-xs w-full cursor-pointer"
-              style={{ color: 'var(--color-text-secondary)' }}
-              onMouseEnter={e => e.currentTarget.style.background = 'var(--color-bg-tertiary)'}
-              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
-              <Upload size={12} /> Upload File
-              <input ref={uploadRef} type="file" className="hidden" onChange={handleUploadFile} />
-            </label>
-          </div>
-        </div>
-
-        {/* Editor */}
-        <div className="flex-1 flex flex-col min-w-0">
-          <div className="flex items-center px-3 py-1.5 border-b text-xs"
-            style={{ background: 'var(--color-bg-tertiary)', borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
-            <span>{selectedFile}</span>
-          </div>
-          <div className="flex-1" style={{ minHeight: 0 }}>
-            {selectedIsBlob ? (
-              <div className="h-full flex flex-col items-center justify-center gap-2 px-6 text-center text-sm"
-                style={{ color: 'var(--color-text-secondary)' }}>
-                <FileText size={28} />
-                <div>{selectedFile}</div>
-                <div>Binary or large file ({formatSize(selectedResource?.size)}) — stored in object storage and read-only here.</div>
-                <div>Pull or push it with the core-ai CLI.</div>
+                {folders.map(folder => (
+                  <div key={folder.name}>
+                    <FolderItem name={folder.name} expanded={isFolderExpanded(folder.name)}
+                      onToggle={() => toggleFolder(folder.name)} count={folder.files.length} />
+                    {isFolderExpanded(folder.name) && folder.files.map(f => (
+                      <FileItem key={f.path} name={f.path.slice(folder.name.length + 1)} indent
+                        selected={selectedFile === f.path}
+                        onClick={() => setSelectedFile(f.path)}
+                        onDelete={() => handleDeleteFile(f.path)} />
+                    ))}
+                  </div>
+                ))}
               </div>
-            ) : (
-              <CodeMirrorEditor
-                key={selectedFile}
-                value={selectedContent}
-                filename={selectedFile}
-                onChange={handleContentChange} />
-            )}
+
+              <div className="border-t p-2 flex flex-col gap-1" style={{ borderColor: 'var(--color-border)' }}>
+                <button onClick={() => setShowNewFile(true)}
+                  className="flex items-center gap-1.5 px-2 py-1.5 rounded text-xs w-full cursor-pointer"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--color-bg-tertiary)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                  <Plus size={12} /> New File
+                </button>
+                <label
+                  className="flex items-center gap-1.5 px-2 py-1.5 rounded text-xs w-full cursor-pointer"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'var(--color-bg-tertiary)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                  <Upload size={12} /> Upload File
+                  <input ref={uploadRef} type="file" className="hidden" onChange={handleUploadFile} />
+                </label>
+              </div>
+            </div>
+
+            {/* Editor */}
+            <div className="flex-1 flex flex-col min-w-0">
+              <div className="flex items-center px-3 py-1.5 border-b text-xs"
+                style={{ background: 'var(--color-bg-tertiary)', borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
+                <span>{selectedFile}</span>
+              </div>
+              <div className="flex-1" style={{ minHeight: 0 }}>
+                {selectedIsBlob ? (
+                  <div className="h-full flex flex-col items-center justify-center gap-2 px-6 text-center text-sm"
+                    style={{ color: 'var(--color-text-secondary)' }}>
+                    <FileText size={28} />
+                    <div>{selectedFile}</div>
+                    <div>Binary or large file ({formatSize(selectedResource?.size)}) — stored in object storage and read-only here.</div>
+                    <div>Pull or push it with the core-ai CLI.</div>
+                  </div>
+                ) : (
+                  <CodeMirrorEditor
+                    key={selectedFile}
+                    value={selectedContent}
+                    filename={selectedFile}
+                    onChange={handleContentChange} />
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        </>
+      )}
 
       {/* New file dialog */}
       {showNewFile && (
