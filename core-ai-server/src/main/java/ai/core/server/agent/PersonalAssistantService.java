@@ -13,7 +13,7 @@ import ai.core.server.domain.User;
 import ai.core.server.user.UserStore;
 import ai.core.server.skill.SkillService;
 import ai.core.server.util.IdLists;
-import com.mongodb.MongoWriteException;
+import ai.core.server.util.MigrationErrors;
 import core.framework.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,7 +40,6 @@ public class PersonalAssistantService {
     private static final String SYSTEM_USER_ID = "system";
     private static final String USER_TYPE_API = "api";
     private static final String ASSISTANT_NAME_SUFFIX = "'s Assistant";
-    private static final int DUPLICATE_KEY_CODE = 11000;
     private static final int MAX_NAME_ATTEMPTS = 10;
 
     public static boolean isForkableTemplate(String agentId) {
@@ -110,8 +109,8 @@ public class PersonalAssistantService {
         applyForkGate(fork, user);
         try {
             agentDefinitionStore.insert(fork);
-        } catch (MongoWriteException e) {
-            if (e.getCode() != DUPLICATE_KEY_CODE) throw e;
+        } catch (RuntimeException e) {
+            if (!MigrationErrors.isDuplicateKey(e)) throw e;
             var existing = findPersonalAssistant(user.id);
             if (existing == null) throw new IllegalStateException("failed to fork personal assistant, userId=" + user.id, e);
             return existing;

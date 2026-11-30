@@ -1,10 +1,8 @@
 package ai.core.server;
 
 import ai.core.server.memory.AgentMemoryStore;
-import ai.core.server.memory.MongoAgentMemoryStore;
 import ai.core.server.memory.PgAgentMemoryStore;
 import ai.core.server.memory.experiment.AgentMemoryExperimentStore;
-import ai.core.server.memory.experiment.MongoAgentMemoryExperimentStore;
 import ai.core.server.memory.experiment.PgAgentMemoryExperimentStore;
 import core.framework.module.Module;
 
@@ -14,12 +12,7 @@ import core.framework.module.Module;
 public class AgentMemoryStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(AgentMemoryStore.class, bind(PgAgentMemoryStore.class));
-            bind(AgentMemoryExperimentStore.class, bind(PgAgentMemoryExperimentStore.class));
-        } else {
-            bind(AgentMemoryStore.class, bind(MongoAgentMemoryStore.class));
-            bind(AgentMemoryExperimentStore.class, bind(MongoAgentMemoryExperimentStore.class));
-        }
+        bind(AgentMemoryStore.class, bind(PgAgentMemoryStore.class));
+        bind(AgentMemoryExperimentStore.class, bind(PgAgentMemoryExperimentStore.class));
     }
 }

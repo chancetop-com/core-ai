@@ -1,7 +1,5 @@
 package ai.core.server;
 
-import ai.core.server.sandbox.snapshot.MongoSandboxEpochStore;
-import ai.core.server.sandbox.snapshot.MongoSandboxSnapshotStore;
 import ai.core.server.sandbox.snapshot.PgSandboxEpochStore;
 import ai.core.server.sandbox.snapshot.PgSandboxSnapshotStore;
 import ai.core.server.sandbox.snapshot.SandboxEpochStore;
@@ -14,12 +12,7 @@ import core.framework.module.Module;
 public class SandboxSnapshotStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(SandboxSnapshotStore.class, bind(PgSandboxSnapshotStore.class));
-            bind(SandboxEpochStore.class, bind(PgSandboxEpochStore.class));
-        } else {
-            bind(SandboxSnapshotStore.class, bind(MongoSandboxSnapshotStore.class));
-            bind(SandboxEpochStore.class, bind(MongoSandboxEpochStore.class));
-        }
+        bind(SandboxSnapshotStore.class, bind(PgSandboxSnapshotStore.class));
+        bind(SandboxEpochStore.class, bind(PgSandboxEpochStore.class));
     }
 }

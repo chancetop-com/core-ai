@@ -2,8 +2,6 @@ package ai.core.server;
 
 import ai.core.server.session.ChatMessageStore;
 import ai.core.server.session.ChatSessionStore;
-import ai.core.server.session.MongoChatMessageStore;
-import ai.core.server.session.MongoChatSessionStore;
 import ai.core.server.session.PgChatMessageStore;
 import ai.core.server.session.PgChatSessionStore;
 import core.framework.module.Module;
@@ -17,12 +15,7 @@ import core.framework.module.Module;
 public class SessionStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(ChatSessionStore.class, bind(PgChatSessionStore.class));
-            bind(ChatMessageStore.class, bind(PgChatMessageStore.class));
-        } else {
-            bind(ChatSessionStore.class, bind(MongoChatSessionStore.class));
-            bind(ChatMessageStore.class, bind(MongoChatMessageStore.class));
-        }
+        bind(ChatSessionStore.class, bind(PgChatSessionStore.class));
+        bind(ChatMessageStore.class, bind(PgChatMessageStore.class));
     }
 }

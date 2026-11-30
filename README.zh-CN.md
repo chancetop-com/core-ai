@@ -44,7 +44,7 @@ Core AI 在同一仓库中提供桌面客户端、团队 Agent 服务、终端 C
 | 原生 CLI 发布包 | 使用所选 release 对应的系统与架构；无需单独安装 Java |
 | Java 源码构建或 JVM 运行 | **JDK 25**，使用仓库 **Gradle Wrapper 9.3.0**；框架、API、CLI、Server 的源码构建共用 Java 25 toolchain |
 | CLI 原生编译 | **GraalVM JDK 25** 与对应平台的 native-image 构建依赖 |
-| Server 容器 | Docker / Compose、MongoDB、Redis 及自己的模型配置；宿主机无需安装 JDK |
+| Server 容器 | Docker / Compose、PostgreSQL、Redis 及自己的模型配置；宿主机无需安装 JDK |
 | Server 前端构建 | 当前发布流程使用 **Node.js 22** 与 npm |
 | 桌面端预览包 | 从 [Releases](https://github.com/chancetop-com/core-ai/releases)（`desktop-v*` 标签）获取 Windows x64 或 macOS（Apple Silicon）预览包；包内自带固定版本引擎，无需单独安装 Java；当前为未签名预览 |
 
@@ -123,7 +123,7 @@ core-ai-cli --resume cli-20261030-164801
 
 已有服务的读者按 [Server 指南](https://chancetop-com.github.io/core-ai/cn/server)取得账号、可用模型和资源权限，再从 Agents / Chat 开始。
 
-自行部署先按[Compose 步骤](https://chancetop-com.github.io/core-ai/cn/manual/#_2-使用仓库-compose)复制并编辑配置，准备 external 数据卷、MongoDB、Redis、管理员、模型与沙箱设置，然后再检查和启动自己的文件：
+自行部署先按[Compose 步骤](https://chancetop-com.github.io/core-ai/cn/manual/#_2-使用仓库-compose)复制并编辑配置，准备 external 数据卷、PostgreSQL（先执行 Flyway 迁移）、Redis、管理员、模型与沙箱设置，然后再检查和启动自己的文件：
 
 ```sh
 docker compose -f docker-compose.manual.yml config --quiet

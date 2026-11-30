@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Storage contract for traces. Selected by {@code sys.store.mode}, the same switch the span store uses.
+ * Storage contract for traces. Backed by PostgreSQL.
  *
  * @author stephen
  */

@@ -50,7 +50,7 @@ public class RunQueueAdmission {
         try {
             return limitsSupplier.get();
         } catch (Exception e) {
-            // settings come from Mongo: a transient failure must not take run admission down
+            // settings come from the settings store: a transient failure must not take run admission down
             LOGGER.warn("failed to read runtime limits for run admission, allowing the run", e);
             return new RuntimeLimits();
         }

@@ -3,8 +3,8 @@ package ai.core.server;
 import ai.core.api.server.SkillQualityAdminWebService;
 import ai.core.api.server.SkillWebService;
 import ai.core.server.skill.MarketplaceService;
-import ai.core.server.skill.MongoSkillProvider;
 import ai.core.server.skill.PresetSkillSeeder;
+import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillBlobStore;
 import ai.core.server.skill.SkillPublishService;
@@ -40,7 +40,7 @@ public class SkillModule extends Module {
         bind(SkillSdkAssignmentPlanService.class);
         bind(SkillQualityFixtureBuilder.class);
         bind(MarketplaceService.class);
-        bind(MongoSkillProvider.class);
+        bind(ScopedSkillProvider.class);
         bind(SkillArchiveBuilder.class);
         bind(SkillHubAccessPolicy.class);
         bind(SkillTelemetryBuffer.class);
@@ -53,10 +53,8 @@ public class SkillModule extends Module {
         bind(SkillQualityAdminService.class);
         api().service(SkillQualityAdminWebService.class, bind(SkillQualityAdminWebServiceImpl.class));
         http().route(HTTPMethod.POST, "/api/skills/upload", bind(SkillUploadController.class));
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            var seeder = bind(PresetSkillSeeder.class);
-            onStartup(seeder::seed);
-        }
+        var seeder = bind(PresetSkillSeeder.class);
+        onStartup(seeder::seed);
         schedule().fixedRate("skill-repo-sync", bind(SkillRepoSyncJob.class),
             Duration.ofMinutes(SkillRepoSyncJob.TICK_MINUTES));
         schedule().fixedRate("skill-telemetry-flush", bind(SkillTelemetryFlushJob.class), Duration.ofSeconds(10));

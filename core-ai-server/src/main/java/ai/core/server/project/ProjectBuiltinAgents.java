@@ -1,8 +1,13 @@
 package ai.core.server.project;
 
-import org.bson.Document;
+import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.AgentPublishedConfig;
+import ai.core.server.domain.AgentStatus;
+import ai.core.server.domain.DefinitionType;
+import ai.core.server.domain.ToolRef;
+import ai.core.server.domain.ToolSourceType;
 
-import java.util.Date;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
@@ -187,58 +192,66 @@ public final class ProjectBuiltinAgents {
     }
 
     // the playbook writer emits long markdown, so it carries NO response schema: a JSON string
+    // the playbook writer emits long markdown, so it carries NO response schema: a JSON string
     // holding thousands of characters of markdown is a needless escaping risk
-    public static Document playbookWriterDoc(Date now) {
-        return writerDoc("builtin-" + PLAYBOOK_WRITER, PLAYBOOK_WRITER, PLAYBOOK_WRITER_DESCRIPTION,
+    public static AgentDefinition playbookWriterDefinition(ZonedDateTime now) {
+        return writerDefinition("builtin-" + PLAYBOOK_WRITER, PLAYBOOK_WRITER, PLAYBOOK_WRITER_DESCRIPTION,
             playbookWriterPrompt(), null, now);
     }
 
     // the report renderer is an AGENT (not a one-shot LLM_CALL): a single call cannot emit a full
     // HTML report, so the agent writes it section by section through the append_report_section tool
-    public static Document reportRendererDoc(Date now) {
-        var toolRefs = List.of(
-            new Document("id", "builtin:project-report").append("type", "BUILTIN"));
-        return new Document()
-            .append("_id", "builtin-" + REPORT_RENDERER)
-            .append("user_id", "system")
-            .append("name", REPORT_RENDERER)
-            .append("name_key", REPORT_RENDERER)
-            .append("description", "Builtin campaign report renderer: renders the subject's event history into a self-contained HTML report section by section (phase timeline, KPI trends, action items, notes). The sections are assembled into the subject's report automatically.")
-            .append("system_prompt", reportRendererPrompt())
-            .append("tools", toolRefs)
-            .append("max_turns", 20)
-            .append("timeout_seconds", 1800)
-            .append("system_default", Boolean.TRUE)
-            .append("type", "AGENT")
-            .append("status", "PUBLISHED")
-            .append("published_config", new Document()
-                .append("system_prompt", reportRendererPrompt())
-                .append("tools", toolRefs)
-                .append("max_turns", 20)
-                .append("timeout_seconds", 1800))
-            .append("published_at", now)
-            .append("created_at", now)
-            .append("updated_at", now);
+    public static AgentDefinition reportRendererDefinition(ZonedDateTime now) {
+        var tools = List.of(ToolRef.of("builtin:project-report", ToolSourceType.BUILTIN));
+        var definition = new AgentDefinition();
+        definition.id = "builtin-" + REPORT_RENDERER;
+        definition.userId = "system";
+        definition.name = REPORT_RENDERER;
+        definition.nameKey = REPORT_RENDERER;
+        definition.description = "Builtin campaign report renderer: renders the subject's event history into a self-contained HTML report section by section (phase timeline, KPI trends, action items, notes). The sections are assembled into the subject's report automatically.";
+        definition.systemPrompt = reportRendererPrompt();
+        definition.tools = tools;
+        definition.maxTurns = 20;
+        definition.timeoutSeconds = 1800;
+        definition.systemDefault = Boolean.TRUE;
+        definition.type = DefinitionType.AGENT;
+        definition.status = AgentStatus.PUBLISHED;
+        definition.publishedConfig = publishedConfig(reportRendererPrompt(), null, tools, 20, 1800);
+        definition.publishedAt = now;
+        definition.createdAt = now;
+        definition.updatedAt = now;
+        return definition;
     }
 
-    public static Document writerDoc(String id, String name, String description, String prompt, String schema, Date now) {
-        return new Document()
-            .append("_id", id)
-            .append("user_id", "system")
-            .append("name", name)
-            .append("name_key", name)
-            .append("description", description)
-            .append("system_prompt", prompt)
-            .append("response_schema", schema)
-            .append("system_default", Boolean.TRUE)
-            .append("type", "LLM_CALL")
-            .append("status", "PUBLISHED")
-            .append("published_config", new Document()
-                .append("system_prompt", prompt)
-                .append("response_schema", schema))
-            .append("published_at", now)
-            .append("created_at", now)
-            .append("updated_at", now);
+    public static AgentDefinition writerDefinition(String id, String name, String description, String prompt, String schema,
+                                                   ZonedDateTime now) {
+        var definition = new AgentDefinition();
+        definition.id = id;
+        definition.userId = "system";
+        definition.name = name;
+        definition.nameKey = name;
+        definition.description = description;
+        definition.systemPrompt = prompt;
+        definition.responseSchema = schema;
+        definition.systemDefault = Boolean.TRUE;
+        definition.type = DefinitionType.LLM_CALL;
+        definition.status = AgentStatus.PUBLISHED;
+        definition.publishedConfig = publishedConfig(prompt, schema, null, null, null);
+        definition.publishedAt = now;
+        definition.createdAt = now;
+        definition.updatedAt = now;
+        return definition;
+    }
+
+    private static AgentPublishedConfig publishedConfig(String prompt, String schema, List<ToolRef> tools,
+                                                        Integer maxTurns, Integer timeoutSeconds) {
+        var config = new AgentPublishedConfig();
+        config.systemPrompt = prompt;
+        config.responseSchema = schema;
+        config.tools = tools;
+        config.maxTurns = maxTurns;
+        config.timeoutSeconds = timeoutSeconds;
+        return config;
     }
 
     private ProjectBuiltinAgents() {

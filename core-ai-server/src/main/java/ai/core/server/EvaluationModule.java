@@ -20,26 +20,17 @@ import ai.core.server.evaluation.store.PgEvalRunStore;
 import ai.core.server.evaluation.store.PgEvaluationStore;
 import ai.core.server.web.EvaluationWebServiceImpl;
 import core.framework.module.Module;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 
 /**
- * Offline agent evaluation. The store is PostgreSQL-only: the server already requires pg mode for
- * messaging, and a second Mongo implementation would not be a supported deployment.
+ * Offline agent evaluation on the PostgreSQL store.
  *
  * @author stephen
  */
 public class EvaluationModule extends Module {
-    private static final Logger LOGGER = LoggerFactory.getLogger(EvaluationModule.class);
-
     @Override
     protected void initialize() {
-        if (!"pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            LOGGER.warn("agent evaluation is disabled: sys.store.mode must be pg");
-            return;
-        }
         bind(EvaluationStore.class, bind(PgEvaluationStore.class));
         bind(EvalRunStore.class, bind(PgEvalRunStore.class));
         bind(EvalDatasetParser.class);

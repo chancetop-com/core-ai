@@ -334,7 +334,7 @@ public class SystemSettingsService {
     }
 
     /**
-     * Current settings document, read from Mongo on every call.
+     * Current settings document, read from the store on every call.
      * Consumers use this (via {@link SystemSettingsProvider}) so configuration changes
      * take effect immediately on all replicas without restart.
      */

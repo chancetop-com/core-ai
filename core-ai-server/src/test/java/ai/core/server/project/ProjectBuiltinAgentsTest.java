@@ -1,11 +1,12 @@
 package ai.core.server.project;
 
 import ai.core.api.jsonschema.JsonSchema;
+import ai.core.server.domain.AgentStatus;
+import ai.core.server.domain.DefinitionType;
 import ai.core.server.run.ResponseSchemaConverter;
-import org.bson.Document;
 import org.junit.jupiter.api.Test;
 
-import java.util.Date;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Set;
 
@@ -48,18 +49,17 @@ class ProjectBuiltinAgentsTest {
     }
 
     // the writer ships without a response schema (the draft is free-form markdown) and the executor
-    // reads the prompt from published_config, so the doc must carry both halves
+    // reads the prompt from published_config, so the definition must carry both halves
     @Test
-    void playbookWriterDocIsAPublishedLlmCallWithoutSchema() {
-        var doc = ProjectBuiltinAgents.playbookWriterDoc(new Date());
+    void playbookWriterDefinitionIsAPublishedLlmCallWithoutSchema() {
+        var definition = ProjectBuiltinAgents.playbookWriterDefinition(ZonedDateTime.now());
 
-        assertEquals("builtin-" + ProjectBuiltinAgents.PLAYBOOK_WRITER, doc.getString("_id"));
-        assertEquals("LLM_CALL", doc.getString("type"));
-        assertEquals("PUBLISHED", doc.getString("status"));
-        assertNull(doc.getString("response_schema"));
-        var prompt = doc.getString("system_prompt");
-        assertNotNull(prompt);
-        assertEquals(prompt, ((Document) doc.get("published_config")).getString("system_prompt"));
+        assertEquals("builtin-" + ProjectBuiltinAgents.PLAYBOOK_WRITER, definition.id);
+        assertEquals(DefinitionType.LLM_CALL, definition.type);
+        assertEquals(AgentStatus.PUBLISHED, definition.status);
+        assertNull(definition.responseSchema);
+        assertNotNull(definition.systemPrompt);
+        assertEquals(definition.systemPrompt, definition.publishedConfig.systemPrompt);
     }
 
     private JsonSchema parse(String schema) {

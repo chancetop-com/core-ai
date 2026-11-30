@@ -260,7 +260,7 @@ class SkillLifecycleGovernanceE2ETest {
         tierAdmin.gate = gate;
         tierAdmin.fixtureBuilder = fixtureBuilder;
         tierAdmin.skillService = skillService;
-        var provider = new MongoSkillProvider();
+        var provider = new ScopedSkillProvider();
         provider.skillStore = skillStore;
         provider.skillService = skillService;
         return new TestEnv(skillStore, blobStore, publishService, skillService, tierAdmin, provider);
@@ -324,6 +324,6 @@ class SkillLifecycleGovernanceE2ETest {
     }
 
     private record TestEnv(PgSkillStore skillStore, SkillBlobStore blobStore, SkillPublishService publishService,
-                           SkillService skillService, SkillTierAdminService tierAdmin, MongoSkillProvider provider) {
+                           SkillService skillService, SkillTierAdminService tierAdmin, ScopedSkillProvider provider) {
     }
 }

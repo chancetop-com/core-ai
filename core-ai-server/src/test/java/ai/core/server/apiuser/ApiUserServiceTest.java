@@ -3,8 +3,7 @@ package ai.core.server.apiuser;
 import ai.core.api.server.apiuser.request.OutboundCallerHeaderRequest;
 import ai.core.api.server.apiuser.request.UpdateApiUserConfigRequest;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
-import org.bson.conversions.Bson;
+import ai.core.server.user.UserStore;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -29,26 +28,24 @@ import static org.mockito.Mockito.when;
  * @author stephen
  */
 class ApiUserServiceTest {
-    private final MongoCollection<User> userCollection;
+    private final UserStore userStore;
     private final ApiUserService service;
 
     ApiUserServiceTest() {
-        @SuppressWarnings("unchecked")
-        MongoCollection<User> collection = mock(MongoCollection.class);
-        userCollection = collection;
+        userStore = mock(UserStore.class);
         service = new ApiUserService();
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
+        service.userStore = userStore;
     }
 
     @Test
     void repeatedCreateReturnsExistingUserWithoutInsert() {
         var existing = user("api:1", "owner-1", "merchant-1");
-        when(userCollection.findOne(any(Bson.class))).thenReturn(Optional.of(existing));
+        when(userStore.findByOwnerAndExternalId("owner-1", "merchant-1")).thenReturn(Optional.of(existing));
 
         var result = service.createApiUser("owner-1", "merchant-1", "Merchant One", null);
 
         assertEquals("api:1", result.id);
-        verify(userCollection, never()).insert(any(User.class));
+        verify(userStore, never()).insert(any(User.class));
     }
 
     @Test
@@ -57,8 +54,9 @@ class ApiUserServiceTest {
         // both callers see no existing user, then one insert hits the unique index conflict,
         // the loser re-fetches and returns the winner
         var findCalls = new AtomicInteger();
-        when(userCollection.findOne(any(Bson.class))).thenAnswer(inv -> findCalls.getAndIncrement() == 0 ? Optional.empty() : Optional.of(winner));
-        doThrow(new RuntimeException("duplicate key")).when(userCollection).insert(any(User.class));
+        when(userStore.findByOwnerAndExternalId("owner-1", "merchant-1"))
+            .thenAnswer(inv -> findCalls.getAndIncrement() == 0 ? Optional.empty() : Optional.of(winner));
+        doThrow(new RuntimeException("duplicate key")).when(userStore).insert(any(User.class));
 
         var result = service.createApiUser("owner-1", "merchant-1", "Merchant One", null);
 
@@ -67,9 +65,9 @@ class ApiUserServiceTest {
 
     @Test
     void concurrentCreateWithoutWinnerPropagatesInsertError() {
-        when(userCollection.findOne(any(Bson.class))).thenAnswer(inv -> Optional.empty());
+        when(userStore.findByOwnerAndExternalId("owner-1", "merchant-1")).thenReturn(Optional.empty());
 
-        doThrow(new RuntimeException("duplicate key")).when(userCollection).insert(any(User.class));
+        doThrow(new RuntimeException("duplicate key")).when(userStore).insert(any(User.class));
 
         assertThrows(RuntimeException.class,
             () -> service.createApiUser("owner-1", "merchant-1", "Merchant One", null));
@@ -78,12 +76,12 @@ class ApiUserServiceTest {
     @Test
     void externalIdIsTrimmedBeforeLookup() {
         var existing = user("api:3", "owner-1", "merchant-1");
-        when(userCollection.findOne(any(Bson.class))).thenReturn(Optional.of(existing));
+        when(userStore.findByOwnerAndExternalId("owner-1", "merchant-1")).thenReturn(Optional.of(existing));
 
         var result = service.createApiUser("owner-1", "  merchant-1  ", "Merchant One", null);
 
         assertEquals("api:3", result.id);
-        verify(userCollection, never()).insert(any(User.class));
+        verify(userStore, never()).insert(any(User.class));
     }
 
     @Test
@@ -94,7 +92,7 @@ class ApiUserServiceTest {
 
     @Test
     void metadataStoredOnCreate() {
-        when(userCollection.findOne(any(Bson.class))).thenReturn(Optional.empty());
+        when(userStore.findByOwnerAndExternalId("owner-1", "merchant-1")).thenReturn(Optional.empty());
 
         var result = service.createApiUser("owner-1", "merchant-1", "Merchant One",
                 Map.of("store_id", " 888 ", "region", "us-east"));
@@ -105,7 +103,7 @@ class ApiUserServiceTest {
 
     @Test
     void emptyMetadataNotStored() {
-        when(userCollection.findOne(any(Bson.class))).thenReturn(Optional.empty());
+        when(userStore.findByOwnerAndExternalId("owner-1", "merchant-1")).thenReturn(Optional.empty());
 
         var result = service.createApiUser("owner-1", "merchant-1", "Merchant One", Map.of());
 
@@ -119,8 +117,8 @@ class ApiUserServiceTest {
         admin.role = "admin";
         var manager = user("api:manager", null, null);
         manager.userType = "api";
-        when(userCollection.get("admin-1")).thenReturn(Optional.of(admin));
-        when(userCollection.get("api:manager")).thenReturn(Optional.of(manager));
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("api:manager")).thenReturn(Optional.of(manager));
 
         var request = new UpdateApiUserConfigRequest();
         var header = new OutboundCallerHeaderRequest();
@@ -141,8 +139,8 @@ class ApiUserServiceTest {
         admin.role = "admin";
         var manager = user("api:manager", null, null);
         manager.userType = "api";
-        when(userCollection.get("admin-1")).thenReturn(Optional.of(admin));
-        when(userCollection.get("api:manager")).thenReturn(Optional.of(manager));
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("api:manager")).thenReturn(Optional.of(manager));
 
         var request = new UpdateApiUserConfigRequest();
         request.permissions = List.of();
@@ -155,7 +153,7 @@ class ApiUserServiceTest {
     void managerCannotConfigureCallerHeadersOnSubUser() {
         var subUser = user("api:sub", "api:manager", "merchant-1");
         subUser.userType = "api";
-        when(userCollection.get("api:sub")).thenReturn(Optional.of(subUser));
+        when(userStore.get("api:sub")).thenReturn(Optional.of(subUser));
 
         var request = new UpdateApiUserConfigRequest();
         var header = new OutboundCallerHeaderRequest();

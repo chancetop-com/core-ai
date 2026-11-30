@@ -20,8 +20,6 @@ import core.framework.module.Module;
 public class PostgresModule extends Module {
     @Override
     protected void initialize() {
-        if (!postgresRequired()) return;
-
         var url = requiredProperty("sys.db.url");
         var user = requiredProperty("sys.db.user");
         var password = requiredProperty("sys.db.password");
@@ -189,12 +187,6 @@ public class PostgresModule extends Module {
         db().view(ai.core.server.replay.PgReplayRunRow.class);
         db().view(ai.core.server.replay.PgReplayMigrationLockRow.class);
         db().view(ai.core.server.replay.PgReplayMigrationMarkerRow.class);
-    }
-
-    private boolean postgresRequired() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) return true;
-        if ("postgresql".equals(property("sys.dataset.store").orElse("mongo"))) return true;
-        return Boolean.parseBoolean(property("sys.dataset.migration.enabled").orElse("false"));
     }
 
     private int intProperty(String key, int defaultValue) {

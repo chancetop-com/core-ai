@@ -14,11 +14,7 @@ import core.framework.module.Module;
 public class ConversationModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(ConversationRequestStore.class, bind(PgConversationRequestStore.class));
-        } else {
-            bind(ConversationRequestStore.class, new InMemoryConversationRequestStore());
-        }
+        bind(ConversationRequestStore.class, bind(PgConversationRequestStore.class));
         var service = bind(ConversationWebServiceImpl.class);
         service.allowedAgents = property("sys.conversation.agents").orElse("");
         api().service(ConversationWebService.class, service);

@@ -3,7 +3,6 @@ package ai.core.server;
 import ai.core.api.server.prompt.PromptWebService;
 import ai.core.api.server.trace.TraceWebService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
-import ai.core.server.pg.StoreMode;
 import ai.core.server.task.TaskRunner;
 import ai.core.server.trace.maintenance.TraceArchiveService;
 import ai.core.server.trace.maintenance.TraceArchivingJob;
@@ -19,7 +18,6 @@ import ai.core.server.trace.service.IngestService;
 import ai.core.server.trace.service.MemoryTraceSpanBuffer;
 import ai.core.server.trace.service.ModelPricingService;
 import ai.core.server.trace.service.OTLPIngestService;
-import ai.core.server.trace.service.MongoPromptTemplateStore;
 import ai.core.server.trace.service.PgPromptTemplateStore;
 import ai.core.server.trace.service.PromptService;
 import ai.core.server.trace.service.PromptTemplateStore;
@@ -57,17 +55,15 @@ public class TraceModule extends Module {
         var configuredContainer = property("trace.archive.container").orElse(null);
         var payloadContainer = property("sys.trace.payload.container").orElse(null);
         var payloadStorageContainer = payloadContainer == null || payloadContainer.isBlank() ? configuredContainer : payloadContainer;
-        var tracePostgres = StoreMode.postgres(property("sys.trace.store.mode").orElse("auto"),
-            property("sys.store.mode").orElse("mongo"), "sys.trace.store.mode");
         var bodyStore = bind(TraceBodyStore.class);
         bodyStore.configure(property("sys.trace.body.offload.enabled").orElse("auto"),
             longProperty("sys.trace.body.inline.max.bytes", 16L * 1024),
-            payloadStorageContainer, archivePrefix, tracePostgres);
+            payloadStorageContainer, archivePrefix, true);
         var payloadStore = bind(TracePayloadStore.class);
         payloadStore.configure(property("sys.trace.payload.storage").orElse("auto"),
-            payloadStorageContainer, archivePrefix, tracePostgres);
+            payloadStorageContainer, archivePrefix, true);
         var backfillMode = property("sys.trace.payload.backfill.enabled").orElse("auto");
-        var backfillEnabled = "true".equals(backfillMode) || "auto".equals(backfillMode) && tracePostgres;
+        var backfillEnabled = "true".equals(backfillMode) || "auto".equals(backfillMode);
         payloadStore.configureBackfill(backfillEnabled,
             intProperty("sys.trace.payload.backfill.batch.size", 500));
         bind(TraceDailyMaintenanceService.class);
@@ -95,11 +91,7 @@ public class TraceModule extends Module {
         bind(TraceService.class);
         bind(TraceVisibilityResolver.class);
         bind(TraceAccessControl.class);
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(PromptTemplateStore.class, bind(PgPromptTemplateStore.class));
-        } else {
-            bind(PromptTemplateStore.class, bind(MongoPromptTemplateStore.class));
-        }
+        bind(PromptTemplateStore.class, bind(PgPromptTemplateStore.class));
         bind(PromptService.class);
         bind(ModelPricingService.class);
         var otlpIngestService = bind(OTLPIngestService.class);

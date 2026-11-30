@@ -19,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -83,17 +82,6 @@ class TraceDbModuleTest {
         assertTrue(module.mainConfigViews.contains(PgTraceRow.class));
         assertTrue(module.views.isEmpty());
         assertTrue(module.startupTasks.isEmpty());
-    }
-
-    @Test
-    void skipsNamedDatasourceInMongoMode() {
-        var module = new RecordingTraceDbModule(Map.of("sys.store.mode", "mongo"));
-
-        module.initializeModule();
-
-        assertTrue(module.views.isEmpty());
-        assertTrue(module.startupTasks.isEmpty());
-        verify(module.config, never()).url(any());
     }
 
     private static final class RecordingTraceDbModule extends TraceDbModule {

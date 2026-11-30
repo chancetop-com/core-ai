@@ -9,14 +9,8 @@ import core.framework.module.Module;
 public class SessionScheduleStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            var store = bind(PgScheduledTaskStore.class);
-            bind(SessionScheduleStore.class, store);
-            bind(ScheduledTaskStore.class, store);
-        } else {
-            var store = bind(MongoScheduledTaskStore.class);
-            bind(SessionScheduleStore.class, store);
-            bind(ScheduledTaskStore.class, store);
-        }
+        var store = bind(PgScheduledTaskStore.class);
+        bind(SessionScheduleStore.class, store);
+        bind(ScheduledTaskStore.class, store);
     }
 }

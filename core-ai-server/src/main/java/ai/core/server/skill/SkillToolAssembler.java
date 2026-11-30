@@ -22,7 +22,7 @@ import java.util.Map;
  */
 public class SkillToolAssembler {
     @Inject
-    MongoSkillProvider mongoSkillProvider;
+    ScopedSkillProvider scopedSkillProvider;
     @Inject
     SkillService skillService;
     @Inject
@@ -33,17 +33,17 @@ public class SkillToolAssembler {
     public void attach(List<String> skillIds, ToolRegistry toolRegistry) {
         var clean = IdLists.clean(skillIds);
         if (clean.isEmpty()) return;
-        toolRegistry.registerProvider(new Provider(mongoSkillProvider, clean, skillService, skillArchiveBuilder, telemetryBuffer));
+        toolRegistry.registerProvider(new Provider(scopedSkillProvider, clean, skillService, skillArchiveBuilder, telemetryBuffer));
     }
 
     private static class Provider implements ToolProvider {
         private final Map<String, ToolCall> tools;
 
-        Provider(MongoSkillProvider mongoSkillProvider, List<String> skillIds,
+        Provider(ScopedSkillProvider scopedSkillProvider, List<String> skillIds,
                  SkillService skillService, SkillArchiveBuilder skillArchiveBuilder,
                  SkillTelemetryBuffer telemetryBuffer) {
             var registry = new SkillRegistry();
-            registry.addProvider(mongoSkillProvider.scoped(new java.util.HashSet<>(skillIds)));
+            registry.addProvider(scopedSkillProvider.scoped(new java.util.HashSet<>(skillIds)));
             var sink = telemetryBuffer != null ? telemetryBuffer.asSink() : SkillTelemetrySink.NOOP;
             var toolList = List.of(
                     ServerSkillTool.builder()

@@ -1,9 +1,9 @@
 package ai.core.server.apiuser;
 
 import ai.core.server.domain.User;
+import ai.core.server.user.UserStore;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.RoleRegistry;
-import core.framework.mongo.MongoCollection;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -54,20 +54,19 @@ class PermissionServiceTest {
 
     private PermissionService service(String role, List<String> permissions) {
         var service = new PermissionService();
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection(role));
+        service.userStore = userStore(role);
         var registry = mock(RoleRegistry.class);
         when(registry.permissionsOf(role)).thenReturn(permissions);
         service.roleRegistry = registry;
         return service;
     }
 
-    @SuppressWarnings("unchecked")
-    private MongoCollection<User> userCollection(String role) {
-        var collection = mock(MongoCollection.class);
+    private UserStore userStore(String role) {
         var user = new User();
         user.id = "u1";
         user.role = role;
-        when(collection.get("u1")).thenReturn(Optional.of(user));
-        return collection;
+        var store = mock(UserStore.class);
+        when(store.get("u1")).thenReturn(Optional.of(user));
+        return store;
     }
 }

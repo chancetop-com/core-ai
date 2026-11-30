@@ -12,7 +12,6 @@ import ai.core.server.trace.TraceQuery;
 import ai.core.server.trace.TraceStore;
 import core.framework.inject.Inject;
 import core.framework.json.JSON;
-import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -21,6 +20,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Evaluates cost alert rules against daily trace aggregates and delivers
@@ -103,7 +103,7 @@ public class CostAlertService {
 
     private boolean tryInsertEvent(CostAlertRule rule, LocalDate date, double actual, UsageAgg usage) {
         var event = new CostAlertEvent();
-        event.id = new ObjectId().toHexString();
+        event.id = UUID.randomUUID().toString();
         event.ruleId = rule.id;
         event.ruleName = rule.name;
         event.date = date.atStartOfDay(UTC);

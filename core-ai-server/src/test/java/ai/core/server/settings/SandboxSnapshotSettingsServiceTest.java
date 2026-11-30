@@ -5,7 +5,7 @@ import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.RoleRegistry;
-import com.mongodb.MongoException;
+import core.framework.db.UncheckedSQLException;
 import core.framework.internal.json.JSONClassValidator;
 import core.framework.json.JSON;
 import core.framework.web.exception.BadRequestException;
@@ -14,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -199,7 +200,7 @@ class SandboxSnapshotSettingsServiceTest {
             concurrent.id = "sandbox-snapshot";
             concurrent.llmModel = "concurrently-configured-model";
             stored.put(concurrent.id, concurrent);
-            throw new MongoException(11000, "duplicate key");
+            throw new UncheckedSQLException(new SQLException("duplicate key", "23505"));
         }).when(settings).insert(any(SystemSettings.class));
 
         assertEquals(45, service.update(request(45), "selected-user").retentionDays);
@@ -209,9 +210,9 @@ class SandboxSnapshotSettingsServiceTest {
 
     @Test
     void insertFailurePropagatesWithoutPretendingToSave() {
-        doThrow(new MongoException(91, "database unavailable")).when(settings).insert(any(SystemSettings.class));
+        doThrow(new IllegalStateException("database unavailable")).when(settings).insert(any(SystemSettings.class));
 
-        assertThrows(MongoException.class, () -> service.update(request(30), "selected-user"));
+        assertThrows(IllegalStateException.class, () -> service.update(request(30), "selected-user"));
         verify(settings, never()).replace(any(SystemSettings.class));
     }
 

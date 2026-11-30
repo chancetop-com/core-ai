@@ -1,12 +1,12 @@
 package ai.core.server.comparison;
 
 import ai.core.server.agent.AgentDefinitionService;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.comparison.domain.AgentComparison;
 import ai.core.server.comparison.domain.ComparisonStatus;
 import ai.core.server.comparison.domain.ComparisonVariant;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,14 +70,13 @@ class ComparisonAdoptionServiceTest {
         return agent;
     }
 
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<AgentDefinition> agents = mock(MongoCollection.class);
+    private final AgentDefinitionStore agents = mock(AgentDefinitionStore.class);
     private final AgentDefinitionService agentDefinitionService = mock(AgentDefinitionService.class);
     private final ComparisonAdoptionService service = new ComparisonAdoptionService();
 
     @BeforeEach
     void setUp() {
-        service.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(agents);
+        service.agentDefinitionStore = agents;
         service.agentDefinitionService = agentDefinitionService;
     }
 

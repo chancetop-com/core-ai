@@ -10,7 +10,7 @@ import java.util.Objects;
  * <p>
  * Reads settings on every call and caches the built service by configuration fingerprint,
  * so multi-replica deployments stay consistent without restart: azure credentials come
- * from Mongo system settings, minio config is injected from properties.
+ * from system settings, minio config is injected from properties.
  *
  * @author stephen
  */

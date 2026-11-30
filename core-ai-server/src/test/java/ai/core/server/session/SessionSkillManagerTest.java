@@ -2,7 +2,7 @@ package ai.core.server.session;
 
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
-import ai.core.server.skill.MongoSkillProvider;
+import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillService;
 import ai.core.session.InProcessAgentSession;
@@ -24,7 +24,7 @@ class SessionSkillManagerTest {
     @Test
     void publishedNullSkillListNeverFallsBackToEditableSkills() {
         var skillService = mock(SkillService.class);
-        var manager = new SessionSkillManager(skillService, mock(MongoSkillProvider.class),
+        var manager = new SessionSkillManager(skillService, mock(ScopedSkillProvider.class),
             mock(SkillArchiveBuilder.class), mock(ChatMessageService.class));
         var session = mock(InProcessAgentSession.class);
         when(session.id()).thenReturn("session-1");
@@ -41,7 +41,7 @@ class SessionSkillManagerTest {
     @Test
     void dynamicLoadAndUnloadAuthorizeEverySkillAgainstCaller() {
         var skillService = mock(SkillService.class);
-        var provider = mock(MongoSkillProvider.class);
+        var provider = mock(ScopedSkillProvider.class);
         when(provider.scoped(anySet())).thenReturn(mock(SkillProvider.class));
         var manager = new SessionSkillManager(skillService, provider,
                 mock(SkillArchiveBuilder.class), mock(ChatMessageService.class));

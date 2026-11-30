@@ -1,7 +1,6 @@
 package ai.core.server;
 
 import ai.core.server.file.FileRecordStore;
-import ai.core.server.file.MongoFileRecordStore;
 import ai.core.server.file.PgFileRecordStore;
 import core.framework.module.Module;
 
@@ -13,10 +12,6 @@ import core.framework.module.Module;
 public class FileStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(FileRecordStore.class, bind(PgFileRecordStore.class));
-        } else {
-            bind(FileRecordStore.class, bind(MongoFileRecordStore.class));
-        }
+        bind(FileRecordStore.class, bind(PgFileRecordStore.class));
     }
 }

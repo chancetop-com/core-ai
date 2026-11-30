@@ -22,7 +22,7 @@ import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.sandbox.SandboxLifecycle;
 import ai.core.server.sandbox.SandboxService;
-import ai.core.server.skill.MongoSkillProvider;
+import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillSdkCapabilityResolver;
 import ai.core.server.skill.SkillService;
@@ -68,7 +68,7 @@ public class AgentSessionManager {
     @Inject
     PermissionService permissionService;
     @Inject
-    MongoSkillProvider mongoSkillProvider;
+    ScopedSkillProvider scopedSkillProvider;
     @Inject
     AgentDefinitionStore agentDefinitionStore;
     @Inject
@@ -122,7 +122,7 @@ public class AgentSessionManager {
     public UserSessionBudget userSessionBudget;
     private SessionSkillManager skillManager() {
         if (skillManager == null) {
-            skillManager = new SessionSkillManager(skillService, mongoSkillProvider, skillArchiveBuilder, chatMessageService);
+            skillManager = new SessionSkillManager(skillService, scopedSkillProvider, skillArchiveBuilder, chatMessageService);
             skillManager.setCapabilityResolver(new SkillSdkCapabilityResolver(toolRegistryService, permissionService, agentDefinitionStore));
             skillManager.setTelemetryBuffer(skillTelemetryBuffer);
             skillManager.setTelemetryService(skillTelemetryService);

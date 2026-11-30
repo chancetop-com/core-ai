@@ -2,7 +2,6 @@ package ai.core.server;
 
 import ai.core.api.server.share.PublicSessionShareWebService;
 import ai.core.api.server.share.SessionShareWebService;
-import ai.core.server.share.MongoSessionShareStore;
 import ai.core.server.share.PgSessionShareStore;
 import ai.core.server.share.PublicSessionShareWebServiceImpl;
 import ai.core.server.share.SessionShareFileController;
@@ -23,11 +22,7 @@ import core.framework.module.Module;
 public class SessionShareModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(SessionShareStore.class, bind(PgSessionShareStore.class));
-        } else {
-            bind(SessionShareStore.class, bind(MongoSessionShareStore.class));
-        }
+        bind(SessionShareStore.class, bind(PgSessionShareStore.class));
         bind(SessionShareFileService.class);
         bind(SessionShareProjection.class);
         bind(SessionShareService.class);

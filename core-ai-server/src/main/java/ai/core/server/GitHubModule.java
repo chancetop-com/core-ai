@@ -6,7 +6,7 @@ import ai.core.tool.github.GitHubTokenProvider;
 import core.framework.module.Module;
 
 /**
- * Binds a lazily resolved {@link GitHubTokenProvider} backed by Mongo system settings.
+ * Binds a lazily resolved {@link GitHubTokenProvider} backed by the system settings store.
  * Configuration changes take effect immediately on all replicas without restart.
  *
  * @author stephen

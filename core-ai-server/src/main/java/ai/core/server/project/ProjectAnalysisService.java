@@ -2,11 +2,6 @@ package ai.core.server.project;
 
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.domain.AgentDefinition;
-import ai.core.server.domain.AgentPublishedConfig;
-import ai.core.server.domain.AgentStatus;
-import ai.core.server.domain.DefinitionType;
-import ai.core.server.domain.ToolRef;
-import ai.core.server.domain.ToolSourceType;
 import ai.core.server.domain.ProjectSubject;
 import core.framework.async.Executor;
 import core.framework.inject.Inject;
@@ -14,12 +9,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
-import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Pipeline driver of the two project analysis stages. The high-frequency attribution run assigns
@@ -206,25 +199,21 @@ public class ProjectAnalysisService {
 
     // restores the builtin definitions to their defaults (admin action; user edits are overwritten)
     public void resetBuiltinAgents() {
-        var now = new java.util.Date();
-        var docs = Map.of(
-            ProjectBuiltinAgents.ATTRIBUTOR, ProjectBuiltinAgents.writerDoc("builtin-" + ProjectBuiltinAgents.ATTRIBUTOR,
-                ProjectBuiltinAgents.ATTRIBUTOR, ProjectBuiltinAgents.ATTRIBUTOR_DESCRIPTION,
-                ProjectBuiltinAgents.attributorPrompt(), ProjectBuiltinAgents.attributionSchema(), now),
-            ProjectBuiltinAgents.SUBJECT_ANALYZER, ProjectBuiltinAgents.writerDoc("builtin-" + ProjectBuiltinAgents.SUBJECT_ANALYZER,
-                ProjectBuiltinAgents.SUBJECT_ANALYZER, ProjectBuiltinAgents.SUBJECT_ANALYZER_DESCRIPTION,
-                ProjectBuiltinAgents.subjectAnalyzerPrompt(), ProjectBuiltinAgents.subjectAnalysisSchema(), now),
-            ProjectBuiltinAgents.PLAYBOOK_WRITER, ProjectBuiltinAgents.playbookWriterDoc(now),
-            ProjectBuiltinAgents.REPORT_RENDERER, ProjectBuiltinAgents.reportRendererDoc(now));
+        var now = ZonedDateTime.now();
+        var definitions = List.of(
+            ProjectBuiltinAgents.writerDefinition("builtin-" + ProjectBuiltinAgents.ATTRIBUTOR, ProjectBuiltinAgents.ATTRIBUTOR,
+                ProjectBuiltinAgents.ATTRIBUTOR_DESCRIPTION, ProjectBuiltinAgents.attributorPrompt(), ProjectBuiltinAgents.attributionSchema(), now),
+            ProjectBuiltinAgents.writerDefinition("builtin-" + ProjectBuiltinAgents.SUBJECT_ANALYZER, ProjectBuiltinAgents.SUBJECT_ANALYZER,
+                ProjectBuiltinAgents.SUBJECT_ANALYZER_DESCRIPTION, ProjectBuiltinAgents.subjectAnalyzerPrompt(), ProjectBuiltinAgents.subjectAnalysisSchema(), now),
+            ProjectBuiltinAgents.playbookWriterDefinition(now),
+            ProjectBuiltinAgents.reportRendererDefinition(now));
         var checked = new LinkedHashMap<String, AgentDefinition>();
-        for (var doc : docs.values()) {
-            var definition = toDefinition(doc);
+        for (var definition : definitions) {
             applyBuiltinQualityGate(definition);
             checked.put(definition.id, definition);
         }
         checked.values().forEach(agentDefinitionStore::upsert);
     }
-
     // An interactive builtin reset republishes executable content, so it runs the same gate as a normal
     // publish; a failure leaves the existing builtin untouched instead of writing unchecked content.
     private void applyBuiltinQualityGate(AgentDefinition definition) {
@@ -250,48 +239,6 @@ public class ProjectAnalysisService {
         receipt.publishedAt = ZonedDateTime.now();
         definition.qualityReceipt = receipt;
         definition.definitionRevision = 0;
-    }
-
-    private AgentDefinition toDefinition(org.bson.Document doc) {
-        var definition = new AgentDefinition();
-        definition.id = doc.getString("_id");
-        definition.userId = doc.getString("user_id");
-        definition.name = doc.getString("name");
-        definition.nameKey = doc.getString("name_key");
-        definition.description = doc.getString("description");
-        definition.systemPrompt = doc.getString("system_prompt");
-        definition.responseSchema = doc.getString("response_schema");
-        definition.maxTurns = doc.getInteger("max_turns");
-        definition.timeoutSeconds = doc.getInteger("timeout_seconds");
-        definition.systemDefault = doc.getBoolean("system_default");
-        definition.type = DefinitionType.valueOf(doc.getString("type"));
-        definition.status = AgentStatus.valueOf(doc.getString("status"));
-        definition.tools = tools(doc.getList("tools", org.bson.Document.class));
-        definition.publishedAt = zoned(doc.getDate("published_at"));
-        definition.createdAt = zoned(doc.getDate("created_at"));
-        definition.updatedAt = zoned(doc.getDate("updated_at"));
-        var published = doc.get("published_config", org.bson.Document.class);
-        if (published != null) {
-            var config = new AgentPublishedConfig();
-            config.systemPrompt = published.getString("system_prompt");
-            config.responseSchema = published.getString("response_schema");
-            config.maxTurns = published.getInteger("max_turns");
-            config.timeoutSeconds = published.getInteger("timeout_seconds");
-            config.tools = tools(published.getList("tools", org.bson.Document.class));
-            definition.publishedConfig = config;
-        }
-        return definition;
-    }
-
-    private List<ToolRef> tools(List<org.bson.Document> docs) {
-        if (docs == null) return null;
-        return docs.stream()
-            .map(doc -> ToolRef.of(doc.getString("id"), ToolSourceType.valueOf(doc.getString("type"))))
-            .toList();
-    }
-
-    private ZonedDateTime zoned(java.util.Date date) {
-        return date == null ? null : ZonedDateTime.ofInstant(date.toInstant(), ZoneOffset.UTC);
     }
 
     public record AnalysisResult(int attributed, int analyzed, int updated) {

@@ -5,12 +5,12 @@ import ai.core.server.domain.NotificationCategory;
 import ai.core.server.domain.NotificationStatus;
 import ai.core.server.domain.NotificationType;
 import core.framework.inject.Inject;
-import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * @author stephen
@@ -54,7 +54,7 @@ public class NotificationService {
     private Notification build(String userId, NotificationCategory category, NotificationType type,
                                String title, String message, CreateContext ctx) {
         var notification = new Notification();
-        notification.id = new ObjectId().toHexString();
+        notification.id = UUID.randomUUID().toString();
         notification.userId = userId;
         notification.category = category;
         notification.type = type;

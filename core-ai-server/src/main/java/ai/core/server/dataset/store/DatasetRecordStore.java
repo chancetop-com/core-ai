@@ -8,8 +8,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Storage contract for dataset records, so the same service surface can run on core-ng's Mongo mapping,
- * on the native Mongo driver, or on PostgreSQL. The store owns everything that depends on the physical
+ * Storage contract for dataset records, so the service surface does not depend on the physical
+ * storage. The store owns everything that depends on the physical
  * layout, including the per-dataset view lifecycle.
  *
  * @author stephen

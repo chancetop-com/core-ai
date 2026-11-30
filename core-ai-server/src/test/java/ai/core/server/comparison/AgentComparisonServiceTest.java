@@ -6,10 +6,7 @@ import ai.core.server.comparison.domain.AgentComparison;
 import ai.core.server.comparison.domain.ComparisonStatus;
 import ai.core.server.comparison.domain.ComparisonVariant;
 import ai.core.server.domain.AgentPublishedConfig;
-import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.BadRequestException;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,18 +69,16 @@ class AgentComparisonServiceTest {
         return comparison;
     }
 
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<AgentComparison> comparisons = mock(MongoCollection.class);
-    @SuppressWarnings("unchecked")
-    private final MongoCollection<User> users = mock(MongoCollection.class);
+    private final AgentComparisonStore comparisonStore = mock(AgentComparisonStore.class);
+    private final ai.core.server.user.UserStore users = mock(ai.core.server.user.UserStore.class);
     private final ComparisonViewAssembler assembler = mock(ComparisonViewAssembler.class);
     private final ComparisonAdoptionService adoptionService = mock(ComparisonAdoptionService.class);
     private final AgentComparisonService service = new AgentComparisonService();
 
     @BeforeEach
     void setUp() {
-        service.comparisonStore = MongoAgentComparisonStore.of(comparisons);
-        service.userStore = ai.core.server.user.MongoUserStore.of(users);
+        service.comparisonStore = comparisonStore;
+        service.userStore = users;
         service.assembler = assembler;
         service.adoptionService = adoptionService;
         when(assembler.toDetailView(any(), anyBoolean())).thenReturn(new AgentComparisonView());
@@ -92,14 +87,14 @@ class AgentComparisonServiceTest {
     @Test
     void adoptingDelegatesToTheAdoptionServiceAndRecordsTheVariant() {
         var comparison = comparison(ComparisonStatus.RUNNING);
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
 
         service.end(COMPARISON_ID, request("b", false), USER_ID);
 
         verify(adoptionService).adopt(comparison, "b", false, USER_ID);
         assertEquals("b", comparison.adoptedVariant);
         assertEquals(ComparisonStatus.ENDED, comparison.status);
-        verify(comparisons).replace(comparison);
+        verify(comparisonStore).replace(comparison);
     }
 
     @Test
@@ -107,7 +102,7 @@ class AgentComparisonServiceTest {
         var comparison = comparison(ComparisonStatus.RUNNING);
         comparison.adoptedVariant = "b";
         comparison.preAdoptConfig = config("a-model");
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
 
         service.end(COMPARISON_ID, request(null, false), USER_ID);
 
@@ -120,32 +115,32 @@ class AgentComparisonServiceTest {
     void resumeReopensAnEndedComparisonAndDropsTheEndTimestamp() {
         var comparison = comparison(ComparisonStatus.ENDED);
         comparison.endedAt = TEST_START.plusHours(2);
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
-        when(comparisons.findOne(any(Bson.class))).thenReturn(Optional.empty());
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
+        when(comparisonStore.findOne(any(AgentComparisonQuery.class))).thenReturn(Optional.empty());
 
         service.resume(COMPARISON_ID, USER_ID);
 
         assertEquals(ComparisonStatus.RUNNING, comparison.status);
         assertNull(comparison.endedAt);
-        verify(comparisons).replace(comparison);
+        verify(comparisonStore).replace(comparison);
     }
 
     @Test
     void resumeRefusesWhenTheAgentAlreadyHasAnotherRunningComparison() {
         var comparison = comparison(ComparisonStatus.ENDED);
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
         var other = new AgentComparison();
         other.id = "cmp-2";
-        when(comparisons.findOne(any(Bson.class))).thenReturn(Optional.of(other));
+        when(comparisonStore.findOne(any(AgentComparisonQuery.class))).thenReturn(Optional.of(other));
 
         assertThrows(BadRequestException.class, () -> service.resume(COMPARISON_ID, USER_ID));
         assertEquals(ComparisonStatus.ENDED, comparison.status);
-        verify(comparisons, never()).replace(any());
+        verify(comparisonStore, never()).replace(any());
     }
 
     @Test
     void resumeRefusesAComparisonThatHasNotEnded() {
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison(ComparisonStatus.RUNNING)));
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison(ComparisonStatus.RUNNING)));
 
         assertThrows(BadRequestException.class, () -> service.resume(COMPARISON_ID, USER_ID));
     }
@@ -156,7 +151,7 @@ class AgentComparisonServiceTest {
         comparison.adoptedVariant = "b";
         comparison.preAdoptConfig = config("a-model");
         comparison.adoptAgentUpdatedAt = TEST_START.plusHours(1);
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison));
 
         service.revertAdopt(COMPARISON_ID, USER_ID);
 
@@ -164,12 +159,12 @@ class AgentComparisonServiceTest {
         assertNull(comparison.adoptedVariant);
         assertNull(comparison.preAdoptConfig);
         assertNull(comparison.adoptAgentUpdatedAt);
-        verify(comparisons).replace(comparison);
+        verify(comparisonStore).replace(comparison);
     }
 
     @Test
     void revertAdoptRefusesWhenNothingWasAdopted() {
-        when(comparisons.get(COMPARISON_ID)).thenReturn(Optional.of(comparison(ComparisonStatus.ENDED)));
+        when(comparisonStore.get(COMPARISON_ID)).thenReturn(Optional.of(comparison(ComparisonStatus.ENDED)));
 
         assertThrows(BadRequestException.class, () -> service.revertAdopt(COMPARISON_ID, USER_ID));
         verify(adoptionService, never()).revert(any(), any());

@@ -7,7 +7,7 @@ import core.framework.module.Module;
 /**
  * Attribution primitives shared by the file upload controller (ObjectStorageModule), the artifact sinks
  * (ArtifactModule / AgentRunnerModule) and the project feature itself (ProjectModule). Loaded first among
- * the platform modules: both beans depend on Mongo collections only.
+ * the platform modules: both beans depend only on the store interfaces.
  *
  * @author stephen
  */

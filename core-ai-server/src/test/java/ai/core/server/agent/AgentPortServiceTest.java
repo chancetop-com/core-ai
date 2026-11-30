@@ -11,15 +11,12 @@ import ai.core.server.domain.SkillDefinition;
 import ai.core.server.skill.SkillService;
 import ai.core.server.systemprompt.SystemPromptService;
 import core.framework.json.JSON;
-import core.framework.mongo.MongoCollection;
 import core.framework.web.exception.BadRequestException;
-import org.bson.conversions.Bson;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -39,8 +36,7 @@ class AgentPortServiceTest {
         fixture.port.definitionService = fixture.definitionService;
         fixture.port.skillService = fixture.skillService;
         fixture.port.systemPromptService = fixture.systemPromptService;
-        fixture.port.agentDefinitionStore = MongoAgentDefinitionStore.of(fixture.collection);
-        when(fixture.collection.findOne(any(Bson.class))).thenReturn(Optional.empty());
+        fixture.port.agentDefinitionStore = fixture.store;
         return fixture;
     }
 
@@ -281,7 +277,6 @@ class AgentPortServiceTest {
         final AgentDefinitionService definitionService = mock(AgentDefinitionService.class);
         final SkillService skillService = mock(SkillService.class);
         final SystemPromptService systemPromptService = mock(SystemPromptService.class);
-        @SuppressWarnings("unchecked")
-        final MongoCollection<AgentDefinition> collection = mock(MongoCollection.class);
+        final AgentDefinitionStore store = mock(AgentDefinitionStore.class);
     }
 }

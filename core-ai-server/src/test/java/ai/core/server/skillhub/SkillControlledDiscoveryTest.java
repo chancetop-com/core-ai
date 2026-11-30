@@ -6,7 +6,7 @@ import ai.core.server.domain.SkillSourceType;
 import ai.core.server.domain.SkillTier;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionSkillManager;
-import ai.core.server.skill.MongoSkillProvider;
+import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.ServerSkillTool;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillService;
@@ -54,7 +54,7 @@ class SkillControlledDiscoveryTest {
         when(skillService.findOrNull("s-dom-2")).thenReturn(otherNsDomain);
         when(skillService.findOrNull("s-imp")).thenReturn(importedSkill);
 
-        var manager = new SessionSkillManager(skillService, mock(MongoSkillProvider.class),
+        var manager = new SessionSkillManager(skillService, mock(ScopedSkillProvider.class),
                 mock(SkillArchiveBuilder.class), mock(ChatMessageService.class));
         manager.setCatalogService(catalog);
         manager.setAccessPolicy(new SkillHubAccessPolicy());

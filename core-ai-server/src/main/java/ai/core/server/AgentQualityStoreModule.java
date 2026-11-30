@@ -1,7 +1,6 @@
 package ai.core.server;
 
 import ai.core.server.quality.AgentQualityStore;
-import ai.core.server.quality.MongoAgentQualityStore;
 import ai.core.server.quality.PgAgentQualityStore;
 import core.framework.module.Module;
 
@@ -14,10 +13,6 @@ import core.framework.module.Module;
 public class AgentQualityStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(AgentQualityStore.class, bind(PgAgentQualityStore.class));
-        } else {
-            bind(AgentQualityStore.class, bind(MongoAgentQualityStore.class));
-        }
+        bind(AgentQualityStore.class, bind(PgAgentQualityStore.class));
     }
 }

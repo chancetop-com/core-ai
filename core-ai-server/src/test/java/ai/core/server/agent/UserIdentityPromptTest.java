@@ -4,7 +4,6 @@ import ai.core.agent.ExecutionContext;
 import ai.core.prompt.PromptInject;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.User;
-import core.framework.mongo.MongoCollection;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
@@ -97,29 +96,27 @@ class UserIdentityPromptTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void rebuildAttachLooksUpTheDefinitionById() {
-        var collection = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
-        when(collection.get("assistant:user-1")).thenReturn(Optional.of(personalAssistant()));
+        var store = mock(AgentDefinitionStore.class);
+        when(store.get("assistant:user-1")).thenReturn(Optional.of(personalAssistant()));
         var context = context();
 
-        UserIdentityPrompt.attach(context, "assistant:user-1", MongoAgentDefinitionStore.of(collection), user("Alice", "alice@example.com"));
+        UserIdentityPrompt.attach(context, "assistant:user-1", store, user("Alice", "alice@example.com"));
 
         assertEquals(1, context.getPromptSections().size());
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void rebuildAttachSkipsSharedRecords() {
-        var collection = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        var store = mock(AgentDefinitionStore.class);
         var template = new AgentDefinition();
         template.id = PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID;
-        when(collection.get(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID)).thenReturn(Optional.of(template));
+        when(store.get(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID)).thenReturn(Optional.of(template));
         var context = context();
 
-        UserIdentityPrompt.attach(context, PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID, MongoAgentDefinitionStore.of(collection), user("Alice", "alice@example.com"));
-        UserIdentityPrompt.attach(context, "missing-agent", MongoAgentDefinitionStore.of(collection), user("Alice", "alice@example.com"));
-        UserIdentityPrompt.attach(context, null, MongoAgentDefinitionStore.of(collection), user("Alice", "alice@example.com"));
+        UserIdentityPrompt.attach(context, PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID, store, user("Alice", "alice@example.com"));
+        UserIdentityPrompt.attach(context, "missing-agent", store, user("Alice", "alice@example.com"));
+        UserIdentityPrompt.attach(context, null, store, user("Alice", "alice@example.com"));
 
         assertTrue(context.getPromptSections().isEmpty());
     }

@@ -1,6 +1,5 @@
 package ai.core.server;
 
-import ai.core.server.notification.MongoNotificationStore;
 import ai.core.server.notification.NotificationStore;
 import ai.core.server.notification.PgNotificationStore;
 import core.framework.module.Module;
@@ -11,10 +10,6 @@ import core.framework.module.Module;
 public class NotificationStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(NotificationStore.class, bind(PgNotificationStore.class));
-        } else {
-            bind(NotificationStore.class, bind(MongoNotificationStore.class));
-        }
+        bind(NotificationStore.class, bind(PgNotificationStore.class));
     }
 }

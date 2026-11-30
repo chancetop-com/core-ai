@@ -5,7 +5,6 @@ import ai.core.api.server.apiuser.ApiUserWebService;
 import ai.core.server.apiuser.AdminApiUserWebServiceImpl;
 import ai.core.server.apiuser.ApiKeyStore;
 import ai.core.server.apiuser.ApiUserKeyService;
-import ai.core.server.apiuser.MongoApiKeyStore;
 import ai.core.server.apiuser.PgApiKeyStore;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.ApiUserService;
@@ -39,10 +38,6 @@ public class ApiUserModule extends Module {
     }
 
     private void bindApiKeyStore() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(ApiKeyStore.class, bind(PgApiKeyStore.class));
-        } else {
-            bind(ApiKeyStore.class, bind(MongoApiKeyStore.class));
-        }
+        bind(ApiKeyStore.class, bind(PgApiKeyStore.class));
     }
 }

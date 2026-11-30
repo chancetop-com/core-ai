@@ -8,7 +8,7 @@ import ai.core.server.sandbox.LazySandbox;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.SandboxServiceDependencies;
 import ai.core.server.sandbox.snapshot.SandboxSnapshotService;
-import ai.core.server.skill.MongoSkillProvider;
+import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillService;
 import ai.core.server.web.sse.SessionChannelService;
@@ -90,7 +90,7 @@ class AgentSessionManagerSnapshotLifecycleTest {
         var manager = new AgentSessionManager();
         manager.sandboxService = sandboxService;
         manager.skillService = mock(SkillService.class);
-        manager.mongoSkillProvider = mock(MongoSkillProvider.class);
+        manager.scopedSkillProvider = mock(ScopedSkillProvider.class);
         manager.skillArchiveBuilder = mock(SkillArchiveBuilder.class);
         manager.chatMessageService = mock(ChatMessageService.class);
         manager.sessionChannelService = mock(SessionChannelService.class);

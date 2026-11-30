@@ -23,7 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.bson.types.ObjectId;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -88,7 +88,7 @@ class McpServerOperationService {
         McpServerConfig.fromMap(name, configMap);
 
         var entity = new ToolRegistryEntry();
-        entity.id = new ObjectId().toHexString();
+        entity.id = UUID.randomUUID().toString();
         entity.name = name;
         entity.description = description;
         entity.category = category;

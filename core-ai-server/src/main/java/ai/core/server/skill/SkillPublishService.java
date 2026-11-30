@@ -11,7 +11,6 @@ import ai.core.server.skill.quality.SkillQualityReport;
 import ai.core.server.skill.quality.SkillQualityResult;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
-import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,6 +18,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * The only write path for skill packages. It builds one candidate, runs the gate on it, then projects the
@@ -131,7 +131,7 @@ public class SkillPublishService {
                                     SkillQualityResult result) {
         var entity = request.existing == null ? new SkillDefinition() : request.existing;
         if (entity.id == null) {
-            entity.id = new ObjectId().toHexString();
+            entity.id = UUID.randomUUID().toString();
             entity.createdAt = ZonedDateTime.now();
         }
         entity.namespace = request.namespace;

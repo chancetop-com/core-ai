@@ -1,5 +1,7 @@
 package ai.core.server.agenthub;
 
+import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.agent.AgentDefinitionQuery;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
@@ -8,8 +10,6 @@ import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.skill.SkillService;
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -41,18 +41,18 @@ class AgentCatalogServiceTest {
     private static final int LIST_LIMIT = 50;
     private static final String OTHER = "user-other";
 
-    private MongoCollection<AgentDefinition> collection;
+    private AgentDefinitionStore store;
     private SkillService skillService;
     private AgentCatalogService catalog;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
-        collection = (MongoCollection<AgentDefinition>) mock(MongoCollection.class);
+        store = mock(AgentDefinitionStore.class);
         skillService = mock(SkillService.class);
         when(skillService.batchResolve(any())).thenReturn(Map.of());
         catalog = new AgentCatalogService();
-        catalog.agentDefinitionStore = ai.core.server.agent.MongoAgentDefinitionStore.of(collection);
+        catalog.agentDefinitionStore = store;
         catalog.skillService = skillService;
     }
 
@@ -62,10 +62,10 @@ class AgentCatalogServiceTest {
 
         var agents = search(OTHER, null, null, null);
 
-        var queryCaptor = ArgumentCaptor.forClass(Query.class);
-        verify(collection).find(queryCaptor.capture());
-        assertNotNull(queryCaptor.getValue().projection, "catalog query must project away system_prompt");
-        assertNull(queryCaptor.getValue().limit, "an unbounded catalog query must not pre-size the Mongo result list");
+        var queryCaptor = ArgumentCaptor.forClass(AgentDefinitionQuery.class);
+        verify(store).find(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().excludeSystemPrompt, "catalog query must exclude system_prompt");
+        assertNull(queryCaptor.getValue().limit, "an unbounded catalog query must not pre-size the result list");
         assertEquals(1, agents.size());
         verify(skillService, never()).batchResolve(any());
     }
@@ -216,7 +216,7 @@ class AgentCatalogServiceTest {
 
     @Test
     void refreshFailureDegradesToAnEmptyCatalogInsteadOfFailingTheRequest() {
-        when(collection.find(any(Query.class))).thenThrow(new IllegalStateException("mongo down"));
+        when(store.find(any(AgentDefinitionQuery.class))).thenThrow(new IllegalStateException("store down"));
 
         assertEquals(List.of(), search(OTHER, null, null, null));
     }
@@ -242,7 +242,7 @@ class AgentCatalogServiceTest {
     }
 
     private void stubFind(AgentDefinition... definitions) {
-        when(collection.find(any(Query.class))).thenReturn(List.of(definitions));
+        when(store.find(any(AgentDefinitionQuery.class))).thenReturn(List.of(definitions));
     }
 
     private List<String> names(List<AgentCatalogService.CatalogAgent> agents) {

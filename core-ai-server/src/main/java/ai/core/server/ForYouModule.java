@@ -4,7 +4,6 @@ import ai.core.api.server.foryou.ForYouWebService;
 import ai.core.server.home.HomeTodoDigestJob;
 import ai.core.server.home.HomeTodoDigestService;
 import ai.core.server.home.HomeTodoDigestStore;
-import ai.core.server.home.MongoHomeTodoDigestStore;
 import ai.core.server.home.PgHomeTodoDigestStore;
 import ai.core.server.web.foryou.ForYouService;
 import ai.core.server.web.foryou.ForYouWebServiceImpl;
@@ -22,11 +21,7 @@ import java.time.Duration;
 public class ForYouModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(HomeTodoDigestStore.class, bind(PgHomeTodoDigestStore.class));
-        } else {
-            bind(HomeTodoDigestStore.class, bind(MongoHomeTodoDigestStore.class));
-        }
+        bind(HomeTodoDigestStore.class, bind(PgHomeTodoDigestStore.class));
         bind(HomeTodoDigestService.class);
         schedule().fixedRate("home-todo-digest", bind(HomeTodoDigestJob.class), Duration.ofMinutes(15));
         bind(ForYouService.class);

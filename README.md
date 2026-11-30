@@ -44,7 +44,7 @@ Current source: CLI **2.0.21**, framework **1.4.0-SNAPSHOT**, public API **1.3.0
 | Native CLI release | Use a release matching your OS and architecture; no separate Java installation is needed |
 | Java source build or JVM execution | **JDK 25** and the repository **Gradle Wrapper 9.3.0**; framework, API, CLI and Server source builds share the Java 25 toolchain |
 | CLI native compilation | **GraalVM JDK 25** and platform native-image build dependencies |
-| Server container | Docker / Compose, MongoDB, Redis and your model configuration; no host JDK is required |
+| Server container | Docker / Compose, PostgreSQL, Redis and your model configuration; no host JDK is required |
 | Server frontend build | The current release workflow uses **Node.js 22** and npm |
 | Desktop preview build | Windows x64 or macOS (Apple Silicon) preview package from [Releases](https://github.com/chancetop-com/core-ai/releases) (`desktop-v*` tags); the bundle carries the pinned engine, so no separate Java install is needed; packages are currently unsigned previews |
 
@@ -123,7 +123,7 @@ These operations use your model/Server environment and may make model requests. 
 
 For an existing service, follow the [Server guide](https://chancetop-com.github.io/core-ai/en/server) to obtain an account, available models and resource permissions, then start in Agents / Chat.
 
-For self-hosting, first follow the [Compose steps (Chinese)](https://chancetop-com.github.io/core-ai/cn/manual/#_2-使用仓库-compose): copy and edit the configuration; prepare external volumes, MongoDB, Redis, administrator, models and sandbox settings. Then check and start your file:
+For self-hosting, first follow the [Compose steps (Chinese)](https://chancetop-com.github.io/core-ai/cn/manual/#_2-使用仓库-compose): copy and edit the configuration; prepare external volumes, PostgreSQL (run the Flyway migration first), Redis, administrator, models and sandbox settings. Then check and start your file:
 
 ```sh
 docker compose -f docker-compose.manual.yml config --quiet

@@ -1,6 +1,5 @@
 package ai.core.server;
 
-import ai.core.server.user.MongoUserStore;
 import ai.core.server.user.PgUserStore;
 import ai.core.server.user.UserStore;
 import core.framework.module.Module;
@@ -13,10 +12,6 @@ import core.framework.module.Module;
 public class UserStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(UserStore.class, bind(PgUserStore.class));
-        } else {
-            bind(UserStore.class, bind(MongoUserStore.class));
-        }
+        bind(UserStore.class, bind(PgUserStore.class));
     }
 }

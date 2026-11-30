@@ -1,7 +1,6 @@
 package ai.core.server;
 
 import ai.core.server.gateway.MediaJobStore;
-import ai.core.server.gateway.MongoMediaJobStore;
 import ai.core.server.gateway.PgMediaJobStore;
 import core.framework.module.Module;
 
@@ -11,10 +10,6 @@ import core.framework.module.Module;
 public class MediaJobStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(MediaJobStore.class, bind(PgMediaJobStore.class));
-        } else {
-            bind(MediaJobStore.class, bind(MongoMediaJobStore.class));
-        }
+        bind(MediaJobStore.class, bind(PgMediaJobStore.class));
     }
 }

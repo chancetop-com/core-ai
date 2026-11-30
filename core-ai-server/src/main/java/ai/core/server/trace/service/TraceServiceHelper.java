@@ -1,17 +1,10 @@
 package ai.core.server.trace.service;
 
 import ai.core.llm.LLMModelContextRegistry;
-import com.mongodb.client.model.Projections;
-
-import core.framework.mongo.MongoCollection;
-import core.framework.mongo.Query;
-
 import ai.core.server.trace.SpanStore;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
 import ai.core.server.trace.web.ingest.IngestSpanRequest;
-
-import org.bson.conversions.Bson;
 
 import java.time.Instant;
 import java.util.List;
@@ -28,9 +21,8 @@ final class TraceServiceHelper {
 
     // The LLM/agent tracers emit the full request/response payloads as span attributes
     // (langfuse.observation.* and gen_ai.prompt/completion), which the ingest path copies onto the
-    // span input/output fields. The attributes are stripped at ingest and by
-    // SchemaMigrationVStripSpanPayloadAttributes, so the summary read only needs to skip the
-    // input/output fields themselves (dotted projections cannot target the attribute keys anyway).
+    // span input/output fields. They are stripped at ingest, so the summary read only has to skip the
+    // input/output fields themselves.
     static final String LANGFUSE_OBSERVATION_INPUT = "langfuse.observation.input";
     static final String LANGFUSE_OBSERVATION_OUTPUT = "langfuse.observation.output";
     static final String GEN_AI_PROMPT = "gen_ai.prompt";
@@ -54,19 +46,6 @@ final class TraceServiceHelper {
         return request.attributes == null ? null : OTLPParseHelper.parseLongAttr(request.attributes, GEN_AI_REASONING_TOKENS,
             "gen_ai.usage.completion_tokens_details.reasoning_tokens",
             "usage.completion_tokens_details.reasoning_tokens");
-    }
-
-    /** Existence check that never fetches the (potentially megabyte-sized) document body. */
-    static boolean exists(MongoCollection<?> collection, Bson filter) {
-        var query = new Query();
-        query.filter = filter;
-        query.projection = Projections.include("_id");
-        query.limit = 1;
-        return !collection.find(query).isEmpty();
-    }
-
-    static Bson spanSummaryProjection() {
-        return Projections.exclude("input", "output");
     }
 
     static void stripDuplicatedPayloadAttributes(Span span) {

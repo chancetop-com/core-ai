@@ -8,7 +8,7 @@ import ai.core.server.domain.User;
 import ai.core.server.hub.HubCallAuditService;
 import ai.core.server.tool.ToolRegistryService;
 import core.framework.http.HTTPResponse;
-import core.framework.mongo.MongoCollection;
+import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,14 +45,14 @@ class ApiToolHubServiceTest {
         accessPolicy = mock(ApiToolHubAccessPolicy.class);
         auditService = mock(HubCallAuditService.class);
         registry = mock(ToolRegistryService.class);
-        var userCollection = (MongoCollection<User>) mock(MongoCollection.class);
+        var userStore = mock(UserStore.class);
         service = new ApiToolHubService();
         service.catalog = catalog;
         service.accessPolicy = accessPolicy;
         service.auditService = auditService;
         service.toolRegistryService = registry;
-        service.userStore = ai.core.server.user.MongoUserStore.of(userCollection);
-        when(userCollection.get("user-1")).thenReturn(Optional.of(user()));
+        service.userStore = userStore;
+        when(userStore.get("user-1")).thenReturn(Optional.of(user()));
         when(auditService.begin(any(HubCallAuditService.BeginRequest.class))).thenReturn("audit-1");
     }
 

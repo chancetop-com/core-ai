@@ -26,8 +26,7 @@ import ai.core.server.report.web.ReportWebServiceImpl;
 import core.framework.module.Module;
 
 /**
- * Report domain wiring. The feature is only available on the PostgreSQL dataset backend and behind
- * {@code sys.report.enabled}; there is no Mongo fallback.
+ * Report domain wiring, behind {@code sys.report.enabled}.
  *
  * @author core-ai
  */
@@ -35,8 +34,7 @@ public class ReportModule extends Module {
     @Override
     protected void initialize() {
         var enabled = Boolean.parseBoolean(property("sys.report.enabled").orElse("false"));
-        var datasetStore = property("sys.dataset.store").orElse("mongo");
-        if (!enabled || !"postgresql".equals(datasetStore)) {
+        if (!enabled) {
             ai.core.server.session.SessionDatasetHelper.setReportService(null);
             return;
         }

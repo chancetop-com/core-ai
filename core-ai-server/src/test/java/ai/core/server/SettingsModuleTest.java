@@ -62,12 +62,12 @@ class SettingsModuleTest {
 
         @Override
         public Optional<String> property(String key) {
-            return Optional.empty();
+            return "sys.gateway.secret.key".equals(key) ? Optional.of("test-key") : Optional.empty();
         }
 
         @Override
         public String requiredProperty(String key) {
-            return "mongodb://localhost/core-ai";
+            return "test-value";
         }
 
         @Override

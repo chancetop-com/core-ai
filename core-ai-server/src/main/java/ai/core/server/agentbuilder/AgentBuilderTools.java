@@ -5,7 +5,6 @@ import ai.core.server.agent.AgentPublishService;
 import ai.core.server.agent.PublishOptions;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
-import ai.core.server.domain.migration.SchemaMigrationVDefaultAgent;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
 import ai.core.server.selfharness.SelfHarnessTools;
@@ -35,15 +34,15 @@ public class AgentBuilderTools {
     AgentPublishService agentPublishService;
 
     public void initialize() {
-        // Mongo seeding does not update already-migrated PostgreSQL agents; upgrade the active store once.
-        var definition = agentDefinitionStore.get(SchemaMigrationVDefaultAgent.AGENT_BUILDER_ID).orElse(null);
+        // the seeded builtin lives in the agent store; upgrade it in place when the content changes
+        var definition = agentDefinitionStore.get(AgentBuilderSeed.AGENT_BUILDER_ID).orElse(null);
         if (definition == null || !Boolean.TRUE.equals(definition.systemDefault) || definition.type != DefinitionType.AGENT
             || SEED_VERSION.equals(definition.systemSeedVersion)) return;
-        definition.description = SchemaMigrationVDefaultAgent.AGENT_BUILDER_DESCRIPTION;
-        definition.systemPrompt = SchemaMigrationVDefaultAgent.agentBuilderSystemPrompt();
+        definition.description = AgentBuilderSeed.AGENT_BUILDER_DESCRIPTION;
+        definition.systemPrompt = AgentBuilderSeed.agentBuilderSystemPrompt();
         definition.systemPromptId = null;
         var refs = new ArrayList<ToolRef>(definition.tools != null ? definition.tools : List.of());
-        for (var name : SchemaMigrationVDefaultAgent.AGENT_BUILDER_TOOL_NAMES) {
+        for (var name : AgentBuilderSeed.AGENT_BUILDER_TOOL_NAMES) {
             var id = "builtin:self-harness:" + name;
             if (refs.stream().noneMatch(ref -> id.equals(ref.id))) {
                 refs.add(ToolRef.of(id, ToolSourceType.BUILTIN, "Self Harness"));
@@ -66,7 +65,7 @@ public class AgentBuilderTools {
         }
         if (committed) return;
         // every pod runs this on startup; the loser of the CAS must not fail startup after the winner committed
-        var current = agentDefinitionStore.get(SchemaMigrationVDefaultAgent.AGENT_BUILDER_ID).orElse(null);
+        var current = agentDefinitionStore.get(AgentBuilderSeed.AGENT_BUILDER_ID).orElse(null);
         if (current != null && SEED_VERSION.equals(current.systemSeedVersion)) {
             LOGGER.info("agent builder seed already upgraded by another instance");
             return;

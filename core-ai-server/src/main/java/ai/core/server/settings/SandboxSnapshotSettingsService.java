@@ -6,7 +6,6 @@ import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.RoleRegistry;
-import com.mongodb.MongoException;
 import core.framework.db.UncheckedSQLException;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
@@ -109,7 +108,6 @@ public class SandboxSnapshotSettingsService {
     }
 
     private boolean isDuplicateKey(RuntimeException e) {
-        if (e instanceof MongoException mongo) return mongo.getCode() == 11000;
         return e instanceof UncheckedSQLException sql && sql.errorType == UncheckedSQLException.ErrorType.INTEGRITY_CONSTRAINT_VIOLATION;
     }
 

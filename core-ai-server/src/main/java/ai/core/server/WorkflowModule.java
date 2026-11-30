@@ -6,7 +6,7 @@ import ai.core.server.sandbox.SandboxService;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.web.WorkflowWebServiceImpl;
 import ai.core.server.workflow.AgentRunGateway;
-import ai.core.server.workflow.MongoAgentRunGateway;
+import ai.core.server.workflow.StoreAgentRunGateway;
 import ai.core.server.workflow.StoreWorkflowGraphLoader;
 import ai.core.server.workflow.StoreWorkflowRunGateway;
 import ai.core.server.workflow.NodeExecutor;
@@ -55,7 +55,7 @@ public class WorkflowModule extends Module {
     private void bindWorkflow(ToolRegistryService toolRegistryService, SandboxService sandboxService, FileService fileService) {
         // AGENT/LLM nodes run as decoupled child AgentRuns through this gateway (depends on AgentRunner above).
         var privateAgentSafetyValidator = bind(WorkflowPrivateAgentSafetyValidator.class);
-        var agentRunGateway = bind(new MongoAgentRunGateway(privateAgentSafetyValidator));
+        var agentRunGateway = bind(new StoreAgentRunGateway(privateAgentSafetyValidator));
         bind(AgentRunGateway.class, agentRunGateway);
         var graphLoader = bind(StoreWorkflowGraphLoader.class);
         bind(WorkflowGraphLoader.class, graphLoader);

@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Execution engine for background maintenance tasks.
  *
- * <p>Guarantees at-most-once execution per task-id via MongoDB insert-or-skip:
+ * <p>Guarantees at-most-once execution per task-id via the store's insert-or-skip:
  * the first pod to insert a RUNNING record wins; other pods see a
  * {@code DuplicateKeyException} and skip.  No PENDING state, no timeout recovery —
  * stuck RUNNING records are reset manually via {@link TaskWebServiceImpl#retry}.</p>

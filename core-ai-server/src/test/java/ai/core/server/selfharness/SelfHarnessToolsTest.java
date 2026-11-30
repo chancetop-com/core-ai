@@ -2,7 +2,7 @@ package ai.core.server.selfharness;
 
 import ai.core.api.jsonschema.JsonSchema.PropertyType;
 import ai.core.server.tool.ToolRegistryService;
-import ai.core.server.domain.migration.SchemaMigrationVDefaultAgent;
+import ai.core.server.agentbuilder.AgentBuilderSeed;
 import ai.core.tool.ToolCall;
 
 import org.junit.jupiter.api.Test;
@@ -56,7 +56,7 @@ class SelfHarnessToolsTest {
         var registry = initializedRegistry();
 
         verify(registry).registerBuiltinToolGroup(anyString(), anyString(), anyString(),
-                argThat(tools -> tools.stream().map(ToolCall::getName).toList().containsAll(SchemaMigrationVDefaultAgent.AGENT_BUILDER_TOOL_NAMES)),
+                argThat(tools -> tools.stream().map(ToolCall::getName).toList().containsAll(AgentBuilderSeed.AGENT_BUILDER_TOOL_NAMES)),
                 argThat(groups -> List.of("list_report_sources", "list_dataset_reports", "get_dataset_report", "preview_dataset_report",
                         "create_dataset_report", "update_dataset_report").stream().allMatch(name -> "Datasets".equals(groups.get(name)))));
     }

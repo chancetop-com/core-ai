@@ -1,6 +1,5 @@
 package ai.core.server;
 
-import ai.core.server.pg.StoreMode;
 import ai.core.server.trace.PgLlmModelMetricsRow;
 import ai.core.server.trace.PgLlmThroughputRow;
 import ai.core.server.trace.PgMigrationProgressRow;
@@ -48,11 +47,6 @@ public class TraceDbModule extends Module {
 
     @Override
     protected void initialize() {
-        var globalMode = property("sys.store.mode").orElse("mongo");
-        var tracePostgres = StoreMode.postgres(property("sys.trace.store.mode").orElse("auto"), globalMode, "sys.trace.store.mode");
-        var spanPostgres = StoreMode.postgres(property("sys.trace.span.store.mode").orElse("auto"), globalMode, "sys.trace.span.store.mode");
-        if (!tracePostgres && !spanPostgres) return;
-
         if (!booleanProperty("sys.trace.db.enabled", true)) {
             // rollback lever: keep the code path unchanged but share the main pool again
             registerViews(db());

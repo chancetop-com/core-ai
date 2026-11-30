@@ -8,7 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * {@link GitHubTokenProvider} backed by Mongo system settings, resolved lazily on every call.
+ * {@link GitHubTokenProvider} backed by the system settings store, resolved lazily on every call.
  * Configuration changes take effect immediately on all replicas without restart.
  *
  * @author stephen

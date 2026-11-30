@@ -5,12 +5,12 @@ import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillSourceType;
 import core.framework.inject.Inject;
 import core.framework.web.exception.NotFoundException;
-import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * @author stephen
@@ -85,7 +85,7 @@ public class MarketplaceService {
 
         // create marketplace entry
         var repo = new MarketplaceRepo();
-        repo.id = new ObjectId().toHexString();
+        repo.id = UUID.randomUUID().toString();
         repo.name = name;
         repo.repoUrl = repoUrl;
         repo.branch = effectiveBranch;

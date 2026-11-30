@@ -5,12 +5,12 @@ import ai.core.server.domain.SystemSettings;
 import java.util.Objects;
 
 /**
- * Unified pattern for service-instance config domains backed by Mongo system settings.
+ * Unified pattern for service-instance config domains backed by the system settings store.
  * <p>
  * Reads the current settings document on every call and rebuilds the underlying instance
  * only when the domain fingerprint changes. Configuration changes therefore take effect
  * immediately on all replicas without restart, listener, schedule or event broadcast —
- * each pod re-reads Mongo and refreshes its own process-local cache.
+ * each pod re-reads the store and refreshes its own process-local cache.
  *
  * @author stephen
  */

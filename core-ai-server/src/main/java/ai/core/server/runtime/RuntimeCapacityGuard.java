@@ -105,7 +105,7 @@ public class RuntimeCapacityGuard {
                 var resolved = limitsProvider.get();
                 if (resolved != null) cachedLimits = resolved;
             } catch (Exception e) {
-                // settings are read from Mongo: a transient failure must not take admissions down
+                // settings are read from the settings store: a transient failure must not take admissions down
                 LOGGER.warn("failed to read runtime limits, keeping previous values", e);
             }
             limitsCachedAtMillis = now;

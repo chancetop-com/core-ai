@@ -13,7 +13,7 @@ import java.util.UUID;
 /**
  * Low-level read/write surface of the attribution table. Bound early (ProjectAttributionModule) because
  * the artifact sinks, the run creator and the upload controller all write attributions long before
- * ProjectModule loads; it depends on Mongo collections only.
+ * ProjectModule loads; it depends only on the store interfaces.
  * <p>
  * Enforces the one-home rule for files: within a project a file is attributed to at most one subject.
  * Sessions and runs keep the historical multi-subject semantics. File rows carry the file's created_at and

@@ -7,7 +7,6 @@ import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
-import ai.core.server.domain.migration.SchemaMigrationVDefaultAgent;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -44,15 +43,15 @@ class AgentBuilderToolsTest {
         var captor = ArgumentCaptor.forClass(AgentDefinition.class);
         verify(publisher).publish(captor.capture(), eq("system"), any());
         var upgraded = captor.getValue();
-        assertEquals(SchemaMigrationVDefaultAgent.agentBuilderSystemPrompt(), upgraded.systemPrompt);
-        assertEquals(SchemaMigrationVDefaultAgent.AGENT_BUILDER_DESCRIPTION, upgraded.description);
+        assertEquals(AgentBuilderSeed.agentBuilderSystemPrompt(), upgraded.systemPrompt);
+        assertEquals(AgentBuilderSeed.AGENT_BUILDER_DESCRIPTION, upgraded.description);
         assertEquals("20261120002", upgraded.systemSeedVersion);
         assertEquals("configured-model", upgraded.model);
         assertFalse(upgraded.enableMemory);
         var ids = upgraded.tools.stream().map(tool -> tool.id).toList();
         assertTrue(ids.contains("custom-mcp"));
         assertTrue(ids.contains("builtin:builtin-all"));
-        assertTrue(ids.containsAll(SchemaMigrationVDefaultAgent.AGENT_BUILDER_TOOL_NAMES.stream()
+        assertTrue(ids.containsAll(AgentBuilderSeed.AGENT_BUILDER_TOOL_NAMES.stream()
                 .map(name -> "builtin:self-harness:" + name).toList()));
         assertEquals(1L, ids.stream().filter("builtin:self-harness:create_agent"::equals).count());
     }

@@ -14,7 +14,6 @@ import core.framework.inject.Inject;
 import core.framework.json.JSON;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.NotFoundException;
-import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,6 +23,7 @@ import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Admin CRUD for cost alert rules and fired alert events.
@@ -56,7 +56,7 @@ public class CostAlertAdminWebServiceImpl implements CostAlertAdminWebService {
     @Override
     public CostAlertRuleView create(SaveCostAlertRuleRequest request) {
         var rule = new CostAlertRule();
-        rule.id = new ObjectId().toHexString();
+        rule.id = UUID.randomUUID().toString();
         rule.createdAt = ZonedDateTime.now(UTC);
         rule.updatedAt = rule.createdAt;
         applyRequest(rule, request);

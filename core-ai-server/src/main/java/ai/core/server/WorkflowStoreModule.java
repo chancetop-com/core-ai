@@ -1,9 +1,5 @@
 package ai.core.server;
 
-import ai.core.server.workflow.MongoWorkflowDefinitionStore;
-import ai.core.server.workflow.MongoWorkflowNodeRunStore;
-import ai.core.server.workflow.MongoWorkflowRunStore;
-import ai.core.server.workflow.MongoWorkflowVersionStore;
 import ai.core.server.workflow.PgWorkflowDefinitionStore;
 import ai.core.server.workflow.PgWorkflowNodeRunStore;
 import ai.core.server.workflow.PgWorkflowRunStore;
@@ -20,16 +16,9 @@ import core.framework.module.Module;
 public class WorkflowStoreModule extends Module {
     @Override
     protected void initialize() {
-        if ("pg".equals(property("sys.store.mode").orElse("mongo"))) {
-            bind(WorkflowDefinitionStore.class, bind(PgWorkflowDefinitionStore.class));
-            bind(WorkflowVersionStore.class, bind(PgWorkflowVersionStore.class));
-            bind(WorkflowRunStore.class, bind(PgWorkflowRunStore.class));
-            bind(WorkflowNodeRunStore.class, bind(PgWorkflowNodeRunStore.class));
-        } else {
-            bind(WorkflowDefinitionStore.class, bind(MongoWorkflowDefinitionStore.class));
-            bind(WorkflowVersionStore.class, bind(MongoWorkflowVersionStore.class));
-            bind(WorkflowRunStore.class, bind(MongoWorkflowRunStore.class));
-            bind(WorkflowNodeRunStore.class, bind(MongoWorkflowNodeRunStore.class));
-        }
+        bind(WorkflowDefinitionStore.class, bind(PgWorkflowDefinitionStore.class));
+        bind(WorkflowVersionStore.class, bind(PgWorkflowVersionStore.class));
+        bind(WorkflowRunStore.class, bind(PgWorkflowRunStore.class));
+        bind(WorkflowNodeRunStore.class, bind(PgWorkflowNodeRunStore.class));
     }
 }

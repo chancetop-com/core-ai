@@ -2,10 +2,8 @@ package ai.core.server;
 
 import ai.core.api.server.runtime.RuntimeWebService;
 import ai.core.server.messaging.TurnStateRegistry;
-import ai.core.server.pg.StoreMode;
 import ai.core.server.run.AgentRunner;
 import ai.core.server.runtime.AdmissionInterceptor;
-import ai.core.server.runtime.MongoRuntimeSampleStore;
 import ai.core.server.runtime.PgRuntimeSampleStore;
 import ai.core.server.runtime.RuntimeCapacityGuard;
 import ai.core.server.runtime.RuntimeLimitsProvider;
@@ -81,12 +79,6 @@ public class RuntimeGovernanceModule extends Module {
     }
 
     private void registerSampleStore() {
-        if (StoreMode.postgres(property("sys.runtime.store.mode").orElse("auto"),
-            property("sys.store.mode").orElse("mongo"), "sys.runtime.store.mode")) {
-            bind(RuntimeSampleStore.class, bind(PgRuntimeSampleStore.class));
-            property("sys.runtime.migration");
-        } else {
-            bind(RuntimeSampleStore.class, bind(MongoRuntimeSampleStore.class));
-        }
+        bind(RuntimeSampleStore.class, bind(PgRuntimeSampleStore.class));
     }
 }

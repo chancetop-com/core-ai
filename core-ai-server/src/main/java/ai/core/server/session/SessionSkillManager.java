@@ -1,7 +1,7 @@
 package ai.core.server.session;
 
 import ai.core.server.domain.AgentDefinition;
-import ai.core.server.skill.MongoSkillProvider;
+import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.ServerSkillTool;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillSdkCapabilityResolver;
@@ -40,7 +40,7 @@ public class SessionSkillManager {
     private final ConcurrentMap<String, SessionSkillState> sessionSkillStates = new ConcurrentHashMap<>();
 
     private final SkillService skillService;
-    private final MongoSkillProvider mongoSkillProvider;
+    private final ScopedSkillProvider scopedSkillProvider;
     private final SkillArchiveBuilder skillArchiveBuilder;
     private final ChatMessageService chatMessageService;
     private SkillSdkCapabilityResolver capabilityResolver;
@@ -49,10 +49,10 @@ public class SessionSkillManager {
     private SkillCatalogService catalogService;
     private SkillHubAccessPolicy accessPolicy;
 
-    public SessionSkillManager(SkillService skillService, MongoSkillProvider mongoSkillProvider,
+    public SessionSkillManager(SkillService skillService, ScopedSkillProvider scopedSkillProvider,
                                 SkillArchiveBuilder skillArchiveBuilder, ChatMessageService chatMessageService) {
         this.skillService = skillService;
-        this.mongoSkillProvider = mongoSkillProvider;
+        this.scopedSkillProvider = scopedSkillProvider;
         this.skillArchiveBuilder = skillArchiveBuilder;
         this.chatMessageService = chatMessageService;
     }
@@ -220,7 +220,7 @@ public class SessionSkillManager {
 
     private SessionSkillState initSkillState(InProcessAgentSession session) {
         var fresh = new SessionSkillState(session);
-        fresh.registry.addProvider(mongoSkillProvider.scoped(fresh.allowedIds));
+        fresh.registry.addProvider(scopedSkillProvider.scoped(fresh.allowedIds));
         var sink = telemetryBuffer != null ? telemetryBuffer.asSink() : SkillTelemetrySink.NOOP;
         ToolCall skillTool = ServerSkillTool.builder()
                 .registry(fresh.registry)

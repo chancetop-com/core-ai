@@ -33,10 +33,6 @@ class MessagingInfrastructureModule extends Module {
     @Override
     @SuppressFBWarnings("WEM_OBSCURING_EXCEPTION")
     protected void initialize() {
-        var storeMode = property("sys.store.mode").orElse("mongo");
-        if (!"pg".equals(storeMode)) {
-            throw new IllegalArgumentException("the Redis messaging backends were removed; sys.store.mode=pg is required");
-        }
         var internalToken = property("sys.internal.token").orElse("");
         // declared in sys.properties; must be read so core-ng accepts the config
         property("sys.internal.token.previous");

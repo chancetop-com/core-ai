@@ -37,6 +37,7 @@ import core.framework.module.SystemModule;
 import core.framework.web.Request;
 import core.framework.web.exception.NotFoundException;
 import core.framework.web.exception.UnauthorizedException;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
@@ -290,8 +291,8 @@ class SessionShareHttpTest {
             bind(TraceAccessControl.class, access);
         }
 
-        private MongoSessionShareStore store() {
-            var store = mock(MongoSessionShareStore.class);
+        private PgSessionShareStore store() {
+            var store = mock(PgSessionShareStore.class);
             when(store.getBySessionId("session-1")).thenAnswer(invocation -> Optional.ofNullable(share.get()));
             when(store.getByToken(anyString())).thenAnswer(invocation -> {
                 var value = share.get();
@@ -328,17 +329,19 @@ class SessionShareHttpTest {
     }
 
     private static final class SharingModule extends SessionShareModule {
-        private final MongoSessionShareStore store;
+        private final PgSessionShareStore store;
         private final SessionShareFileService files;
 
-        SharingModule(MongoSessionShareStore store, SessionShareFileService files) {
+        SharingModule(PgSessionShareStore store, SessionShareFileService files) {
             this.store = store;
             this.files = files;
         }
 
         @Override
+        @SuppressWarnings("unchecked")
+        @SuppressFBWarnings("URV_INHERITED_METHOD_WITH_RELATED_TYPES")
         public <T> T bind(Class<T> instanceClass) {
-            if (instanceClass == MongoSessionShareStore.class) return instanceClass.cast(store);
+            if (instanceClass == PgSessionShareStore.class) return (T) store;
             if (instanceClass == SessionShareFileService.class) return super.bind(instanceClass, instanceClass.cast(files));
             return super.bind(instanceClass);
         }
