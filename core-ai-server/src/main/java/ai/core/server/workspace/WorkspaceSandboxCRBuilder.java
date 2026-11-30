@@ -99,9 +99,10 @@ public class WorkspaceSandboxCRBuilder {
 
         var memory = spec.profile.memoryMb + "Mi";
         var cpu = spec.profile.cpuMillicores + "m";
+        var cpuRequest = spec.profile.cpuRequestMillicores + "m";
         container.put("resources", Map.of(
                 "limits", Map.of("memory", memory, "cpu", cpu),
-                "requests", Map.of("memory", memory, "cpu", cpu)
+                "requests", Map.of("memory", memory, "cpu", cpuRequest)
         ));
 
         container.put("env", buildEnv());

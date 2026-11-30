@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkspaceSandboxCRBuilderTest {
 
@@ -75,6 +76,18 @@ class WorkspaceSandboxCRBuilderTest {
         assertEquals("8192Mi", nested(resources, "limits").get("memory"));
         assertEquals("4000m", nested(resources, "limits").get("cpu"));
         assertEquals("8192Mi", nested(resources, "requests").get("memory"));
+        assertEquals("3000m", nested(resources, "requests").get("cpu"));
+    }
+
+    @Test
+    void cpuRequestStaysSchedulableBelowTheLimit() {
+        for (var profile : WorkspaceProfile.values()) {
+            assertTrue(profile.cpuRequestMillicores > 0);
+            assertTrue(profile.cpuRequestMillicores <= profile.cpuMillicores,
+                    profile.id + " must not request more CPU than its limit");
+        }
+        assertEquals(3000, WorkspaceProfile.BUILD.cpuRequestMillicores,
+                "build profile must fit a node whose allocatable CPU is under 4 cores");
     }
 
     @Test
