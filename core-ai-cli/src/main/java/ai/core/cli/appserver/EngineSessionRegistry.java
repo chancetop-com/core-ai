@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
@@ -43,6 +44,22 @@ public class EngineSessionRegistry {
 
     private static RpcException sessionNotFound(String id) {
         return RpcException.business("SESSION_NOT_FOUND", "session not found: " + id, "sessionId", id);
+    }
+
+    static List<EngineSession> resolveModelTargets(String sessionId, Map<String, EngineSession> liveSessions,
+                                                   Predicate<String> persisted) {
+        if (sessionId == null) {
+            return List.copyOf(liveSessions.values());
+        }
+        SessionIds.check(sessionId);
+        var session = liveSessions.get(sessionId);
+        if (session != null) {
+            return List.of(session);
+        }
+        if (!persisted.test(sessionId)) {
+            throw sessionNotFound(sessionId);
+        }
+        return List.of();
     }
 
     private final EngineBootstrap bootstrap;
@@ -298,17 +315,7 @@ public class EngineSessionRegistry {
 
     /** Applies a model switch to one session (or all live sessions) and returns the affected ids. */
     public List<String> applyModel(String model, LLMProviderType type, String sessionId) {
-        if (sessionId != null) SessionIds.check(sessionId);
-        List<EngineSession> targets;
-        if (sessionId == null) {
-            targets = List.copyOf(sessions.values());
-        } else {
-            var session = find(sessionId);
-            if (session == null) {
-                throw sessionNotFound(sessionId);
-            }
-            targets = List.of(session);
-        }
+        var targets = resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
         return models.applyModel(targets, model, type, sessionId);
     }
 

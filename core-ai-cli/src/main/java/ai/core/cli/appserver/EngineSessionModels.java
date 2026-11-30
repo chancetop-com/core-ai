@@ -47,6 +47,7 @@ class EngineSessionModels {
         }
         if (sessionId != null) {
             store.set(sessionId, model, type.getName());
+            return List.of(sessionId);
         }
         return targets.stream().map(EngineSession::id).toList();
     }
