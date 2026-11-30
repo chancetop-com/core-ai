@@ -209,6 +209,41 @@ core-ai-cli agent run <agent-id> --task-file - --context-id <context_id> < spec.
 core-ai-cli agent reply <task_id> --approve --json
 ```
 
+## Model Hub (`core-ai-cli model`)
+
+One-shot, stateless LLM calls where the **client defines every message** — no agent or LLM_CALL definition has to exist on the server. Calls go through the gateway's OpenAI-compatible `POST /api/gateway/v1/chat/completions`, so model routing, failover, quota and audit apply as for any gateway caller.
+
+| Command | Purpose |
+|---------|---------|
+| `model list` | Chat models you can call: id, provider, context window, accepted inputs (image / pdf / video), reasoning-effort levels |
+| `model call -m <model> …` | Call the model once and print the answer |
+
+`model call` options:
+
+| Option | Meaning |
+|--------|---------|
+| `--system TEXT`, `--system-file F\|-` | System prompt (joined when both are given) |
+| `--messages-file F\|-` | OpenAI-style message history: a JSON array, or `{"messages": [...]}`; sent after the system prompt |
+| `-u, --user TEXT`, `--user-file F\|-` | The trailing user message (joined when both are given) |
+| `--attach-file PATH` (repeatable) | Added to the `--user` message: images and PDFs are inlined as base64 data URLs, UTF-8 text files as text parts (20 MB per file) |
+| `--image-url URL` (repeatable) | Image URL (or data URL) added to the `--user` message |
+| `--temperature N`, `--max-tokens N`, `--reasoning-effort LEVEL` | Sampling controls (`--max-tokens` is sent as `max_completion_tokens`) |
+| `--response-schema JSON\|PATH` | Structured output: a JSON object schema, inline or from a file. Sent as `response_format: json_schema`, named after the schema `title` (or `--schema-name`), non-strict unless `--strict` |
+| `--json-object` | Ask for any JSON object (`response_format: json_object`) |
+| `--timeout SEC` | Wait for the model (default 300, max 600) |
+
+Only one of `--system-file`, `--user-file`, `--messages-file` can read stdin.
+
+Result shape (`--json`): `{model, content, output?, output_error?, finish_reason, token_usage: {input, output}}`. `output` (the parsed JSON value) is present only with `--response-schema` / `--json-object`. Human mode prints the answer (or the pretty-printed structured output) on stdout and usage on stderr. Exit codes: 0 success; 1 when structured output was requested but the model did not return valid JSON (`output_error` explains), or the gateway failed.
+
+```bash
+core-ai-cli model list
+core-ai-cli model call -m gpt-4.1 --system "You are a translator" --user "translate to English: 你好" --json
+core-ai-cli model call -m gpt-4.1 --user "extract the invoice fields" --attach-file invoice.pdf \
+    --response-schema '{"title":"invoice","type":"object","properties":{"total":{"type":"number"}},"required":["total"]}' --json
+cat history.json | core-ai-cli model call -m gpt-4.1 --messages-file - --user "and now summarise" --json
+```
+
 ## Catalog (`core-ai-cli catalog`)
 
 The whole catalog in **one request**: every MCP tool, Service API operation and agent / LLM_CALL
@@ -263,6 +298,10 @@ Agents: when a sub-task fits a specialist better than you, delegate:
      exit 6 = still running: core-ai-cli agent status <task_id>
   3. Continue the same conversation with --context-id <context_id>.
   Never send local files wholesale; send the excerpt the agent needs.
+Models: for a one-shot LLM call where you write the prompt yourself (no agent needed):
+  core-ai-cli model list --json
+  core-ai-cli model call -m <model> --system "..." --user "..." [--attach-file img.png] [--response-schema schema.json] --json
+  stateless: pass prior turns with --messages-file; with a schema read "output" (exit 1 = output was not valid JSON).
 Exit code 0 = success; parse stdout as JSON. On 4 (permission) stop and tell the user.
 ```
 

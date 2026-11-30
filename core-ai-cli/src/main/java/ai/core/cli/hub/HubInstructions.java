@@ -33,6 +33,10 @@ public final class HubInstructions {
                  exit 6 = still running: core-ai-cli agent status <task_id>
               3. Continue the same conversation with --context-id <context_id>.
               Never send local files wholesale; send the excerpt the agent needs.
+            Models: for a one-shot LLM call where you write the prompt yourself (no agent needed):
+              core-ai-cli model list --json
+              core-ai-cli model call -m <model> --system "..." --user "..." [--attach-file img.png] [--response-schema schema.json] --json
+              stateless: pass prior turns with --messages-file; with a schema read "output" (exit 1 = output was not valid JSON).
             Exit code 0 = success; parse stdout as JSON. On 4 (permission) stop and tell the user.
             """;
 

@@ -234,6 +234,24 @@
     "allDeclaredFields": true
   },
   {
+    "name": "ai.core.cli.hub.model.ModelCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.model.ModelListCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.model.ModelCallCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
     "name": "ai.core.cli.hub.report.ReportCommand",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,

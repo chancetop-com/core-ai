@@ -8,6 +8,7 @@ import ai.core.cli.hub.agent.AgentCommand;
 import ai.core.cli.hub.apitool.ApiToolCommand;
 import ai.core.cli.hub.catalog.CatalogCommand;
 import ai.core.cli.hub.dataset.DatasetCommand;
+import ai.core.cli.hub.model.ModelCommand;
 import ai.core.cli.hub.plugin.PluginCommand;
 import ai.core.cli.hub.report.ReportCommand;
 import ai.core.cli.hub.skill.SkillCommand;
@@ -31,7 +32,7 @@ import java.util.concurrent.Callable;
  * @author stephen
  */
 @Command(name = "core-ai-cli", versionProvider = VersionProvider.class, description = "Core-AI CLI agent",
-        subcommands = {McpCommand.class, SkillCommand.class, ApiToolCommand.class, AgentCommand.class,
+        subcommands = {McpCommand.class, SkillCommand.class, ApiToolCommand.class, AgentCommand.class, ModelCommand.class,
             ReportCommand.class, DatasetCommand.class, PluginCommand.class, CatalogCommand.class, ToolCommand.class,
             SpeechCommand.class, AppServerCommand.class})
 public class Main implements Callable<Integer> {
