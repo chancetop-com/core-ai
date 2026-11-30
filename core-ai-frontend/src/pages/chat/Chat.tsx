@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { Unlink } from 'lucide-react';
 import { sessionApi } from '../../api/session';
 import { comparisonApi } from '../../api/comparison';
 import type { ComparisonSessionContext } from '../../api/comparison';
@@ -116,9 +117,12 @@ export default function Chat() {
   const { sandboxTerminal: terminalEnabled } = useCapabilities();
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+  // A link that names its session owns the view: the cached conversation is only a way to
+  // recover a reload without a URL, never something to paint first and then replace.
+  const [initialUrlSessionId] = useState(() => new URLSearchParams(window.location.search).get('sessionId'));
   // The cached chat belongs to the account that wrote it: a cache left behind by a
   // previous user on this tab (sessionStorage survives logout) must never be restored here.
-  const [cachedChatUsable] = useState(() => adoptCachedChat(user?.userId));
+  const [cachedChatUsable] = useState(() => adoptCachedChat(user?.userId) && !initialUrlSessionId);
   const [messages, setMessages] = useState<ChatMessage[]>(
     () => cachedChatUsable ? restoreCachedChatMessages(sessionStorage.getItem(chatCacheKeys.messages)) : [],
   );
@@ -176,6 +180,9 @@ export default function Chat() {
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactSpec | null>(null);
   const [sharingSession, setSharingSession] = useState<{ id: string; title?: string } | null>(null);
+  // Session named by the URL that could not be loaded (missing, deleted, or not ours);
+  // the address bar keeps the link so the user can retry or correct it.
+  const [unavailableSessionId, setUnavailableSessionId] = useState<string | null>(null);
   const [workspaceChip, setWorkspaceChip] = useState<WorkspaceChipInfo | null>(null);
   const [activeSandboxTerminal, setActiveSandboxTerminal] = useState<SandboxTerminalSpec | null>(null);
   const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>(() => {
@@ -223,6 +230,9 @@ export default function Chat() {
   const activeSseSessionIdRef = useRef<string | null>(null);
   const cancelledSessionIdsRef = useRef<Set<string>>(new Set());
   const hydrateRequestSeqRef = useRef(0);
+  // Session id whose URL is about to be written by a hydrate that did not come from the
+  // URL itself (first message, comparison pair); the following URL effect must not reload it.
+  const skipUrlHydrateRef = useRef<string | null>(null);
   const autoSendProcessedRef = useRef<string | null>(null);
   const streamingContentRef = useRef('');
   const streamingThinkingRef = useRef('');
@@ -498,6 +508,7 @@ export default function Chat() {
 
   const hydrateSession = useCallback(async (session: ChatSessionSummary) => {
     if (!session.id) return;
+    setUnavailableSessionId(null);
     const hydrateSeq = ++hydrateRequestSeqRef.current;
     const isCurrentHydration = () => hydrateSeq === hydrateRequestSeqRef.current;
     // Reset all session-scoped state synchronously before fetching new history.
@@ -640,6 +651,19 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [abortSSE, agents]);
 
+  /**
+   * Writes the open session into the address bar. Every session switch goes through this
+   * helper so a copied URL always names the conversation on screen; `replace` keeps the
+   * browser history free of per-session entries.
+   */
+  const syncUrlToSession = useCallback((id: string | null) => {
+    const current = new URLSearchParams(window.location.search).get('sessionId');
+    // Other query params belong to one-shot deep links (agent/auto/message); the session
+    // address carries nothing but the id, so a copied link never leaks them.
+    if (id === current && ![...new URLSearchParams(window.location.search).keys()].some(k => k !== 'sessionId')) return;
+    setSearchParams(id ? { sessionId: id } : {}, { replace: true });
+  }, [setSearchParams]);
+
   // Enter the merged comparison view: create a session pair for the running test and open the
   // primary session, which the by-session probe below resolves into comparison mode.
   const handleStartComparisonSession = useCallback(async () => {
@@ -648,26 +672,74 @@ export default function Chat() {
       const pair = await comparisonApi.createSessions(runningComparison.id);
       const summary = await sessionApi.getSession(pair.primary_session_id);
       await hydrateSession(summary);
+      skipUrlHydrateRef.current = summary.id;
+      syncUrlToSession(summary.id);
       setSidebarRefreshKey(k => k + 1);
     } catch (err) {
       showToast(`Failed to start comparison session: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [hydrateSession, runningComparison, showToast]);
+  }, [hydrateSession, runningComparison, showToast, syncUrlToSession]);
 
-  // Hydrate from URL ?sessionId=... — user returning from Sessions page
+  const copySessionLink = useCallback(async (id: string) => {
+    const url = `${window.location.origin}/chat?sessionId=${encodeURIComponent(id)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('Link copied');
+    } catch {
+      showToast(`Could not copy the link — copy it manually: ${url}`);
+    }
+  }, [showToast]);
+
+  // A link that names a session (missing, deleted, or owned by someone else) leaves the
+  // page in a clean error state: no stale conversation underneath, no turn still streaming.
+  const enterUnavailableState = useCallback((id: string) => {
+    hydrateRequestSeqRef.current += 1;
+    abortSSE();
+    clearTurnPending();
+    setOptimisticSession(null);
+    setSessionId(null);
+    setMessages([]);
+    setSessionArtifacts([]);
+    setActiveArtifact(null);
+    setActiveSandboxTerminal(null);
+    setWorkspaceChip(null);
+    setSharingSession(null);
+    setStatus('idle');
+    setIsThinking(false);
+    setPlanTodos(null);
+    setUnavailableSessionId(id);
+  }, [abortSSE, clearTurnPending]);
+
+  // Hydrate from URL ?sessionId=... — the canonical address of a conversation. The
+  // parameter stays in the address bar after the conversation loads.
   useEffect(() => {
     const urlSessionId = searchParams.get('sessionId');
-    if (!urlSessionId) return;
-    if (sessionId === urlSessionId && messages.length > 0) return;
+    if (!urlSessionId) {
+      skipUrlHydrateRef.current = null;
+      return;
+    }
+    // A local hydrate writes the URL itself (first message, comparison pair); this effect
+    // must not run the same load a second time.
+    if (skipUrlHydrateRef.current === urlSessionId) {
+      skipUrlHydrateRef.current = null;
+      return;
+    }
+    if (sessionIdRef.current === urlSessionId) return;
+    // Already reported as unavailable: retry only on an explicit reload of the link.
+    if (unavailableSessionId === urlSessionId) return;
+
     let cancelled = false;
     (async () => {
-      const session = await sessionApi.getSession(urlSessionId);
-      await hydrateSession(session);
-      if (!cancelled) setSearchParams({}, { replace: true });
+      try {
+        const session = await sessionApi.getSession(urlSessionId);
+        if (cancelled || sessionIdRef.current === urlSessionId) return;
+        await hydrateSession(session);
+      } catch {
+        if (!cancelled) enterUnavailableState(urlSessionId);
+      }
     })();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [searchParams, hydrateSession, enterUnavailableState, unavailableSessionId]);
 
   // Keep workspace chip synced for newly created sessions too (hydrated sessions already populate it).
   useEffect(() => {
@@ -810,6 +882,8 @@ export default function Chat() {
           const res = await sessionApi.create(targetId, {});
           const sid = res.sessionId;
           setSessionId(sid);
+          skipUrlHydrateRef.current = sid;
+          syncUrlToSession(sid);
           promoteOptimisticSession(sid, autoMessage);
           const lt = res.loaded_tools;
           if (lt && lt.length > 0) {
@@ -1635,6 +1709,10 @@ export default function Chat() {
     });
     const id = res.sessionId;
     setSessionId(id);
+    // This hydration came from the first message, not from a link: publish the new
+    // address and let the URL effect skip the load it would otherwise repeat.
+    skipUrlHydrateRef.current = id;
+    syncUrlToSession(id);
     promoteOptimisticSession(id, firstMessage);
     cancelledSessionIdsRef.current.delete(id);
     if (notifyEnablePendingRef.current) {
@@ -1668,7 +1746,7 @@ export default function Chat() {
     setPreSubAgentIds(new Set());
 
     return id;
-  }, [availableTools, draftDatasetConfigs, preSkillIds, preSubAgentIds, preToolIds, promoteOptimisticSession, selectedAgentId, sessionId, showToast]);
+  }, [availableTools, draftDatasetConfigs, preSkillIds, preSubAgentIds, preToolIds, promoteOptimisticSession, selectedAgentId, sessionId, showToast, syncUrlToSession]);
 
   const handleSend = useCallback(async (text: string, attachments: ComposerAttachment[]) => {
     if ((!text && attachments.length === 0) || !selectedAgentId) return;
@@ -1783,6 +1861,9 @@ export default function Chat() {
 
   const handleNewChat = useCallback(() => {
     hydrateRequestSeqRef.current += 1;
+    skipUrlHydrateRef.current = null;
+    syncUrlToSession(null);
+    setUnavailableSessionId(null);
     abortSSE();
     // The previous session's turn (if any) keeps running server-side but is no
     // longer watched here; re-entering the session re-marks it if still running.
@@ -1824,7 +1905,12 @@ export default function Chat() {
     sessionStorage.removeItem(chatCacheKeys.messages);
     sessionStorage.removeItem(chatCacheKeys.sessionId);
     sessionStorage.removeItem(chatCacheKeys.artifacts);
-  }, [abortSSE, clearTurnPending, createDraftSession]);
+  }, [abortSSE, clearTurnPending, createDraftSession, syncUrlToSession]);
+
+  // The open conversation was deleted from the sidebar; its URL must not keep naming it.
+  const handleSessionDeleted = useCallback((id: string) => {
+    if (id === sessionIdRef.current) handleNewChat();
+  }, [handleNewChat]);
 
   const handleSelectAgent = useCallback((id: string, agent?: AgentDefinition) => {
     if (agent && !agents.find(a => a.id === agent.id)) {
@@ -2161,10 +2247,16 @@ export default function Chat() {
         currentSessionId={activeSidebarSessionId}
         draftSession={optimisticSession}
         refreshKey={sidebarRefreshKey}
-        onOpen={hydrateSession}
+        onOpen={session => {
+          // Re-opening the active conversation means "reload it"; switching sessions is a URL change.
+          if (session.id === sessionIdRef.current) void hydrateSession(session);
+          else syncUrlToSession(session.id);
+        }}
         onNewChat={handleNewChat}
         onDraftResolved={handleDraftResolved}
+        onDeleted={handleSessionDeleted}
         onShare={session => setSharingSession({ id: session.id, title: session.title })}
+        onCopyLink={session => void copySessionLink(session.id)}
       />
       <div className="flex flex-col h-full flex-1 min-w-0 overflow-hidden">
       <AgentSelector
@@ -2176,6 +2268,7 @@ export default function Chat() {
         workspace={workspaceChip}
         onSelectAgent={handleSelectAgent}
         onToggleFavorite={handleToggleFavorite}
+        onCopyLink={sessionId && !comparisonContext ? () => void copySessionLink(sessionId) : undefined}
         onShare={sessionId && !comparisonContext ? () => setSharingSession({ id: sessionId }) : undefined}
       />
       {sharingSession && <SessionShareModal key={sharingSession.id} sessionId={sharingSession.id} title={sharingSession.title}
@@ -2201,6 +2294,21 @@ export default function Chat() {
           agentName={selectedAgent?.name}
           onExit={() => setComparisonContext(null)}
         />
+      ) : unavailableSessionId ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+          <Unlink size={28} style={{ color: 'var(--color-text-secondary)' }} />
+          <div className="text-sm font-medium" style={{ color: 'var(--color-text)' }}>
+            This conversation is unavailable or you don't have access to it.
+          </div>
+          <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            The link may point to a deleted conversation, or to one owned by another account.
+          </div>
+          <button type="button" onClick={handleNewChat}
+            className="mt-1 rounded-lg px-4 py-2 text-sm font-medium cursor-pointer"
+            style={{ background: 'var(--color-primary)', color: 'white' }}>
+            New chat
+          </button>
+        </div>
       ) : (
         <>
       {/* Chat messages */}

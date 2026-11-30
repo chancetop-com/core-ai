@@ -11,6 +11,7 @@ import { authApi } from './api/client';
 import { getSystemSettingsAccess } from './api/permissions';
 import { clearListState } from './hooks/useListState';
 import { clearCachedChat } from './pages/chat/cache';
+import { sanitizeReturnTo } from './pages/login/returnTo';
 
 const TraceList = lazy(() => import('./pages/traces/TraceList'));
 const TraceDetail = lazy(() => import('./pages/traces/TraceDetail'));
@@ -111,6 +112,13 @@ function LegacyQualityRedirect() {
   return <Navigate to={`${pathname.replace('/settings/quality', '/quality')}${search}`} replace />;
 }
 
+/** Unauthenticated deep links land on login and come back to the exact page they asked for. */
+function RedirectToLogin() {
+  const { pathname, search } = useLocation();
+  const returnTo = sanitizeReturnTo(`${pathname}${search}`);
+  return <Navigate to={returnTo ? `/login?returnTo=${encodeURIComponent(returnTo)}` : '/login'} replace />;
+}
+
 export default function App() {
   if (/^\/shared\/sessions\/[^/]+\/?$/.test(window.location.pathname)) {
     return <BrowserRouter><ErrorBoundary><Suspense fallback={<PageFallback />}>
@@ -204,10 +212,12 @@ function AuthenticatedApp() {
                     <Route path="/login" element={
                       user
                         ? (() => {
-                            const cb = new URLSearchParams(window.location.search).get('callback');
+                            const params = new URLSearchParams(window.location.search);
+                            const cb = params.get('callback');
+                            const returnTo = sanitizeReturnTo(params.get('returnTo'));
                             return cb
                               ? <Navigate to={`/authorize?callback=${encodeURIComponent(cb)}`} replace />
-                              : <Navigate to={defaultPath} replace />;
+                              : <Navigate to={returnTo || defaultPath} replace />;
                           })()
                         : <Login />
                     } />
@@ -216,7 +226,7 @@ function AuthenticatedApp() {
                   </>
                 )}
                 {!user && authRequired ? (
-                  <Route path="*" element={<Navigate to="/login" replace />} />
+                  <Route path="*" element={<RedirectToLogin />} />
                 ) : (
                   <Route element={<Layout />}>
                     <Route path="/for-you" element={<RequirePermission permission="dashboard.view"><ForYou /></RequirePermission>} />

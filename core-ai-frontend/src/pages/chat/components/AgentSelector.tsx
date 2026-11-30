@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
-import { Bot, Check, ChevronDown, HardDrive, Search, Share2, Star } from 'lucide-react';
+import { Bot, Check, ChevronDown, HardDrive, Link2, Search, Share2, Star } from 'lucide-react';
 import type { AgentDefinition } from '../../../api/client';
 import { api } from '../../../api/client';
 import { usageSummary } from '../../settings/workspaceHelpers';
@@ -25,6 +25,7 @@ interface AgentSelectorProps {
   selectedAgent?: AgentDefinition;
   onSelectAgent: (id: string, agent?: AgentDefinition) => void;
   onToggleFavorite: (id: string) => void;
+  onCopyLink?: () => void;
   onShare?: () => void;
   workspace?: WorkspaceChipInfo | null;
 }
@@ -57,6 +58,7 @@ const AgentSelector = memo(function AgentSelector({
   selectedAgent,
   onSelectAgent,
   onToggleFavorite,
+  onCopyLink,
   onShare,
   workspace,
 }: AgentSelectorProps) {
@@ -290,11 +292,20 @@ const AgentSelector = memo(function AgentSelector({
             </a>
           );
         })()}
-        {onShare && <button type="button" onClick={onShare} title="Share conversation"
-          className="ml-auto flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs cursor-pointer shrink-0"
-          style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
-          <Share2 size={14} /> Share
-        </button>}
+        {(onCopyLink || onShare) && (
+          <div className="ml-auto flex items-center gap-2 shrink-0">
+            {onCopyLink && <button type="button" onClick={onCopyLink} title="Copy the live conversation link"
+              className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs cursor-pointer"
+              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
+              <Link2 size={14} /> Copy link
+            </button>}
+            {onShare && <button type="button" onClick={onShare} title="Share conversation"
+              className="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs cursor-pointer"
+              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
+              <Share2 size={14} /> Share
+            </button>}
+          </div>
+        )}
       </div>
     </div>
   );

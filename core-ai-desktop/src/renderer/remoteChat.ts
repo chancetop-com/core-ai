@@ -179,6 +179,23 @@ function toast(text: string, kind = ''): void {
   host?.toast(text, kind);
 }
 
+/** Clipboard write with the selection fallback for a renderer without the async clipboard API. */
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const area = el('textarea');
+  area.value = text;
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.append(area);
+  area.select();
+  const copied = document.execCommand('copy');
+  area.remove();
+  if (!copied) throw new Error('copy rejected');
+}
+
 function formatTime(value: string | null | undefined): string {
   if (!value) return '';
   const date = new Date(value);
@@ -468,12 +485,22 @@ export function mountRemoteContent(container: HTMLElement): void {
   meta.dataset.role = 'meta';
   titleWrap.append(meta);
   const actions = el('div', 'remote-header-actions');
+  const sessionLink = () =>
+    `${active?.serverUrl ?? ''}/chat?sessionId=${encodeURIComponent(active?.sessionId ?? '')}`;
+  const copyButton = el('button', 'remote-link', 'Copy link');
+  copyButton.onclick = async () => {
+    try {
+      await copyText(sessionLink());
+      toast('Link copied');
+    } catch {
+      toast('Could not copy the link', 'error');
+    }
+  };
   const web = el('button', 'remote-link', 'Open in Web');
   web.onclick = () => {
-    const target = `${active?.serverUrl ?? ''}/chat?sessionId=${encodeURIComponent(active?.sessionId ?? '')}`;
-    void window.coreai.openExternal(target);
+    void window.coreai.openExternal(sessionLink());
   };
-  actions.append(el('span', 'remote-run-state'), web);
+  actions.append(el('span', 'remote-run-state'), copyButton, web);
   header.append(titleWrap, actions);
   (actions.querySelector('.remote-run-state') as HTMLElement).dataset.role = 'run';
 
