@@ -118,6 +118,32 @@ class McpServerConnectionManagerTest {
     }
 
     @Test
+    void sessionTransportRoutesToTheIdTheSandboxRegistered() {
+        var entry = entry(true, sandboxConfig());
+        when(sandbox.startMcpServer(anyString(), anyString(), anyList(), anyMap(), anyInt()))
+                .thenReturn("session-id:" + entry.id);
+
+        connectionManager.registerOnSession(entry, mcpManager, sandbox, "session-id", false);
+
+        var configuration = ArgumentCaptor.forClass(McpServerConfig.class);
+        verify(mcpManager).addServer(configuration.capture());
+        assertEquals(entry.id, configuration.getValue().getName());
+        assertEquals("session-id:" + entry.id, configuration.getValue().getHeaders().get("X-Mcp-Server-Id"));
+        verify(sessionMcpProcesses).record("session-id", entry.id);
+    }
+
+    @Test
+    void sessionTransportFallsBackToTheRegistryIdWhenTheSandboxReturnsNone() {
+        var entry = entry(true, sandboxConfig());
+
+        connectionManager.registerOnSession(entry, mcpManager, sandbox, "session-id", false);
+
+        var configuration = ArgumentCaptor.forClass(McpServerConfig.class);
+        verify(mcpManager).addServer(configuration.capture());
+        assertEquals(entry.id, configuration.getValue().getHeaders().get("X-Mcp-Server-Id"));
+    }
+
+    @Test
     void backgroundSessionStartDoesNotBlockTheCaller() throws Exception {
         var entry = entry(true, sandboxConfig());
         var release = new CountDownLatch(1);

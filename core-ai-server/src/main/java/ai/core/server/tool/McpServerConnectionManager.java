@@ -134,13 +134,13 @@ class McpServerConnectionManager {
         return McpServerConfig.fromMap(entry.id, resolved);
     }
 
-    private McpServerConfig buildSandboxBackedConfig(ToolRegistryEntry entry, Sandbox sandbox) {
+    private McpServerConfig buildSandboxBackedConfig(ToolRegistryEntry entry, Sandbox sandbox, String runtimeId) {
         var configMap = new HashMap<String, Object>();
         configMap.putAll(entry.config);
         var resolved = new HashMap<String, Object>();
         resolved.put("url", sandbox.getMcpEndpoint());
         resolved.put("endpoint", "mcp");
-        resolved.put("headers", Map.of("X-Mcp-Server-Id", entry.id));
+        resolved.put("headers", Map.of("X-Mcp-Server-Id", runtimeId == null || runtimeId.isBlank() ? entry.id : runtimeId));
         resolved.put("transport", "streamable_http");
         resolved.put("connectTimeout", (long) SandboxConstants.SESSION_MCP_CONNECT_TIMEOUT_SECONDS);
         resolved.put("initializationTimeout", (long) SandboxConstants.SESSION_MCP_INIT_TIMEOUT_SECONDS);
@@ -190,9 +190,9 @@ class McpServerConnectionManager {
             var command = command(entry);
             var args = parseArgsList(entry.config.get("args"));
             var env = McpServerConfig.parseEnv(entry.config.get("env"));
-            sandbox.startMcpServer(entry.id, command, args, env, startupTimeoutSeconds);
+            var runtimeId = sandbox.startMcpServer(entry.id, command, args, env, startupTimeoutSeconds);
             if (sandboxService != null) sandboxService.sessionMcpProcesses().record(sessionId, entry.id);
-            sessionManager.addServer(buildSandboxBackedConfig(entry, sandbox));
+            sessionManager.addServer(buildSandboxBackedConfig(entry, sandbox, runtimeId));
             LOGGER.info("started sandbox-hosted mcp server on session sandbox, id={}, ip={}, startupTimeout={}s", entry.id, sandbox.ip(), startupTimeoutSeconds);
             return true;
         } catch (Exception e) {
