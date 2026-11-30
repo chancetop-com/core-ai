@@ -148,7 +148,8 @@ final class ModelCallRequestBuilder {
 
     private Map<String, Object> filePart(Path file) {
         if (file == null || !Files.isRegularFile(file)) throw usage("attachment file not found: " + file);
-        String name = file.getFileName() == null ? "attachment" : file.getFileName().toString();
+        Path fileName = file.getFileName();
+        String name = fileName == null ? "attachment" : fileName.toString();
         byte[] bytes = read(file);
         String extension = extension(name);
         String imageType = IMAGE_TYPES.get(extension);

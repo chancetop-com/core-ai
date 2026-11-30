@@ -234,13 +234,15 @@ public class CliSkillTelemetryUploader implements SkillTelemetrySink {
                     }
                 }
                 lines.addLast(JsonUtil.toJson(batch));
+                long dropped = 0L;
                 while (lines.size() > maxOfflineBatches) {
                     lines.removeFirst();
-                    droppedOfflineBatches.incrementAndGet();
+                    dropped++;
                 }
                 var parent = offlineQueueFile.getParent();
                 if (parent != null) Files.createDirectories(parent);
                 Files.write(offlineQueueFile, lines, StandardCharsets.UTF_8);
+                if (dropped > 0) droppedOfflineBatches.addAndGet(dropped);
             } catch (IOException | RuntimeException e) {
                 LOGGER.debug("failed to persist offline skill telemetry queue: {}", e.getMessage());
             }

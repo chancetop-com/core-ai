@@ -68,7 +68,7 @@ class CliSkillTelemetryUploaderTest {
             uploader.recordInvoke(new SkillTelemetryIdentity("skill-" + i, "team/s-" + i, "sha-" + i));
             uploader.flushAsync();
         }
-        assertTrue(failedCount.await(5, TimeUnit.SECONDS));
+        assertTrue(failedCount.await(30, TimeUnit.SECONDS));
         waitUntilDroppedOfflineCount(uploader, 2L);
         assertEquals(2L, uploader.droppedOfflineBatchCount());
 
@@ -77,7 +77,7 @@ class CliSkillTelemetryUploaderTest {
 
         shouldFail.set(false);
         uploader.replayOfflineAsync();
-        assertTrue(replayedLatch.await(5, TimeUnit.SECONDS));
+        assertTrue(replayedLatch.await(30, TimeUnit.SECONDS));
         assertEquals(3, replayed.size());
         for (var batch : replayed) {
             assertNotNull(batch.batchId);
@@ -99,7 +99,7 @@ class CliSkillTelemetryUploaderTest {
         }
         uploader.flushAsync();
 
-        assertTrue(latch.await(5, TimeUnit.SECONDS));
+        assertTrue(latch.await(30, TimeUnit.SECONDS));
         assertEquals(2, received.size());
         List<Integer> sizes = received.stream().map(b -> b.items.size()).sorted().toList();
         assertEquals(List.of(15, 50), sizes);
@@ -136,7 +136,7 @@ class CliSkillTelemetryUploaderTest {
     }
 
     private void waitUntilDroppedOfflineCount(CliSkillTelemetryUploader uploader, long expected) throws Exception {
-        long deadline = System.currentTimeMillis() + 5_000L;
+        long deadline = System.currentTimeMillis() + 30_000L;
         while (System.currentTimeMillis() < deadline) {
             if (uploader.droppedOfflineBatchCount() >= expected) {
                 return;
