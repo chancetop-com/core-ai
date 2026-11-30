@@ -15,7 +15,7 @@ final class SessionStartupSteps {
 
     static <T> T registerAndRun(SessionRegistry.SessionRegistration registration, SessionRegistry registry,
                                 Runnable abort, Supplier<T> action) {
-        return registerAndRun(registration, WorkspacePolicy.inherit(), registry, abort, action);
+        return registerAndRun(registration, WorkspacePolicy.unset(), registry, abort, action);
     }
 
     static <T> T registerAndRun(SessionRegistry.SessionRegistration registration, WorkspacePolicy workspacePolicy,

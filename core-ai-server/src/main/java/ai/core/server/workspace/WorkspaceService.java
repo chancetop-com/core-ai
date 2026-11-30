@@ -130,7 +130,7 @@ public class WorkspaceService {
     }
 
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId) {
-        return resolveDefault(ownerUserId, agentId, WorkspacePolicy.inherit());
+        return resolveDefault(ownerUserId, agentId, WorkspacePolicy.unset());
     }
     public WorkspaceRecord resolveDefault(String ownerUserId, String agentId, Integer sizeGb, String profileId) {
         return resolveDefault(ownerUserId, agentId, new WorkspacePolicy(null, sizeGb, profileId));

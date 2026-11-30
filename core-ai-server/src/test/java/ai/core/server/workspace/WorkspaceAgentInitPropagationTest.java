@@ -45,7 +45,7 @@ class WorkspaceAgentInitPropagationTest {
 
     @Test
     void resolveDefaultProvisionsTheVolumeBeforeTheFirstTurn() {
-        var workspace = service.resolveDefault("user-fresh", "agent-fresh", WorkspacePolicy.inherit());
+        var workspace = service.resolveDefault("user-fresh", "agent-fresh", WorkspacePolicy.unset());
 
         var volume = volumes.active(workspace.id).orElse(null);
         assertNotNull(volume, "a session-created default workspace must have a provisioned volume");
@@ -80,7 +80,7 @@ class WorkspaceAgentInitPropagationTest {
         assertNull(absentPolicy.startScript());
         assertNull(absentPolicy.idleSleepMinutes());
 
-        var inherited = WorkspacePolicy.inherit();
+        var inherited = WorkspacePolicy.unset();
         assertNull(inherited.bootstrapScript());
         assertNull(inherited.startScript());
         assertNull(inherited.idleSleepMinutes());
@@ -118,7 +118,7 @@ class WorkspaceAgentInitPropagationTest {
         assertEquals(START_SCRIPT, workspace.startScript);
         assertEquals(45, workspace.idleSleepMinutes);
 
-        var defaultWorkspace = service.resolveDefault("user-plain", "agent-plain", WorkspacePolicy.inherit());
+        var defaultWorkspace = service.resolveDefault("user-plain", "agent-plain", WorkspacePolicy.unset());
         assertNull(defaultWorkspace.bootstrapScript);
         assertNull(defaultWorkspace.startScript);
         assertEquals(15, defaultWorkspace.idleSleepMinutes);
@@ -165,6 +165,34 @@ class WorkspaceAgentInitPropagationTest {
         assertEquals(BOOTSTRAP_SCRIPT, workspace.bootstrapScript);
         assertEquals(START_SCRIPT, workspace.startScript);
         assertEquals(30, workspace.idleSleepMinutes);
+    }
+
+    @Test
+    void onlyAnExplicitOptInBindsAWorkspace() {
+        var binder = new WorkspaceSessionBinder(service);
+
+        var unsetSession = session("session-unset", "agent-unset");
+        binder.bindNewSession(unsetSession, WorkspacePolicy.unset());
+        assertNull(unsetSession.workspaceId, "an agent without workspaceEnabled must not get a workspace");
+
+        var optedOut = session("session-out", "agent-out");
+        binder.bindNewSession(optedOut, WorkspacePolicy.disabled());
+        assertNull(optedOut.workspaceId, "an explicit opt-out must not get a workspace");
+
+        var optedIn = session("session-in", "agent-in");
+        binder.bindNewSession(optedIn, new WorkspacePolicy(Boolean.TRUE, 32, "workspace-default"));
+        assertNotNull(optedIn.workspaceId, "an explicit opt-in must get a workspace");
+        assertEquals(0, service.list(optedIn.userId).stream()
+                .filter(w -> "agent-unset".equals(w.agentId) || "agent-out".equals(w.agentId)).count(),
+                "the deployment switch alone must not create workspaces");
+    }
+
+    private ChatSession session(String sessionId, String agentId) {
+        var session = new ChatSession();
+        session.id = sessionId;
+        session.userId = "user-optin";
+        session.agentId = agentId;
+        return session;
     }
 
     private static final class EnabledSandboxService extends SandboxService {

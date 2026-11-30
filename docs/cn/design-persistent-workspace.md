@@ -1211,6 +1211,7 @@ WorkspaceUsage usage(String workspaceId);
 - 新表只创建，不改现有表结构（除 `chat_sessions` 加列）。
 - `SandboxConfigView` / `SessionConfig` 新字段全部可选；旧客户端/旧 Agent 配置不受影响。
 - 功能开关默认关闭；开启后只影响显式开启 persistent workspace 的 Agent。
+- **实现偏差（2026-11-30，2.0.427 修正）**：`WorkspaceSessionBinder` 曾只在 `workspaceEnabled == FALSE` 时跳过，`null`（未配置，绝大多数用户自建 Agent）被当作“跟随开关”，于是 `sys.workspace.enabled=true` 的环境里每个新会话都会创建一个 32 GiB 卷（UAT 实测 30 分钟内 4 位用户的普通对话各建一PVC）。现改为**只放行 `workspaceEnabled == TRUE`**，`WorkspacePolicy.inherit()` 更名为 `unset()`。个人默认 Agent 不受影响：`PersonalAssistantService` 在 fork 时写入 `TRUE`，`V66__personal_agent_workspace.sql` 亦为存量 fork 置 `TRUE`。
 - 旧 server 回滚不安全：旧版本不认识 `workspace_id`，会把 Workspace 会话当普通会话 capture/release。发布顺序：先升级 server，再开启功能；回滚时先关功能并 sleep 所有 runtime（§10.3）。
 - 现有 `sandbox_snapshots` 表和数据不变；Workspace 会话不写入该表。
 - 现有 `sandbox_bindings(session_id)` 不变；Workspace 使用新的 `workspace_bindings(workspace_id)`。

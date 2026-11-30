@@ -110,7 +110,7 @@ class WorkspaceCreator {
         }
         var existing = workspaces.findDefault(ownerUserId, agentId);
         if (existing.isPresent() && !existing.get().deleted()) return existing.get();
-        var effective = policy != null ? policy : WorkspacePolicy.inherit();
+        var effective = policy != null ? policy : WorkspacePolicy.unset();
         var size = effective.sizeGb() != null && effective.sizeGb() > 0 ? Math.min(effective.sizeGb(), config.maxSizeGb) : config.defaultSizeGb;
         WorkspaceQuotas.checkCreate(config, workspaces.listByOwner(ownerUserId), size);
         var profile = resolveAgentProfile(agentId, effective.profile());

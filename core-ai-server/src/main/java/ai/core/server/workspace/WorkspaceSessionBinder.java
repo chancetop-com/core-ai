@@ -5,9 +5,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Stamps a new session with the default workspace of (user, agent). Workspace problems never block
- * session creation: the session falls back to the ephemeral sandbox and the workspace API reports
- * the failure separately.
+ * Stamps a new session with the default workspace of (user, agent) only when the agent opted in to
+ * {@code workspaceEnabled}. The deployment switch alone never binds a workspace: enabling the feature
+ * must not silently give a persistent volume to every agent. Workspace problems never block session
+ * creation: the session falls back to the ephemeral sandbox and the workspace API reports the failure
+ * separately.
  *
  * @author stephen
  */
@@ -20,14 +22,10 @@ public class WorkspaceSessionBinder {
         this.workspaces = workspaces;
     }
 
-    public void bindNewSession(ChatSession session) {
-        bindNewSession(session, WorkspacePolicy.inherit());
-    }
-
     public void bindNewSession(ChatSession session, WorkspacePolicy policy) {
         if (session == null || session.userId == null || session.agentId == null || session.agentId.isBlank()) return;
         if (!workspaces.enabled() || !workspaces.runtimeAvailable()) return;
-        if (policy != null && Boolean.FALSE.equals(policy.enabled())) return;
+        if (policy == null || !Boolean.TRUE.equals(policy.enabled())) return;
         try {
             var workspace = workspaces.resolveDefault(session.userId, session.agentId, policy);
             session.workspaceId = workspace.id;

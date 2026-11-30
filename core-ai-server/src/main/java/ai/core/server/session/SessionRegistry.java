@@ -31,7 +31,7 @@ public class SessionRegistry {
     }
 
     public ChatSession create(SessionRegistration registration) {
-        return create(registration, WorkspacePolicy.inherit());
+        return create(registration, WorkspacePolicy.unset());
     }
 
     public ChatSession create(SessionRegistration registration, WorkspacePolicy workspacePolicy) {
