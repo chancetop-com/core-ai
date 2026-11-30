@@ -76,7 +76,7 @@ var agent = Agent.builder()
 
 框架的 MCP client 需配置并初始化 manager，builder 可使用 `mcpServers(...)` 等实际接口。CLI 工作区 `.core-ai/MCP.json` 加载本地 stdio 服务；`core-ai-cli mcp ...` 则发现和调用 Server Hub 资源。两者不是同一目录。
 
-[CLI Hub 流程](cli.md#连接-server)中先 search、describe，再用实际返回的 path 与 `--args-file` 调用。[本地 MCP 和 hooks](/cn/manual/#_19-本地-mcp-skills-与-hooks)说明依赖与路径。
+[CLI Hub 流程](cli.md#连接-server)中先 search、describe，再用实际返回的 path 与 `--args-file` 调用。本地 MCP 与 hooks 的依赖和路径见[跨平台排障](cli-troubleshooting.md)。
 
 ## 调试顺序
 

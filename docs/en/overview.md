@@ -56,4 +56,4 @@ The [tutorial index](tutorials.md) states prerequisites and validation limits. [
 
 ## Validation scope {#验证范围}
 
-Source CLI help/version, Mock Agent and FakeSession were tested on macOS. Server startup, live model calls, Windows execution, native installation and upgrades were not verified. Expected results are separate from execution records in the [full manual (Chinese)](/cn/manual/).
+Source CLI help/version and the Mock Agent were tested on macOS. Server startup, live model calls, Windows execution, native installation and upgrades were not verified. Expected results are separate from execution records.

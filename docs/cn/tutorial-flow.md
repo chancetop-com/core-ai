@@ -78,7 +78,7 @@ String result = flow.run(startNodeId, input, context);
 
 ## Server 的操作路径
 
-在 Web 编辑器先用最小 START → 一个节点 → END 测试数据流，检查 draft 和 published 生命周期。界面示例与步骤见[工具和工作流](/cn/manual/#_5-工具-技能-数据集与工作流)。
+在 Web 编辑器先用最小 START → 一个节点 → END 测试数据流，检查 draft 和 published 生命周期。
 
 [Flow 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/flow/Flow.java) · [架构边界](tutorial-architecture.md) · [Server 上手](server.md)
 

@@ -16,7 +16,7 @@
 
 PowerShell 当前目录程序用 `./core-ai-cli.exe`，cmd.exe 规则不同。Bash `export` 与反斜杠续行不能直接复制到 PowerShell；环境变量用 `$env:NAME`，退出码看 `$LASTEXITCODE`。内置 shell 检测是 `pwsh.exe` → `powershell.exe` → `cmd.exe`，`run_bash_command` 工具名不意味着 Windows 必须安装 Bash。
 
-PowerShell 5.1 和 7 默认编码不同。JSON 建议 UTF-8；Java Properties 按 `Properties.load(InputStream)` 解析，中文可用 `\uXXXX`，路径可用 `/` 或正确转义的反斜杠。[完整 Windows 步骤](manual/#_20-windows-常见问题与解决步骤)。
+PowerShell 5.1 和 7 默认编码不同。JSON 建议 UTF-8；Java Properties 按 `Properties.load(InputStream)` 解析，中文可用 `\uXXXX`，路径可用 `/` 或正确转义的反斜杠。
 
 ## macOS
 
@@ -29,11 +29,11 @@ PowerShell 5.1 和 7 默认编码不同。JSON 建议 UTF-8；Java Properties �
 | 版本未变化 | `command -v`、`type -a core-ai-cli` | 检查旧 PATH，用新二进制完整路径复测 |
 | IDE 配置不同 | 可执行路径、home、workspace | 指定实际程序与工作区，检查覆盖配置 |
 
-zsh 交互终端通常读取 `~/.zshrc`，bash 按实际登录方式选择启动文件。升级可指定 `--upgrade-dir`，本次没有执行升级。[完整 macOS 步骤](manual/#_21-macos-常见问题与解决步骤)。
+zsh 交互终端通常读取 `~/.zshrc`，bash 按实际登录方式选择启动文件。升级可指定 `--upgrade-dir`，本次没有执行升级。
 
 ## 两个系统都适用
 
-- 登录数据在用户 `.core-ai/auth.json`，模型配置在 `.core-ai/agent.properties`，工作区同名配置覆盖全局。见[路径与优先级](manual/#_15-配置和资源路径)。
-- Hub 退出码 3 / 4 / 5 分别排查认证、授权与资源名称；6 先查任务状态，7 处理用户输入。见[退出码](manual/#_18-会话数据集与退出码)。
+- 登录数据在用户 `.core-ai/auth.json`，模型配置在 `.core-ai/agent.properties`，工作区同名配置覆盖全局。
+- Hub 退出码 3 / 4 / 5 分别排查认证、授权与资源名称；6 先查任务状态，7 处理用户输入。
 - JSON 参数优先使用文件；共享诊断保留版本、退出码和脱敏错误。
-- [安装步骤](cli.md#安装与确认)和[完整手册](manual/)提供操作、预期结果与验证范围。
+- [安装步骤](cli.md#安装与确认)提供操作、预期结果与验证范围。

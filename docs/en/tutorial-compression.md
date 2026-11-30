@@ -60,7 +60,7 @@ Fix the input and context limit. Inspect retained recent turns, tool-call chains
 
 Live summarization was not executed. Consult [Compression source](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/context/Compression.java) for current defaults and behavior.
 
-[Basic Agent](tutorial-basic-agent.md) · [Memory](tutorial-memory.md) · [Context overview (Chinese)](/cn/manual/#_27-记忆-压缩-rag-与-flow)
+[Basic Agent](tutorial-basic-agent.md) · [Memory](tutorial-memory.md)
 
 ## Historical long-form material
 

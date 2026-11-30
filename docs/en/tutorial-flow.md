@@ -69,7 +69,7 @@ Flow and Server workflows were not executed during this update. Test recovery, c
 
 ## Server workflow path {#server-的操作路径}
 
-Start with START → one node → END in the Web editor and check draft/published lifecycles. See [workflow steps (Chinese)](/cn/manual/#_5-工具-技能-数据集与工作流).
+Start with START → one node → END in the Web editor and check draft/published lifecycles.
 
 [Flow source](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/flow/Flow.java) · [Architecture](tutorial-architecture.md) · [Server](server.md)
 

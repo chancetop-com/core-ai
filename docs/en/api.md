@@ -27,10 +27,10 @@ Framework Flow and Server workflows have different definitions. [English guide](
 
 [Public service DTOs](https://github.com/chancetop-com/core-ai/tree/master/core-ai-api/src/main/java/ai/core/api/server) · [Server handlers](https://github.com/chancetop-com/core-ai/tree/master/core-ai-server/src/main/java/ai/core/server) · [CLI Main](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java)
 
-CLI root flags and Hub subcommand flags differ. Use the actual `--help` and [operations manual](/cn/manual/) for request examples and validation scope.
+CLI root flags and Hub subcommand flags differ. Use the actual `--help` and the [CLI guide](/en/cli) for request examples and validation scope.
 
 ## Compile-only examples {#examples}
 
-[GuideApiExamples.java](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java) collects current guide fragments. It has no main method and does not execute provider requests. [Offline Mock sample](https://github.com/chancetop-com/core-ai/blob/master/docs/cn/manual/examples/java/OfflineAgentDemo.java) has separate runtime evidence.
+[GuideApiExamples.java](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java) collects current guide fragments. It has no main method and does not execute provider requests.
 
 This reference links to source instead of assuming every deployment includes generated JavaDoc. The source and guides remain available when JavaDoc is absent.

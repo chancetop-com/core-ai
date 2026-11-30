@@ -17,7 +17,7 @@ Register new modules in `settings.gradle.kts` and follow project conventions. In
 
 ## Offline Agent {#离线-agent}
 
-A Mock Agent was tested on macOS without model requests. [OfflineAgentDemo.java](https://github.com/chancetop-com/core-ai/blob/master/docs/cn/manual/examples/java/OfflineAgentDemo.java) includes the full fixture, provider and context. Its key calls are:
+A Mock Agent was tested on macOS without model requests. Its key calls are:
 
 ```java
 var agent = Agent.builder()
@@ -30,17 +30,7 @@ var agent = Agent.builder()
 String result = agent.run("测试", context);
 ```
 
-`run` returns String. From a checkout with existing dependencies, run:
-
-```sh
-python3 docs/cn/manual/examples/run_offline_java.py \
-  --repo /path/to/core-ai \
-  --build-dir /tmp/core-ai-manual-build
-```
-
-Provide your actual checkout and an empty output directory outside it. The script needs cached Gradle/SpotBugs classpaths and dependencies and stops if missing. It does not download dependencies. Windows paths and `python` may differ and were not tested.
-
-Expected fixture output:
+`run` returns String. The macOS run produced:
 
 ```text
 结果: 离线演示成功
@@ -49,9 +39,7 @@ Expected fixture output:
 模拟 token 数: 15
 ```
 
-The mock Usage is not billing. The screenshot presents real Java and Python demo stdout.
-
-![Verified Java Mock Agent and Python FakeSession output](../cn/manual/screenshots/offline-demos.jpg)
+The mock Usage is not billing. Running it requires a checkout with existing Gradle/SpotBugs classpaths and cached dependencies.
 
 ## Models and tools {#实际模型与工具}
 

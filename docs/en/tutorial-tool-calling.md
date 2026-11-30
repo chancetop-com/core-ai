@@ -76,7 +76,7 @@ Calling `new EchoTools().echo("hello")` should return `hello`; this checks the f
 
 Framework MCP clients require an initialized manager and actual builder contracts such as `mcpServers(...)`. CLI workspace `.core-ai/MCP.json` loads local stdio servers. `core-ai-cli mcp ...` discovers and calls Server Hub resources instead.
 
-Follow [the Hub flow](cli.md#连接-server): search, describe, then call the returned path with an arguments file. See [local MCP and hooks (Chinese)](/cn/manual/#_19-本地-mcp-skills-与-hooks) for paths and prerequisites.
+Follow [the Hub flow](cli.md#连接-server): search, describe, then call the returned path with an arguments file. See [cross-platform troubleshooting](cli-troubleshooting.md) for hook paths and prerequisites.
 
 ## Debugging order {#调试顺序}
 

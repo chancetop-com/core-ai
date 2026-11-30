@@ -6,8 +6,8 @@
 
 Choose an OS and architecture supported by the [official release](https://github.com/chancetop-com/core-ai/releases). Assets are `core-ai-cli-darwin.tar.gz` and `core-ai-cli-windows.zip`; executables are `core-ai-cli-darwin` and `core-ai-cli-windows.exe`. Copy to a user bin and add it to user PATH.
 
-- [macOS steps (Chinese)](/cn/manual/#_10-macos-安装与检查): extract, inspect architecture, executable bit and shell PATH.
-- [Windows steps (Chinese)](/cn/manual/#_11-windows-安装与检查): PowerShell extraction, exe name, user PATH and spaces.
+- [macOS troubleshooting](cli-troubleshooting.md#macos): extract, inspect architecture, executable bit and shell PATH.
+- [Windows troubleshooting](cli-troubleshooting.md#windows): PowerShell extraction, exe name, user PATH and spaces.
 - [Troubleshooting](cli-troubleshooting.md): old executables, quoting, encoding and hooks.
 
 Native releases include a runtime. Source builds require Java 25. Native installation and Windows execution were not verified.
@@ -18,9 +18,7 @@ core-ai-cli --help
 core-ai-cli mcp call --help
 ```
 
-Expect the selected version and command parameters. The screenshot shows the initial 2.0.19 source JVM output; all eight 2.0.21 help/version checks also passed. It is a browser presentation of real stdout, not a native-release run.
-
-![Verified CLI stdout from the source JVM run](../cn/manual/screenshots/cli-source-help.jpg)
+Expect the selected version and command parameters. The initial check used the 2.0.19 source JVM output; all eight 2.0.21 help/version checks also passed. No native release was executed.
 
 ## Connect Server {#连接-server}
 
@@ -43,7 +41,7 @@ The root command has no `--server`; Hub subcommands still support it. Consult ea
 
 ## Independent providers and workspace {#独立模型与工作区}
 
-Model settings are in `~/.core-ai/agent.properties`; workspace `.core-ai/agent.properties` can override them. [Provider setup (Chinese)](/cn/manual/#_13-登录-server-或独立配置模型) lists actual properties and activation rules.
+Model settings are in `~/.core-ai/agent.properties`; workspace `.core-ai/agent.properties` can override them. Actual properties and activation rules are defined by the configuration file and the `--help` output.
 
 ```sh
 core-ai-cli --workspace /path/to/my-project
@@ -54,8 +52,8 @@ core-ai-cli --resume cli-20261030-164801
 
 `--continue` resumes the most recent session. `--resume` without a value lists recent sessions to pick from, while `--resume <session-id>` resumes that exact session (combine it with `--prompt` to run one turn and exit). The two flags are mutually exclusive; a missing, unreadable or malformed session id fails with a clear message, and headless runs exit non-zero.
 
-These Agent commands can call a model. Configure a test provider first. Use `/help` in the interactive session; `/init` creates `.core-ai/AGENTS.md`. [Paths and precedence (Chinese)](/cn/manual/#_15-配置和资源路径) describes loading order.
+These Agent commands can call a model. Configure a test provider first. Use `/help` in the interactive session; `/init` creates `.core-ai/AGENTS.md`. [Cross-platform troubleshooting](cli-troubleshooting.md#两个系统都适用) describes loading order.
 
 ## Further operations {#更多操作}
 
-[Hub discovery (Chinese)](/cn/manual/#_16-hub-先搜索再描述再调用) · [Agents / skills / reports (Chinese)](/cn/manual/#_17-agent-skill-api-与报告) · [Datasets and exit codes (Chinese)](/cn/manual/#_18-会话数据集与退出码) · [Full CLI manual (English)](/skills/core-ai-cli-manual/SKILL)
+[Hub discovery](#连接-server) · [Function tools and MCP](tutorial-tool-calling.md) · [Cross-platform troubleshooting](cli-troubleshooting.md) · [Full CLI manual (English)](/skills/core-ai-cli-manual/SKILL)

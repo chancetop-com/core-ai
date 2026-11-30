@@ -27,10 +27,10 @@
 
 [服务 DTO](https://github.com/chancetop-com/core-ai/tree/master/core-ai-api/src/main/java/ai/core/api/server) · [Server 处理器](https://github.com/chancetop-com/core-ai/tree/master/core-ai-server/src/main/java/ai/core/server) · [CLI Main](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java)
 
-CLI 根参数与 Hub 子命令参数不同。请求示例和验证范围见实际 `--help` 与[使用手册](/cn/manual/)。
+CLI 根参数与 Hub 子命令参数不同。请求示例和验证范围见实际 `--help` 与 [CLI 上手](/cn/cli)。
 
 ## 编译核对示例 {#examples}
 
-[GuideApiExamples.java](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java) 汇集当前指南片段，没有 main 方法，编译过程不执行 provider 请求。[离线 Mock 示例](https://github.com/chancetop-com/core-ai/blob/master/docs/cn/manual/examples/java/OfflineAgentDemo.java) 提供独立运行证据。
+[GuideApiExamples.java](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java) 汇集当前指南片段，没有 main 方法，编译过程不执行 provider 请求。
 
 本页直接链接源码，不假设每次部署都含 JavaDoc。 自动生成文档不应成为空链接；源码与指南是始终可用的参考入口。

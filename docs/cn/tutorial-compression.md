@@ -60,7 +60,7 @@ var agent = Agent.builder()
 
 本次未执行真实摘要模型，不能保证特定阈值的效果。算法和实际默认值见[Compression 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/context/Compression.java)。
 
-[基础 Agent](tutorial-basic-agent.md) · [记忆](tutorial-memory.md) · [完整上下文说明](/cn/manual/#_27-记忆-压缩-rag-与-flow)
+[基础 Agent](tutorial-basic-agent.md) · [记忆](tutorial-memory.md)
 
 ## 历史长篇材料
 

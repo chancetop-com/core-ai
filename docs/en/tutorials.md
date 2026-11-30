@@ -39,10 +39,10 @@ Start with [Quick Start](quickstart.md) to choose Server, CLI or framework, then
 
 ## First verifiable result {#第一个可核对的成功结果}
 
-The [offline Agent](framework.md#离线-agent) returns the fixture text, `COMPLETED` and one provider call. Its script requires existing dependencies and does not guarantee an offline build from a fresh clone. The [FakeSession demo (Chinese)](/cn/manual/#_29-python-离线演示与截图) checks discovery and arguments.
+The [offline Agent](framework.md#离线-agent) returns the fixture text, `COMPLETED` and one provider call. Its build requires existing dependencies and does not guarantee an offline build from a fresh clone.
 
 ## Example validation {#示例的验证范围}
 
-Current API samples were compile-checked during this update. Live model, memory extraction and vector database calls were not executed. Offline runtime evidence is retained in the manual. Historical designs can contain earlier interfaces or proposals; consult current source.
+Current API samples were compile-checked during this update. Live model, memory extraction and vector database calls were not executed. Offline runtime results are recorded in the [framework guide](framework.md#离线-agent). Historical designs can contain earlier interfaces or proposals; consult current source.
 
-[API Reference](/en/api) · [CLI Troubleshooting](cli-troubleshooting.md) · [Full manual (Chinese)](/cn/manual/) · [Report an issue](https://github.com/chancetop-com/core-ai/issues)
+[API Reference](/en/api) · [CLI Troubleshooting](cli-troubleshooting.md) · [Report an issue](https://github.com/chancetop-com/core-ai/issues)

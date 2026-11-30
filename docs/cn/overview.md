@@ -57,4 +57,4 @@ Core AI 由桌面客户端、团队服务、命令行和 Java 框架组成。四
 
 ## 验证范围
 
-Mac 的源码 CLI help/version、Mock Agent 和 FakeSession 已实测。Server 启动、真实模型请求、Windows 实机、发布包安装与升级未验证。文档中的预期结果不等同于执行记录，详见[完整手册](manual/)。
+Mac 的源码 CLI help/version 和 Mock Agent 已实测。Server 启动、真实模型请求、Windows 实机、发布包安装与升级未验证。文档中的预期结果不等同于执行记录。

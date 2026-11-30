@@ -14,4 +14,4 @@ The [learning path](tutorials.md) covers agents, tools, memory, compression, RAG
 
 [API Reference](/en/api) · [Server design records](design-server-architecture.md) · [Chinese documentation](/cn/) · [Example source](https://github.com/chancetop-com/core-ai/tree/master/docs/examples) · [Report an issue](https://github.com/chancetop-com/core-ai/issues)
 
-Source baseline: `e1afa9fa`, CLI 2.0.21, framework 1.4.0-SNAPSHOT, API 1.3.0-SNAPSHOT, Java 25. Primary guides and tutorials are available in both languages. The detailed [full manual](/cn/manual/) is currently Chinese. Historical designs are background, not the current API contract.
+Source baseline: `e1afa9fa`, CLI 2.0.21, framework 1.4.0-SNAPSHOT, API 1.3.0-SNAPSHOT, Java 25. Primary guides and tutorials are available in both languages. Historical designs are background, not the current API contract.

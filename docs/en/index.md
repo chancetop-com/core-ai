@@ -12,9 +12,6 @@ hero:
       text: Choose a starting point
       link: /en/quickstart
     - theme: alt
-      text: Full manual · 中文
-      link: /cn/manual/
-    - theme: alt
       text: GitHub
       link: https://github.com/chancetop-com/core-ai
 features:
@@ -50,6 +47,6 @@ features:
 
 [Tutorial learning path](/en/tutorials) · [Windows / macOS troubleshooting](/en/cli-troubleshooting) · [API reference](/en/api)
 
-Primary guides and tutorials are available in English. The detailed [operations manual](/cn/manual/) is currently Chinese. Mac source help and offline demos were tested; native installation, Windows execution, Server startup and live model calls were not verified.
+Primary guides and tutorials are available in English. Mac source help and offline demos were tested; native installation, Windows execution, Server startup and live model calls were not verified.
 
 </div>

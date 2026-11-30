@@ -21,12 +21,12 @@ These help commands do not call a model or Server. The root command exposes `mcp
 
 ## Start offline {#_2-运行离线演示}
 
-[The framework guide](/en/framework#离线-agent) includes a tested Mock Agent and a repeatable script. It requires existing Gradle/SpotBugs classpaths and cached dependencies; it stops if they are missing. The [FakeSession example](/cn/manual/#_29-python-离线演示与截图) checks discovery, arguments and results without a remote service.
+[The framework guide](/en/framework#离线-agent) includes a tested Mock Agent that runs without a remote service. It requires existing Gradle/SpotBugs classpaths and cached dependencies and stops if they are missing.
 
 Current source baseline: `e1afa9fa`, CLI 2.0.21, framework 1.4.0-SNAPSHOT, public API 1.3.0-SNAPSHOT. Use same-checkout project dependencies or artifacts confirmed by your team; the version constants do not establish Maven publication. Current agents use `run` returning `String`, function annotations from `ai.core.api.tool.function`, and `StreamingCallback.onChunk(String)`.
 
 ## Connect your test environment {#_3-接入自己的测试环境}
 
-Follow the [complete manual (Chinese)](/cn/manual/) for installation, Server login, model configuration, REST/SSE, five screenshots and collaboration examples. Check [Windows / macOS troubleshooting](/en/cli-troubleshooting) for PATH, shell, encoding and config paths.
+See [Server](/en/server) and [CLI](/en/cli) for login, model configuration and REST/SSE entry points. Check [Windows / macOS troubleshooting](/en/cli-troubleshooting) for PATH, shell, encoding and config paths.
 
-Server startup, real model requests, Windows execution and native release installation were not verified in this documentation task. Historical design records may describe earlier APIs or proposals; use the current manual and source contracts when developing against this baseline.
+Server startup, real model requests, Windows execution and native release installation were not verified in this documentation task. Historical design records may describe earlier APIs or proposals; use the current guides and source contracts when developing against this baseline.

@@ -84,7 +84,6 @@ export default defineConfig({
             { text: 'CLI', link: '/cn/cli' },
             { text: '桌面端', link: '/cn/desktop' },
             { text: 'Java 框架', link: '/cn/framework' },
-            { text: '完整手册', link: '/cn/manual/' },
             { text: '技能手册', link: '/skills/' },
             { text: '跨平台排障', link: '/cn/cli-troubleshooting' }
           ] },
@@ -119,7 +118,6 @@ export default defineConfig({
             { text: 'Java framework', link: '/en/framework' },
             { text: 'Skills', link: '/skills/' },
             { text: 'Troubleshooting', link: '/en/cli-troubleshooting' },
-            { text: 'Full manual · 中文', link: '/cn/manual/' }
           ] },
           { text: 'Tutorials', link: '/en/tutorials' },
           { text: 'Design', link: '/en/design-server-architecture' },

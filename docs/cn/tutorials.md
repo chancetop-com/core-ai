@@ -15,10 +15,10 @@
 
 ## 第一个可核对的成功结果
 
-从 [Java 离线 Agent](framework.md#离线-agent)开始，预期得到“离线演示成功”、`COMPLETED` 和调用次数 1。脚本要求已有依赖缓存，不能保证刚克隆的仓库可离线构建。Python [FakeSession 演示](manual/#_29-python-离线演示与截图)验证资源发现与参数。
+从 [Java 离线 Agent](framework.md#离线-agent)开始，预期得到“离线演示成功”、`COMPLETED` 和调用次数 1。构建要求已有依赖缓存，不能保证刚克隆的仓库可离线构建。
 
 ## 示例的验证范围
 
 本轮教程中的当前 API 示例做编译核对，不执行真实模型、记忆提取或向量库请求。离线运行的证据来自手册。设计记录和历史实验可能描述旧接口或提案，阅读时按当前源码确认。
 
-[API 参考](/cn/api) · [CLI 跨平台排障](cli-troubleshooting.md) · [完整手册](manual/) · [报告问题](https://github.com/chancetop-com/core-ai/issues)
+[API 参考](/cn/api) · [CLI 跨平台排障](cli-troubleshooting.md) · [报告问题](https://github.com/chancetop-com/core-ai/issues)
