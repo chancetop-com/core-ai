@@ -333,4 +333,64 @@ class SystemSettingsServiceTest {
         tooLarge.sandboxAttachmentMaxBytes = SandboxAttachmentLimit.MAX_BYTES + 1;
         assertThrows(BadRequestException.class, () -> service.update(tooLarge, "admin"));
     }
+
+    @Test
+    void persistsLlmModelWhenEnabledChatModelExists() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("kie-gpt-6.2-sol")).thenReturn(Boolean.TRUE);
+        var request = new SystemSettingsRequest();
+        request.llmModel = "kie-gpt-6.2-sol";
+
+        var view = service.update(request, "admin");
+
+        var entity = ArgumentCaptor.forClass(SystemSettings.class);
+        verify(settings).insert(entity.capture());
+        verify(models).existsEnabledChatModel("kie-gpt-6.2-sol");
+        assertEquals("kie-gpt-6.2-sol", entity.getValue().llmModel);
+        assertEquals("kie-gpt-6.2-sol", view.llmModel);
+    }
+
+    @Test
+    void rejectsLlmModelWhenNotAnEnabledChatModel() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("image-only-model")).thenReturn(Boolean.FALSE);
+        var request = new SystemSettingsRequest();
+        request.llmModel = "image-only-model";
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        verify(models).existsEnabledChatModel("image-only-model");
+        assertTrue(error.getMessage().contains("chat.completions"));
+        assertTrue(error.getMessage().contains("responses"));
+    }
+
+    @Test
+    void persistsMemoryExtractionModelWhenEnabledChatModelExists() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("kie-gpt-6.2-sol")).thenReturn(Boolean.TRUE);
+        var request = new SystemSettingsRequest();
+        request.memoryExtractionModel = "kie-gpt-6.2-sol";
+
+        var view = service.update(request, "admin");
+
+        var entity = ArgumentCaptor.forClass(SystemSettings.class);
+        verify(settings).insert(entity.capture());
+        verify(models).existsEnabledChatModel("kie-gpt-6.2-sol");
+        assertEquals("kie-gpt-6.2-sol", entity.getValue().memoryExtractionModel);
+        assertEquals("kie-gpt-6.2-sol", view.memoryExtractionModel);
+    }
+
+    @Test
+    void rejectsMemoryExtractionModelWhenNotAnEnabledChatModel() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("image-only-model")).thenReturn(Boolean.FALSE);
+        var request = new SystemSettingsRequest();
+        request.memoryExtractionModel = "image-only-model";
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        verify(models).existsEnabledChatModel("image-only-model");
+        assertTrue(error.getMessage().contains("chat.completions"));
+        assertTrue(error.getMessage().contains("responses"));
+    }
 }

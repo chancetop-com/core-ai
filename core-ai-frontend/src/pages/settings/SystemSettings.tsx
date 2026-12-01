@@ -4,6 +4,7 @@ import { api, type GatewayModel, type SystemSettings as SystemSettingsData } fro
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../api/auth';
 import { getSystemSettingsAccess } from '../../api/permissions';
+import { isChatModel } from '../agents/modelOptions';
 import RuntimePanel from './RuntimePanel';
 import SnapshotRetentionSettings from './SnapshotRetentionSettings';
 
@@ -79,7 +80,7 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
   const savedTimer = useRef<number | null>(null);
 
   const chatModels = useMemo(
-    () => models.filter(model => model.enabled !== false && (model.endpointTypes || []).includes('chat.completions')),
+    () => models.filter(model => model.enabled !== false && isChatModel(model)),
     [models],
   );
 
@@ -363,7 +364,7 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
                   onChange={setMemoryExtractionModel}
                 />
                 <span className="block text-xs mt-2" style={{ color: 'var(--color-text-secondary)' }}>
-                  Only enabled gateway models that support chat completions can be selected.
+                  Only enabled gateway models that support chat completions or the responses endpoint can be selected.
                 </span>
               </label>
 

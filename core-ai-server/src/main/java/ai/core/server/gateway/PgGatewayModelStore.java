@@ -16,6 +16,7 @@ import java.util.Optional;
 public class PgGatewayModelStore implements GatewayModelStore {
     private static final String TABLE = "app.gateway_model";
     private static final String SELECT = "SELECT data::text AS data FROM " + TABLE;
+    private static final String ENDPOINT_TYPES = "endpointTypes";
 
     private static GatewayModelConfig toModel(PgDocumentRow row) {
         return JsonUtil.fromJson(GatewayModelConfig.class, row.data);
@@ -94,5 +95,26 @@ public class PgGatewayModelStore implements GatewayModelStore {
         return !database.select(SELECT + " WHERE data ->> ? = ? AND (data ->> ?)::boolean IS NOT FALSE "
                         + "AND data -> ? @> ?::jsonb LIMIT 1",
                 PgDocumentRow.class, "modelId", modelId, "enabled", "endpointTypes", "[\"" + endpointType + "\"]").isEmpty();
+    }
+
+    @Override
+    public boolean existsEnabledChatModel(String modelId) {
+        // empty endpointTypes means "every endpoint" for routing, so the empty array must match too;
+        // comparing against a jsonb literal keeps every operand total (jsonb_array_length would error
+        // on a non-array value, and postgres does not guarantee OR evaluation order)
+        return !database.select(SELECT + " WHERE data ->> ? = ? AND (data ->> ?)::boolean IS NOT FALSE "
+                        + "AND (data -> ? IS NULL "
+                        + "OR jsonb_typeof(data -> ?) <> ? "
+                        + "OR data -> ? = ?::jsonb "
+                        + "OR data -> ? @> ?::jsonb "
+                        + "OR data -> ? @> ?::jsonb) LIMIT 1",
+                PgDocumentRow.class,
+                "modelId", modelId,
+                "enabled",
+                ENDPOINT_TYPES,
+                ENDPOINT_TYPES, "array",
+                ENDPOINT_TYPES, "[]",
+                ENDPOINT_TYPES, "[\"" + GatewayModelService.ENDPOINT_CHAT_COMPLETIONS + "\"]",
+                ENDPOINT_TYPES, "[\"" + GatewayModelService.ENDPOINT_RESPONSES + "\"]").isEmpty();
     }
 }

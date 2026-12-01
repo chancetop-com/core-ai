@@ -344,15 +344,15 @@ public class SystemSettingsService {
 
     private void validateMemoryExtractionModel(String model) {
         if (model == null) return;
-        if (!gatewayModelStore.existsEnabledModelWithEndpoint(model, "chat.completions")) {
-            throw new BadRequestException("memoryExtractionModel must be an enabled chat gateway model: " + model);
+        if (!gatewayModelStore.existsEnabledChatModel(model)) {
+            throw new BadRequestException("memoryExtractionModel must be an enabled chat gateway model (chat.completions or responses): " + model);
         }
     }
 
     private void validateChatModel(String model) {
         if (model == null) return;
-        if (!gatewayModelStore.existsEnabledModelWithEndpoint(model, "chat.completions")) {
-            throw new BadRequestException("llm model must be an enabled gateway model with chat.completions: " + model);
+        if (!gatewayModelStore.existsEnabledChatModel(model)) {
+            throw new BadRequestException("llm model must be an enabled chat gateway model (chat.completions or responses): " + model);
         }
     }
 

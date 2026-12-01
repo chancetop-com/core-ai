@@ -32,4 +32,7 @@ public interface GatewayModelStore {
     boolean existsEnabledModel(String modelId);
 
     boolean existsEnabledModelWithEndpoint(String modelId, String endpointType);
+
+    /** Enabled model whose endpointTypes is missing/empty or contains chat.completions or responses (mirrors HubModelService.supportsChat). */
+    boolean existsEnabledChatModel(String modelId);
 }
