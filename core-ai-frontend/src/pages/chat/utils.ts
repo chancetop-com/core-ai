@@ -148,21 +148,14 @@ export function formatMessageTimeFull(timestamp?: string): string {
   return date.toLocaleString();
 }
 
-export interface CompressionUsage {
-  before: number;
-  after: number;
-  contextTokens?: number;
-  afterContextTokens?: number;
-  maxContextTokens?: number;
-  triggerThreshold?: number;
-}
+export type CompressionUsage = Omit<CompressionSegment, 'type'>;
 
 /** Context occupancy suffix of the compression notice, empty when the server sent no usage. */
 export function compressionUsageText(info: CompressionUsage): string {
   const parts: string[] = [];
-  if (info.contextTokens !== undefined && info.maxContextTokens) {
+  if (info.contextTokens != null && info.maxContextTokens) {
     const percent = Math.round((info.contextTokens / info.maxContextTokens) * 100);
-    if (info.afterContextTokens !== undefined) {
+    if (info.afterContextTokens != null) {
       const afterPercent = Math.round((info.afterContextTokens / info.maxContextTokens) * 100);
       parts.push(`${info.contextTokens.toLocaleString()} -> ${info.afterContextTokens.toLocaleString()} tokens`);
       parts.push(`${percent}% -> ${afterPercent}% of ${info.maxContextTokens.toLocaleString()}`);
@@ -170,7 +163,7 @@ export function compressionUsageText(info: CompressionUsage): string {
       parts.push(`${info.contextTokens.toLocaleString()} / ${info.maxContextTokens.toLocaleString()} tokens (${percent}%)`);
     }
   }
-  if (info.triggerThreshold !== undefined) parts.push(`threshold ${Math.round(info.triggerThreshold * 100)}%`);
+  if (info.triggerThreshold != null) parts.push(`threshold ${Math.round(info.triggerThreshold * 100)}%`);
   return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
 }
 

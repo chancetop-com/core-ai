@@ -140,6 +140,18 @@ describe('compressionUsageText', () => {
       .toBe(' · 39,912 / 128,000 tokens (31%) · threshold 80%');
   });
 
+  it('reports only the threshold when the initial token count or capacity is null', () => {
+    const usage = { before: 66, after: 29, afterContextTokens: 10, triggerThreshold: 0.8 };
+    expect(compressionUsageText({ ...usage, contextTokens: null, maxContextTokens: 128000 })).toBe(' · threshold 80%');
+    expect(compressionUsageText({ ...usage, contextTokens: 0, maxContextTokens: null })).toBe(' · threshold 80%');
+  });
+
+  it('keeps measured zeros in both token counts and the threshold', () => {
+    expect(compressionUsageText({
+      before: 66, after: 29, contextTokens: 0, afterContextTokens: 0, maxContextTokens: 128000, triggerThreshold: 0,
+    })).toBe(' · 0 -> 0 tokens · 0% -> 0% of 128,000 · threshold 0%');
+  });
+
   it('omits usage the server did not send', () => {
     expect(compressionUsageText({ before: 66, after: 29 })).toBe('');
     expect(compressionUsageText({ before: 66, after: 29, contextTokens: 39912 })).toBe('');

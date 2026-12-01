@@ -59,10 +59,10 @@ export interface CompressionSegment {
   type: 'compression';
   before: number;
   after: number;
-  contextTokens?: number;
-  afterContextTokens?: number;
-  maxContextTokens?: number;
-  triggerThreshold?: number;
+  contextTokens?: number | null;
+  afterContextTokens?: number | null;
+  maxContextTokens?: number | null;
+  triggerThreshold?: number | null;
 }
 
 export interface BackgroundTask {

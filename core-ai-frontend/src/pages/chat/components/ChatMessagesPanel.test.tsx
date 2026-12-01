@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatMessageRow } from './ChatMessagesPanel';
 import type { ChatMessage } from '../types';
+import { historyToChatMessages } from '../utils';
 
 const message: ChatMessage = {
   role: 'agent',
@@ -36,6 +37,26 @@ function renderRow(msg: ChatMessage = message, readOnly = false) {
 }
 
 describe('ChatMessageRow', () => {
+  it('renders a reopened reply when its compression record has no post-compression usage', () => {
+    const [reply] = historyToChatMessages([{
+      role: 'agent',
+      content: 'Saved reply',
+      compression: {
+        before_count: 66,
+        after_count: 29,
+        context_tokens: 39912,
+        after_context_tokens: null,
+        max_context_tokens: 128000,
+        trigger_threshold: null,
+      },
+    }]);
+
+    renderRow(reply);
+
+    expect(screen.getByText('Saved reply')).toBeTruthy();
+    expect(screen.getByText('66 -> 29 messages · 39,912 / 128,000 tokens (31%)')).toBeTruthy();
+  });
+
   it('renders quick replies below the reply body so long answers keep the choices reachable', () => {
     renderRow();
 
