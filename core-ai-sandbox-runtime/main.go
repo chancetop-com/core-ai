@@ -49,18 +49,42 @@ type HealthResponse struct {
 	// empty / 0 when the image ships no ffmpeg — assembly jobs are then not routed here
 	FfmpegVersion string `json:"ffmpeg_version,omitempty"`
 	FfmpegMajor   int    `json:"ffmpeg_major,omitempty"`
+	// runtime long-job capability reporting (always safe for older servers to ignore)
+	SyncMaxTimeoutMs      int64 `json:"sync_max_timeout_ms,omitempty"`
+	AsyncMaxTimeoutMs     int64 `json:"async_max_timeout_ms,omitempty"`
+	AsyncDefaultTimeoutMs int64 `json:"async_default_timeout_ms,omitempty"`
+	AsyncRetentionMs      int64 `json:"async_retention_ms,omitempty"`
+	MaxAsyncTasks         int   `json:"max_async_tasks,omitempty"`
+	RunningAsyncTasks     int   `json:"running_async_tasks"`
+	TokenExpiresAt        int64 `json:"token_expires_at,omitempty"`
 }
 
 type ExecuteRequest struct {
-	Tool      string `json:"tool"`
-	Arguments string `json:"arguments"`
+	Tool        string `json:"tool"`
+	Arguments   string `json:"arguments"`
+	ClientJobID string `json:"client_job_id,omitempty"`
 }
 
 type ExecuteResponse struct {
-	Status     string `json:"status"` // completed, failed, timeout, pending, cancelled
-	Result     string `json:"result"`
-	TaskID     string `json:"task_id,omitempty"`
-	DurationMs int64  `json:"duration_ms,omitempty"`
+	Status             string          `json:"status"` // completed, failed, timeout, pending, cancelled
+	Result             string          `json:"result"`
+	TaskID             string          `json:"task_id,omitempty"`
+	DurationMs         int64           `json:"duration_ms,omitempty"`
+	JobState           string          `json:"job_state,omitempty"`
+	StartedAtMs        int64           `json:"started_at_ms,omitempty"`
+	DeadlineAtMs       int64           `json:"deadline_at_ms,omitempty"`
+	EffectiveTimeoutMs int64           `json:"effective_timeout_ms,omitempty"`
+	PolicyCapMs        int64           `json:"policy_cap_ms,omitempty"`
+	BudgetClamped      bool            `json:"budget_clamped,omitempty"`
+	LogPath            string          `json:"log_path,omitempty"`
+	LogBytes           int64           `json:"log_bytes,omitempty"`
+	LastOutputAtMs     int64           `json:"last_output_at_ms,omitempty"`
+	TailExcerpt        string          `json:"tail_excerpt,omitempty"`
+	Progress           json.RawMessage `json:"progress,omitempty"`
+	CheckpointPath     string          `json:"checkpoint_path,omitempty"`
+	CheckpointExists   *bool           `json:"checkpoint_exists,omitempty"`
+	ExitCode           *int            `json:"exit_code,omitempty"`
+	GracefulExit       *bool           `json:"graceful_exit,omitempty"`
 }
 
 type FileUploadResponse struct {
@@ -73,15 +97,30 @@ type FileUploadResponse struct {
 // ---- Async task registry ----
 
 type AsyncTask struct {
-	ID         string
-	Tool       string
-	Status     string // pending, completed, failed, timeout, cancelled
-	Result     string
-	DurationMs int64
-	CreatedAt  time.Time
-	DoneAt     time.Time
-	cancel     context.CancelFunc
-	done       chan struct{}
+	ID                 string
+	Tool               string
+	Status             string // pending, completed, failed, timeout, cancelled
+	JobState           string // submitted, running, stopping, completed, failed, budget_exhausted, cancelled
+	Result             string
+	DurationMs         int64
+	CreatedAt          time.Time
+	DoneAt             time.Time
+	StartedAtMs        int64
+	DeadlineAtMs       int64
+	EffectiveTimeoutMs int64
+	PolicyCapMs        int64
+	BudgetClamped      bool
+	JobDir             string
+	LogPath            string
+	ProgressPath       string
+	CheckpointPath     string
+	ExitCode           *int
+	GracefulExit       *bool
+	PID                int
+	PGID               int
+	logWriter          *jobLogWriter
+	cancel             context.CancelFunc
+	done               chan struct{}
 }
 
 type TaskRegistry struct {
@@ -99,26 +138,146 @@ func NewTaskRegistry(maxConcurrent int) *TaskRegistry {
 	}
 }
 
+func (r *TaskRegistry) MaxConcurrent() int {
+	if r == nil {
+		return 0
+	}
+	return int(r.maxConcurrent)
+}
+
 func (r *TaskRegistry) Submit(tool string, execFn func(ctx context.Context) (string, string)) (string, error) {
+	task, err := r.SubmitJob(jobSpec{Tool: tool}, func(ctx context.Context, _ *jobContext) jobOutcome {
+		res, status := execFn(ctx)
+		state := status
+		if status == "timeout" {
+			state = "budget_exhausted"
+		}
+		return jobOutcome{Result: res, Status: status, JobState: state}
+	})
+	if err != nil {
+		return "", err
+	}
+	return task.ID, nil
+}
+
+func (r *TaskRegistry) SubmitJob(spec jobSpec, execFn func(ctx context.Context, jc *jobContext) jobOutcome) (*AsyncTask, error) {
 	if atomic.LoadInt32(&r.running) >= r.maxConcurrent {
-		return "", fmt.Errorf("max concurrent async tasks reached (%d)", r.maxConcurrent)
+		return nil, fmt.Errorf("max concurrent async tasks reached (%d)", r.maxConcurrent)
+	}
+
+	id := ""
+	if spec.ClientJobID != "" && validJobIDRe.MatchString(spec.ClientJobID) {
+		id = spec.ClientJobID
+	} else {
+		id = fmt.Sprintf("task-%d", r.nextID.Add(1))
+	}
+
+	now := time.Now()
+	startedAtMs := now.UnixMilli()
+	var deadlineAtMs int64
+	if spec.EffectiveTimeoutMs > 0 {
+		deadlineAtMs = startedAtMs + spec.EffectiveTimeoutMs
+	}
+
+	jobDir := filepath.Join(workspaceDir, ".core-ai", "jobs", id)
+	logPath := filepath.Join(jobDir, "output.log")
+	progressPath := filepath.Join(jobDir, "progress.json")
+	checkpointPath := filepath.Join(jobDir, "checkpoint.json")
+	metaPath := filepath.Join(jobDir, "meta.json")
+
+	logWriter, err := newJobLogWriter(logPath, jobMaxLogBytes, maxOutputSize)
+	if err != nil {
+		log.Printf("warning: failed to initialize job log writer %s: %v", logPath, err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	id := fmt.Sprintf("task-%d", r.nextID.Add(1))
 	task := &AsyncTask{
-		ID:        id,
-		Tool:      tool,
-		Status:    "pending",
-		CreatedAt: time.Now(),
-		cancel:    cancel,
-		done:      done,
+		ID:                 id,
+		Tool:               spec.Tool,
+		Status:             "pending",
+		JobState:           "running",
+		Result:             "task submitted: " + id,
+		CreatedAt:          now,
+		StartedAtMs:        startedAtMs,
+		DeadlineAtMs:       deadlineAtMs,
+		EffectiveTimeoutMs: spec.EffectiveTimeoutMs,
+		PolicyCapMs:        spec.PolicyCapMs,
+		BudgetClamped:      spec.BudgetClamped,
+		JobDir:             jobDir,
+		LogPath:            logPath,
+		ProgressPath:       progressPath,
+		CheckpointPath:     checkpointPath,
+		logWriter:          logWriter,
+		cancel:             cancel,
+		done:               done,
 	}
 
 	r.mu.Lock()
+	if existing, exists := r.tasks[id]; exists && existing.Status == "pending" {
+		r.mu.Unlock()
+		cancel()
+		if logWriter != nil {
+			logWriter.Close()
+		}
+		return nil, fmt.Errorf("job id already running: %s", id)
+	}
 	r.tasks[id] = task
+	snapshot := *task
 	r.mu.Unlock()
+
+	writeJobMeta(metaPath, jobMeta{
+		JobID:              id,
+		Tool:               spec.Tool,
+		Status:             "pending",
+		JobState:           "running",
+		StartedAtMs:        startedAtMs,
+		DeadlineAtMs:       deadlineAtMs,
+		EffectiveTimeoutMs: spec.EffectiveTimeoutMs,
+		PolicyCapMs:        spec.PolicyCapMs,
+		LogPath:            logPath,
+		ProgressPath:       progressPath,
+		CheckpointPath:     checkpointPath,
+	})
+
+	jc := &jobContext{
+		JobID:          id,
+		JobDir:         jobDir,
+		LogPath:        logPath,
+		ProgressPath:   progressPath,
+		CheckpointPath: checkpointPath,
+		DeadlineAtMs:   deadlineAtMs,
+		Timeout:        time.Duration(spec.EffectiveTimeoutMs) * time.Millisecond,
+		LogWriter:      logWriter,
+		OnStart: func(pid, pgid int) {
+			r.mu.Lock()
+			task.PID = pid
+			task.PGID = pgid
+			r.mu.Unlock()
+			writeJobMeta(metaPath, jobMeta{
+				JobID:              id,
+				Tool:               spec.Tool,
+				PID:                pid,
+				PGID:               pgid,
+				Status:             "pending",
+				JobState:           "running",
+				StartedAtMs:        startedAtMs,
+				DeadlineAtMs:       deadlineAtMs,
+				EffectiveTimeoutMs: spec.EffectiveTimeoutMs,
+				PolicyCapMs:        spec.PolicyCapMs,
+				LogPath:            logPath,
+				ProgressPath:       progressPath,
+				CheckpointPath:     checkpointPath,
+			})
+		},
+		OnStopping: func() {
+			r.mu.Lock()
+			if task.Status == "pending" {
+				task.JobState = "stopping"
+			}
+			r.mu.Unlock()
+		},
+	}
 
 	atomic.AddInt32(&r.running, 1)
 
@@ -126,19 +285,49 @@ func (r *TaskRegistry) Submit(tool string, execFn func(ctx context.Context) (str
 		defer close(done)
 		defer cancel()
 		defer atomic.AddInt32(&r.running, -1)
+		defer func() {
+			if logWriter != nil {
+				logWriter.Close()
+			}
+		}()
 		start := time.Now()
-		result, status := execFn(ctx)
+		outcome := execFn(ctx, jc)
 		r.mu.Lock()
-		defer r.mu.Unlock()
 		if task.Status == "pending" {
-			task.Result = truncateOutput(result)
-			task.Status = status
+			task.Result = truncateOutput(outcome.Result)
+			task.Status = outcome.Status
+			if outcome.JobState != "" {
+				task.JobState = outcome.JobState
+			} else {
+				task.JobState = outcome.Status
+			}
+			task.ExitCode = outcome.ExitCode
+			task.GracefulExit = outcome.GracefulExit
 			task.DurationMs = time.Since(start).Milliseconds()
 			task.DoneAt = time.Now()
 		}
+		finalMeta := jobMeta{
+			JobID:              task.ID,
+			Tool:               task.Tool,
+			PID:                task.PID,
+			PGID:               task.PGID,
+			Status:             task.Status,
+			JobState:           task.JobState,
+			StartedAtMs:        task.StartedAtMs,
+			DeadlineAtMs:       task.DeadlineAtMs,
+			EffectiveTimeoutMs: task.EffectiveTimeoutMs,
+			PolicyCapMs:        task.PolicyCapMs,
+			LogPath:            task.LogPath,
+			ProgressPath:       task.ProgressPath,
+			CheckpointPath:     task.CheckpointPath,
+			ExitCode:           task.ExitCode,
+			GracefulExit:       task.GracefulExit,
+		}
+		r.mu.Unlock()
+		writeJobMeta(metaPath, finalMeta)
 	}()
 
-	return id, nil
+	return &snapshot, nil
 }
 
 func (r *TaskRegistry) Get(id string) *AsyncTask {
@@ -164,10 +353,7 @@ func (r *TaskRegistry) Cancel(id string) (*AsyncTask, bool) {
 		r.mu.Unlock()
 		return &cp, true
 	}
-	task.Status = "cancelled"
-	task.Result = "task cancelled"
-	task.DurationMs = time.Since(task.CreatedAt).Milliseconds()
-	task.DoneAt = time.Now()
+	task.JobState = "stopping"
 	cancelFn := task.cancel
 	doneCh := task.done
 	r.mu.Unlock()
@@ -175,10 +361,14 @@ func (r *TaskRegistry) Cancel(id string) (*AsyncTask, bool) {
 	if cancelFn != nil {
 		cancelFn()
 	}
+	waitLimit := min(jobTermGrace+2*time.Second, 5*time.Second)
+	if waitLimit < time.Second {
+		waitLimit = time.Second
+	}
 	if doneCh != nil {
 		select {
 		case <-doneCh:
-		case <-time.After(3 * time.Second):
+		case <-time.After(waitLimit):
 		}
 	}
 
@@ -261,18 +451,7 @@ func main() {
 		workspaceDir = ws
 	}
 	maxAsync, _ := strconv.Atoi(envOrDefault("MAX_ASYNC_TASKS", "5"))
-	if capMs, err := strconv.Atoi(envOrDefault("MAX_BASH_TIMEOUT_MS", strconv.Itoa(maxBashTimeoutMs))); err == nil && capMs > 0 {
-		maxBashTimeout = time.Duration(capMs) * time.Millisecond
-	}
-	asyncMaxBashTimeout = maxBashTimeout
-	if asyncCapMs, err := strconv.Atoi(envOrDefault("ASYNC_MAX_TIMEOUT_MS", "")); err == nil && asyncCapMs > 0 {
-		if d := time.Duration(asyncCapMs) * time.Millisecond; d > asyncMaxBashTimeout {
-			asyncMaxBashTimeout = d
-		}
-	}
-	if retentionMs, err := strconv.Atoi(envOrDefault("ASYNC_TASK_RETENTION_MS", strconv.Itoa(defaultAsyncTaskRetentionMs))); err == nil && retentionMs > 0 {
-		asyncTaskRetention = time.Duration(retentionMs) * time.Millisecond
-	}
+	loadJobConfigFromEnv()
 	if capBytes, err := strconv.ParseInt(envOrDefault("MAX_DOWNLOAD_FILE_SIZE", strconv.Itoa(defaultMaxDownloadFileSize)), 10, 64); err == nil && capBytes > 0 {
 		maxDownloadFileSize = capBytes
 	}
@@ -407,13 +586,24 @@ func loggingMiddleware(next http.Handler) http.Handler {
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	var tokenExpiresAt int64
+	if b := currentBinding.Load(); b != nil {
+		tokenExpiresAt = b.ExpiresAt
+	}
 	json.NewEncoder(w).Encode(HealthResponse{
-		Status:         "ok",
-		Version:        runtimeVersion,
-		RuntimeVersion: runtimeVersion,
-		Bound:          hubBound(),
-		FfmpegVersion:  ffmpegVersion,
-		FfmpegMajor:    ffmpegMajor,
+		Status:                "ok",
+		Version:               runtimeVersion,
+		RuntimeVersion:        runtimeVersion,
+		Bound:                 hubBound(),
+		FfmpegVersion:         ffmpegVersion,
+		FfmpegMajor:           ffmpegMajor,
+		SyncMaxTimeoutMs:      maxBashTimeout.Milliseconds(),
+		AsyncMaxTimeoutMs:     max(maxBashTimeout, asyncMaxBashTimeout).Milliseconds(),
+		AsyncDefaultTimeoutMs: asyncDefaultTimeout.Milliseconds(),
+		AsyncRetentionMs:      asyncTaskRetention.Milliseconds(),
+		MaxAsyncTasks:         taskRegistry.MaxConcurrent(),
+		RunningAsyncTasks:     taskRegistry.RunningCount(),
+		TokenExpiresAt:        tokenExpiresAt,
 	})
 }
 
@@ -494,30 +684,66 @@ func handleExecute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	v2 := isProtocolV2(r, req.ClientJobID)
+
 	// Check if async mode is requested (parsed from arguments)
 	if isAsync(req.Arguments) {
-		ctxExec, hasCtxExec := ctxToolMap[req.Tool]
-		taskID, err := taskRegistry.Submit(req.Tool, func(ctx context.Context) (string, string) {
-			if hasCtxExec {
-				return ctxExec(ctx, req.Arguments)
+		spec := parseAsyncJobSpec(req)
+		task, err := taskRegistry.SubmitJob(spec, func(ctx context.Context, jc *jobContext) jobOutcome {
+			switch req.Tool {
+			case "run_bash_command":
+				return executeBashJob(ctx, req.Arguments, jc)
+			case "run_python_script":
+				return executePythonJob(ctx, req.Arguments, jc)
+			default:
+				if ctxExec, hasCtxExec := ctxToolMap[req.Tool]; hasCtxExec {
+					res, status := ctxExec(ctx, req.Arguments)
+					state := status
+					if status == "timeout" {
+						state = "budget_exhausted"
+					}
+					return jobOutcome{Result: res, Status: status, JobState: state}
+				}
+				res, status := executor(req.Arguments)
+				return jobOutcome{Result: res, Status: status, JobState: status}
 			}
-			return executor(req.Arguments)
 		})
 		if err != nil {
 			writeJSON(w, ExecuteResponse{Status: "failed", Result: err.Error()})
 			return
 		}
-		writeJSON(w, ExecuteResponse{Status: "pending", TaskID: taskID, Result: "task submitted: " + taskID})
+		writeJSON(w, buildExecuteResponse(task, v2))
 		return
 	}
 
 	start := time.Now()
 	result, status := executor(req.Arguments)
-	writeJSON(w, ExecuteResponse{
+	resp := ExecuteResponse{
 		Status:     status,
 		Result:     truncateOutput(result),
 		DurationMs: time.Since(start).Milliseconds(),
-	})
+	}
+	if v2 && status == "timeout" {
+		if req.Tool == "run_bash_command" {
+			var parsed struct {
+				Timeout int `json:"timeout"`
+			}
+			_ = json.Unmarshal([]byte(req.Arguments), &parsed)
+			eff, capDur, _ := resolveBashTimeout(parsed.Timeout, false)
+			resp.EffectiveTimeoutMs = eff.Milliseconds()
+			resp.PolicyCapMs = capDur.Milliseconds()
+		} else if req.Tool == "run_python_script" {
+			var parsed struct {
+				TimeoutMs int `json:"timeout_ms"`
+				Timeout   int `json:"timeout"`
+			}
+			_ = json.Unmarshal([]byte(req.Arguments), &parsed)
+			eff, capDur, _ := resolvePythonTimeout(parsed.TimeoutMs, parsed.Timeout, false)
+			resp.EffectiveTimeoutMs = eff.Milliseconds()
+			resp.PolicyCapMs = capDur.Milliseconds()
+		}
+	}
+	writeJSON(w, resp)
 }
 
 // handleTasks dispatches GET /tasks/{taskId} and POST /tasks/{taskId}/cancel
@@ -550,12 +776,7 @@ func handleTaskCancel(w http.ResponseWriter, r *http.Request, taskID string) {
 		return
 	}
 
-	writeJSON(w, ExecuteResponse{
-		Status:     task.Status,
-		Result:     task.Result,
-		TaskID:     task.ID,
-		DurationMs: task.DurationMs,
-	})
+	writeJSON(w, buildExecuteResponse(task, isProtocolV2(r, "")))
 }
 
 // handleTaskPoll handles GET /tasks/{taskId}
@@ -577,12 +798,7 @@ func handleTaskPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, ExecuteResponse{
-		Status:     task.Status,
-		Result:     task.Result,
-		TaskID:     task.ID,
-		DurationMs: task.DurationMs,
-	})
+	writeJSON(w, buildExecuteResponse(task, isProtocolV2(r, "")))
 }
 
 // handleFileContent handles GET /files/content?path=/tmp/report.pdf.
@@ -776,16 +992,10 @@ func bashTimeout(requestedMs int) time.Duration {
 }
 
 // bashTimeoutFor resolves the requested timeout; async commands may use the higher
-// ASYNC_MAX_TIMEOUT_MS cap (e.g. 2h for workspace bootstrap) while sync stays capped at maxBashTimeout.
+// ASYNC_JOB_MAX_TIMEOUT_MS / ASYNC_MAX_TIMEOUT_MS cap (default 2h) while sync stays capped at maxBashTimeout.
 func bashTimeoutFor(requestedMs int, async bool) time.Duration {
-	if requestedMs <= 0 {
-		return defaultBashTimeoutMs * time.Millisecond
-	}
-	capDuration := maxBashTimeout
-	if async && asyncMaxBashTimeout > capDuration {
-		capDuration = asyncMaxBashTimeout
-	}
-	return min(time.Duration(requestedMs)*time.Millisecond, capDuration)
+	eff, _, _ := resolveBashTimeout(requestedMs, async)
+	return eff
 }
 
 // outputPipeGrace bounds how long a timed-out command may keep the call blocked after its
@@ -856,6 +1066,7 @@ func executePythonCtx(parentCtx context.Context, args string) (string, string) {
 		Script       string `json:"script"`
 		ScriptPath   string `json:"script_path"`
 		WorkspaceDir string `json:"workspace"`
+		TimeoutMs    int    `json:"timeout_ms"`
 		Timeout      int    `json:"timeout"`
 	}
 	if err := json.Unmarshal([]byte(args), &parsed); err != nil {
@@ -881,10 +1092,7 @@ func executePythonCtx(parentCtx context.Context, args string) (string, string) {
 		return "either 'code' or 'script_path' is required", "failed"
 	}
 
-	timeout := 60 * time.Second
-	if parsed.Timeout > 0 {
-		timeout = time.Duration(parsed.Timeout) * time.Second
-	}
+	timeout, _, _ := resolvePythonTimeout(parsed.TimeoutMs, parsed.Timeout, isAsync(args))
 
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()

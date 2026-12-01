@@ -133,8 +133,12 @@ ENV NPM_CONFIG_FETCH_RETRIES=3
 # xvfb display for non-headless browser automation
 ENV DISPLAY=:99
 
+# Install tini as container PID 1 to reap zombie child processes cleanly without Go Wait4 races.
+RUN apt-get update && apt-get install -y --no-install-recommends tini && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN mkdir -p /root/ocg-work
 
 WORKDIR /root/ocg-work
 EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/core-ai-sandbox-runtime"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/core-ai-sandbox-runtime"]

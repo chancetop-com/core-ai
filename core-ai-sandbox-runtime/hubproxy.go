@@ -77,6 +77,12 @@ func newHubReverseProxy() *httputil.ReverseProxy {
 				r.Header.Set("X-Core-AI-Sdk", sdk)
 			}
 			r.Header.Set("X-Core-AI-Client", "sandbox")
+			// Pass through X-Core-AI-Job-Id transparently (trimmed); server validates session ownership.
+			if jobID := strings.TrimSpace(r.Header.Get(jobIDHeader)); jobID != "" {
+				r.Header.Set(jobIDHeader, jobID)
+			} else {
+				r.Header.Del(jobIDHeader)
+			}
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
