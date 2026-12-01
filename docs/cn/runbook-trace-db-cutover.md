@@ -218,8 +218,10 @@ Migrating dedicated trace database: postgresql-trace-rw.<target-namespace>.svc.c
    FLYWAY_URL="$SYS_TRACE_DB_URL" \
    FLYWAY_USER="$SYS_TRACE_DB_USER" \
    FLYWAY_PASSWORD="$SYS_TRACE_DB_PASSWORD" \
-   ./gradlew :core-ai-server-db-migration:flywayInfo
+   ./gradlew :core-ai-server-db-migration:flywayInfo -Dflyway.defaultSchema=public
    ```
+
+   > **必须带 `-Dflyway.defaultSchema=public`**：`V1__dataset.sql` 会执行 `ALTER ROLE core_ai SET search_path = app, dataset`，此后连接的 `current_schema()` 变成 `app`。Flyway 在未声明 schema 时以 `current_schema()` 作为默认 schema，会去找并不存在的 `app.flyway_schema_history`，从而报 `Empty Schema`（`info`）或 `Found non-empty schema(s) "app" but no schema history table`（`migrate`）。`flywayMigrateTrace` 任务内部已经把 `defaultSchema` 固定为 `public`，只有手工跑通用任务时才需要显式传这个参数。
 
 2. **确认 `TraceDbCheck` 校验的 5 张核心表全部存在**：
 
@@ -407,6 +409,7 @@ trace connection budget verified, planned=<N>, maxConnections=<M>
 | --- | --- | --- | --- |
 | **连不上独立 PG** | Pod 启动失败，日志抛出 `IllegalStateException: trace database is not reachable, check sys.trace.db.url` | `SYS_TRACE_DB_URL` 拼写错误、目标 namespace DNS/NetworkPolicy 不通、`postgresql-trace-rw` 未 Ready 或账号密码不匹配 | 检查 CNPG Cluster 健康状态、Secret 凭证与 NetworkPolicy；若短时无法修复，立即按第 8 节清空 `SYS_TRACE_DB_URL` 或设 `SYS_TRACE_DB_ENABLED=false` 回滚 |
 | **缺表** | Pod 启动失败，日志抛出 `IllegalStateException: trace database is missing app.<table_name>, run Flyway against sys.trace.db.url before starting the server` | 独立 PG 尚未跑 `flywayMigrateTrace`，或迁移在 V1（缺 `dataset_reader` 角色）/ V13（缺 `pg_trgm` 扩展）中途失败，或连接到了错误的库名 | 查独立 PG 的 `flyway_schema_history` 定位失败版本，补建前置角色/扩展并清理失败状态后重跑 `./gradlew :core-ai-server-db-migration:flywayMigrateTrace`，确认 5 张表齐备再重启 |
+| **Flyway 找不到 schema history** | `flywayMigrate` 报 `Found non-empty schema(s) "app" but no schema history table`，或 `flywayInfo` 显示 `Schema version: << Empty Schema >>` 且全部 Pending | `V1__dataset.sql` 的 `ALTER ROLE core_ai SET search_path = app, dataset` 让连接的 `current_schema()` 变成 `app`，Flyway 未声明 schema 时会拿它当默认 schema，于是去找不存在的 `app.flyway_schema_history`（真实表在 `public`） | `flywayMigrateTrace` 已内置固定 `defaultSchema=public`，直接重跑即可；手工跑通用任务（`flywayInfo`/`flywayValidate`）时必须显式加 `-Dflyway.defaultSchema=public` |
 | **`max_connections` 不足** | 启动日志出现 `WARN trace connection budget exceeded, planned=X, maxConnections=Y`；开启 `sys.trace.db.conn.budget.fail=true` 时直接启动失败；运行期报错 `too many clients already` | `pool.max * replicas + reserve` 超出 PG 的 `max_connections`（常见于服务扩容副本或调大 `SYS_TRACE_DB_POOL_MAX` 后未同步调大 PG 参数） | 调大 CNPG `postgresql-trace` 的 `postgresql.parameters.max_connections`（需重启 PG），或临时下调 `SYS_TRACE_DB_POOL_MAX`，并同步修正 `SYS_TRACE_DB_CONN_BUDGET_REPLICAS` |
 | **日统计表没同步** | 新 trace 写入/列表正常，但 Admin Analytics 历史趋势或 ForYou 历史数据断档/归零；或归档日志出现 `archive skipped: no trace_daily_stats for <date>` | 切库时漏跑第 5 节的一次性同步，或导出导入报错被忽略 | 直接补跑第 5 节的幂等导入命令（`--data-only --column-inserts --on-conflict-do-nothing`），不会覆盖切库后新写入的统计行；核对行数和日期范围即可，无需重启服务 |
 | **忘记给新迁移跑 trace DB** | 后续版本上线后 trace 写读报错 `column "..." does not exist` / `relation "..." does not exist`，或后台出现 `trace ingest failed after 3 attempts, dropping record` | 发布新版本时误用 `flywayMigrate` 只升了主库，漏跑独立 trace PG，导致两边 `flyway_schema_history` 版本不一致 | 立即配置 `SYS_TRACE_DB_URL`（及凭证）执行 `./gradlew :core-ai-server-db-migration:flywayMigrateTrace` 追平 schema 版本；事后将发布脚本统一切换为 `flywayMigrateAll` |

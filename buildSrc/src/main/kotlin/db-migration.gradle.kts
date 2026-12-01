@@ -96,6 +96,11 @@ val flywayMigrateTrace = tasks.register<FlywayMigrateTask>(traceMigrateTaskName)
         flywayTask.url = traceUrl
         flywayTask.user = resolvedUser
         flywayTask.password = resolvedPassword
+        // V1__dataset.sql runs "ALTER ROLE core_ai SET search_path = app, dataset", so after the first
+        // migration the connection's current_schema() is app; Flyway falls back to it when no schema is
+        // declared and then cannot find the history table created in public, failing the next run with
+        // "non-empty schema app but no schema history table". Pin it so repeated runs stay idempotent.
+        flywayTask.defaultSchema = "public"
         if (requestedBaselineVersion != null) {
             flywayTask.baselineOnMigrate = true
             flywayTask.baselineVersion = requestedBaselineVersion
