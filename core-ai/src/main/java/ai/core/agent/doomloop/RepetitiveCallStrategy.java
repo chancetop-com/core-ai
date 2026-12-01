@@ -3,14 +3,28 @@ package ai.core.agent.doomloop;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.internal.ToolCallFingerprint;
 import ai.core.llm.domain.CompletionRequest;
+import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public class RepetitiveCallStrategy implements DoomLoopStrategy {
     static final int DEFAULT_WINDOW_SIZE = 4;
     static final int DEFAULT_THRESHOLD = 3;
+    static final String WAIT_TIMEOUT_PREFIX = "WAIT_TIMEOUT:";
+
+    private static Set<String> pendingWaitCallIds(List<Message> messages) {
+        var ids = new HashSet<String>();
+        for (var msg : messages) {
+            if (!RoleType.TOOL.equals(msg.role) || msg.toolCallId == null) continue;
+            var text = msg.getTextContent();
+            if (text != null && text.startsWith(WAIT_TIMEOUT_PREFIX)) ids.add(msg.toolCallId);
+        }
+        return ids;
+    }
 
     private final int windowSize;
     private final int threshold;
@@ -50,12 +64,17 @@ public class RepetitiveCallStrategy implements DoomLoopStrategy {
     }
 
     List<ToolCallFingerprint> extractRecentFingerprints(CompletionRequest request) {
+        var pendingWaits = pendingWaitCallIds(request.messages);
         var fingerprints = new ArrayList<ToolCallFingerprint>();
         for (int i = request.messages.size() - 1; i >= 0 && fingerprints.size() < windowSize; i--) {
             var msg = request.messages.get(i);
             if (RoleType.ASSISTANT.equals(msg.role) && msg.toolCalls != null) {
                 for (int j = msg.toolCalls.size() - 1; j >= 0 && fingerprints.size() < windowSize; j--) {
-                    fingerprints.addFirst(ToolCallFingerprint.of(msg.toolCalls.get(j)));
+                    var call = msg.toolCalls.get(j);
+                    // an identical wait after a WAIT_TIMEOUT is the expected action, not a loop; it also
+                    // separates this epoch from the earlier calls, so stop instead of scanning past it
+                    if (call.id != null && pendingWaits.contains(call.id)) return fingerprints;
+                    fingerprints.addFirst(ToolCallFingerprint.of(call));
                 }
             }
         }

@@ -350,6 +350,16 @@ WARNING [BUDGET_CLAMPED]: requested timeout 10800000ms exceeded this sandbox's p
     - 单作业期间因重复 `sleep` 轮询产生的额外 LLM input tokens 中位数 **> 200k**。
   - *不直接在 MVP 硬拦截的原因*：避免误杀脚本/命令链路中合法的短退避等待（如等待本地服务端口就绪的 `sleep 5`），先用软提示 + 工具描述 + 提交 Guidance 观察实际纠偏率，再决定是否收紧。
 
+#### 6.2.4 `WAIT_TIMEOUT` 与 Doom-Loop 检测的交互（已拍板 D6）
+
+`wait` 被切成 5 分钟一片后，一个 2 小时作业会产出约 24 次参数完全相同的 `async_task_output(action="wait", ...)` 调用。`RepetitiveCallStrategy`（窗口 4 / 阈值 3）会把它们判定为 doom loop，并在工具结果尾部注入
+`[SYSTEM WARNING] Detected doom loop: tool 'async_task_output' called 3 times consecutively with same arguments`。这条警告指向的恰恰是设计规定的正确行为，会诱导模型放弃等待甚至改用 `sleep` 轮询。
+
+- **判定契约**：一次调用被豁免的条件是「它的工具结果以 `WAIT_TIMEOUT:` 开头」，即 `TaskAwaitCoordinator.timeoutResult` 的固定文案前缀。豁免与工具名解耦，只看结果文本，因此 `wait` 之外的调用不会被误放行。
+- **语义是「断点」而不是「跳过」**：反向扫描历史调用时遇到被豁免的等待即停止采集，窗口既不把它计入重复次数，也不会跨过它去翻更早的历史。这样既消灭重复告警，又不会把「等待之前的旧重复」重新翻出来判成 doom loop。
+- **不放行 `poll`**：`async_task_output(action="poll")` 的结果以 `task ... running` 开头，不匹配该前缀；同一参数连续 `poll` 三次仍然照常告警（这是真正的空转）。
+- **只影响告警注入**：豁免不改变 `wait` 的阻塞行为与 `WAIT_TIMEOUT` 文案，也不额外触发模型调用；它只决定这条重复调用是否计入 doom-loop 判定。
+
 ---
 
 ### 6.3 服务端 / Runtime / SDK 改动边界
@@ -818,6 +828,16 @@ WARNING [BUDGET_CLAMPED]: requested timeout 10800000ms exceeded this sandbox's p
 | **D5** | 原 Q5：MVP 范围取舍 | **`progress.json` 后端解析进 MVP，前端进度条卡片放 Phase 2** | MVP 交付 Runtime 解析 `$CORE_AI_PROGRESS_FILE` + Server 持久化 `AsyncTaskData.progressJson` + `poll`/通知透传；前端实时 Job 进度条卡片与日志尾抽屉放 Phase 2 实施 |
 
 > 以上 D1–D5 与 §10.1 的 ADR-1～ADR-7 均已确认，作为架构评审与 MVP 实施基线。
+
+#### 10.2.1 追加决策（2026-12-01 dev E2E 后）
+
+用户决策原文：
+
+> 先修 doom-loop 误报
+
+| 编号 | 触发场景 | 正式决策结论 | 生效方式与落点 |
+|---|---|---|---|
+| **D6** | dev E2E 中 11 分钟作业被 `async_task_output` 的 5 分钟切片反复触发重复调用告警 | **结果以 `WAIT_TIMEOUT:` 开头的调用不计入 doom-loop 重复计数，且作为历史断点** | `core-ai/src/main/java/ai/core/agent/doomloop/RepetitiveCallStrategy.java`（`extractRecentFingerprints` 反向扫描命中豁免调用即停止，`pendingWaitCallIds` 由 `toolCallId` 关联工具结果文本）；回归测试 `RepetitiveCallStrategyTest#waitTimeoutsAreNotCountedAsRepeats`、`#waitTimeoutWithAppendedWarningStillNotCounted`（旧实现下失败）、`#repeatsAfterWaitTimeoutStillDetected`、`#pollLoopWithSameArgumentsStillDetected`（防止过度抑制）；详见 §6.2.4 |
 
 ### 10.3 评审处置台账（对应 `design-sandbox-long-running-job.review.md`）
 

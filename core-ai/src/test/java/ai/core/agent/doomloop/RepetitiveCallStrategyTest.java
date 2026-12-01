@@ -14,6 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RepetitiveCallStrategyTest {
+    private static final String WAIT_TIMEOUT_TEXT =
+            "WAIT_TIMEOUT: task t1 is still running after 300000ms (the task itself was not cancelled).";
+
     private RepetitiveCallStrategy strategy;
 
     @BeforeEach
@@ -124,6 +127,74 @@ class RepetitiveCallStrategyTest {
     @Test
     void emptyMessagesReturnsFalse() {
         assertFalse(strategy.detect(buildRequest(new ArrayList<>()), null));
+    }
+
+    @Test
+    void waitTimeoutsAreNotCountedAsRepeats() {
+        var waitArgs = "{\"action\":\"wait\",\"task_id\":\"t1\",\"timeout_ms\":300000}";
+        var messages = new ArrayList<>(List.of(
+                Message.of(RoleType.USER, "run the backfill and wait for it"),
+                assistantWithToolCall("c1", "async_task_output", waitArgs),
+                toolResult("c1", "async_task_output", WAIT_TIMEOUT_TEXT),
+                assistantWithToolCall("c2", "async_task_output", waitArgs),
+                toolResult("c2", "async_task_output", WAIT_TIMEOUT_TEXT),
+                assistantWithToolCall("c3", "async_task_output", waitArgs),
+                toolResult("c3", "async_task_output", WAIT_TIMEOUT_TEXT),
+                assistantWithToolCall("c4", "async_task_output", waitArgs),
+                toolResult("c4", "async_task_output", WAIT_TIMEOUT_TEXT)
+        ));
+
+        assertFalse(strategy.detect(buildRequest(messages), null));
+    }
+
+    @Test
+    void waitTimeoutWithAppendedWarningStillNotCounted() {
+        var waitArgs = "{\"action\":\"wait\",\"task_id\":\"t1\"}";
+        var messages = new ArrayList<>(List.of(
+                Message.of(RoleType.USER, "run the backfill and wait for it"),
+                assistantWithToolCall("c1", "async_task_output", waitArgs),
+                toolResult("c1", "async_task_output", WAIT_TIMEOUT_TEXT + "\n[SYSTEM WARNING] something"),
+                assistantWithToolCall("c2", "async_task_output", waitArgs),
+                toolResult("c2", "async_task_output", WAIT_TIMEOUT_TEXT),
+                assistantWithToolCall("c3", "async_task_output", waitArgs),
+                toolResult("c3", "async_task_output", WAIT_TIMEOUT_TEXT)
+        ));
+
+        assertFalse(strategy.detect(buildRequest(messages), null));
+    }
+
+    @Test
+    void repeatsAfterWaitTimeoutStillDetected() {
+        var messages = new ArrayList<>(List.of(
+                Message.of(RoleType.USER, "run the backfill and wait for it"),
+                assistantWithToolCall("c1", "async_task_output", "{\"action\":\"wait\",\"task_id\":\"t1\"}"),
+                toolResult("c1", "async_task_output", WAIT_TIMEOUT_TEXT),
+                assistantWithToolCall("c2", "edit_file", "{\"path\":\"/a.txt\",\"content\":\"x\"}"),
+                toolResult("c2", "edit_file", "done"),
+                assistantWithToolCall("c3", "edit_file", "{\"path\":\"/a.txt\",\"content\":\"x\"}"),
+                toolResult("c3", "edit_file", "done"),
+                assistantWithToolCall("c4", "edit_file", "{\"path\":\"/a.txt\",\"content\":\"x\"}"),
+                toolResult("c4", "edit_file", "done")
+        ));
+
+        assertTrue(strategy.detect(buildRequest(messages), null));
+        assertTrue(strategy.warningMessage().contains("edit_file"));
+    }
+
+    @Test
+    void pollLoopWithSameArgumentsStillDetected() {
+        var pollArgs = "{\"action\":\"poll\",\"task_id\":\"t1\"}";
+        var messages = new ArrayList<>(List.of(
+                Message.of(RoleType.USER, "run the backfill"),
+                assistantWithToolCall("c1", "async_task_output", pollArgs),
+                toolResult("c1", "async_task_output", "task t1 running, progress={\"done\":1}"),
+                assistantWithToolCall("c2", "async_task_output", pollArgs),
+                toolResult("c2", "async_task_output", "task t1 running, progress={\"done\":1}"),
+                assistantWithToolCall("c3", "async_task_output", pollArgs),
+                toolResult("c3", "async_task_output", "task t1 running, progress={\"done\":1}")
+        ));
+
+        assertTrue(strategy.detect(buildRequest(messages), null));
     }
 
     private CompletionRequest buildRequest(List<Message> messages) {
