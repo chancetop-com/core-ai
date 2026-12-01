@@ -19,6 +19,53 @@ object DBMigration {
         }.toMap()
     }
 
+    fun envOrNull(name: String): String? {
+        return System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun resolveCredentials(url: String?, userValue: String?, passwordValue: String?): Pair<String?, String?> {
+        if (userValue == "iam/gcloud") {
+            val jdbcUrl = url ?: throw Error("flyway.url is required for iam/gcloud authentication")
+            val dialect = """jdbc:(\w+)://.+""".toRegex().matchEntire(jdbcUrl)!!.groups[1]!!.value
+            return iamUser(dialect) to iamAccessToken()
+        }
+        return userValue to passwordValue
+    }
+
+    fun sanitizeJdbcUrl(jdbcUrl: String): String {
+        val withoutQuery = jdbcUrl.substringBefore('?')
+        val schemeEnd = withoutQuery.indexOf("://")
+        if (schemeEnd < 0) {
+            return withoutQuery.substringAfterLast('@')
+        }
+        val afterScheme = withoutQuery.substring(schemeEnd + 3)
+        val slashIndex = afterScheme.indexOf('/')
+        val authority = if (slashIndex >= 0) afterScheme.substring(0, slashIndex) else afterScheme
+        val path = if (slashIndex >= 0) afterScheme.substring(slashIndex) else ""
+        val hostPort = authority.substringAfterLast('@')
+        return "$hostPort$path"
+    }
+
+    fun withSystemProperties(overrides: Map<String, String>, block: () -> Unit) {
+        if (overrides.isEmpty()) {
+            block()
+            return
+        }
+        val previous = overrides.keys.associateWith { System.getProperty(it) }
+        overrides.forEach { (key, value) -> System.setProperty(key, value) }
+        try {
+            block()
+        } finally {
+            previous.forEach { (key, value) ->
+                if (value == null) {
+                    System.clearProperty(key)
+                } else {
+                    System.setProperty(key, value)
+                }
+            }
+        }
+    }
+
     // refer to core.framework.internal.db.cloud.GCloudAuthProvider
     fun iamUser(dialect: String): String {
         val email = metadata("email")
