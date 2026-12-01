@@ -83,7 +83,7 @@ export default function ApiKeys() {
 
   if (loading) {
     return (
-      <div className="p-6 text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+      <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
         Loading...
       </div>
     );
@@ -91,16 +91,14 @@ export default function ApiKeys() {
 
   if (error && !apiKeyInfo) {
     return (
-      <div className="p-6">
-        <div className="px-4 py-3 rounded-lg text-sm" style={{ background: '#ef444420', color: 'var(--color-error)' }}>
-          {error}
-        </div>
+      <div className="px-4 py-3 rounded-lg text-sm" style={{ background: '#ef444420', color: 'var(--color-error)' }}>
+        {error}
       </div>
     );
   }
 
   return (
-    <div className="p-6 max-w-2xl">
+    <div>
       <h2 className="text-lg font-semibold mb-1">Security</h2>
       <p className="text-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
         Manage your API key and password.

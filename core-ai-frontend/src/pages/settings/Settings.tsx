@@ -7,8 +7,8 @@ export default function Settings() {
       <div className="px-6 py-4 border-b" style={{ borderColor: 'var(--color-border)' }}>
         <h1 className="text-lg font-semibold">Settings</h1>
       </div>
-      <ApiKeys />
-      <div className="px-6 pb-8">
+      <div className="px-6 pt-6 pb-8 max-w-5xl">
+        <ApiKeys />
         <Workspaces />
       </div>
     </div>
