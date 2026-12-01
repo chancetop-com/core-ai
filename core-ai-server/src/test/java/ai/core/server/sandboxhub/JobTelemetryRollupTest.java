@@ -3,6 +3,7 @@ package ai.core.server.sandboxhub;
 import ai.core.server.domain.HubCall;
 import ai.core.server.domain.HubCallErrorSample;
 import ai.core.server.hub.HubCallAuditService;
+import ai.core.server.hub.HubCallAuditTestSupport;
 import ai.core.server.hub.HubCallListFilter;
 import ai.core.server.hub.HubCallRollupDelta;
 import ai.core.server.hub.HubCallStore;
@@ -16,7 +17,6 @@ import io.opentelemetry.sdk.trace.SpanProcessor;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
@@ -37,12 +37,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author stephen
  */
 class JobTelemetryRollupTest {
-    private static void injectField(Object target, String name, Object value) throws Exception {
-        Field f = target.getClass().getDeclaredField(name);
-        f.setAccessible(true);
-        f.set(target, value);
-    }
-
     private static void recordBatch(JobTelemetryRollup rollup, HubCallAuditService audit, int start, int end, boolean withErrors) {
         for (int i = start; i < end; i++) {
             boolean err = withErrors && (i == 4_000 || i == 4_500 || i == 5_999);
@@ -55,18 +49,17 @@ class JobTelemetryRollupTest {
     }
 
     @Test
-    @SuppressWarnings("try")
-    void sixThousandCallsRollUpIntoAtMostTenSpansAndOneIncrementalAuditRow() throws Exception {
+    void sixThousandCallsRollUpIntoAtMostTenSpansAndOneIncrementalAuditRow() {
         var exporter = new RecordingSpans();
         var provider = SdkTracerProvider.builder().addSpanProcessor(exporter).build();
         var otel = OpenTelemetrySdk.builder().setTracerProvider(provider).build();
         var store = new IncrementalMemoryHubCallStore();
         var audit = new HubCallAuditService();
-        injectField(audit, "callStore", store);
+        HubCallAuditTestSupport.useStore(audit, store);
 
         var mainSpan = otel.getTracer("main").spanBuilder("agent.turn").startSpan();
         var mainTraceId = mainSpan.getSpanContext().getTraceId();
-        try (var scope = mainSpan.makeCurrent()) {
+        try {
             var rollupPod1 = new JobTelemetryRollup(otel.getTracer("job"), 3_600_000L);
             recordBatch(rollupPod1, audit, 0, 3_000, false);
             rollupPod1.flushJob("st-backfill-1", false, audit);
@@ -110,10 +103,10 @@ class JobTelemetryRollupTest {
                 .filter(s -> !s.getTraceId().equals(mainTraceId))
                 .toList();
         assertTrue(jobSpans.stream().noneMatch(s -> s.getTraceId().equals(mainTraceId)));
-        long rollupSpans = jobSpans.stream().filter(s -> s.getName().equals("sdk.rollup.update_dataset_record")).count();
+        long rollupSpans = jobSpans.stream().filter(s -> "sdk.rollup.update_dataset_record".equals(s.getName())).count();
         assertEquals(2, rollupSpans, "one rollup span per pod flush");
         long totalRolledUp = jobSpans.stream()
-                .filter(s -> s.getName().equals("sdk.rollup.update_dataset_record"))
+                .filter(s -> "sdk.rollup.update_dataset_record".equals(s.getName()))
                 .mapToLong(s -> {
                     var v = s.getAttributes().get(AttributeKey.longKey("calls_total"));
                     return v != null ? v : 0L;

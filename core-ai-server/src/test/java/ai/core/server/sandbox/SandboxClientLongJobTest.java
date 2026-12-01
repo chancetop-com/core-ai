@@ -177,7 +177,7 @@ class SandboxClientLongJobTest {
     void evictionPolicySkipsSandboxWhenSessionBusyForActiveJob() {
         var service = new SandboxService();
         service.evictionMinIdleSeconds = 0;
-        service.sessionBusy = sid -> "sess-busy".equals(sid);
+        service.sessionBusy = "sess-busy"::equals;
         var policy = new SandboxEvictionPolicy(service);
 
         var entry = new SandboxManager.SandboxEntry(
