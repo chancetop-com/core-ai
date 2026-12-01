@@ -55,7 +55,7 @@ final class AsyncTaskNotifier {
         }
     }
 
-    boolean retry(String taskId, boolean pending, Function<String, ToolCall> toolResolver) {
+    boolean retry(String taskId, boolean pending, Function<String, ToolCall> toolResolver, boolean autoResumeEnabled) {
         var dataOpt = loader.apply(taskId);
         if (dataOpt.isEmpty() || !pending) return false;
         var data = dataOpt.get();
@@ -66,7 +66,7 @@ final class AsyncTaskNotifier {
         }
         LOGGER.info("re-announcing async task notification, taskId={}, session={}, attempt={}",
                 taskId, data.sessionId, data.notifyAttempts + 1);
-        announce(data, data.toTask(tool), data.restoredResult());
+        announce(data, data.toTask(tool, autoResumeEnabled), data.restoredResult(autoResumeEnabled));
         return true;
     }
 

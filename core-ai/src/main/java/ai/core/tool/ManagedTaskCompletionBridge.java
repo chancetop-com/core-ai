@@ -35,7 +35,8 @@ final class ManagedTaskCompletionBridge {
         return entry != null && entry.isNotificationSuppressed();
     }
 
-    Optional<TaskCompletionRegistry.Entry> findOrEnsure(AsyncTaskData data, boolean terminal, String ownerScope) {
+    Optional<TaskCompletionRegistry.Entry> findOrEnsure(AsyncTaskData data, boolean terminal,
+                                                        String ownerScope, boolean autoResumeEnabled) {
         if (data.sessionId != null && ownerScope != null && !data.sessionId.equals(ownerScope)) {
             return Optional.empty();
         }
@@ -44,7 +45,7 @@ final class ManagedTaskCompletionBridge {
             entry = completions.register(data.taskId, data.sessionId);
         }
         if (terminal && !entry.isDone()) {
-            entry.complete(data.restoredResult().withToolName(data.toolName));
+            entry.complete(data.restoredResult(autoResumeEnabled).withToolName(data.toolName));
         }
         return Optional.of(entry);
     }

@@ -122,7 +122,7 @@ public class ToolCallAsyncTaskManager {
     }
 
     public Optional<TaskCompletionRegistry.Entry> findOrEnsureCompletion(String taskId, String ownerScope) {
-        return loadData(taskId).flatMap(data -> completionBridge.findOrEnsure(data, isTerminal(data), ownerScope));
+        return loadData(taskId).flatMap(data -> completionBridge.findOrEnsure(data, isTerminal(data), ownerScope, autoResumeEnabled));
     }
 
     public void startWaitPolling(String taskId, TaskCompletionRegistry.Entry entry) {
@@ -149,7 +149,7 @@ public class ToolCallAsyncTaskManager {
                 LOGGER.warn("Tool not found in registry: {}", data.toolName);
                 return Optional.empty();
             }
-            return Optional.of(data.toTask(tool));
+            return Optional.of(data.toTask(tool, autoResumeEnabled));
         });
     }
 
@@ -249,7 +249,7 @@ public class ToolCallAsyncTaskManager {
         if (dataOpt.isEmpty()) return ToolCallResult.failed("Task not found: " + taskId);
         var data = dataOpt.get();
         if (isTerminal(data)) {
-            var restored = data.restoredResult().withToolName(data.toolName);
+            var restored = data.restoredResult(autoResumeEnabled).withToolName(data.toolName);
             completionBridge.complete(taskId, restored);
             return restored;
         }
@@ -302,7 +302,7 @@ public class ToolCallAsyncTaskManager {
             save(data);
             return;
         }
-        notifier.announce(data, data.toTask(tool), result);
+        notifier.announce(data, data.toTask(tool, autoResumeEnabled), result);
     }
 
     public ToolCallResult submitInput(String taskId, String input) {
@@ -355,7 +355,7 @@ public class ToolCallAsyncTaskManager {
 
     public boolean retryNotification(String taskId) {
         var data = loadData(taskId).orElse(null);
-        return data != null && notifier.retry(taskId, isNotificationPending(data), this::resolveTool);
+        return data != null && notifier.retry(taskId, isNotificationPending(data), this::resolveTool, autoResumeEnabled);
     }
 
     public boolean markNotificationDelivered(String taskId) {

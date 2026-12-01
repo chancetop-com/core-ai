@@ -355,9 +355,10 @@ WARNING [BUDGET_CLAMPED]: requested timeout 10800000ms exceeded this sandbox's p
 `wait` 被切成 5 分钟一片后，一个 2 小时作业会产出约 24 次参数完全相同的 `async_task_output(action="wait", ...)` 调用。`RepetitiveCallStrategy`（窗口 4 / 阈值 3）会把它们判定为 doom loop，并在工具结果尾部注入
 `[SYSTEM WARNING] Detected doom loop: tool 'async_task_output' called 3 times consecutively with same arguments`。这条警告指向的恰恰是设计规定的正确行为，会诱导模型放弃等待甚至改用 `sleep` 轮询。
 
-- **判定契约**：一次调用被豁免的条件是「它的工具结果以 `WAIT_TIMEOUT:` 开头」，即 `TaskAwaitCoordinator.timeoutResult` 的固定文案前缀。豁免与工具名解耦，只看结果文本，因此 `wait` 之外的调用不会被误放行。
+- **判定契约**：一次调用被豁免的条件是「送进模型上下文的工具结果以 `WAIT_TIMEOUT:` 开头」。注意这里必须是**渲染后的文本**：`TaskAwaitCoordinator.timeoutResult` 产出 `ToolCallResult.failed("WAIT_TIMEOUT: ...")`，而 `ToolCallResult.toResultForLLM()` 对 `FAILED` 会加 `Error: ` 前缀（`ToolCallResult.java:334`），工具消息因此是 `Error: WAIT_TIMEOUT: ...`。识别时先剥掉 `Error: ` 再匹配，否则一次都不会命中（dev E2E 实测：4 次超时仍产生 2 条告警）。豁免与工具名解耦，只看结果文本，因此 `wait` 之外的调用不会被误放行。
 - **语义是「断点」而不是「跳过」**：反向扫描历史调用时遇到被豁免的等待即停止采集，窗口既不把它计入重复次数，也不会跨过它去翻更早的历史。这样既消灭重复告警，又不会把「等待之前的旧重复」重新翻出来判成 doom loop。
-- **不放行 `poll`**：`async_task_output(action="poll")` 的结果以 `task ... running` 开头，不匹配该前缀；同一参数连续 `poll` 三次仍然照常告警（这是真正的空转）。
+- **不放行 `poll`**：只有超时结果带 `WAIT_TIMEOUT:` 前缀；同一参数连续 `poll` 三次仍然照常告警（这是真正的空转）。
+- **dev E2E 验证（2026-12-01）**：`async_task_output(action="wait", timeout_ms=15000)` 同参数连续 4 次，全部返回 `WAIT_TIMEOUT`，`[SYSTEM WARNING] Detected doom loop` 出现 **0** 次；对照组（4 次同参数的即时成功调用）仍产生 2 条告警，说明豁免只作用于超时等待，检测本身未被削弱。
 - **只影响告警注入**：豁免不改变 `wait` 的阻塞行为与 `WAIT_TIMEOUT` 文案，也不额外触发模型调用；它只决定这条重复调用是否计入 doom-loop 判定。
 
 ---

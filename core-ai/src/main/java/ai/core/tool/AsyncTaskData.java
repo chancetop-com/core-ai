@@ -64,6 +64,10 @@ public class AsyncTaskData {
         return data;
     }
 
+    private static boolean isTerminalStatus(ToolCallResult.Status status) {
+        return status == ToolCallResult.Status.COMPLETED || status == ToolCallResult.Status.FAILED;
+    }
+
     public String taskId;
     public String toolName;
     public String sessionId;
@@ -171,6 +175,10 @@ public class AsyncTaskData {
     }
 
     ToolCallAsyncTask toTask(ToolCall tool) {
+        return toTask(tool, false);
+    }
+
+    ToolCallAsyncTask toTask(ToolCall tool, boolean autoResumeEnabled) {
         return new ToolCallAsyncTask(
             taskId,
             tool,
@@ -179,13 +187,20 @@ public class AsyncTaskData {
             Instant.ofEpochMilli(createdAtMs),
             lastPolledAtMs != null ? Instant.ofEpochMilli(lastPolledAtMs) : null,
             pollCount,
-            restoredResult()
+            restoredResult(autoResumeEnabled)
         );
     }
 
     ToolCallResult restoredResult() {
-        var message = lastMessage != null ? lastMessage : "";
-        if (status == null) return ToolCallResult.pending(taskId, message);
+        return restoredResult(false);
+    }
+
+    ToolCallResult restoredResult(boolean autoResumeEnabled) {
+        var rawMessage = lastMessage != null ? lastMessage : "";
+        if (status == null) return ToolCallResult.pending(taskId, rawMessage);
+        var message = isTerminalStatus(status)
+                ? BudgetExhaustedResultFormatter.appendContract(rawMessage, this, autoResumeEnabled)
+                : rawMessage;
         var result = switch (status) {
             case COMPLETED -> ToolCallResult.completed(message);
             case FAILED -> ToolCallResult.failed(message);

@@ -75,6 +75,8 @@ final class SandboxAsyncTaskRunner {
         var named = result.withToolName(data.toolName);
         if (!named.isTerminal()) return named;
         if (ToolCallAsyncTaskManager.JOB_STATE_BUDGET_EXHAUSTED.equals(data.jobState)) {
+            named = named.snapshotCopy().withResult(
+                    BudgetExhaustedResultFormatter.appendContract(named.getResult(), data, owner.autoResumeEnabled));
             budgetExhaustedNotifier.accept(data);
         }
         completionBridge.complete(data.taskId, named);
