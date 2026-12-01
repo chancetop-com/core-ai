@@ -14,6 +14,8 @@ import type { RegistryPlugin } from '../../shared/pluginRegistry';
 export type { RegistryPlugin } from '../../shared/pluginRegistry';
 
 const MAX_PACKAGE_BYTES = 256 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 
 export class RegistryError extends Error {
   readonly code: string;
@@ -133,46 +135,76 @@ export async function downloadRegistryPlugin(entry: AuthEntry, plugin: RegistryP
   await fs.mkdir(downloadDir, { recursive: true, mode: 0o700 });
   const destination = path.join(downloadDir, `${plugin.id}-${randomUUID()}.zip`);
   const serverOrigin = new URL(`${normalizeServerUrl(entry.server_url)}/`).origin;
-  const sameOrigin = target.origin === serverOrigin;
-  const transport = target.protocol === 'http:' ? http : https;
   const hash = createHash('sha256');
   let bytes = 0;
 
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const request = transport.request({
-        protocol: target.protocol,
-        hostname: target.hostname,
-        port: target.port || (target.protocol === 'http:' ? 80 : 443),
-        path: `${target.pathname}${target.search}`,
-        method: 'GET',
-        headers: sameOrigin ? { Authorization: `Bearer ${entry.api_key}` } : {},
-        rejectUnauthorized: sameOrigin ? entry.insecure !== true : true,
-      }, (response) => {
-        const status = response.statusCode ?? 0;
-        if (status !== 200) {
-          response.resume();
-          reject(new RegistryError('download_failed', `plugin download failed (${status})`));
+  // Package hosts redirect (GitHub release assets answer 302 signed URLs), so the pinned URL is the
+  // first hop only. Credentials stay bound to the registry origin: a redirect to another host
+  // downloads anonymously, and an HTTPS URL can never be downgraded to plain HTTP.
+  const attempt = (url: URL, redirects: number): Promise<void> => new Promise<void>((resolve, reject) => {
+    const sameOrigin = url.origin === serverOrigin;
+    const transport = url.protocol === 'http:' ? http : https;
+    const request = transport.request({
+      protocol: url.protocol,
+      hostname: url.hostname,
+      port: url.port || (url.protocol === 'http:' ? 80 : 443),
+      path: `${url.pathname}${url.search}`,
+      method: 'GET',
+      headers: sameOrigin ? { Authorization: `Bearer ${entry.api_key}` } : {},
+      rejectUnauthorized: sameOrigin ? entry.insecure !== true : true,
+    }, (response) => {
+      const status = response.statusCode ?? 0;
+      if (REDIRECT_STATUS.has(status)) {
+        response.resume();
+        const location = response.headers.location;
+        if (!location) {
+          reject(new RegistryError('download_failed', `plugin download redirected without a location (${status})`));
           return;
         }
-        const output = createWriteStream(destination, { mode: 0o600 });
-        output.on('error', reject);
-        response.on('data', (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes > MAX_PACKAGE_BYTES || (plugin.size !== null && bytes > plugin.size)) {
-            request.destroy(new RegistryError('download_too_large', 'plugin package exceeds the registry size'));
-            return;
-          }
-          hash.update(chunk);
-        });
-        response.on('error', reject);
-        response.pipe(output);
-        output.on('finish', () => resolve());
+        if (redirects >= MAX_REDIRECTS) {
+          reject(new RegistryError('download_failed', 'plugin download redirected too many times'));
+          return;
+        }
+        let next: URL;
+        try {
+          next = new URL(location, url);
+        } catch {
+          reject(new RegistryError('download_failed', 'plugin download redirect has an invalid location'));
+          return;
+        }
+        if (next.protocol !== 'https:' && (next.protocol !== 'http:' || url.protocol !== 'http:')) {
+          reject(new RegistryError('download_failed', `plugin download redirect is not allowed (${next.protocol})`));
+          return;
+        }
+        attempt(next, redirects + 1).then(resolve, reject);
+        return;
+      }
+      if (status !== 200) {
+        response.resume();
+        reject(new RegistryError('download_failed', `plugin download failed (${status})`));
+        return;
+      }
+      const output = createWriteStream(destination, { mode: 0o600 });
+      output.on('error', reject);
+      response.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > MAX_PACKAGE_BYTES || (plugin.size !== null && bytes > plugin.size)) {
+          request.destroy(new RegistryError('download_too_large', 'plugin package exceeds the registry size'));
+          return;
+        }
+        hash.update(chunk);
       });
-      request.setTimeout(60_000, () => request.destroy(new RegistryError('download_timeout', 'plugin download timed out')));
-      request.on('error', (error) => reject(error instanceof RegistryError ? error : new RegistryError('download_failed', error.message)));
-      request.end();
+      response.on('error', reject);
+      response.pipe(output);
+      output.on('finish', () => resolve());
     });
+    request.setTimeout(60_000, () => request.destroy(new RegistryError('download_timeout', 'plugin download timed out')));
+    request.on('error', (error) => reject(error instanceof RegistryError ? error : new RegistryError('download_failed', error.message)));
+    request.end();
+  });
+
+  try {
+    await attempt(target, 0);
 
     const digest = hash.digest('hex');
     if (digest.toLowerCase() !== plugin.sha256.toLowerCase()) {

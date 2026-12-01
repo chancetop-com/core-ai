@@ -67,6 +67,7 @@ const targets = [
   { entryPoints: ['src/main/plugins/workspaceTrust.ts'], outfile: 'dist/test/workspaceTrust.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/pluginPagePaths.ts'], outfile: 'dist/test/pluginPagePaths.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/pluginTerminal.ts'], outfile: 'dist/test/pluginTerminal.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/plugins/registryClient.ts'], outfile: 'dist/test/registryClient.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/pluginView.ts'], outfile: 'dist/test/pluginView.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/transcript/reducer.ts'], outfile: 'dist/test/transcript.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/chat/transcriptView.ts'], outfile: 'dist/test/transcriptView.js', platform: 'node', target: 'node20', format: 'cjs' },
