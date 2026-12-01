@@ -24,6 +24,12 @@ public class TraceView {
     @Property(name = "resolvedModel")
     public String resolvedModel;
 
+    @Property(name = "providerId")
+    public String providerId;
+
+    @Property(name = "providerName")
+    public String providerName;
+
     @Property(name = "type")
     public String type;
 

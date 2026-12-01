@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static ai.core.server.gateway.GatewayRouteSupport.prefixModel;
+import static ai.core.server.gateway.GatewayRouteSupport.stripPrefix;
 import static ai.core.server.gateway.GatewaySupport.hasText;
 
 public class GatewayRoutingEngine {
@@ -119,6 +121,10 @@ public class GatewayRoutingEngine {
         }
         if (!registeredModels.isEmpty()) throw new BadRequestException("no enabled gateway model configured for endpoint: " + endpoint.id);
         return legacyRoute(null, endpoint, snapshot.providers);
+    }
+
+    public GatewayRoute registeredRoute(String requestedModel) {
+        return GatewayRouteSupport.uniqueRoute(requestedModel, registeredModels(snapshot(), null));
     }
 
     public void invalidate() {
@@ -431,19 +437,7 @@ public class GatewayRoutingEngine {
         return model;
     }
 
-    private String stripPrefix(String model, String prefix) {
-        if (hasText(prefix) && hasText(model) && model.startsWith(prefix)) {
-            return model.substring(prefix.length());
-        }
-        return model;
-    }
-
-    private String prefixModel(String model, String prefix) {
-        if (!hasText(prefix) || !hasText(model) || model.startsWith(prefix)) return model;
-        return prefix + model;
-    }
-
-    private record RegisteredGatewayModel(GatewayModelConfig model, GatewayProviderConfig provider) {
+    record RegisteredGatewayModel(GatewayModelConfig model, GatewayProviderConfig provider) {
     }
     private record Snapshot(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models, long createdAt) {
     }

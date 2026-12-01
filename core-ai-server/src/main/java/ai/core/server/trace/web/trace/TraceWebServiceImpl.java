@@ -16,6 +16,7 @@ import ai.core.api.server.trace.TraceFacetView;
 import ai.core.api.server.trace.TraceStatusView;
 import ai.core.api.server.trace.TraceView;
 import ai.core.api.server.trace.TraceWebService;
+import ai.core.server.gateway.GatewayProviderStore;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.trace.domain.Span;
@@ -56,6 +57,7 @@ public class TraceWebServiceImpl implements TraceWebService {
         view.type = span.type != null ? SpanTypeView.valueOf(span.type.name()) : null;
         view.model = span.model;
         view.resolvedModel = span.resolvedModel;
+        view.providerId = span.providerId;
         view.input = span.input;
         view.output = span.output;
         view.inputTokens = span.inputTokens;
@@ -92,6 +94,8 @@ public class TraceWebServiceImpl implements TraceWebService {
     TraceVisibilityResolver traceVisibilityResolver;
     @Inject
     UserStore userStore;
+    @Inject
+    GatewayProviderStore gatewayProviderStore;
     @Inject
     WebContext webContext;
 
@@ -196,7 +200,9 @@ public class TraceWebServiceImpl implements TraceWebService {
         var scope = callerScope();
         var trace = traceService.getWithPayload(traceId);
         if (!canRead(trace, scope)) throw new NotFoundException("trace not found");
-        return toTraceView(trace, new HashMap<>(), false);
+        var view = toTraceView(trace, new HashMap<>(), false);
+        view.providerName = providerName(view.providerId);
+        return view;
     }
 
     @Override
@@ -206,7 +212,8 @@ public class TraceWebServiceImpl implements TraceWebService {
         if (!canRead(trace, scope)) throw new NotFoundException("trace not found");
         var spans = traceService.spans(trace.traceId);
         var response = new ListSpansResponse();
-        response.spans = spans.stream().map(TraceWebServiceImpl::toSpanView).toList();
+        var providerNames = new HashMap<String, String>();
+        response.spans = spans.stream().map(span -> toSpanViewWithProvider(span, providerNames)).toList();
         return response;
     }
 
@@ -217,7 +224,21 @@ public class TraceWebServiceImpl implements TraceWebService {
         if (!canRead(trace, scope)) throw new NotFoundException("trace not found");
         var span = traceService.span(trace.traceId, spanId);
         if (span == null) throw new NotFoundException("span not found");
-        return toSpanView(span);
+        return toSpanViewWithProvider(span, new HashMap<>());
+    }
+
+    private SpanView toSpanViewWithProvider(Span span, Map<String, String> providerNames) {
+        var view = toSpanView(span);
+        if (view.providerId != null && !view.providerId.isBlank()) {
+            view.providerName = providerNames.computeIfAbsent(view.providerId, this::providerName);
+        }
+        return view;
+    }
+
+    // null for an unknown/deleted provider: the id alone is shown rather than an invented name
+    private String providerName(String providerId) {
+        if (providerId == null || providerId.isBlank()) return null;
+        return gatewayProviderStore.get(providerId).map(provider -> provider.name).orElse(null);
     }
 
     private TraceListFilter parseFilter(ListTracesRequest params) {
@@ -305,6 +326,7 @@ public class TraceWebServiceImpl implements TraceWebService {
         view.name = trace.name;
         view.model = trace.model;
         view.resolvedModel = trace.resolvedModel;
+        view.providerId = trace.providerId;
         view.type = trace.type;
         view.source = trace.source;
         view.agentName = trace.agentName;

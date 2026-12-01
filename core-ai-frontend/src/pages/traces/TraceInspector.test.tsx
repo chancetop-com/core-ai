@@ -67,4 +67,33 @@ describe('TraceInspector', () => {
     expect(screen.getByText(/arguments not recorded/)).toBeTruthy();
     expect(screen.getByText(/summarized to fit the trace size limit/)).toBeTruthy();
   }, 30000);
+
+  it('labels requested and served models and shows the provider name without fallback wording', () => {
+    const trace = { ...TRACE, model: 'deepseek-flash-3p-promax', resolvedModel: 'deepseek-flash', providerId: 'p1', providerName: 'deepseek-3p-promax' } as Trace;
+    render(
+      <MemoryRouter>
+        <TraceInspector trace={trace} spans={[LLM_SPAN]} loadSpan={async () => LLM_SPAN} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByText('requested').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('deepseek-flash-3p-promax').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('served').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('deepseek-flash').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('deepseek-3p-promax').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/→/)).toBeNull();
+    expect(screen.queryByText(/fallback/i)).toBeNull();
+  });
+
+  it('omits the served and provider chips when the server has nothing to add', () => {
+    render(
+      <MemoryRouter>
+        <TraceInspector trace={TRACE} spans={[LLM_SPAN]} loadSpan={async () => LLM_SPAN} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByText('requested').length).toBeGreaterThan(0);
+    expect(screen.queryByText('served')).toBeNull();
+    expect(screen.queryByText('provider')).toBeNull();
+  });
 });

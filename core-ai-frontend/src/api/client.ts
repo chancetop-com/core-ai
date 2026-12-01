@@ -294,8 +294,11 @@ export interface Trace {
   source?: string;   // chat | test | api | a2a | scheduled | workflow | llm_test | llm_api | gateway | external
   agentName?: string;
   model?: string;
-  // model that actually answered when it differs from `model` (gateway failed over to another model)
+  // model name the serving side reported, e.g. the upstream model an alias maps to, or the gateway model that answered after a failover
   resolvedModel?: string;
+  // gateway provider that served the call; providerName is only set when the server could resolve it
+  providerId?: string;
+  providerName?: string;
   sessionId: string;
   // true when the server derived the session id itself (the client sent none)
   sessionIdDerived?: boolean;
@@ -328,8 +331,11 @@ export interface Span {
   name: string;
   type: 'LLM' | 'AGENT' | 'TOOL' | 'FLOW' | 'GROUP';
   model: string;
-  // model that actually answered when it differs from `model` (gateway failed over to another model)
+  // model name the serving side reported, e.g. the upstream model an alias maps to, or the gateway model that answered after a failover
   resolvedModel?: string;
+  // gateway provider that served the call; providerName is only set when the server could resolve it
+  providerId?: string;
+  providerName?: string;
   // The list endpoint returns metadata only; full payloads come from the per-span detail endpoint.
   input?: string | null;
   output?: string | null;

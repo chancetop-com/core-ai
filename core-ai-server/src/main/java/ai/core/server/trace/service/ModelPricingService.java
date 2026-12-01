@@ -41,10 +41,13 @@ public class ModelPricingService {
 
     // A request that failed over to another gateway model is priced by the model that actually served
     // it; the requested alias is only the fallback when the resolved model has no gateway price.
+    // Exception: when the requested model is an alias on the serving provider whose upstream name is the
+    // resolved model (CLI/desktop shape), the resolved name is just the upstream echo, so the alias row wins.
     @SuppressWarnings("checkstyle:ParameterNumber")
     public Price resolve(String model, String resolvedModel, String providerId, Long inputTokens, Long outputTokens,
                          Long cachedTokens, ZonedDateTime startedAt, Double upstreamCost) {
-        if (resolvedModel != null && !resolvedModel.isBlank() && !resolvedModel.equals(model)) {
+        if (resolvedModel != null && !resolvedModel.isBlank() && !resolvedModel.equals(model)
+                && !isAliasOfUpstreamOnProvider(model, resolvedModel, providerId)) {
             var resolvedPrice = resolveGatewayModel(resolvedModel, providerId, inputTokens, outputTokens, cachedTokens, startedAt);
             if (resolvedPrice != null) return resolvedPrice;
         }
@@ -73,6 +76,12 @@ public class ModelPricingService {
     private double peakMultiplier(Double configured, ZonedDateTime startedAt) {
         if (configured == null || configured <= 0 || startedAt == null) return 1.0;
         return LLMModelContextRegistry.isPeakHour(startedAt.toInstant()) ? configured : 1.0;
+    }
+
+    private boolean isAliasOfUpstreamOnProvider(String model, String upstreamModel, String providerId) {
+        if (model == null || providerId == null || model.isBlank() || providerId.isBlank()) return false;
+        return gatewayModelStore.listByProviderId(providerId).stream()
+                .anyMatch(candidate -> model.equals(candidate.modelId) && upstreamModel.equals(candidate.upstreamModel));
     }
 
     private GatewayModelConfig gatewayModel(String model, String providerId) {

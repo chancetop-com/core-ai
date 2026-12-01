@@ -2,7 +2,12 @@ package ai.core.server.trace.service;
 
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
+import ai.core.server.domain.GatewayModelConfig;
+import ai.core.server.domain.GatewayProviderConfig;
+import ai.core.server.gateway.GatewayRoute;
+import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.trace.SpanStore;
+import ai.core.server.trace.TraceAttribute;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.TraceUpdate;
 import ai.core.server.trace.domain.Span;
@@ -31,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -596,6 +602,118 @@ class IngestServiceTest {
         verify(harness.spanStore).tokenTotals(List.of(TRACE_ID));
     }
 
+    @Test
+    void cliLlmSpanIsAttributedToTheGatewayProviderServingItsAlias() {
+        var harness = new Harness();
+        harness.stubInserts();
+        when(harness.gatewayRoutingEngine.registeredRoute("deepseek-flash-3p-promax"))
+            .thenReturn(route("provider-promax", "deepseek-3p-promax", "deepseek-flash"));
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertEquals("provider-promax", span.providerId);
+        assertEquals("provider-promax", span.attributes.get(TraceAttribute.GATEWAY_PROVIDER_ID));
+        assertEquals("deepseek-flash-3p-promax", span.model);
+        assertEquals("deepseek-flash", span.resolvedModel);
+        verify(harness.modelPricingService).resolve(eq("deepseek-flash-3p-promax"), eq("deepseek-flash"), eq("provider-promax"),
+            any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void cliLlmSpanWithoutServedModelGetsTheRouteUpstreamModel() {
+        var harness = new Harness();
+        harness.stubInserts();
+        when(harness.gatewayRoutingEngine.registeredRoute("deepseek-flash-3p-promax"))
+            .thenReturn(route("provider-promax", "deepseek-3p-promax", "deepseek-flash"));
+        var llm = llmSpan("deepseek-flash-3p-promax", null);
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertEquals("deepseek-flash", span.resolvedModel);
+        assertEquals("deepseek-flash", span.attributes.get(TraceAttribute.GEN_AI_RESOLVED_MODEL));
+    }
+
+    @Test
+    void existingProviderAttributionIsNeverOverwritten() {
+        var harness = new Harness();
+        harness.stubInserts();
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+        llm.attributes.put(TraceAttribute.GATEWAY_PROVIDER_ID, "provider-from-client");
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        assertEquals("provider-from-client", savedSpan(harness).providerId);
+        verify(harness.gatewayRoutingEngine, never()).registeredRoute(any());
+    }
+
+    @Test
+    void unknownAliasLeavesTheSpanUnattributed() {
+        var harness = new Harness();
+        harness.stubInserts();
+        var llm = llmSpan("not-a-gateway-model", null);
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertNull(span.providerId);
+        assertNull(span.resolvedModel);
+        assertFalse(span.attributes.containsKey(TraceAttribute.GATEWAY_PROVIDER_ID));
+    }
+
+    @Test
+    void nonLlmSpansAreNotAttributed() {
+        var harness = new Harness();
+        harness.stubInserts();
+        var tool = childSpan(TRACE_ID, "tool-span", "root-span", "TOOL", "OK");
+        tool.model = "deepseek-flash-3p-promax";
+
+        harness.service.ingest(ingestRequest(List.of(tool)), "user-1", "cli");
+
+        verify(harness.gatewayRoutingEngine, never()).registeredRoute(any());
+        assertNull(savedSpan(harness).providerId);
+    }
+
+    @Test
+    void attributionFailureNeverFailsIngestion() {
+        var harness = new Harness();
+        harness.stubInserts();
+        when(harness.gatewayRoutingEngine.registeredRoute(anyString())).thenThrow(new IllegalStateException("registry unavailable"));
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertEquals("deepseek-flash-3p-promax", span.model);
+        assertNull(span.providerId);
+    }
+
+    private Span savedSpan(Harness harness) {
+        var captor = ArgumentCaptor.forClass(Span.class);
+        verify(harness.spanStore).insertIfAbsent(captor.capture());
+        return captor.getValue();
+    }
+
+    private GatewayRoute route(String providerId, String providerName, String upstreamModel) {
+        var provider = new GatewayProviderConfig();
+        provider.id = providerId;
+        provider.name = providerName;
+        return new GatewayRoute(provider, upstreamModel, new GatewayModelConfig());
+    }
+
+    private IngestSpanRequest llmSpan(String model, String resolvedModel) {
+        var span = childSpan(TRACE_ID, "llm-span", "root-span", "LLM", "OK");
+        span.model = model;
+        span.resolvedModel = resolvedModel;
+        span.costUsd = null;
+        span.inputTokens = 10L;
+        span.outputTokens = 5L;
+        span.attributes = new HashMap<>();
+        return span;
+    }
+
     private List<TraceUpdate> captureUpdates(TraceStore traceStore) {
         var captor = ArgumentCaptor.forClass(TraceUpdate.class);
         verify(traceStore, atLeast(0)).update(captor.capture());
@@ -662,6 +780,7 @@ class IngestServiceTest {
         final ModelPricingService modelPricingService = mock(ModelPricingService.class);
         final TracePayloadRepository payloadRepository = mock(TracePayloadRepository.class);
         final TraceBodyStore bodyStore = new TraceBodyStore();
+        final GatewayRoutingEngine gatewayRoutingEngine = mock(GatewayRoutingEngine.class);
         final TracePayloadStore payloadStore = new TracePayloadStore();
         final IngestService service = new IngestService();
 
@@ -669,6 +788,9 @@ class IngestServiceTest {
             when(payloadRepository.store(any())).thenReturn(Boolean.TRUE);
             when(spanStore.existingSpanIds(anyList())).thenReturn(Set.of());
             when(spanStore.tokenTotals(anyList())).thenReturn(List.of());
+            when(modelPricingService.resolve(any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new ModelPricingService.Price(null, "unavailable", null, null, null));
+            service.gatewayRoutingEngine = gatewayRoutingEngine;
             bodyStore.configure("false", 16 * 1024, null, null, false);
             payloadStore.payloadRepository = payloadRepository;
             payloadStore.bodyStore = bodyStore;
@@ -677,6 +799,11 @@ class IngestServiceTest {
             service.modelPricingService = modelPricingService;
             service.payloadStore = payloadStore;
             service.bodyStore = bodyStore;
+        }
+
+        void stubInserts() {
+            when(traceStore.insertIfAbsent(any())).thenReturn(Boolean.TRUE);
+            when(spanStore.insertIfAbsent(any())).thenReturn(Boolean.TRUE);
         }
 
         Map<String, byte[]> enableObjectBodyOffload() {

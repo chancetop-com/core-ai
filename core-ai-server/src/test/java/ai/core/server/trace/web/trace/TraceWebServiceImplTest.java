@@ -1,6 +1,9 @@
 package ai.core.server.trace.web.trace;
 
+import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.domain.User;
+import ai.core.server.gateway.GatewayProviderStore;
+import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
 import ai.core.server.trace.service.TraceAccessControl;
 import ai.core.server.trace.service.TraceService;
@@ -18,6 +21,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -83,8 +87,66 @@ class TraceWebServiceImplTest {
         assertEquals("api", response.users.getFirst().userType);
     }
 
+    @Test
+    void traceViewCarriesProviderIdAndName() {
+        var service = service("viewer-1");
+        var trace = trace("trace-1", "runner-1");
+        trace.providerId = "provider-promax";
+        when(service.traceService.getWithPayload("trace-1")).thenReturn(trace);
+        when(service.traceAccessControl.canRead(eq(trace), eq("viewer-1"), any(TraceVisibility.class))).thenReturn(Boolean.TRUE);
+        var provider = new GatewayProviderConfig();
+        provider.id = "provider-promax";
+        provider.name = "deepseek-3p-promax";
+        when(service.gatewayProviderStore.get("provider-promax")).thenReturn(Optional.of(provider));
+
+        var view = service.get("trace-1");
+
+        assertEquals("provider-promax", view.providerId);
+        assertEquals("deepseek-3p-promax", view.providerName);
+    }
+
+    @Test
+    void traceViewDoesNotInventProviderNameForUnknownProvider() {
+        var service = service("viewer-1");
+        var trace = trace("trace-1", "runner-1");
+        trace.providerId = "deleted-provider";
+        when(service.traceService.getWithPayload("trace-1")).thenReturn(trace);
+        when(service.traceAccessControl.canRead(eq(trace), eq("viewer-1"), any(TraceVisibility.class))).thenReturn(Boolean.TRUE);
+
+        var view = service.get("trace-1");
+
+        assertEquals("deleted-provider", view.providerId);
+        assertNull(view.providerName);
+    }
+
+    @Test
+    void spanViewsCarryProviderIdAndName() {
+        var service = service("viewer-1");
+        var trace = trace("trace-1", "runner-1");
+        when(service.traceService.get("trace-1")).thenReturn(trace);
+        when(service.traceAccessControl.canRead(eq(trace), eq("viewer-1"), any(TraceVisibility.class))).thenReturn(Boolean.TRUE);
+        var attributed = new Span();
+        attributed.spanId = "span-1";
+        attributed.providerId = "provider-promax";
+        var plain = new Span();
+        plain.spanId = "span-2";
+        when(service.traceService.spans("trace-1")).thenReturn(List.of(attributed, plain));
+        var provider = new GatewayProviderConfig();
+        provider.id = "provider-promax";
+        provider.name = "deepseek-3p-promax";
+        when(service.gatewayProviderStore.get("provider-promax")).thenReturn(Optional.of(provider));
+
+        var spans = service.spans("trace-1").spans;
+
+        assertEquals("deepseek-3p-promax", spans.get(0).providerName);
+        assertEquals("provider-promax", spans.get(0).providerId);
+        assertNull(spans.get(1).providerId);
+        assertNull(spans.get(1).providerName);
+    }
+
     private TraceWebServiceImpl service(String userId) {
         var service = new TraceWebServiceImpl();
+        service.gatewayProviderStore = mock(GatewayProviderStore.class);
         service.traceService = mock(TraceService.class);
         service.traceAccessControl = mock(TraceAccessControl.class);
         service.traceVisibilityResolver = mock(TraceVisibilityResolver.class);

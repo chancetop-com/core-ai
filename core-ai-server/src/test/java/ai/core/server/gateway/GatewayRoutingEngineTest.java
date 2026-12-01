@@ -287,6 +287,57 @@ class GatewayRoutingEngineTest {
                 .filter(view -> "no-window".equals(view.id())).findFirst().orElseThrow().contextWindow());
     }
 
+    @Test
+    void registeredRouteResolvesAliasToItsProviderAndUpstreamModel() {
+        var alias = model("deepseek-flash-3p-promax", false, 100);
+        alias.upstreamModel = "deepseek-flash";
+
+        var route = engine(List.of(alias)).registeredRoute("deepseek-flash-3p-promax");
+
+        assertEquals("provider-1", route.provider().id);
+        assertEquals("provider-1", route.provider().name);
+        assertEquals("deepseek-flash", route.upstreamModel());
+    }
+
+    @Test
+    void registeredRouteResolvesProviderPrefixedAlias() {
+        var alias = model("deepseek-flash-3p-promax", false, 100);
+        alias.upstreamModel = "deepseek-flash";
+
+        var route = engine(List.of(alias), "deepseek/").registeredRoute("deepseek/deepseek-flash-3p-promax");
+
+        assertEquals("provider-1", route.provider().id);
+        assertEquals("deepseek-flash", route.upstreamModel());
+    }
+
+    @Test
+    void registeredRouteIsNullForUnknownDisabledOrBlankModel() {
+        var disabled = model("disabled-alias", false, 100);
+        disabled.enabled = Boolean.FALSE;
+        var engine = engine(List.of(model("known", false, 100), disabled));
+
+        assertNull(engine.registeredRoute("unknown"));
+        assertNull(engine.registeredRoute("disabled-alias"));
+        assertNull(engine.registeredRoute(" "));
+        assertNull(engine.registeredRoute(null));
+    }
+
+    @Test
+    void registeredRouteIsNullWhenAliasIsServedByMoreThanOneProvider() {
+        var first = model("shared-alias", false, 100);
+        var second = model("shared-alias", false, 200);
+        second.id = "shared-alias-2";
+        second.providerId = "provider-2";
+        var other = provider(null);
+        other.id = "provider-2";
+        other.name = "provider-2";
+        var engine = new GatewayRoutingEngine();
+        engine.providerStore = GatewayStoreTestSupport.providerStore(List.of(provider(null), other));
+        engine.modelStore = GatewayStoreTestSupport.modelStore(List.of(first, second));
+
+        assertNull(engine.registeredRoute("shared-alias"));
+    }
+
     private GatewayRoutingEngine engine(List<GatewayModelConfig> models) {
         return engine(models, null);
     }

@@ -218,9 +218,7 @@ function TraceHeader({ trace, spans, mode, onClose, readOnly }: {
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             {trace.agentName && <NeutralChip>{trace.agentName}</NeutralChip>}
             {trace.model && (
-              <NeutralChip mono>
-                {trace.model}{trace.resolvedModel && trace.resolvedModel !== trace.model ? ` → ${trace.resolvedModel}` : ''}
-              </NeutralChip>
+              <ModelChips model={trace.model} resolvedModel={trace.resolvedModel} providerName={trace.providerName} />
             )}
             {workflowRunId && <NeutralChip mono>workflow run {workflowRunId.slice(0, 8)}</NeutralChip>}
             {workflowNodeId && <NeutralChip mono>node {workflowNodeId}</NeutralChip>}
@@ -580,9 +578,7 @@ function SpanInspector({ span, parentSpan, loading, readOnly }: { span: Span; pa
         )}
         <div className="flex flex-wrap gap-2 mt-3">
           {span.model && (
-            <NeutralChip mono>
-              {span.model}{span.resolvedModel && span.resolvedModel !== span.model ? ` → ${span.resolvedModel}` : ''}
-            </NeutralChip>
+            <ModelChips model={span.model} resolvedModel={span.resolvedModel} providerName={span.providerName} />
           )}
           <NeutralChip><Clock size={11} /> {formatDuration(span.durationMs)}</NeutralChip>
           {(span.inputTokens || span.outputTokens) ? (
@@ -937,6 +933,19 @@ function NeutralChip({ children, mono }: { children: ReactNode; mono?: boolean }
       style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
       {children}
     </span>
+  );
+}
+
+// The served model is the name the upstream reported; it differs from the requested one when an alias maps
+// to a renamed upstream model or a failover answered, so it is labelled rather than drawn as an arrow.
+function ModelChips({ model, resolvedModel, providerName }: { model: string; resolvedModel?: string; providerName?: string }) {
+  const served = resolvedModel && resolvedModel !== model ? resolvedModel : '';
+  return (
+    <>
+      <NeutralChip mono><span className="opacity-60">requested</span><span>{model}</span></NeutralChip>
+      {served && <NeutralChip mono><span className="opacity-60">served</span><span>{served}</span></NeutralChip>}
+      {providerName && <NeutralChip><span className="opacity-60">provider</span><span>{providerName}</span></NeutralChip>}
+    </>
   );
 }
 
