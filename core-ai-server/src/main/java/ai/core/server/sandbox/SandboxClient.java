@@ -3,8 +3,9 @@ package ai.core.server.sandbox;
 import ai.core.agent.ExecutionContext;
 import ai.core.internal.http.CustomHTTPClientImpl;
 import ai.core.sandbox.SandboxBinding;
-import ai.core.sandbox.SandboxFile;
 import ai.core.sandbox.SandboxConstants;
+import ai.core.sandbox.SandboxFile;
+import ai.core.sandbox.SandboxHealth;
 import ai.core.tool.ToolCallResult;
 import core.framework.http.ContentType;
 import core.framework.http.HTTPClient;
@@ -12,7 +13,6 @@ import core.framework.http.HTTPMethod;
 import core.framework.http.HTTPRequest;
 import core.framework.http.HTTPResponse;
 import core.framework.json.JSON;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,7 +28,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -36,13 +35,28 @@ import java.util.UUID;
  * @author stephen
  */
 public class SandboxClient {
+    public static final String JOB_PROTOCOL_HEADER = "X-Job-Protocol";
+    public static final String JOB_PROTOCOL_V2 = "2";
+    private static final long LEGACY_ASYNC_MAX_TIMEOUT_MS = 600_000L;
+    private static final long DEFAULT_LONG_JOB_MAX_TIMEOUT_MS = 7_200_000L;
+    private static volatile boolean longJobEnabled = true;
+    private static volatile long longJobMaxTimeoutMs = DEFAULT_LONG_JOB_MAX_TIMEOUT_MS;
     private static final Logger LOGGER = LoggerFactory.getLogger(SandboxClient.class);
+
+    public static void configureLongJobPolicy(boolean enabled, long maxTimeoutMs) {
+        longJobEnabled = enabled;
+        if (maxTimeoutMs > 0) {
+            longJobMaxTimeoutMs = maxTimeoutMs;
+        }
+    }
 
     private final String baseUrl;
     private final String ip;
     private final int port;
     private final HTTPClient httpClient;
     private final HTTPClient probeClient;
+    private final HTTPClient pollClient;
+    private final HTTPClient cancelClient;
     private final HttpClient fileClient;
 
     public SandboxClient(String ip, int port, int timeoutSeconds) {
@@ -58,6 +72,16 @@ public class SandboxClient {
         this.probeClient = HTTPClient.builder()
                 .connectTimeout(Duration.ofSeconds(2))
                 .timeout(Duration.ofSeconds(3))
+                .build();
+        // B-1: dedicated short-timeout HTTP clients for async task polling & cancel so a dead pod
+        // never blocks the shared async-tool-task-poll scheduler for 1800s.
+        this.pollClient = HTTPClient.builder()
+                .connectTimeout(Duration.ofSeconds(2))
+                .timeout(Duration.ofSeconds(5))
+                .build();
+        this.cancelClient = HTTPClient.builder()
+                .connectTimeout(Duration.ofSeconds(2))
+                .timeout(Duration.ofSeconds(10))
                 .build();
         this.fileClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3))
@@ -126,15 +150,25 @@ public class SandboxClient {
         try {
             var request = new SandboxRuntimeProtocol.ExecuteRequest();
             request.tool = toolName;
-            request.arguments = arguments;
+            String effectiveArguments = arguments;
+            String clientJobId = null;
+            Long requestedTimeoutMs = SandboxResponseParser.extractRequestedTimeoutMs(arguments);
+            if (SandboxResponseParser.isAsyncArguments(arguments)) {
+                clientJobId = "st-" + UUID.randomUUID();
+                request.clientJobId = clientJobId;
+                long serverCap = longJobEnabled ? longJobMaxTimeoutMs : LEGACY_ASYNC_MAX_TIMEOUT_MS;
+                effectiveArguments = SandboxResponseParser.clampAsyncArgumentsTimeout(arguments, serverCap);
+            }
+            request.arguments = effectiveArguments;
             var requestJson = JSON.toJSON(request);
 
             var url = baseUrl + "/execute";
             var req = new HTTPRequest(HTTPMethod.POST, url);
+            req.headers.put(JOB_PROTOCOL_HEADER, JOB_PROTOCOL_V2);
             req.body(requestJson, ContentType.APPLICATION_JSON);
 
             var response = httpClient.execute(req);
-            return parseResponse(response.text(), System.currentTimeMillis() - startTime, true);
+            return SandboxResponseParser.parseResponse(baseUrl, response.text(), System.currentTimeMillis() - startTime, true, clientJobId, requestedTimeoutMs);
         } catch (Exception e) {
             LOGGER.error("sandbox runtime request failed: url={}, tool={}", baseUrl, toolName, e);
             throw e;
@@ -164,17 +198,31 @@ public class SandboxClient {
         LOGGER.info("materialized skill to sandbox: name={}, version={}, size={}bytes", name, version, archiveBytes.length);
     }
 
+    /**
+     * B-1: Uses dedicated short-timeout {@code pollClient} (2s connect / 5s read). Transport errors and
+     * transient 502/503/504/5xx responses MUST return {@code null} (unreachable) so consecutiveMisses handles
+     * retries — never a terminal {@code FAILED} result.
+     */
     public ToolCallResult pollTask(String taskId) {
         var startTime = System.currentTimeMillis();
         try {
             var url = baseUrl + "/tasks/" + taskId;
             var req = new HTTPRequest(HTTPMethod.GET, url);
-            var response = httpClient.execute(req);
-            return parseResponse(response.text(), System.currentTimeMillis() - startTime, false);
+            req.headers.put(JOB_PROTOCOL_HEADER, JOB_PROTOCOL_V2);
+            var response = pollClient.execute(req);
+            var duration = System.currentTimeMillis() - startTime;
+            if (response.statusCode == 404) {
+                return ToolCallResult.failed("task not found: " + taskId).withDuration(duration);
+            }
+            if (response.statusCode == 502 || response.statusCode == 503 || response.statusCode == 504
+                    || response.statusCode != 200) {
+                LOGGER.warn("sandbox task poll transient HTTP {}: url={}, taskId={}", response.statusCode, baseUrl, taskId);
+                return null;
+            }
+            return SandboxResponseParser.parseResponse(baseUrl, response.text(), duration, false, null, null);
         } catch (Exception e) {
-            LOGGER.error("sandbox task poll failed: url={}, taskId={}", baseUrl, taskId, e);
-            return ToolCallResult.hardFailed("Failed to poll task: " + e.getMessage(), e)
-                    .withDuration(System.currentTimeMillis() - startTime);
+            LOGGER.warn("sandbox task poll unreachable: url={}, taskId={}, error={}", baseUrl, taskId, e.getMessage());
+            return null;
         }
     }
 
@@ -183,7 +231,8 @@ public class SandboxClient {
         try {
             var url = baseUrl + "/tasks/" + taskId + "/cancel";
             var req = new HTTPRequest(HTTPMethod.POST, url);
-            var response = httpClient.execute(req);
+            req.headers.put(JOB_PROTOCOL_HEADER, JOB_PROTOCOL_V2);
+            var response = cancelClient.execute(req);
             var duration = System.currentTimeMillis() - startTime;
             if (response.statusCode == 404) {
                 return ToolCallResult.failed("task not found: " + taskId).withDuration(duration);
@@ -192,11 +241,15 @@ public class SandboxClient {
                 return ToolCallResult.failed("SANDBOX_TASK_CANCEL_UNSUPPORTED: sandbox runtime does not support cancel")
                         .withDuration(duration);
             }
-            return parseResponse(response.text(), duration, false);
+            if (response.statusCode == 502 || response.statusCode == 503 || response.statusCode == 504
+                    || response.statusCode != 200) {
+                LOGGER.warn("sandbox task cancel transient HTTP {}: url={}, taskId={}", response.statusCode, baseUrl, taskId);
+                return null;
+            }
+            return SandboxResponseParser.parseResponse(baseUrl, response.text(), duration, false, null, null);
         } catch (Exception e) {
-            LOGGER.error("sandbox task cancel failed: url={}, taskId={}", baseUrl, taskId, e);
-            return ToolCallResult.hardFailed("Failed to cancel task: " + e.getMessage(), e)
-                    .withDuration(System.currentTimeMillis() - startTime);
+            LOGGER.warn("sandbox task cancel unreachable: url={}, taskId={}, error={}", baseUrl, taskId, e.getMessage());
+            return null;
         }
     }
 
@@ -268,59 +321,16 @@ public class SandboxClient {
         return response.headers.get(name);
     }
 
-    @SuppressFBWarnings("REC_CATCH_EXCEPTION")
-    private ToolCallResult parseResponse(String responseBody, long durationMs, boolean namespacePendingTask) {
-        try {
-            var response = JSON.fromJSON(SandboxRuntimeProtocol.ExecuteResponse.class, responseBody);
-            var status = response.status == null ? "" : response.status.toLowerCase(Locale.ROOT);
-            return switch (status) {
-                case "completed" -> ToolCallResult.completed(response.result)
-                        .withDuration(durationMs)
-                        .withStats("sandboxStatus", "completed");
-                case "failed" -> ToolCallResult.failed(response.result)
-                        .withDuration(durationMs)
-                        .withStats("sandboxStatus", "failed");
-                case "cancelled" -> ToolCallResult.failed(cancelledMessage(response.result))
-                        .withDuration(durationMs)
-                        .withStats("sandboxStatus", "cancelled")
-                        .withStats("taskStatus", "cancelled");
-                case "timeout" -> ToolCallResult.hardFailed("Sandbox execution timeout: " + response.result)
-                        .withDuration(durationMs)
-                        .withStats("sandboxStatus", "timeout");
-                case "pending" -> pendingResult(response.taskId, durationMs, namespacePendingTask);
-                default -> ToolCallResult.hardFailed("Unknown sandbox response: " + response.status)
-                        .withDuration(durationMs);
-            };
-        } catch (Exception e) {
-            return ToolCallResult.hardFailed("Failed to parse sandbox response: " + e.getMessage(), e)
-                    .withDuration(durationMs);
-        }
-    }
-
-    private String cancelledMessage(String detail) {
-        if (detail == null || detail.isBlank()) return "CANCELLED: task cancelled";
-        return detail.startsWith("CANCELLED") ? detail : "CANCELLED: " + detail;
-    }
-
-    /** A runtime task id is only runtime-local; give the agent a server id and keep the raw one for the relay. */
-    private ToolCallResult pendingResult(String runtimeTaskId, long durationMs, boolean namespacePendingTask) {
-        var agentTaskId = namespacePendingTask ? "st-" + UUID.randomUUID() : runtimeTaskId;
-        var result = ToolCallResult.pending(agentTaskId, "Async task submitted: " + agentTaskId)
-                .withDuration(durationMs)
-                .withStats("sandboxStatus", "pending")
-                .withStats("taskId", agentTaskId);
-        if (namespacePendingTask) {
-            result.withStats("sandboxTask", "true").withStats("sandboxTaskId", runtimeTaskId);
-        }
-        return result;
-    }
-
     public void close() {
-        if (httpClient instanceof CustomHTTPClientImpl) {
-            ((CustomHTTPClientImpl) httpClient).close();
-        }
-        if (probeClient instanceof CustomHTTPClientImpl) {
-            ((CustomHTTPClientImpl) probeClient).close();
+        closeQuietly(httpClient);
+        closeQuietly(probeClient);
+        closeQuietly(pollClient);
+        closeQuietly(cancelClient);
+    }
+
+    private void closeQuietly(HTTPClient client) {
+        if (client instanceof CustomHTTPClientImpl custom) {
+            custom.close();
         }
     }
 
@@ -377,13 +387,28 @@ public class SandboxClient {
      * unreachable runtime, a non-200 response, or a runtime old enough to predate the flag.
      */
     public Boolean hubBound() {
+        var health = health();
+        return health != null ? health.bound() : null;
+    }
+
+    public SandboxHealth health() {
         try {
             var response = probeClient.execute(new HTTPRequest(HTTPMethod.GET, baseUrl + "/health"));
             if (response.statusCode != 200) {
                 LOGGER.warn("sandbox health probe failed: url={}, status={}", baseUrl, response.statusCode);
                 return null;
             }
-            return JSON.fromJSON(SandboxRuntimeProtocol.HealthResponse.class, response.text()).bound;
+            var h = JSON.fromJSON(SandboxRuntimeProtocol.HealthResponse.class, response.text());
+            return new SandboxHealth(
+                    h.bound,
+                    h.syncMaxTimeoutMs != null ? h.syncMaxTimeoutMs : 600_000L,
+                    h.asyncMaxTimeoutMs != null ? h.asyncMaxTimeoutMs : 600_000L,
+                    h.asyncDefaultTimeoutMs != null ? h.asyncDefaultTimeoutMs : 120_000L,
+                    h.asyncRetentionMs != null ? h.asyncRetentionMs : 1_800_000L,
+                    h.maxAsyncTasks != null ? h.maxAsyncTasks : 5,
+                    h.runningAsyncTasks != null ? h.runningAsyncTasks : 0,
+                    h.tokenExpiresAt != null ? h.tokenExpiresAt : 0L
+            );
         } catch (Exception e) {
             LOGGER.warn("sandbox health probe failed: url={}, error={}", baseUrl, e.getMessage());
             return null;

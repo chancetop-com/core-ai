@@ -48,11 +48,13 @@ public class RuntimeGovernanceModule extends Module {
         // quota eviction never touches a session whose turn is still executing; an unreadable turn
         // state (Redis down) counts as busy, so eviction fails closed instead of interrupting work
         var turnStates = bean(TurnStateRegistry.class);
+        var asyncTasks = bean(ai.core.server.asynctask.AsyncToolTaskService.class);
+        // K4: protect active Warm-Pool sandboxes with running async jobs from quota eviction, matching WorkspaceService
         bean(SandboxService.class).sessionBusy = sessionId ->
-                turnStates.liveness(sessionId) != TurnStateRegistry.TurnLiveness.NOT_RUNNING;
+                turnStates.liveness(sessionId) != TurnStateRegistry.TurnLiveness.NOT_RUNNING
+                        || asyncTasks.hasOpenSandboxTask(sessionId);
         // the workspace lease and the sleeper read the same global turn state: a lease whose session is
         // no longer running a turn is stealable, and an idle runtime is never slept mid-turn
-        var asyncTasks = bean(ai.core.server.asynctask.AsyncToolTaskService.class);
         bean(ai.core.server.workspace.WorkspaceService.class).sessionBusy = sessionId ->
                 turnStates.liveness(sessionId) != TurnStateRegistry.TurnLiveness.NOT_RUNNING
                         || asyncTasks.hasOpenSandboxTask(sessionId);

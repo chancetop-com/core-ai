@@ -40,6 +40,7 @@ import java.time.Instant;
  */
 public class SandboxHubWebServiceImpl implements SandboxHubWebService {
     private static final String BEARER_PREFIX = "Bearer ";
+    private static final String JOB_ID_HEADER = "X-Core-AI-Job-Id";
     private static final int RPC_TIMEOUT_MARGIN_SECONDS = 5;
     private static final int MAX_CALL_TIMEOUT_SECONDS = (int) (SandboxConstants.MAX_TOOL_TIMEOUT_MS / 1000) + RPC_TIMEOUT_MARGIN_SECONDS;
     private static final Duration CATALOG_TIMEOUT = Duration.ofSeconds(60);
@@ -121,6 +122,7 @@ public class SandboxHubWebServiceImpl implements SandboxHubWebService {
         var payload = new SandboxHubCallCommandPayload();
         payload.name = name;
         payload.sandboxId = session.sandboxId();
+        payload.jobId = session.jobId();
         payload.arguments = request != null ? request.arguments : null;
         payload.timeoutSeconds = request != null ? request.timeoutSeconds : null;
         return JsonUtil.toJson(payload);
@@ -136,7 +138,8 @@ public class SandboxHubWebServiceImpl implements SandboxHubWebService {
     private SandboxHubSession session() {
         var principal = AuthContext.sandboxPrincipal(webContext);
         if (principal == null) throw new UnauthorizedException("sandbox session token required");
-        return new SandboxHubSession(principal.sessionId(), principal.userId(), principal.sandboxId(), expiresAt());
+        var jobId = webContext.request().header(JOB_ID_HEADER).map(String::trim).filter(s -> !s.isBlank()).orElse(null);
+        return new SandboxHubSession(principal.sessionId(), principal.userId(), principal.sandboxId(), expiresAt(), jobId);
     }
 
     private String expiresAt() {

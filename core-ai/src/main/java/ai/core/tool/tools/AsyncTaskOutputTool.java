@@ -23,13 +23,13 @@ public class AsyncTaskOutputTool extends ToolCall implements RuntimeWaitTool {
             (renders, assembly, video generation, async scripts) and background agents or commands launched
             with run_in_background=true.
 
-            Use action='wait' with task_id when your next step depends on the result: the turn pauses
-            without calling the model and resumes with the result as this call's output once the task
-            reaches a terminal state. It does not return an interim PENDING and does not start a second
-            reasoning turn. Waiting consumes the result and suppresses the automatic completion
-            notification. Pass timeout_ms only when you want a bounded wait; when it expires you get
-            WAIT_TIMEOUT and the task keeps running. Use action='poll' for an interim status; use
-            action='cancel' to stop a running task or background agent.
+            Use action='wait' with task_id for short bounded waits (up to 300000ms / 5 minutes per call for
+            sandbox jobs; up to 600000ms / 10 minutes for non-sandbox managed tasks). The turn pauses without
+            calling the model and resumes with the result once the task finishes. Waiting consumes the result
+            and suppresses the automatic completion notification. If the job will run longer than a few minutes,
+            finish this turn instead of waiting or sleeping — you will be notified automatically when it
+            completes or hits its budget limit. Use action='poll' for immediate non-blocking status and progress;
+            use action='cancel' to gracefully stop a running task or background agent.
 
             Statuses:
             - COMPLETED: Task finished successfully, result is included
@@ -163,8 +163,9 @@ public class AsyncTaskOutputTool extends ToolCall implements RuntimeWaitTool {
                             .required().enums(List.of("poll", "wait", "cancel")),
                     ToolCallParameters.ParamSpec.of(String.class, "task_id", "The task ID to poll, wait for or cancel").required(),
                     ToolCallParameters.ParamSpec.of(Integer.class, "timeout_ms",
-                            "For action='wait': optional bound in milliseconds; when it expires the call returns "
-                                    + "WAIT_TIMEOUT and the task keeps running. Omit to wait until the task is terminal.")
+                            "For action='wait': optional bound in milliseconds (sandbox jobs are capped at 300000ms / 5 minutes "
+                                    + "per wait slice; non-sandbox managed tasks at 600000ms / 10 minutes). When it expires the "
+                                    + "call returns WAIT_TIMEOUT and the task keeps running.")
                             .optional()
             ));
             var tool = new AsyncTaskOutputTool();

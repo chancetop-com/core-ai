@@ -74,6 +74,34 @@ public class SessionTokenService {
     }
 
     /**
+     * B-2: Re-mints when past half-life, sandbox changed, OR when local pod memory lost its
+     * {@code minted} record (after a server rolling restart / pod takeover) and {@code userId} is known.
+     * If {@code runtimeTokenExpiresAt > 0} and still well above half-life, records it in local memory
+     * and skips the round trip; otherwise proactively mints a fresh token.
+     */
+    public MintedToken ensureFreshToken(String sessionId, String userId, String sandboxId, int ttlSeconds,
+                                        long runtimeTokenExpiresAt) {
+        var current = minted.get(sessionId);
+        if (current != null) {
+            if (current.sandboxId().equals(sandboxId) && current.halfLifeEnd() > epochSeconds()) {
+                return null;
+            }
+            var effectiveUser = userId != null && !userId.isBlank() ? userId : current.userId();
+            return mint(sessionId, effectiveUser, sandboxId, ttlSeconds);
+        }
+        if (userId == null || userId.isBlank()) {
+            return null;
+        }
+        long now = epochSeconds();
+        if (runtimeTokenExpiresAt > 0 && runtimeTokenExpiresAt - now > ttlSeconds / 2L) {
+            long estimatedIat = Math.max(0L, runtimeTokenExpiresAt - ttlSeconds);
+            minted.put(sessionId, new Minted(userId, sandboxId, estimatedIat, runtimeTokenExpiresAt));
+            return null;
+        }
+        return mint(sessionId, userId, sandboxId, ttlSeconds);
+    }
+
+    /**
      * Verifies signature and expiry; the caller is responsible for checking that the token's
      * sandbox is still the one bound to the session.
      *

@@ -25,6 +25,7 @@ import ai.core.session.transcript.TranscriptInput;
 import ai.core.session.transcript.TranscriptKinds;
 import ai.core.session.transcript.TranscriptRecorder;
 import ai.core.session.transcript.TranscriptUsage;
+import ai.core.tool.ToolCallAsyncTaskManager;
 import ai.core.tool.tools.GetVideoStatusTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -337,6 +338,10 @@ public class InProcessAgentSession implements AgentSession {
         debug("agent run starting");
         String result;
         var context = agent.getExecutionContext();
+        var asyncTasks = context.getAsyncTaskManager();
+        if (asyncTasks != null) {
+            asyncTasks.onUserMessage(sessionId);
+        }
         var lastMessage = values.getLast();
         var newVariables = lastMessage.variables();
         if (newVariables != null && !newVariables.isEmpty()) {
@@ -378,6 +383,8 @@ public class InProcessAgentSession implements AgentSession {
         var xml = String.join("\n", values.stream().map(SessionCommandQueue.QueuedMessage::value).toList());
         debug("injecting task notifications");
         String result;
+        var context = agent.getExecutionContext();
+        ToolCallAsyncTaskManager.setTaskNotificationTurn(context, true);
         beginTaskTurn(values);
         try {
             agent.injectUserMessage(xml);
@@ -386,6 +393,7 @@ public class InProcessAgentSession implements AgentSession {
             if (!dispatchMaxTurns(e, before, null)) throw e;
             return;
         } finally {
+            ToolCallAsyncTaskManager.setTaskNotificationTurn(context, false);
             Thread.interrupted();
         }
         if (agent.isCancelled()) {

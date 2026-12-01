@@ -213,6 +213,15 @@ public class Agent extends Node<Agent> {
         return getToolExecutor().executeWithoutLifecycle(tool, functionCall, context);
     }
 
+    /**
+     * Runs one tool outside any turn with trace isolation: does NOT attach tool spans to this agent's
+     * {@code lastLLMSpanContext}. Used by background sandbox jobs so bulk SDK calls never pollute the
+     * main conversation trace.
+     */
+    public ToolCallResult executeToolOutsideTurnIsolated(ToolCall tool, FunctionCall functionCall, ExecutionContext context) {
+        return getToolExecutor().executeWithoutLifecycleIsolated(tool, functionCall, context);
+    }
+
     private ToolExecutor getToolExecutor() {
         if (toolExecutor == null) {
             toolExecutor = new ToolExecutor(agentLifecycles, getTracer(), this::updateNodeStatus,

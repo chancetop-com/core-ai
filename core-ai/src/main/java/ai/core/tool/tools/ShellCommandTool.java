@@ -58,8 +58,8 @@ public class ShellCommandTool extends ToolCall {
              - If your command will create new directories or files, first use this tool to run `ls` to verify the parent directory exists and is the correct location.
              - Always quote file paths that contain spaces with double quotes in your command (e.g., cd "path with spaces/file.txt")
              - Try to maintain your current working directory throughout the session by using absolute paths and avoiding usage of `cd`. You may use `cd` if the User explicitly requests it. In particular, never prepend `cd <current-directory>` to a `git` command — `git` already operates on the current working tree, and the compound triggers a permission prompt.
-             - You may specify an optional timeout in milliseconds (up to 600000ms / 10 minutes). By default, your command will timeout after ${default_timeout_ms}ms (${default_timeout_minutes} minutes).
-             - You can use the `run_in_background` parameter to run the command in the background. Only use this if you don't need the result immediately and are OK being notified when the command completes later. You do not need to check the output right away - you'll be notified when it finishes. You do not need to use '&' at the end of the command when using this parameter.
+             - You may specify an optional timeout in milliseconds: synchronous commands default to ${default_timeout_ms}ms (${default_timeout_minutes} minutes) and are capped at 600000ms (10 minutes). When `run_in_background=true`, the job budget is negotiated with the sandbox runtime up to its policy cap (typically 7200000ms / 2 hours).
+             - You can use the `run_in_background` parameter to run a long command as an async sandbox job. If the job will take more than a few minutes, finish your turn and inform the user — you will be notified automatically when it completes or reaches its budget limit. For short bounded waits (up to 300000ms / 5 minutes), use `async_task_output(action='wait', task_id=...)`; for immediate non-blocking progress checks, use `async_task_output(action='poll', task_id=...)`. Never use `sleep` to poll a background job, and do not append '&' to the command when using `run_in_background=true`.
              - When issuing multiple commands:
               - If the commands are independent and can run in parallel, make multiple Bash tool calls in a single message. Example: if you need to run "git status" and "git diff", send a single message with two Bash tool calls in parallel.
               - If the commands depend on each other and must run sequentially, use a single Bash call with '&&' to chain them together.
@@ -307,6 +307,9 @@ public class ShellCommandTool extends ToolCall {
     public long getRequestedTimeoutMs(String arguments) {
         try {
             var argsMap = parseArguments(arguments);
+            if (Boolean.TRUE.equals(argsMap.get("run_in_background"))) {
+                return 10_000L;
+            }
             var requested = argsMap.get("timeout");
             if (requested instanceof Number number) {
                 return Math.min(MAX_TIMEOUT_MILLISECONDS, Math.max(1, number.longValue()));
@@ -319,16 +322,21 @@ public class ShellCommandTool extends ToolCall {
 
     @Override
     public BudgetProfile budgetProfile(String arguments, ExecutionContext context) {
-        var requested = getRequestedTimeoutMs(arguments);
         try {
-            var command = getStringValue(parseArguments(arguments), "command");
+            var argsMap = parseArguments(arguments);
+            if (Boolean.TRUE.equals(argsMap.get("run_in_background"))) {
+                return BudgetProfile.cheap(10_000L);
+            }
+            var requested = getRequestedTimeoutMs(arguments);
+            var command = getStringValue(argsMap, "command");
             if (command != null && BashReadOnlyChecker.isReadOnly(command)) {
                 return BudgetProfile.cheap(requested);
             }
+            return BudgetProfile.expensive(requested);
         } catch (RuntimeException ignored) {
             // malformed arguments are rejected by the normal validation path
         }
-        return BudgetProfile.expensive(requested);
+        return BudgetProfile.expensive(DEFAULT_TIMEOUT_MILLISECONDS);
     }
 
     protected ToolCallResult doExecute(String text, ExecutionContext context) {
@@ -415,7 +423,9 @@ public class ShellCommandTool extends ToolCall {
             this.concurrencyGroup(ConcurrencyGroupType.SHELL_COMMAND.getTypeName());
             this.parameters(ToolCallParameters.of(
                     ToolCallParameters.ParamSpec.of(String.class, "workspace", "Working directory for command execution"),
-                    ToolCallParameters.ParamSpec.of(Integer.class, "timeout", "Optional timeout in milliseconds (max 600000)"),
+                    ToolCallParameters.ParamSpec.of(Integer.class, "timeout",
+                            "Optional timeout in milliseconds (sync commands: default 120000, max 600000; "
+                                    + "run_in_background=true: negotiated up to the sandbox async job cap, typically 7200000 / 2h)"),
                     ToolCallParameters.ParamSpec.of(String.class, "command", "The command to execute").required(),
                     ToolCallParameters.ParamSpec.of(String.class, "description", "Clear, concise description of what this command does in active voice. Never use words like \\\"complex\\\" or \\\"risk\\\" in the description - just describe what it does.\\n\\nFor simple commands (git, npm, standard CLI tools), keep it brief (5-10 words):\\n- ls \\u2192 \\\"List files in current directory\\\"\\n- git status \\u2192 \\\"Show working tree status\\\"\\n- npm install \\u2192 \\\"Install package dependencies\\\"\\n\\nFor commands that are harder to parse at a glance (piped commands, obscure flags, etc.), add enough context to clarify what it does:\\n- find . -name \\\"*.tmp\\\" -exec rm {} \\\\; \\u2192 \\\"Find and delete all .tmp files recursively\\\"\\n- git reset --hard origin/main \\u2192 \\\"Discard all local changes and match remote main\\\"\\n- curl -s url | jq '.data[]' \\u2192 \\\"Fetch JSON from URL and extract data array elements\\"),
                     ToolCallParameters.ParamSpec.of(Boolean.class, "run_in_background", "Set to true to run this command in the background. Use Read to read the output later."),

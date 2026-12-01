@@ -6,6 +6,7 @@ import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxBinding;
 import ai.core.sandbox.SandboxConfig;
 import ai.core.sandbox.SandboxFile;
+import ai.core.sandbox.SandboxHealth;
 import ai.core.sandbox.SandboxProvider;
 import ai.core.sandbox.SandboxStatus;
 import ai.core.server.workspace.WorkspaceBindingRecord;
@@ -202,6 +203,13 @@ public class WorkspaceSandbox implements Sandbox {
         synchronized (lock) {
             if (delegate != null) return delegate.hubBound();
             return pendingBinding == null ? null : Boolean.FALSE;
+        }
+    }
+
+    @Override
+    public SandboxHealth health() {
+        synchronized (lock) {
+            return delegate != null ? delegate.health() : null;
         }
     }
 

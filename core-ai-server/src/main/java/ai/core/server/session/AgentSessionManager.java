@@ -63,16 +63,11 @@ public class AgentSessionManager {
     private final ConcurrentMap<String, InProcessAgentSession> sessions = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, Long> sessionLastActivity = new ConcurrentHashMap<>();
     public final SessionRuntimeStats runtimeStats = new SessionRuntimeStats(sessions, sessionLastActivity);
-    @Inject
-    ToolRegistryService toolRegistryService;
-    @Inject
-    PermissionService permissionService;
-    @Inject
-    ScopedSkillProvider scopedSkillProvider;
-    @Inject
-    AgentDefinitionStore agentDefinitionStore;
-    @Inject
-    UserStore userStore;
+    @Inject ToolRegistryService toolRegistryService;
+    @Inject PermissionService permissionService;
+    @Inject ScopedSkillProvider scopedSkillProvider;
+    @Inject AgentDefinitionStore agentDefinitionStore;
+    @Inject UserStore userStore;
     @Inject SkillService skillService;
     @Inject SkillTelemetryBuffer skillTelemetryBuffer;
     @Inject SkillTelemetryService skillTelemetryService;
@@ -95,18 +90,12 @@ public class AgentSessionManager {
     @Inject TurnStateRegistry turnStateRegistry;
     @Inject ChannelRegistry channelRegistry;
     @Inject SubAgentAssembler subAgentAssembler;
-    @Inject
-    AgentMemoryExperimentService memoryExperimentService;
-    @Inject
-    SystemSettingsService systemSettingsService;
-    @Inject
-    SessionAgentHelper sessionAgentHelper;
-    @Inject
-    ApiUserQuotaService apiUserQuotaService;
-    @Inject
-    ai.core.schedule.ScheduledTaskStore scheduledTaskStore;
-    @Inject
-    ai.core.server.asynctask.AsyncToolTaskService asyncToolTaskService;
+    @Inject AgentMemoryExperimentService memoryExperimentService;
+    @Inject SystemSettingsService systemSettingsService;
+    @Inject SessionAgentHelper sessionAgentHelper;
+    @Inject ApiUserQuotaService apiUserQuotaService;
+    @Inject ai.core.schedule.ScheduledTaskStore scheduledTaskStore;
+    @Inject ai.core.server.asynctask.AsyncToolTaskService asyncToolTaskService;
     @Inject SessionActivityRegistry sessionActivityRegistry;
     @Inject AgentMemoryService agentMemoryService;
     @Inject SessionSearchService sessionSearchService;
@@ -289,7 +278,12 @@ public class AgentSessionManager {
     // Called while idle and every few seconds during a turn: the activity touch keeps cleanupIdleSessions from closing a working session.
     void onSessionHeartbeat(String sessionId, InProcessAgentSession session) {
         sessionAgentHelper.renewSessionOwnership(sessionId);
-        if (session.isTurnRunning()) touchActivity(sessionId);
+        if (hasActiveWork(sessionId, session)) touchActivity(sessionId);
+    }
+
+    boolean hasActiveWork(String sessionId, InProcessAgentSession session) {
+        if (session != null && (session.isTurnRunning() || session.hasDeferredWork())) return true;
+        return asyncToolTaskService != null && asyncToolTaskService.hasOpenSandboxTask(sessionId);
     }
     public InProcessAgentSession getSession(String sessionId) {
         return getSession(sessionId, null);
@@ -399,6 +393,11 @@ public class AgentSessionManager {
             if (entry.getValue() >= threshold) continue;
             if (ownershipRegistry != null && !ownershipRegistry.isOwner(sessionId)) {
                 sessionLastActivity.remove(sessionId);
+                continue;
+            }
+            if (hasActiveWork(sessionId, sessions.get(sessionId))) {
+                touchActivity(sessionId);
+                if (ownershipRegistry != null) ownershipRegistry.claimOrRenew(sessionId);
                 continue;
             }
             var durableActivity = sessionActivityRegistry != null ? sessionActivityRegistry.lastActivity(sessionId) : 0L;

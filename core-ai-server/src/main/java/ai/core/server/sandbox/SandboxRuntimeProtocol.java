@@ -32,6 +32,8 @@ public final class SandboxRuntimeProtocol {
         public String tool;
         @Property(name = "arguments")
         public String arguments;
+        @Property(name = "client_job_id")
+        public String clientJobId;
     }
 
     public static class HealthResponse {
@@ -39,6 +41,20 @@ public final class SandboxRuntimeProtocol {
         public String status;
         @Property(name = "bound")
         public Boolean bound;
+        @Property(name = "sync_max_timeout_ms")
+        public Long syncMaxTimeoutMs;
+        @Property(name = "async_max_timeout_ms")
+        public Long asyncMaxTimeoutMs;
+        @Property(name = "async_default_timeout_ms")
+        public Long asyncDefaultTimeoutMs;
+        @Property(name = "async_retention_ms")
+        public Long asyncRetentionMs;
+        @Property(name = "max_async_tasks")
+        public Integer maxAsyncTasks;
+        @Property(name = "running_async_tasks")
+        public Integer runningAsyncTasks;
+        @Property(name = "token_expires_at")
+        public Long tokenExpiresAt;
     }
 
     public static class ExecuteResponse {
@@ -50,6 +66,34 @@ public final class SandboxRuntimeProtocol {
         public String taskId;
         @Property(name = "duration_ms")
         public Long durationMs;
+        @Property(name = "job_state")
+        public String jobState;
+        @Property(name = "started_at_ms")
+        public Long startedAtMs;
+        @Property(name = "deadline_at_ms")
+        public Long deadlineAtMs;
+        @Property(name = "effective_timeout_ms")
+        public Long effectiveTimeoutMs;
+        @Property(name = "policy_cap_ms")
+        public Long policyCapMs;
+        @Property(name = "budget_clamped")
+        public Boolean budgetClamped;
+        @Property(name = "log_path")
+        public String logPath;
+        @Property(name = "log_bytes")
+        public Long logBytes;
+        @Property(name = "last_output_at_ms")
+        public Long lastOutputAtMs;
+        @Property(name = "tail_excerpt")
+        public String tailExcerpt;
+        @Property(name = "checkpoint_path")
+        public String checkpointPath;
+        @Property(name = "checkpoint_exists")
+        public Boolean checkpointExists;
+        @Property(name = "exit_code")
+        public Integer exitCode;
+        @Property(name = "graceful_exit")
+        public Boolean gracefulExit;
     }
 
     public static class McpStartRequest {

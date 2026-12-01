@@ -1,5 +1,6 @@
 package ai.core.tool;
 
+import ai.core.agent.ExecutionContext;
 import ai.core.persistence.PersistenceProvider;
 import ai.core.tool.tools.AsyncTaskOutputTool;
 import ai.core.tool.wait.TaskCompletionRegistry;
@@ -12,11 +13,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Registry of long-running tool calls: every {@code ToolCallResult.pending} a tool returns is stored
@@ -28,8 +27,32 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * @author stephen
  */
 public class ToolCallAsyncTaskManager {
+    public static final String RESUME_STATE_PENDING = "PENDING";
+    public static final String RESUME_STATE_CONFIRMED = "CONFIRMED";
+    public static final String RESUME_STATE_CONSUMED = "CONSUMED";
+    public static final String RESUME_STATE_EXPIRED = "EXPIRED";
+    public static final String JOB_STATE_BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED";
+    public static final String JOB_STATE_LOST = "LOST";
+    public static final String JOB_STATE_CANCELLED = "CANCELLED";
+    public static final String JOB_STATE_COMPLETED = "COMPLETED";
+    public static final String JOB_STATE_FAILED = "FAILED";
+
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolCallAsyncTaskManager.class);
     private static final String TASK_PREFIX = "async_task:";
+    private static final String TASK_NOTIFICATION_TURN_KEY = ExecutionContext.INTERNAL_VARIABLE_PREFIX + "taskNotificationTurn";
+
+    public static void setTaskNotificationTurn(ExecutionContext context, boolean active) {
+        if (context == null) return;
+        if (active) {
+            context.getCustomVariables().put(TASK_NOTIFICATION_TURN_KEY, Boolean.TRUE);
+        } else {
+            context.getCustomVariables().remove(TASK_NOTIFICATION_TURN_KEY);
+        }
+    }
+
+    public static boolean isTaskNotificationTurn(ExecutionContext context) {
+        return context != null && Boolean.TRUE.equals(context.getCustomVariable(TASK_NOTIFICATION_TURN_KEY));
+    }
 
     private static boolean isOpen(AsyncTaskData data) {
         return data.status == ToolCallResult.Status.PENDING || data.status == ToolCallResult.Status.WAITING_FOR_INPUT;
@@ -39,27 +62,29 @@ public class ToolCallAsyncTaskManager {
         return data.status == ToolCallResult.Status.COMPLETED || data.status == ToolCallResult.Status.FAILED;
     }
 
-    /** Terminal, addressed to a session, and no one has confirmed that the session took it. */
     private static boolean isNotificationPending(AsyncTaskData data) {
         return data.sessionId != null && data.notifiedAtMs == null && isTerminal(data);
     }
 
     private final PersistenceProvider persistenceProvider;
     private final Map<String, ToolCall> toolRegistry = new HashMap<>();
-    private final List<TerminalListener> listeners = new CopyOnWriteArrayList<>();
     private final ManagedTaskCompletionBridge completionBridge = new ManagedTaskCompletionBridge();
     private final Map<String, Object> taskLocks = new ConcurrentHashMap<>();
-    /** Resolves a sandbox task; null means the host has no sandbox relay (tests / non-server hosts). */
+    private final AsyncTaskNotifier notifier;
+    private final ResumeConfirmationGuard resumeGuard;
+    private final SandboxAsyncTaskRunner sandboxRunner;
     public volatile SandboxTaskPoller sandboxTaskPoller;
-    /** Cancels a sandbox task; null means the host has no sandbox cancel relay. */
     public volatile SandboxTaskCanceller sandboxTaskCanceller;
-    /** Consecutive unreachable polls before a sandbox task is terminated as lost. */
-    public volatile int sandboxLostPolls = 3;
-    /** Poll interval while a waiter is actively blocked on a managed task. */
+    public volatile int sandboxLostPolls = 6;
     public volatile long waitPollIntervalMs = 500L;
+    public volatile boolean autoResumeEnabled = false;
+    public volatile long resumeConfirmationTtlMs = Duration.ofHours(24).toMillis();
 
     public ToolCallAsyncTaskManager(PersistenceProvider persistenceProvider) {
         this.persistenceProvider = persistenceProvider;
+        this.notifier = new AsyncTaskNotifier(this::loadData, this::save);
+        this.resumeGuard = new ResumeConfirmationGuard(persistenceProvider, this::taskLock, this::loadData, this::save);
+        this.sandboxRunner = new SandboxAsyncTaskRunner(completionBridge, this::save, notifier::notifyBudgetExhausted);
     }
 
     public void registerTool(ToolCall tool) {
@@ -71,7 +96,15 @@ public class ToolCallAsyncTaskManager {
     }
 
     public void addTerminalListener(TerminalListener listener) {
-        listeners.add(listener);
+        notifier.addTerminalListener(listener);
+    }
+
+    public void addTaskStateListener(TaskStateListener listener) {
+        notifier.addTaskStateListener(listener);
+    }
+
+    public void addBudgetExhaustedListener(BudgetExhaustedListener listener) {
+        notifier.addBudgetExhaustedListener(listener);
     }
 
     public void storeTask(ToolCallAsyncTask task) {
@@ -81,6 +114,9 @@ public class ToolCallAsyncTaskManager {
     public void storeTask(ToolCallAsyncTask task, String sessionId) {
         var data = AsyncTaskData.from(task);
         data.sessionId = sessionId;
+        if (Boolean.TRUE.equals(data.sandboxTask) && data.jobState == null) {
+            data.jobState = "RUNNING";
+        }
         save(data);
         completionBridge.register(task.taskId(), sessionId);
     }
@@ -95,6 +131,15 @@ public class ToolCallAsyncTaskManager {
 
     public boolean hasTaskData(String taskId) {
         return loadData(taskId).isPresent();
+    }
+
+    public boolean isSandboxTask(String taskId) {
+        var data = loadData(taskId).orElse(null);
+        return data != null && Boolean.TRUE.equals(data.sandboxTask);
+    }
+
+    public Optional<AsyncTaskData> loadTaskData(String taskId) {
+        return loadData(taskId);
     }
 
     public Optional<ToolCallAsyncTask> loadTask(String taskId) {
@@ -120,6 +165,7 @@ public class ToolCallAsyncTaskManager {
     public void deleteTask(String taskId) {
         persistenceProvider.delete(List.of(TASK_PREFIX + taskId));
         taskLocks.remove(taskId);
+        notifier.notifyDeleted(taskId);
         LOGGER.debug("Deleted async task: {}", taskId);
     }
 
@@ -127,15 +173,26 @@ public class ToolCallAsyncTaskManager {
         return listTasks().stream().filter(TaskSnapshot::open).map(TaskSnapshot::taskId).toList();
     }
 
+    public List<String> listOpenSandboxTaskIds(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return List.of();
+        return listTasks().stream()
+                .filter(t -> t.open() && t.sandboxTask() && sessionId.equals(t.sessionId()))
+                .map(TaskSnapshot::taskId)
+                .toList();
+    }
+
     public List<TaskSnapshot> listTasks() {
         var snapshots = new ArrayList<TaskSnapshot>();
-        for (var key : persistenceProvider.listIds(TASK_PREFIX)) {
-            var json = persistenceProvider.load(key);
-            if (json.isEmpty()) continue;
-            var data = JSON.fromJSON(AsyncTaskData.class, json.get());
+        for (var entry : persistenceProvider.loadAll(TASK_PREFIX).entrySet()) {
+            var json = entry.getValue();
+            if (json == null || json.isBlank()) continue;
+            var data = JSON.fromJSON(AsyncTaskData.class, json);
             snapshots.add(new TaskSnapshot(data.taskId, data.sessionId, data.status, isOpen(data),
-                isNotificationPending(data), data.notifyAttempts, data.lastNotifyAttemptAtMs,
-                Boolean.TRUE.equals(data.sandboxTask)));
+                    isNotificationPending(data), data.notifyAttempts, data.lastNotifyAttemptAtMs,
+                    Boolean.TRUE.equals(data.sandboxTask), data.deadlineAtMs, data.jobState,
+                    data.progressJson, data.sandboxId, data.checkpointPath,
+                    Boolean.TRUE.equals(data.checkpointExists), data.lastRenewedAtMs,
+                    data.resumeConfirmationState));
         }
         return snapshots;
     }
@@ -143,22 +200,44 @@ public class ToolCallAsyncTaskManager {
     public int purgeTerminalOlderThan(Duration age) {
         var cutoff = Instant.now().minus(age).toEpochMilli();
         var stale = new ArrayList<String>();
-        for (var key : persistenceProvider.listIds(TASK_PREFIX)) {
-            var json = persistenceProvider.load(key);
-            if (json.isEmpty()) continue;
-            var data = JSON.fromJSON(AsyncTaskData.class, json.get());
+        for (var entry : persistenceProvider.loadAll(TASK_PREFIX).entrySet()) {
+            var json = entry.getValue();
+            if (json == null || json.isBlank()) continue;
+            var data = JSON.fromJSON(AsyncTaskData.class, json);
             var lastTouch = data.lastPolledAtMs != null ? data.lastPolledAtMs : data.createdAtMs;
-            if (lastTouch != null && lastTouch <= cutoff && isTerminal(data)) stale.add(key);
+            if (lastTouch != null && lastTouch <= cutoff && isTerminal(data)) stale.add(entry.getKey());
         }
         if (!stale.isEmpty()) persistenceProvider.delete(stale);
         return stale.size();
     }
 
-    /**
-     * Refreshes one task through its tool. A terminal answer is stored (not deleted) and announced once;
-     * a poll error keeps the task alive — the upstream may just be slow, and dropping the task would
-     * orphan work that is still running.
-     */
+    public void updateLastRenewedAt(String taskId, long renewedAtMs) {
+        synchronized (taskLock(taskId)) {
+            var dataOpt = loadData(taskId);
+            if (dataOpt.isEmpty()) return;
+            var data = dataOpt.get();
+            data.lastRenewedAtMs = renewedAtMs;
+            save(data);
+        }
+    }
+
+    public void onUserMessage(String sessionId) {
+        resumeGuard.onUserMessage(sessionId);
+    }
+
+    public Optional<String> checkBackgroundSubmissionGuard(String sessionId, boolean isTaskNotificationTurn,
+                                                           String requestedResumeFrom, String commandOrScript) {
+        return resumeGuard.checkSubmission(sessionId, isTaskNotificationTurn, requestedResumeFrom, commandOrScript, autoResumeEnabled);
+    }
+
+    public boolean consumeResumeConfirmation(String sessionId, String prevJobId, String newJobId) {
+        return resumeGuard.consume(sessionId, prevJobId, newJobId);
+    }
+
+    public Optional<String> findConfirmedResumeTarget(String sessionId, String requestedResumeFrom, String commandOrScript) {
+        return resumeGuard.findConfirmedTarget(sessionId, requestedResumeFrom, commandOrScript);
+    }
+
     public ToolCallResult pollTask(String taskId) {
         synchronized (taskLock(taskId)) {
             return pollTaskLocked(taskId);
@@ -174,7 +253,7 @@ public class ToolCallAsyncTaskManager {
             completionBridge.complete(taskId, restored);
             return restored;
         }
-        if (Boolean.TRUE.equals(data.sandboxTask)) return pollSandboxTask(data);
+        if (Boolean.TRUE.equals(data.sandboxTask)) return sandboxRunner.poll(this, data);
         var tool = resolveTool(data.toolName);
         if (tool == null) return ToolCallResult.failed("Tool not available for task " + taskId + ": " + data.toolName);
         if (tool instanceof AsyncTaskOutputTool) {
@@ -189,7 +268,6 @@ public class ToolCallAsyncTaskManager {
         try {
             var result = tool.poll(taskId);
             result.withToolName(tool.getName());
-            LOGGER.debug("Polled task {}: status={}", taskId, result.getStatus());
             var polled = task.withPolled(result);
             var updated = AsyncTaskData.from(polled);
             updated.inheritDelivery(data);
@@ -203,7 +281,7 @@ public class ToolCallAsyncTaskManager {
                 save(updated);
                 return result;
             }
-            announce(updated, polled, result);
+            notifier.announce(updated, polled, result);
             return result;
         } catch (Exception e) {
             LOGGER.warn("Error polling task {}: {}", taskId, e.getMessage(), e);
@@ -211,51 +289,7 @@ public class ToolCallAsyncTaskManager {
         }
     }
 
-    private ToolCallResult pollSandboxTask(AsyncTaskData data) {
-        var poller = sandboxTaskPoller;
-        var result = poller == null ? null : poller.poll(data.sessionId, data.sandboxTaskId);
-        if (result == null) {
-            data.pollCount++;
-            data.lastPolledAtMs = System.currentTimeMillis();
-            if (data.pollCount >= sandboxLostPolls) return loseSandboxTask(data, "sandbox task is no longer reachable");
-            save(data);
-            return ToolCallResult.pending(data.taskId, "Sandbox task is not reachable right now");
-        }
-        var text = result.getResult() == null ? "" : result.getResult();
-        if (result.isFailed() && text.toLowerCase(Locale.ROOT).startsWith("task not found")) {
-            return loseSandboxTask(data, text);
-        }
-        return finishSandboxObservation(data, result);
-    }
-
-    private ToolCallResult finishSandboxObservation(AsyncTaskData data, ToolCallResult result) {
-        data.status = result.getStatus();
-        data.lastMessage = result.getResult();
-        data.lastPolledAtMs = System.currentTimeMillis();
-        data.pollCount++;
-        var statusStat = result.getStats().get("taskStatus");
-        if (statusStat != null) data.taskStatus = String.valueOf(statusStat);
-        save(data);
-        var named = result.withToolName(data.toolName);
-        if (!named.isTerminal()) return named;
-        completionBridge.complete(data.taskId, named);
-        announceSandboxTerminal(data, named);
-        return named;
-    }
-
-    private ToolCallResult loseSandboxTask(AsyncTaskData data, String detail) {
-        data.status = ToolCallResult.Status.FAILED;
-        data.lastMessage = "SANDBOX_TASK_LOST: " + detail;
-        data.lastPolledAtMs = System.currentTimeMillis();
-        data.pollCount++;
-        save(data);
-        var result = ToolCallResult.failed(data.lastMessage).withToolName(data.toolName);
-        completionBridge.complete(data.taskId, result);
-        announceSandboxTerminal(data, result);
-        return result;
-    }
-
-    private void announceSandboxTerminal(AsyncTaskData data, ToolCallResult result) {
+    void announceSandboxTerminal(AsyncTaskData data, ToolCallResult result) {
         if (completionBridge.isNotificationSuppressed(data.taskId)) {
             data.notifiedAtMs = System.currentTimeMillis();
             save(data);
@@ -268,7 +302,7 @@ public class ToolCallAsyncTaskManager {
             save(data);
             return;
         }
-        announce(data, data.toTask(tool), result);
+        notifier.announce(data, data.toTask(tool), result);
     }
 
     public ToolCallResult submitInput(String taskId, String input) {
@@ -298,9 +332,7 @@ public class ToolCallAsyncTaskManager {
             var dataOpt = loadData(taskId);
             if (dataOpt.isEmpty()) return ToolCallResult.failed("Task not found: " + taskId);
             var data = dataOpt.get();
-            if (Boolean.TRUE.equals(data.sandboxTask)) {
-                return cancelSandboxTask(data);
-            }
+            if (Boolean.TRUE.equals(data.sandboxTask)) return sandboxRunner.cancel(this, data);
             var taskOpt = loadTask(taskId);
             if (taskOpt.isEmpty()) return ToolCallResult.failed("Task not found: " + taskId);
             var task = taskOpt.get();
@@ -321,90 +353,29 @@ public class ToolCallAsyncTaskManager {
         }
     }
 
-    private ToolCallResult cancelSandboxTask(AsyncTaskData data) {
-        if (isTerminal(data)) {
-            return ToolCallResult.failed("Task already finished: " + data.taskId);
-        }
-        var canceller = sandboxTaskCanceller;
-        if (canceller == null) {
-            return ToolCallResult.failed("SANDBOX_TASK_CANCEL_UNSUPPORTED: no sandbox cancel relay is configured");
-        }
-        var result = canceller.cancel(data.sessionId, data.sandboxTaskId);
-        if (result == null) {
-            return ToolCallResult.failed("SANDBOX_TASK_UNREACHABLE: sandbox is not reachable right now");
-        }
-        var text = result.getResult() == null ? "" : result.getResult();
-        if (text.contains("SANDBOX_TASK_CANCEL_UNSUPPORTED")) return result;
-        if (result.isFailed() && text.toLowerCase(Locale.ROOT).startsWith("task not found")) {
-            return loseSandboxTask(data, text);
-        }
-        if (result.isHardFailure()) return result;
-        return finishSandboxObservation(data, result);
+    public boolean retryNotification(String taskId) {
+        var data = loadData(taskId).orElse(null);
+        return data != null && notifier.retry(taskId, isNotificationPending(data), this::resolveTool);
     }
 
-    private Object taskLock(String taskId) {
-        return taskLocks.computeIfAbsent(taskId, key -> new Object());
+    public boolean markNotificationDelivered(String taskId) {
+        return notifier.markDelivered(taskId);
+    }
+
+    public void reopenNotification(String taskId) {
+        notifier.reopen(taskId);
+    }
+
+    public void abandonNotification(String taskId) {
+        notifier.abandon(taskId);
     }
 
     protected ToolCall resolveTool(String toolName) {
         return toolRegistry.get(toolName);
     }
 
-    public boolean retryNotification(String taskId) {
-        var dataOpt = loadData(taskId);
-        if (dataOpt.isEmpty()) return false;
-        var data = dataOpt.get();
-        if (!isNotificationPending(data)) return false;
-        var tool = resolveTool(data.toolName);
-        if (tool == null) {
-            LOGGER.warn("cannot re-announce async task {}: tool '{}' is not available", taskId, data.toolName);
-            return false;
-        }
-        LOGGER.info("re-announcing async task notification, taskId={}, session={}, attempt={}", taskId, data.sessionId, data.notifyAttempts + 1);
-        announce(data, data.toTask(tool), data.restoredResult());
-        return true;
-    }
-
-    public boolean markNotificationDelivered(String taskId) {
-        synchronized (this) {
-            var dataOpt = loadData(taskId);
-            if (dataOpt.isEmpty()) return false;
-            var data = dataOpt.get();
-            if (data.notifiedAtMs != null) return false;
-            data.notifiedAtMs = System.currentTimeMillis();
-            save(data);
-            return true;
-        }
-    }
-
-    public void reopenNotification(String taskId) {
-        synchronized (this) {
-            var dataOpt = loadData(taskId);
-            if (dataOpt.isEmpty()) return;
-            var data = dataOpt.get();
-            if (data.notifiedAtMs == null) return;
-            data.notifiedAtMs = null;
-            save(data);
-        }
-    }
-
-    public void abandonNotification(String taskId) {
-        if (markNotificationDelivered(taskId)) {
-            LOGGER.warn("giving up on async task notification, taskId={}", taskId);
-        }
-    }
-
-    private void announce(AsyncTaskData data, ToolCallAsyncTask task, ToolCallResult result) {
-        data.notifyAttempts++;
-        data.lastNotifyAttemptAtMs = System.currentTimeMillis();
-        save(data);
-        for (var listener : listeners) {
-            try {
-                listener.onTerminal(data.sessionId, task, result);
-            } catch (Exception e) {
-                LOGGER.warn("async task listener failed, taskId={}", task.taskId(), e);
-            }
-        }
+    private Object taskLock(String taskId) {
+        return taskLocks.computeIfAbsent(taskId, key -> new Object());
     }
 
     private Optional<AsyncTaskData> loadData(String taskId) {
@@ -413,6 +384,7 @@ public class ToolCallAsyncTaskManager {
 
     private void save(AsyncTaskData data) {
         persistenceProvider.save(TASK_PREFIX + data.taskId, JSON.toJSON(data));
+        notifier.notifySaved(data);
         LOGGER.debug("Stored async task: {} status={}", data.taskId, data.status);
     }
 
@@ -420,21 +392,30 @@ public class ToolCallAsyncTaskManager {
         void onTerminal(String sessionId, ToolCallAsyncTask task, ToolCallResult result);
     }
 
-    /** What one stored task looks like to a server-side driver, without materialising its tool. */
-    public record TaskSnapshot(String taskId, String sessionId, ToolCallResult.Status status, boolean open,
-                               boolean notificationPending, int notifyAttempts, Long lastNotifyAttemptAtMs,
-                               boolean sandboxTask) {
+    public interface TaskStateListener {
+        void onSaved(AsyncTaskData data);
+
+        void onDeleted(String taskId);
     }
 
-    /** Host hook that polls a sandbox runtime task; null means "not reachable right now". */
+    public interface BudgetExhaustedListener {
+        void onBudgetExhausted(AsyncTaskData data);
+    }
+
     @FunctionalInterface
     public interface SandboxTaskPoller {
         ToolCallResult poll(String sessionId, String sandboxTaskId);
     }
 
-    /** Host hook that cancels a sandbox runtime task; null means "not reachable right now". */
     @FunctionalInterface
     public interface SandboxTaskCanceller {
         ToolCallResult cancel(String sessionId, String sandboxTaskId);
+    }
+
+    public record TaskSnapshot(String taskId, String sessionId, ToolCallResult.Status status, boolean open,
+                               boolean notificationPending, int notifyAttempts, Long lastNotifyAttemptAtMs,
+                               boolean sandboxTask, Long deadlineAtMs, String jobState, String progressJson,
+                               String sandboxId, String checkpointPath, boolean checkpointExists,
+                               Long lastRenewedAtMs, String resumeConfirmationState) {
     }
 }

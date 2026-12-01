@@ -8,6 +8,7 @@ import ai.core.sandbox.SandboxBinding;
 import ai.core.sandbox.SandboxConfig;
 import ai.core.sandbox.SandboxConstants;
 import ai.core.sandbox.SandboxFile;
+import ai.core.sandbox.SandboxHealth;
 import ai.core.sandbox.SandboxStatus;
 import ai.core.server.sandbox.snapshot.SandboxSnapshotService;
 import ai.core.tool.ToolCallResult;
@@ -92,17 +93,24 @@ public class LazySandbox implements Sandbox {
 
     @Override
     public ToolCallResult pollTask(String taskId) {
-        ensureReady();
-        return delegate.pollTask(taskId);
+        var current = delegate;
+        if (current == null) return null;
+        var currentStatus = current.getStatus();
+        if (currentStatus == SandboxStatus.TERMINATED || currentStatus == SandboxStatus.ERROR) {
+            return ToolCallResult.failed("task not found: sandbox terminated (" + currentStatus + ")");
+        }
+        var result = current.pollTask(taskId);
+        if (result != null) {
+            manager.touch(current.getId());
+            lastAccessNanos = System.nanoTime();
+        }
+        return result;
     }
 
     @Override
     public ToolCallResult cancelTask(String taskId) {
         var current = delegate;
-        if (current == null) {
-            return ToolCallResult.failed("task not found: " + taskId);
-        }
-        return current.cancelTask(taskId);
+        return current == null ? ToolCallResult.failed("task not found: " + taskId) : current.cancelTask(taskId);
     }
 
     @Override
@@ -163,17 +171,13 @@ public class LazySandbox implements Sandbox {
     @Override
     public void bind(SandboxBinding binding) {
         var current = delegate;
-        if (current != null) {
-            current.bind(binding);
-        }
+        if (current != null) current.bind(binding);
     }
 
     @Override
     public void unbind() {
         var current = delegate;
-        if (current != null) {
-            current.unbind();
-        }
+        if (current != null) current.unbind();
     }
 
     @Override
@@ -183,21 +187,21 @@ public class LazySandbox implements Sandbox {
     }
 
     @Override
+    public SandboxHealth health() {
+        var current = delegate;
+        return current != null ? current.health() : null;
+    }
+
+    @Override
     public SandboxStatus getStatus() {
         var current = delegate;
-        if (current == null) {
-            return status;
-        }
-        return current.getStatus();
+        return current == null ? status : current.getStatus();
     }
 
     @Override
     public String getId() {
         var current = delegate;
-        if (current == null) {
-            return "pending";
-        }
-        return current.getId();
+        return current == null ? "pending" : current.getId();
     }
 
     @Override

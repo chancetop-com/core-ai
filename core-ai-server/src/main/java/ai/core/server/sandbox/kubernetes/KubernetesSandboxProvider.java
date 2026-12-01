@@ -13,7 +13,9 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import ai.core.server.sandbox.kubernetes.KubernetesClient.PodInfo;
 
 /**
@@ -25,6 +27,7 @@ public class KubernetesSandboxProvider implements SandboxProvider {
     private final KubernetesClient kubernetesClient;
     private final SandboxConfig defaultConfig;
     private final boolean useHostPort;
+    private final Map<String, Instant> renewedDeadlines = new ConcurrentHashMap<>();
 
     // ...existing constructors...
     public KubernetesSandboxProvider(String apiServer, String token, String namespace, SandboxConfig defaultConfig) {
@@ -41,6 +44,15 @@ public class KubernetesSandboxProvider implements SandboxProvider {
         this.useHostPort = useHostPort;
     }
 
+    @Override
+    public void renew(Sandbox sandbox, SandboxConfig config) {
+        if (sandbox == null) return;
+        int ttl = config != null && config.timeoutSeconds != null && config.timeoutSeconds > 0
+                ? config.timeoutSeconds
+                : SandboxConstants.DEFAULT_TIMEOUT_SECONDS;
+        renewedDeadlines.put(sandbox.getId(), Instant.now().plusSeconds(ttl));
+    }
+
     public void cleanupExpiredPods(int maxLifetimeSeconds) {
         try {
             var now = Instant.now();
@@ -55,11 +67,17 @@ public class KubernetesSandboxProvider implements SandboxProvider {
 
     private void cleanupPodIfExpired(PodInfo pod, Instant now, int maxLifetimeSeconds) {
         try {
+            var renewedUntil = renewedDeadlines.get(pod.getName());
+            if (renewedUntil != null && now.isBefore(renewedUntil)) return;
             var created = ZonedDateTime.parse(pod.metadata.creationTimestamp).toInstant();
+            var effectiveLifetime = defaultConfig.timeoutSeconds != null && defaultConfig.timeoutSeconds > maxLifetimeSeconds
+                    ? defaultConfig.timeoutSeconds
+                    : maxLifetimeSeconds;
             var age = Duration.between(created, now);
-            if (age.getSeconds() <= maxLifetimeSeconds) return;
+            if (age.getSeconds() <= effectiveLifetime) return;
 
             LOGGER.info("deleting expired sandbox pod: name={}, age={}s", pod.getName(), age.getSeconds());
+            renewedDeadlines.remove(pod.getName());
             deleteSandboxResources(pod.getName());
         } catch (Exception e) {
             LOGGER.warn("failed to cleanup sandbox pod: {}", pod.getName(), e);

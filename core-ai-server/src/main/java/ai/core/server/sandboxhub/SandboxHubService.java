@@ -6,10 +6,10 @@ import ai.core.api.server.mcphub.HubCallRequest;
 import ai.core.api.server.sandboxhub.SandboxHubCallResponse;
 import ai.core.api.server.sandboxhub.SandboxHubContentPart;
 import ai.core.api.server.sandboxhub.SandboxHubLlmUsage;
-import ai.core.api.server.session.CustomEvent;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Usage;
 import ai.core.sandbox.SandboxConstants;
+import ai.core.server.asynctask.AsyncToolTaskService;
 import ai.core.server.hub.HubCallAuditService;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.skill.SkillService;
@@ -18,17 +18,17 @@ import ai.core.session.InProcessAgentSession;
 import ai.core.skill.SkillCapability;
 import ai.core.tool.ToolCallResult;
 import ai.core.tool.async.AsyncToolTaskExecutor;
-import ai.core.utils.JsonUtil;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.NotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -142,8 +142,27 @@ public class SandboxHubService {
     SkillTelemetryBuffer skillTelemetryBuffer;
     @Inject
     SkillService skillService;
+    @Inject
+    AsyncToolTaskService asyncToolTaskService;
 
+    public volatile boolean jobTraceRollupEnabled = true;
+    /** C3-A: high-cost capabilities keep per-call hub_calls audit rows instead of job-level rollup. */
+    public volatile Set<String> aggregateExemptKinds = Set.of("llm_call", "agent");
+    public volatile Set<String> aggregateExemptTools = Set.of();
+
+    private volatile JobTelemetryRollup jobTelemetryRollup = new JobTelemetryRollup();
     private final Map<String, InFlight> tasks = new ConcurrentHashMap<>();
+
+    void setJobTelemetryRollup(JobTelemetryRollup rollup) {
+        this.jobTelemetryRollup = rollup;
+    }
+
+    public void flushJobRollup(String jobId) {
+        var rollup = jobTelemetryRollup;
+        if (rollup != null) {
+            rollup.flushJob(jobId, true, auditService);
+        }
+    }
 
     /**
      * The session's tool set as the owning replica sees it. Reads (me / catalog / search / describe) are
@@ -172,20 +191,33 @@ public class SandboxHubService {
         var entry = find(SandboxHubCatalog.of(context), name);
         var arguments = request != null && hasText(request.arguments) ? request.arguments : EMPTY_ARGUMENTS;
         var timeoutSeconds = timeoutSeconds(entry, request);
-        var callId = auditService.begin(new HubCallAuditService.BeginRequest(UUID.randomUUID().toString(),
-                HubCallAuditService.KIND_SANDBOX_TOOL, session.userId(), null, SOURCE, entry.refId(), entry.refId(),
-                session.sessionId(), entry.name(), arguments, session.sandboxId(), entry.kind(), session.sessionId()));
+        // B-4 #1: verify X-Core-AI-Job-Id belongs to this session and is an active sandbox job; drop spoofed/stale ids.
+        var verifiedJobId = verifyActiveJobId(session);
+        boolean aggregateAudit = verifiedJobId != null && !isExemptFromAggregation(entry);
+        // B-4 #3: decouple callId generation from auditService.begin so pending sub-calls remain pollable via tasks map.
+        var callId = UUID.randomUUID().toString();
+        String auditRowId = null;
+        if (!aggregateAudit) {
+            auditRowId = auditService.begin(new HubCallAuditService.BeginRequest(callId,
+                    HubCallAuditService.KIND_SANDBOX_TOOL, session.userId(), null, SOURCE, entry.refId(), entry.refId(),
+                    session.sessionId(), entry.name(), arguments, session.sandboxId(), entry.kind(), session.sessionId()));
+            if (auditRowId != null) callId = auditRowId;
+        }
 
         trimTasks();
         var eventSession = agentSession;
         var functionCall = FunctionCall.of(callId, FUNCTION_TYPE, entry.tool().getName(), arguments);
-        var future = CompletableFuture.supplyAsync(() -> execute(session, eventSession, agent, entry, functionCall, context),
+        var finalAuditRowId = auditRowId;
+        var future = CompletableFuture.supplyAsync(
+                () -> execute(session, eventSession, agent, entry, functionCall, context, verifiedJobId, aggregateAudit, finalAuditRowId),
                 AsyncToolTaskExecutor.getInstance().getExecutor());
         tasks.put(callId, new InFlight(future, System.currentTimeMillis() + TASK_RETENTION_MILLIS));
         try {
             return future.get(timeoutSeconds, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            emitCall(session, eventSession, agent, entry, callId, STATUS_PENDING, null, null);
+            if (verifiedJobId == null) {
+                emitCall(session, eventSession, agent, entry, callId, STATUS_PENDING, null, null);
+            }
             return pending(callId);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -230,29 +262,67 @@ public class SandboxHubService {
         }
     }
 
+    @SuppressWarnings("checkstyle:ParameterNumber")
     private SandboxHubCallResponse execute(SandboxHubSession session, InProcessAgentSession agentSession, Agent agent,
-                                           SandboxHubCatalog.Entry entry, FunctionCall functionCall, ExecutionContext context) {
+                                           SandboxHubCatalog.Entry entry, FunctionCall functionCall, ExecutionContext context,
+                                           String verifiedJobId, boolean aggregateAudit, String auditRowId) {
         var startedAt = System.currentTimeMillis();
         var callId = functionCall.id;
         ToolCallResult result;
         try {
-            result = agent.executeToolOutsideTurn(entry.tool(), functionCall, context);
+            result = verifiedJobId != null
+                    ? agent.executeToolOutsideTurnIsolated(entry.tool(), functionCall, context)
+                    : agent.executeToolOutsideTurn(entry.tool(), functionCall, context);
         } catch (RuntimeException e) {
             LOGGER.warn("sandbox hub call failed, tool={}, call={}", entry.name(), callId, e);
             var durationMs = System.currentTimeMillis() - startedAt;
-            auditService.finish(callId, durationMs, null, false, null, e.getMessage());
+            if (verifiedJobId != null) {
+                recordJobObservation(session, entry, functionCall.function.arguments, verifiedJobId,
+                        durationMs, 0, true, e.getMessage(), null, aggregateAudit);
+            }
+            if (!aggregateAudit) {
+                auditService.finish(auditRowId, durationMs, null, false, null, e.getMessage());
+            }
             recordSkillCapabilityTelemetry(context, entry, true);
             var response = failure(callId, e.getMessage(), durationMs);
-            emitCall(session, agentSession, agent, entry, callId, response.status, response.durationMs, response.errorMessage);
+            if (verifiedJobId == null) {
+                emitCall(session, agentSession, agent, entry, callId, response.status, response.durationMs, response.errorMessage);
+            }
             return response;
         }
-        var response = response(result, callId, System.currentTimeMillis() - startedAt);
-        auditService.finish(callId, response.durationMs, response.text, !Boolean.TRUE.equals(response.isError), null, response.errorMessage);
+        var response = response(result, callId, System.currentTimeMillis() - startedAt, aggregateAudit ? null : auditRowId);
+        if (verifiedJobId != null) {
+            int outBytes = response.text == null ? 0 : response.text.getBytes(StandardCharsets.UTF_8).length;
+            recordJobObservation(session, entry, functionCall.function.arguments, verifiedJobId,
+                    response.durationMs, outBytes, Boolean.TRUE.equals(response.isError), response.errorMessage,
+                    response.llmUsage, aggregateAudit);
+        }
+        if (!aggregateAudit) {
+            auditService.finish(auditRowId, response.durationMs, response.text, !Boolean.TRUE.equals(response.isError), null, response.errorMessage);
+        }
         if (!STATUS_PENDING.equals(response.status)) {
             recordSkillCapabilityTelemetry(context, entry, Boolean.TRUE.equals(response.isError));
-            emitCall(session, agentSession, agent, entry, callId, response.status, response.durationMs, response.errorMessage);
+            if (verifiedJobId == null) {
+                emitCall(session, agentSession, agent, entry, callId, response.status, response.durationMs, response.errorMessage);
+            }
         }
         return response;
+    }
+
+    private String verifyActiveJobId(SandboxHubSession session) {
+        return SandboxHubJobSupport.verifyActiveJobId(jobTraceRollupEnabled, asyncToolTaskService, session);
+    }
+
+    private boolean isExemptFromAggregation(SandboxHubCatalog.Entry entry) {
+        return SandboxHubJobSupport.isExemptFromAggregation(entry, aggregateExemptKinds, aggregateExemptTools);
+    }
+
+    @SuppressWarnings("checkstyle:ParameterNumber")
+    private void recordJobObservation(SandboxHubSession session, SandboxHubCatalog.Entry entry, String arguments,
+                                      String jobId, long durationMs, int outputBytes, boolean isError,
+                                      String errorMessage, SandboxHubLlmUsage usage, boolean aggregateAudit) {
+        SandboxHubJobSupport.recordJobObservation(jobTelemetryRollup, auditService, session, entry, arguments,
+                jobId, durationMs, outputBytes, isError, errorMessage, usage, aggregateAudit);
     }
 
     private void recordSkillCapabilityTelemetry(ExecutionContext context, SandboxHubCatalog.Entry entry, boolean error) {
@@ -268,58 +338,17 @@ public class SandboxHubService {
         }
     }
 
-    /**
-     * Projects a script call into the session UI. Custom cards are the existing renderable
-     * surface on Web and Desktop; the call is attributed by capability contribution, not by process.
-     */
     @SuppressWarnings("checkstyle:ParameterNumber")
     private void emitCall(SandboxHubSession session, InProcessAgentSession agentSession, Agent agent,
                           SandboxHubCatalog.Entry entry, String callId, String status, Long durationMs, String error) {
-        try {
-            if (agentSession == null) return;
-            var contributors = contributors(agent.getExecutionContext(), entry);
-            // Ordinary agent tools that a script happens to call are not part of the skill SDK surface.
-            if (contributors.isEmpty()) return;
-            var items = new ArrayList<Map<String, String>>();
-            items.add(Map.of("label", "Capability", "value", entry.kind() + ": " + entry.path()));
-            items.add(Map.of("label", "Status", "value", status));
-            items.add(Map.of("label", "Skill", "value", String.join(", ", contributors)));
-            if (durationMs != null) {
-                items.add(Map.of("label", "Duration", "value", durationMs + " ms"));
-            }
-            if (error != null && !error.isBlank()) {
-                items.add(Map.of("label", "Error", "value", error));
-            }
-            var card = JsonUtil.toJson(Map.of(
-                    "schema_version", 1,
-                    "title", "Skill SDK · " + entry.path(),
-                    "blocks", List.of(Map.of("type", "key_values", "items", items))));
-            Long reportedDuration = durationMs;
-            if (reportedDuration == null) reportedDuration = 0L;
-            var data = JsonUtil.toJson(Map.of(
-                    "call_id", callId,
-                    "capability", entry.refId(),
-                    "kind", entry.kind(),
-                    "status", status,
-                    "contributors", contributors,
-                    "duration_ms", reportedDuration));
-            agentSession.dispatchEvent(CustomEvent.of(session.sessionId(), "skill_sdk_call", data, card, callId));
-        } catch (RuntimeException e) {
-            LOGGER.warn("failed to emit skill sdk call event, session={}, call={}", session.sessionId(), callId, e);
-        }
-    }
-
-    private List<String> contributors(ExecutionContext context, SandboxHubCatalog.Entry entry) {
-        var result = new ArrayList<String>();
-        for (SkillCapability capability : context.getSkillCapabilities()) {
-            if (capability == null) continue;
-            if (!entry.refId().equals(capability.refId())) continue;
-            if (!result.contains(capability.qualifiedName())) result.add(capability.qualifiedName());
-        }
-        return result;
+        SandboxHubJobSupport.emitCall(session, agentSession, agent, entry, callId, status, durationMs, error);
     }
 
     private SandboxHubCallResponse response(ToolCallResult result, String callId, long durationMs) {
+        return response(result, callId, durationMs, callId);
+    }
+
+    private SandboxHubCallResponse response(ToolCallResult result, String callId, long durationMs, String auditRowId) {
         var response = new SandboxHubCallResponse();
         response.callId = callId;
         response.durationMs = durationMs;
@@ -336,7 +365,7 @@ public class SandboxHubService {
         response.success = !failed;
         response.isError = failed;
         if (failed) response.errorMessage = result.getResult();
-        recordLlmUsage(callId, response.llmUsage);
+        if (auditRowId != null) recordLlmUsage(auditRowId, response.llmUsage);
         return response;
     }
 
@@ -393,7 +422,10 @@ public class SandboxHubService {
     }
 
     /** Identity of the calling sandbox, taken from the session token — never from the request body or query. */
-    public record SandboxHubSession(String sessionId, String userId, String sandboxId, String expiresAt) {
+    public record SandboxHubSession(String sessionId, String userId, String sandboxId, String expiresAt, String jobId) {
+        public SandboxHubSession(String sessionId, String userId, String sandboxId, String expiresAt) {
+            this(sessionId, userId, sandboxId, expiresAt, null);
+        }
     }
 
     private record InFlight(CompletableFuture<SandboxHubCallResponse> future, long expiresAt) {

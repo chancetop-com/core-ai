@@ -106,6 +106,11 @@ public interface Sandbox extends AutoCloseable {
         return null;
     }
 
+    /** Returns runtime capability and token expiry snapshot from {@code /health}, or null when unavailable. */
+    default SandboxHealth health() {
+        return null;
+    }
+
     @Override
     void close();
 }

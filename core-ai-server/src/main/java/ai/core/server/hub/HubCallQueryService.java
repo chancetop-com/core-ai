@@ -1,8 +1,10 @@
 package ai.core.server.hub;
 
+import ai.core.api.server.hub.HubCallErrorSampleView;
 import ai.core.api.server.hub.HubCallView;
 import ai.core.api.server.hub.ListHubCallsResponse;
 import ai.core.server.domain.HubCall;
+import ai.core.server.domain.HubCallErrorSample;
 import ai.core.server.user.UserStore;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
@@ -94,7 +96,27 @@ public class HubCallQueryService {
         view.inputTokens = call.inputTokens;
         view.outputTokens = call.outputTokens;
         view.createdAt = call.createdAt;
+        view.aggregated = call.aggregated;
+        view.callCount = call.callCount;
+        view.successCount = call.successCount;
+        view.errorCount = call.errorCount;
+        view.jobTraceId = call.jobTraceId;
+        if (call.errorSamples != null && !call.errorSamples.isEmpty()) {
+            view.errorSamples = call.errorSamples.stream().map(this::toErrorSampleView).toList();
+        }
         return view;
+    }
+
+    private HubCallErrorSampleView toErrorSampleView(HubCallErrorSample sample) {
+        var v = new HubCallErrorSampleView();
+        v.signature = sample.signature;
+        v.argsHash = sample.argsHash;
+        v.argsPreview = sample.argsPreview;
+        v.errorMessage = sample.errorMessage;
+        v.firstOccurredAt = sample.firstOccurredAt;
+        v.lastOccurredAt = sample.lastOccurredAt;
+        v.count = sample.count;
+        return v;
     }
 
     private Account accountFor(String userId, Map<String, Account> accountCache) {

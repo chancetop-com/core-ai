@@ -1,6 +1,7 @@
 package ai.core.tool.tools;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.budget.BudgetProfile;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameters;
 import ai.core.tool.ToolCallResult;
@@ -26,6 +27,7 @@ public class PythonScriptTool extends ToolCall {
     public static final String TOOL_NAME = "run_python_script";
 
     private static final long DEFAULT_TIMEOUT_SECONDS = 60;
+    private static final long MAX_SYNC_TIMEOUT_SECONDS = 600;
     private static final long ASYNC_TIMEOUT_SECONDS = 600;
     private static final Logger LOGGER = LoggerFactory.getLogger(PythonScriptTool.class);
     private static final String TOOL_DESC = """
@@ -38,9 +40,9 @@ public class PythonScriptTool extends ToolCall {
 
             - If both 'code' and 'script_path' are provided, 'code' takes precedence.
 
-            - The script will be executed with a timeout of 60 seconds by default.
+            - Synchronous runs default to 60 seconds and are capped at 600000ms (10 minutes) via 'timeout_ms'.
 
-            - Set 'async' to true for long-running scripts. Use 'async_task_output' tool to check progress.
+            - Set 'async' to true for long-running scripts (negotiated up to the sandbox async job cap, typically 7200000ms / 2 hours). Use 'async_task_output' (poll/wait/cancel) or finish your turn for automatic completion notification.
 
             - The output of the script (stdout and stderr) will be returned as a string.
 
@@ -203,6 +205,45 @@ public class PythonScriptTool extends ToolCall {
         return doExecute(text, Map.of());
     }
 
+    @Override
+    public long getRequestedTimeoutMs(String arguments) {
+        try {
+            var argsMap = parseArguments(arguments);
+            if (Boolean.TRUE.equals(argsMap.get("async"))) {
+                return 10_000L;
+            }
+            long ms = resolveLocalSyncTimeoutSeconds(argsMap) * 1000L;
+            return Math.min(MAX_SYNC_TIMEOUT_SECONDS * 1000L, Math.max(1000L, ms));
+        } catch (RuntimeException ignored) {
+            return DEFAULT_TIMEOUT_SECONDS * 1000L;
+        }
+    }
+
+    @Override
+    public BudgetProfile budgetProfile(String arguments, ExecutionContext context) {
+        try {
+            var argsMap = parseArguments(arguments);
+            if (Boolean.TRUE.equals(argsMap.get("async"))) {
+                return BudgetProfile.cheap(10_000L);
+            }
+        } catch (RuntimeException ignored) {
+            // fall through to default expensive profile
+        }
+        return BudgetProfile.expensive(getRequestedTimeoutMs(arguments));
+    }
+
+    private long resolveLocalSyncTimeoutSeconds(Map<String, Object> argsMap) {
+        var timeoutMsObj = argsMap.get("timeout_ms");
+        if (timeoutMsObj instanceof Number n && n.longValue() > 0) {
+            return Math.min(MAX_SYNC_TIMEOUT_SECONDS, Math.max(1L, (n.longValue() + 999L) / 1000L));
+        }
+        var timeoutSecObj = argsMap.get("timeout");
+        if (timeoutSecObj instanceof Number n && n.longValue() > 0) {
+            return Math.min(MAX_SYNC_TIMEOUT_SECONDS, Math.max(1L, n.longValue()));
+        }
+        return DEFAULT_TIMEOUT_SECONDS;
+    }
+
     private ToolCallResult doExecute(String text, Map<String, String> environment) {
         long startTime = System.currentTimeMillis();
         try {
@@ -222,7 +263,8 @@ public class PythonScriptTool extends ToolCall {
                 return executeAsync(code, scriptPath, startTime, environment);
             }
 
-            var result = exec(code, scriptPath, DEFAULT_TIMEOUT_SECONDS, environment);
+            var timeoutSeconds = resolveLocalSyncTimeoutSeconds(argsMap);
+            var result = exec(code, scriptPath, timeoutSeconds, environment);
             return ToolCallResult.completed(result)
                     .withDuration(System.currentTimeMillis() - startTime)
                     .withStats("codeLength", code != null ? code.length() : 0)
@@ -272,7 +314,8 @@ public class PythonScriptTool extends ToolCall {
             this.parameters(ToolCallParameters.of(
                     ToolCallParameters.ParamSpec.of(String.class, "code", "Python code to execute. Either 'code' or 'script_path' is required."),
                     ToolCallParameters.ParamSpec.of(String.class, "script_path", "Path to a Python script file to execute. Either 'code' or 'script_path' is required."),
-                    ToolCallParameters.ParamSpec.of(Boolean.class, "async", "Set to true to run the script asynchronously. Use 'async_task_output' tool to check progress.")
+                    ToolCallParameters.ParamSpec.of(Boolean.class, "async", "Set to true to run the script asynchronously as a sandbox job. Use 'async_task_output' or wait for automatic completion notification."),
+                    ToolCallParameters.ParamSpec.of(Integer.class, "timeout_ms", "Optional timeout in milliseconds (sync: default 60000, max 600000; async=true: negotiated up to the sandbox async job cap, typically 7200000 / 2h)")
             ));
             var tool = new PythonScriptTool();
             build(tool);

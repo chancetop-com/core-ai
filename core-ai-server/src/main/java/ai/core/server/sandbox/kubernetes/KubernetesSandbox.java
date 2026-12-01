@@ -5,6 +5,7 @@ import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxBinding;
 import ai.core.sandbox.SandboxConstants;
 import ai.core.sandbox.SandboxFile;
+import ai.core.sandbox.SandboxHealth;
 import ai.core.sandbox.SandboxStatus;
 import ai.core.server.sandbox.SandboxClient;
 import ai.core.tool.ToolCallResult;
@@ -184,6 +185,11 @@ public class KubernetesSandbox implements Sandbox {
     @Override
     public Boolean hubBound() {
         return runtimeClient.hubBound();
+    }
+
+    @Override
+    public SandboxHealth health() {
+        return runtimeClient.health();
     }
 
     @Override

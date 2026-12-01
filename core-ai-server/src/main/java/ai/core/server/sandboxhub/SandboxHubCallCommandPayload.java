@@ -21,4 +21,7 @@ public class SandboxHubCallCommandPayload {
 
     @Property(name = "sandboxId")
     public String sandboxId;
+
+    @Property(name = "jobId")
+    public String jobId;
 }

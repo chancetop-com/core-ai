@@ -3,6 +3,7 @@ package ai.core.server.domain;
 import core.framework.api.validate.NotNull;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 
 /**
  * Audit record of one Hub execution (kind: {@code mcp_tool} / {@code api_tool} / {@code agent} /
@@ -73,4 +74,28 @@ public class HubCall {
 
     @NotNull
     public ZonedDateTime createdAt;
+
+    public Boolean aggregated;
+
+    public String jobId;
+
+    public Long callCount;
+
+    public Long successCount;
+
+    public Long errorCount;
+
+    public Long minDurationMs;
+
+    public Long maxDurationMs;
+
+    public Long avgDurationMs;
+
+    public ZonedDateTime firstCallAt;
+
+    public ZonedDateTime lastCallAt;
+
+    public String jobTraceId;
+
+    public List<HubCallErrorSample> errorSamples;
 }

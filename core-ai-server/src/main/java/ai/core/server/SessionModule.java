@@ -5,6 +5,7 @@ import ai.core.api.server.session.ChatSessionWebService;
 import ai.core.api.server.session.sse.SseBaseEvent;
 import ai.core.api.server.user.UserNotificationWebService;
 import ai.core.server.agent.SubAgentAssembler;
+import ai.core.server.asynctask.AsyncToolTaskService;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.SandboxTerminalRuntimeResolver;
 import ai.core.server.sandbox.terminal.SandboxTerminalService;
@@ -82,6 +83,8 @@ public class SessionModule extends Module {
         ImageDownscaler.register(new AwtImageShrinker());
         sessionRegistry = bind(SessionRegistry.class);
         sessionRegistry.workspaceSessionBinder(bean(WorkspaceSessionBinder.class));
+        // B-2: wire SessionRegistry into AsyncToolTaskService so post-restart sandbox reattach can resolve userId/agentId
+        bean(AsyncToolTaskService.class).setSessionRegistry(sessionRegistry);
         bind(ChatMessageService.class);
         bind(SessionSearchService.class);
         bind(SessionReadService.class);

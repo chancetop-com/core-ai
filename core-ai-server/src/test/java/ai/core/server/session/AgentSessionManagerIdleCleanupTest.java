@@ -1,5 +1,6 @@
 package ai.core.server.session;
 
+import ai.core.server.asynctask.AsyncToolTaskService;
 import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.sandbox.SandboxService;
@@ -111,6 +112,28 @@ class AgentSessionManagerIdleCleanupTest {
 
         verify(manager.sessionAgentHelper).renewSessionOwnership("s1");
         verify(manager.sandboxService, never()).renewSandbox("s1");
+    }
+
+    @Test
+    void activeSandboxJobPreventsIdleSessionClosurePastSixtyMinutes() {
+        var manager = harness();
+        var asyncTasks = mock(AsyncToolTaskService.class);
+        manager.asyncToolTaskService = asyncTasks;
+        when(manager.ownershipRegistry.isOwner("s-job")).thenReturn(true);
+        when(manager.sessionActivityRegistry.lastActivity("s-job")).thenReturn(0L);
+        when(asyncTasks.hasOpenSandboxTask("s-job")).thenReturn(true);
+        manager.touchActivity("s-job");
+
+        var closed = manager.cleanupIdleSessions(FORCE_IDLE);
+
+        assertEquals(0, closed, "K2: session with open sandbox job must not be closed by idle cleanup");
+        verify(manager.sandboxService, never()).releaseSandbox("s-job");
+        verify(manager.ownershipRegistry).claimOrRenew("s-job");
+
+        // Once the job completes, idle cleanup resumes normally
+        when(asyncTasks.hasOpenSandboxTask("s-job")).thenReturn(false);
+        assertEquals(1, manager.cleanupIdleSessions(FORCE_IDLE));
+        verify(manager.sandboxService).releaseSandbox("s-job");
     }
 
     private AgentSessionManager harness() {

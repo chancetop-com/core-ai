@@ -94,6 +94,43 @@ public class SandboxHubBinder {
         }
     }
 
+    /**
+     * B-2: Ensures the runtime holds a fresh session token even after server pod restart (when local
+     * {@code minted} memory is empty). Probes {@code /health} for {@code bound} and {@code token_expires_at}
+     * and proactively re-mints + re-binds whenever unbound, missing local state, or past half-life.
+     */
+    public void ensureFreshBinding(Sandbox sandbox, String serverUrl, String sessionId, String userId,
+                                   String agentName, int ttlSeconds) {
+        if (sandbox == null || serverUrl == null || !enabled() || serverUrl.isBlank() || unsupportedRuntime) {
+            return;
+        }
+        try {
+            var normalizedTtl = normalizeTtl(ttlSeconds);
+            var health = sandbox.health();
+            if (health != null && Boolean.FALSE.equals(health.bound())) {
+                if (userId != null && !userId.isBlank()) {
+                    LOGGER.info("sandbox runtime unbound during active job, rebinding: sessionId={}, sandboxId={}",
+                            sessionId, sandbox.getId());
+                    bind(sandbox, serverUrl, sessionId, userId, agentName, normalizedTtl);
+                }
+                return;
+            }
+            long runtimeExp = health != null ? health.tokenExpiresAtEpochSeconds() : 0L;
+            var minted = sessionTokenService.ensureFreshToken(sessionId, userId, sandbox.getId(), normalizedTtl, runtimeExp);
+            if (minted == null) {
+                return;
+            }
+            sandbox.bind(new SandboxBinding(serverUrl, minted.token(), sessionId, agentName, minted.expiresAt()));
+            LOGGER.info("ensured fresh sandbox hub binding: sessionId={}, sandboxId={}, expiresAt={}",
+                    sessionId, sandbox.getId(), minted.expiresAt());
+        } catch (UnsupportedOperationException e) {
+            logUnsupportedRuntime();
+        } catch (Exception e) {
+            LOGGER.warn("failed to ensure fresh sandbox hub binding: sessionId={}, sandboxId={}",
+                    sessionId, sandbox.getId(), e);
+        }
+    }
+
     /** Forgets the session's token and clears it from the runtime; never throws. */
     public void unbind(Sandbox sandbox, String sessionId) {
         if (sessionTokenService != null) {

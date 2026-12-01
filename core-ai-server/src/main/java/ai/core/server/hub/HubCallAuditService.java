@@ -95,6 +95,13 @@ public class HubCallAuditService {
         callStore.attachResult(callId, refId, inputTokens, outputTokens);
     }
 
+    /** D3 / B-4: Flushes an incremental {@code (jobId, toolName)} aggregation delta into {@code app.hub_calls}. */
+    public void recordRollupDelta(HubCallRollupDelta delta) {
+        if (delta == null || delta.userId() == null || delta.userId().isBlank()) return;
+        if (delta.callCountDelta() <= 0 && !delta.terminal()) return;
+        callStore.upsertRollupDelta(delta);
+    }
+
     private String sha256(String value) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");

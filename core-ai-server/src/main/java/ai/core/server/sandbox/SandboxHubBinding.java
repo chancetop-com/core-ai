@@ -85,6 +85,15 @@ class SandboxHubBinding {
         binder.rebindIfRuntimeLost(sandbox, serverUrl, sessionId, userId, agentNames.get(sessionId), ttlSeconds.getAsInt());
     }
 
+    /** B-2: Reconstructs local memory state and re-mints/re-binds token when needed (survives server restarts). */
+    void ensureFreshBinding(Sandbox sandbox, String sessionId, String userId, String agentName) {
+        if (userId != null && !userId.isBlank()) rememberUser(sessionId, userId);
+        if (agentName != null && !agentName.isBlank()) rememberAgent(sessionId, agentName);
+        var effectiveUser = userIds.get(sessionId);
+        var effectiveAgent = agentNames.get(sessionId);
+        binder.ensureFreshBinding(sandbox, serverUrl, sessionId, effectiveUser, effectiveAgent, ttlSeconds.getAsInt());
+    }
+
     void unbind(Sandbox sandbox, String sessionId) {
         binder.unbind(sandbox, sessionId);
     }

@@ -41,7 +41,7 @@ public class SandboxService {
         config.timeoutSeconds = 3900;
         return config;
     }
-    private final SandboxManager sandboxManager;
+    final SandboxManager sandboxManager;
     private final SandboxConfig defaultConfig;
     final ScheduledExecutorService cleanupScheduler;
     private final String serverUrlFromSandbox;
@@ -265,18 +265,20 @@ public class SandboxService {
     }
 
     public void renewSandbox(String sessionId) {
-        if (!enabled) return;
-        var sandbox = sessionSandboxes.get(sessionId);
-        if (sandbox == null) return;
-        var id = sandbox.getId();
-        if ("pending".equals(id)) return; // not yet acquired, nothing to renew
-        sandboxManager.renew(id);
-        if (hubBinding != null) {
-            hubBinding.rebindIfNeeded(sandbox, sessionId);
-            hubBinding.heal(sandbox, sessionId);
-        }
+        SandboxJobSupport.renewSandbox(this, sessionId);
     }
-
+    public void renewForActiveJob(String sessionId, String userId, String agentName) {
+        SandboxJobSupport.renewForActiveJob(this, sessionId, userId, agentName);
+    }
+    public Sandbox reattachExistingOnly(String sessionId, String userId, String agentName) {
+        return SandboxJobSupport.reattachExistingOnly(this, sessionId, userId, agentName);
+    }
+    public void archiveCheckpoint(String sessionId) {
+        SandboxJobSupport.archiveCheckpoint(this, sessionId);
+    }
+    SandboxHubBinding hubBinding() {
+        return hubBinding;
+    }
     public void releaseSandbox(String sessionId) {
         if (!enabled) return;
         var sandbox = sessionSandboxes.remove(sessionId);
@@ -291,20 +293,12 @@ public class SandboxService {
             LOGGER.info("sandbox released for session: {}", sessionId);
         }
     }
-
-    /**
-     * Best-effort snapshot capture before a session's sandbox is released. Used by both the
-     * idle-session close path and the sandbox TTL cleanup path; capture failures never block release.
-     */
     public void captureBeforeRelease(String sessionId) {
         captureBeforeRelease(sessionId, null);
     }
-
     void captureBeforeRelease(String sessionId, String sandboxId) {
         SandboxReleaseSupport.capture(this, sessionId, sandboxId);
     }
-
-    /** Per-session MCP managers and in-flight sandbox MCP server starts. */
     public SessionMcpProcesses sessionMcpProcesses() {
         return sessionMcpProcesses;
     }

@@ -6,7 +6,9 @@ import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -47,6 +49,19 @@ public class PgAsyncTaskPersistence implements PersistenceProvider {
         return database.select("SELECT id FROM " + TABLE + " WHERE id LIKE ? ORDER BY id",
                 PgAsyncTaskRow.class, prefix + "%")
             .stream().map(row -> row.id).toList();
+    }
+
+    @Override
+    public Map<String, String> loadAll(String prefix) {
+        var rows = database.select("SELECT id, data FROM " + TABLE + " WHERE id LIKE ? ORDER BY id",
+                PgAsyncTaskRow.class, prefix + "%");
+        var result = new LinkedHashMap<String, String>(rows.size());
+        for (var row : rows) {
+            if (row.id != null && row.data != null) {
+                result.put(row.id, row.data);
+            }
+        }
+        return result;
     }
 
     private String placeholders(int count) {

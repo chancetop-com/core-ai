@@ -53,6 +53,10 @@ public class PgHubCallStore implements HubCallStore {
         return call;
     }
 
+    static HubCall mergeRollup(HubCall existing, HubCallRollupDelta delta) {
+        return HubCallRollupMerger.merge(existing, delta);
+    }
+
     @Inject
     public Database database;
 
@@ -83,6 +87,27 @@ public class PgHubCallStore implements HubCallStore {
         database.execute("UPDATE " + TABLE + " SET ref_id = COALESCE(?, ref_id), "
                 + "input_tokens = COALESCE(?, input_tokens), output_tokens = COALESCE(?, output_tokens) WHERE id = ?",
             refId, inputTokens, outputTokens, callId);
+    }
+
+    @Override
+    public void upsertRollupDelta(HubCallRollupDelta delta) {
+        try (var tx = database.beginTransaction()) {
+            var existingOpt = database.selectOne(SELECT + " WHERE id = ? FOR UPDATE", PgHubCallRow.class, delta.id());
+            var merged = mergeRollup(existingOpt.map(PgHubCallStore::toCall).orElse(null), delta);
+            database.execute(INSERT
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb) "
+                    + "ON CONFLICT (id) DO UPDATE SET "
+                    + "success = EXCLUDED.success, "
+                    + "is_error = EXCLUDED.is_error, "
+                    + "duration_ms = EXCLUDED.duration_ms, "
+                    + "output_bytes = EXCLUDED.output_bytes, "
+                    + "error_message = EXCLUDED.error_message, "
+                    + "input_tokens = EXCLUDED.input_tokens, "
+                    + "output_tokens = EXCLUDED.output_tokens, "
+                    + "data = EXCLUDED.data",
+                params(merged));
+            tx.commit();
+        }
     }
 
     @Override

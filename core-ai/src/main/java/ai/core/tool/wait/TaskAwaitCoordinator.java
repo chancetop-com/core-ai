@@ -27,15 +27,32 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class TaskAwaitCoordinator {
     public static final long DEFAULT_MAX_MANAGED_WAIT_MS = 600_000L;
+    public static final long DEFAULT_MAX_SANDBOX_WAIT_MS = 300_000L;
     private static final Logger LOGGER = LoggerFactory.getLogger(TaskAwaitCoordinator.class);
     private static final String SOURCE_BACKGROUND = "background";
     private static final String SOURCE_EXECUTOR = "executor";
     private static final String SOURCE_MANAGED = "managed";
 
+    private static volatile long maxManagedWaitMs = DEFAULT_MAX_MANAGED_WAIT_MS;
+    private static volatile long maxSandboxWaitMs = DEFAULT_MAX_SANDBOX_WAIT_MS;
+
     private static final TaskAwaitCoordinator INSTANCE = new TaskAwaitCoordinator();
 
     public static TaskAwaitCoordinator getInstance() {
         return INSTANCE;
+    }
+
+    public static void configure(long maxManagedMs, long maxSandboxMs) {
+        if (maxManagedMs > 0) maxManagedWaitMs = maxManagedMs;
+        if (maxSandboxMs > 0) maxSandboxWaitMs = maxSandboxMs;
+    }
+
+    public static long maxManagedWaitMs() {
+        return maxManagedWaitMs;
+    }
+
+    public static long maxSandboxWaitMs() {
+        return maxSandboxWaitMs;
     }
 
     private TaskAwaitCoordinator() {
@@ -68,7 +85,7 @@ public final class TaskAwaitCoordinator {
 
         var entry = target.entry();
         var waiter = entry.subscribe();
-        var budget = effectiveTimeout(request.timeoutMs(), context, target.source());
+        var budget = effectiveTimeout(request.timeoutMs(), context, target.source(), target.sandboxTask());
         if (budget.immediateFailure() != null) {
             waiter.close();
             releaseSuppression(entry, target.source());
@@ -150,9 +167,25 @@ public final class TaskAwaitCoordinator {
         }
         LOGGER.debug("async wait timed out, taskId={}, timeoutMs={}, budgetLimited={}",
                 entry.ref().taskId(), budget.timeoutMs(), budget.budgetLimited());
-        return failure("WAIT_TIMEOUT: task " + entry.ref().taskId() + " is still running after "
-                        + budget.timeoutMs() + "ms (the task itself was not cancelled)", entry.ref(), startedAt, "timeout")
-                .withStats("waitBudgetLimited", budget.budgetLimited());
+        var msg = new StringBuilder(256);
+        msg.append("WAIT_TIMEOUT: task ").append(entry.ref().taskId())
+                .append(" is still running after ").append(budget.timeoutMs())
+                .append("ms (the task itself was not cancelled).");
+        if (target.sandboxTask() && target.managed() != null) {
+            target.managed().loadTaskData(entry.ref().taskId()).ifPresent(data -> {
+                if (data.deadlineAtMs != null) {
+                    long remaining = Math.max(0L, data.deadlineAtMs - System.currentTimeMillis());
+                    msg.append(" remaining_budget_ms=").append(remaining).append('.');
+                }
+                if (data.progressJson != null && !data.progressJson.isBlank()) {
+                    msg.append(" progress=").append(data.progressJson).append('.');
+                }
+            });
+            msg.append(" Finish this turn to receive an automatic notification when it completes; do NOT use bash sleep to poll.");
+        }
+        return failure(msg.toString(), entry.ref(), startedAt, "timeout")
+                .withStats("waitBudgetLimited", budget.budgetLimited())
+                .withStats("errorCode", "WAIT_TIMEOUT");
     }
 
     private Optional<Resolution> resolve(String taskId, WaitExecutionScope scope, ExecutionContext context) {
@@ -160,20 +193,20 @@ public final class TaskAwaitCoordinator {
         if (taskManager != null && taskManager.hasTask(taskId)) {
             var entry = taskManager.findCompletion(taskId);
             if (entry.isEmpty()) {
-                return Optional.of(new Resolution(null, null, "WAIT_UNAVAILABLE: task state is no longer retained: " + taskId, null));
+                return Optional.of(new Resolution(null, null, "WAIT_UNAVAILABLE: task state is no longer retained: " + taskId, null, false));
             }
             if (!entry.get().isDone()) {
                 entry.get().suppressAutoNotification();
             }
-            return Optional.of(new Resolution(SOURCE_BACKGROUND, entry.get(), null, null));
+            return Optional.of(new Resolution(SOURCE_BACKGROUND, entry.get(), null, null, false));
         }
         var executor = AsyncToolTaskExecutor.getInstance();
         if (executor.getTaskInfo(taskId).isPresent()) {
             var entry = executor.findCompletion(taskId, scope.ownerScope());
             if (entry.isEmpty()) {
-                return Optional.of(new Resolution(null, null, "WAIT_UNAVAILABLE: task state is no longer retained: " + taskId, null));
+                return Optional.of(new Resolution(null, null, "WAIT_UNAVAILABLE: task state is no longer retained: " + taskId, null, false));
             }
-            return Optional.of(new Resolution(SOURCE_EXECUTOR, entry.get(), null, null));
+            return Optional.of(new Resolution(SOURCE_EXECUTOR, entry.get(), null, null, false));
         }
         var managed = context.getAsyncTaskManager();
         if (managed != null && managed.hasTaskData(taskId)) {
@@ -184,16 +217,19 @@ public final class TaskAwaitCoordinator {
             if (!entry.get().isDone()) {
                 entry.get().suppressAutoNotification();
             }
-            return Optional.of(new Resolution(SOURCE_MANAGED, entry.get(), null, managed));
+            return Optional.of(new Resolution(SOURCE_MANAGED, entry.get(), null, managed, managed.isSandboxTask(taskId)));
         }
         return Optional.empty();
     }
 
-    private Budget effectiveTimeout(long requestedTimeoutMs, ExecutionContext context, String source) {
+    private Budget effectiveTimeout(long requestedTimeoutMs, ExecutionContext context, String source, boolean sandboxTask) {
         var timeout = requestedTimeoutMs;
         var budgetLimited = false;
-        if (SOURCE_MANAGED.equals(source) && (timeout <= 0 || timeout > DEFAULT_MAX_MANAGED_WAIT_MS)) {
-            timeout = DEFAULT_MAX_MANAGED_WAIT_MS;
+        if (SOURCE_MANAGED.equals(source)) {
+            long cap = sandboxTask ? maxSandboxWaitMs : maxManagedWaitMs;
+            if (timeout <= 0 || timeout > cap) {
+                timeout = cap;
+            }
         }
         var budget = context.getRunBudget();
         if (budget != null && budget.time() != null) {
@@ -269,7 +305,7 @@ public final class TaskAwaitCoordinator {
     }
 
     private record Resolution(String source, TaskCompletionRegistry.Entry entry, String unsupportedReason,
-                              ToolCallAsyncTaskManager managed) {
+                              ToolCallAsyncTaskManager managed, boolean sandboxTask) {
     }
 
     private record Budget(long timeoutMs, boolean budgetLimited, String immediateFailure) {

@@ -18,6 +18,10 @@ public interface HubCallStore {
 
     void attachResult(String callId, String refId, Long inputTokens, Long outputTokens);
 
+    /** B-4: Atomically accumulates a delta into an aggregated {@code rollup:<jobId>:<toolName>} row. */
+    default void upsertRollupDelta(HubCallRollupDelta delta) {
+    }
+
     HubCallPage list(HubCallListFilter filter);
 
     int deleteOlderThan(ZonedDateTime cutoff);

@@ -1,6 +1,7 @@
 package ai.core.server.sandboxhub;
 
 import ai.core.api.server.SandboxHubWebService;
+import ai.core.server.asynctask.AsyncToolTaskService;
 import core.framework.module.Module;
 
 /**
@@ -14,7 +15,10 @@ public class SandboxHubModule extends Module {
     @Override
     protected void initialize() {
         bind(RunAgentRegistry.class);
-        bind(SandboxHubService.class);
+        var hubService = bind(SandboxHubService.class);
+        hubService.jobTraceRollupEnabled = !"false".equalsIgnoreCase(
+                property("sys.sandbox.hub.jobTraceRollup.enabled").orElse("true"));
+        bean(AsyncToolTaskService.class).setJobTerminalRollupFlusher(hubService::flushJobRollup);
         api().service(SandboxHubWebService.class, bind(SandboxHubWebServiceImpl.class));
     }
 }

@@ -3,6 +3,7 @@ package ai.core.api.server.hub;
 import core.framework.api.json.Property;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 
 /**
  * One hub call execution. Arguments/results are never stored in full, only a hash and a truncated
@@ -84,4 +85,22 @@ public class HubCallView {
 
     @Property(name = "createdAt")
     public ZonedDateTime createdAt;
+
+    @Property(name = "aggregated")
+    public Boolean aggregated;
+
+    @Property(name = "callCount")
+    public Long callCount;
+
+    @Property(name = "successCount")
+    public Long successCount;
+
+    @Property(name = "errorCount")
+    public Long errorCount;
+
+    @Property(name = "jobTraceId")
+    public String jobTraceId;
+
+    @Property(name = "errorSamples")
+    public List<HubCallErrorSampleView> errorSamples;
 }
