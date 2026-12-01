@@ -15,13 +15,20 @@ public class RepetitiveCallStrategy implements DoomLoopStrategy {
     static final int DEFAULT_WINDOW_SIZE = 4;
     static final int DEFAULT_THRESHOLD = 3;
     static final String WAIT_TIMEOUT_PREFIX = "WAIT_TIMEOUT:";
+    private static final String ERROR_PREFIX = "Error: ";
+
+    private static boolean isWaitTimeout(String text) {
+        if (text == null) return false;
+        // failed tool results reach the model as "Error: <reason>", so the reason marker is not at offset 0
+        var reason = text.startsWith(ERROR_PREFIX) ? text.substring(ERROR_PREFIX.length()) : text;
+        return reason.startsWith(WAIT_TIMEOUT_PREFIX);
+    }
 
     private static Set<String> pendingWaitCallIds(List<Message> messages) {
         var ids = new HashSet<String>();
         for (var msg : messages) {
             if (!RoleType.TOOL.equals(msg.role) || msg.toolCallId == null) continue;
-            var text = msg.getTextContent();
-            if (text != null && text.startsWith(WAIT_TIMEOUT_PREFIX)) ids.add(msg.toolCallId);
+            if (isWaitTimeout(msg.getTextContent())) ids.add(msg.toolCallId);
         }
         return ids;
     }

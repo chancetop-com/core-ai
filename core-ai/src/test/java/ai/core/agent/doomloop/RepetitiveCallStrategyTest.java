@@ -16,6 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RepetitiveCallStrategyTest {
     private static final String WAIT_TIMEOUT_TEXT =
             "WAIT_TIMEOUT: task t1 is still running after 300000ms (the task itself was not cancelled).";
+    // failed tool results are rendered by ToolCallResult.toResultForLLM() as "Error: " + reason
+    private static final String WAIT_TIMEOUT_AS_TOOL_MESSAGE = "Error: " + WAIT_TIMEOUT_TEXT;
 
     private RepetitiveCallStrategy strategy;
 
@@ -148,16 +150,34 @@ class RepetitiveCallStrategyTest {
     }
 
     @Test
+    void waitTimeoutsRenderedAsFailedToolResultsAreNotCountedAsRepeats() {
+        var waitArgs = "{\"action\":\"wait\",\"task_id\":\"t1\",\"timeout_ms\":300000}";
+        var messages = new ArrayList<>(List.of(
+                Message.of(RoleType.USER, "run the backfill and wait for it"),
+                assistantWithToolCall("c1", "async_task_output", waitArgs),
+                toolResult("c1", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE),
+                assistantWithToolCall("c2", "async_task_output", waitArgs),
+                toolResult("c2", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE),
+                assistantWithToolCall("c3", "async_task_output", waitArgs),
+                toolResult("c3", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE),
+                assistantWithToolCall("c4", "async_task_output", waitArgs),
+                toolResult("c4", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE)
+        ));
+
+        assertFalse(strategy.detect(buildRequest(messages), null));
+    }
+
+    @Test
     void waitTimeoutWithAppendedWarningStillNotCounted() {
         var waitArgs = "{\"action\":\"wait\",\"task_id\":\"t1\"}";
         var messages = new ArrayList<>(List.of(
                 Message.of(RoleType.USER, "run the backfill and wait for it"),
                 assistantWithToolCall("c1", "async_task_output", waitArgs),
-                toolResult("c1", "async_task_output", WAIT_TIMEOUT_TEXT + "\n[SYSTEM WARNING] something"),
+                toolResult("c1", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE + "\n[SYSTEM WARNING] something"),
                 assistantWithToolCall("c2", "async_task_output", waitArgs),
-                toolResult("c2", "async_task_output", WAIT_TIMEOUT_TEXT),
+                toolResult("c2", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE),
                 assistantWithToolCall("c3", "async_task_output", waitArgs),
-                toolResult("c3", "async_task_output", WAIT_TIMEOUT_TEXT)
+                toolResult("c3", "async_task_output", WAIT_TIMEOUT_AS_TOOL_MESSAGE)
         ));
 
         assertFalse(strategy.detect(buildRequest(messages), null));
