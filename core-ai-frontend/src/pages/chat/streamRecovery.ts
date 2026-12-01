@@ -1,4 +1,5 @@
-import type { ChatMessage } from './types';
+import type { HistoryMessage } from '../../api/session';
+import type { ChatMessage, ToolEvent } from './types';
 
 // Stream-recovery invariants for the chat message list:
 // - only a turn-begin marker (STATUS_CHANGE running) may clear the active bubble,
@@ -19,18 +20,39 @@ export function clearActiveAgentBubble(messages: ChatMessage[]): ChatMessage[] {
   return updated;
 }
 
-/**
- * Replace the local list with authoritative history, but keep the live in-flight
- * bubble when history has no agent reply for the trailing user message yet.
- */
-export function mergeHistoryWithLive(hydrated: ChatMessage[], live: ChatMessage[]): ChatMessage[] {
-  const lastHydrated = hydrated[hydrated.length - 1];
-  if (lastHydrated?.role !== 'user') return hydrated;
-  const lastLive = live[live.length - 1];
-  if (lastLive?.role === 'agent' && lastLive.segments.length > 0) {
-    return [...hydrated, lastLive];
-  }
-  return [...hydrated, { role: 'agent', segments: [], timestamp: new Date().toISOString() }];
+function toolStillRunning(tool: ToolEvent): boolean {
+  return tool.type === 'start' || (tool.children?.some(toolStillRunning) ?? false);
+}
+
+export function hasUnfinishedTools(message: ChatMessage): boolean {
+  return message.segments.some(segment => segment.type === 'tools' && segment.tools.some(toolStillRunning));
+}
+
+export function needsReplySync(messages: ChatMessage[]): boolean {
+  const last = messages.at(-1);
+  if (!last || last.sendFailed) return false;
+  return last.role === 'user' || (last.seq === undefined && !last.completed);
+}
+
+export interface ReplyCursor {
+  afterSeq: number;
+  expectedUsers: number;
+  previousReplies: number;
+}
+
+export function replyCursor(messages: ChatMessage[], sending: boolean): ReplyCursor {
+  return {
+    afterSeq: messages.findLast(m => m.seq !== undefined)?.seq ?? 0,
+    expectedUsers: messages.filter(m => m.role === 'user' && !m.sendFailed).length + (sending ? 1 : 0),
+    previousReplies: messages.filter(m => m.role === 'agent' && (m.seq !== undefined || m.completed) && !m.sendFailed).length,
+  };
+}
+
+export function hasReplySince(history: HistoryMessage[], cursor: ReplyCursor): boolean {
+  const last = history.at(-1);
+  if (!last || last.role === 'user' || (last.seq ?? history.length) <= cursor.afterSeq) return false;
+  const users = history.filter(m => m.role === 'user').length;
+  return users >= cursor.expectedUsers && history.length - users > cursor.previousReplies;
 }
 
 export interface StrandedTurnState {
@@ -61,24 +83,8 @@ export function trackStrandedTurn(input: {
   return { strandedPolls, recover: strandedPolls >= input.maxStrandedPolls };
 }
 
-export type RestoredTurnAction = 'resume' | 'resync' | 'none';
-
-/**
- * Decide what a page reload has to do for the session restored from sessionStorage.
- * `status` only lives in memory, so a turn that was running before the reload would
- * otherwise come back as idle (Send button, no stream) while the backend keeps executing.
- */
-export function resolveRestoredTurn(status: string | null | undefined, messages: ChatMessage[]): RestoredTurnAction {
-  if (!status) return 'none';
-  if (status === 'running') return 'resume';
-  const last = messages[messages.length - 1];
-  const awaitingReply = last?.role === 'user' || (last?.role === 'agent' && last.segments.length === 0);
-  return awaitingReply ? 'resync' : 'none';
-}
-
-/** Give a resumed turn a bubble to stream into when the restored list ends with the user message. */
 export function ensureTrailingAgentBubble(messages: ChatMessage[]): ChatMessage[] {
   const last = messages[messages.length - 1];
-  if (last?.role === 'agent') return messages;
+  if (last?.role === 'agent' && last.seq === undefined && !last.completed) return messages;
   return [...messages, { role: 'agent', segments: [], timestamp: new Date().toISOString() }];
 }

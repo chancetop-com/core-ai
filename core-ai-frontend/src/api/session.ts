@@ -1,4 +1,16 @@
 const BASE = '';
+const STATUS_TIMEOUT_MS = 30_000;
+const HISTORY_TIMEOUT_MS = 120_000;
+
+export class SessionHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'SessionHttpError';
+    this.status = status;
+  }
+}
 
 function getAuthHeaders(): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -12,7 +24,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const text = await res.text();
   if (!res.ok) {
     const detail = text ? `: ${text}` : '';
-    throw new Error(`${res.status} ${res.statusText}${detail}`);
+    throw new SessionHttpError(res.status, `${res.status} ${res.statusText}${detail}`);
   }
   return text ? JSON.parse(text) : (undefined as T);
 }
@@ -298,6 +310,61 @@ export interface SessionFeedback {
   source?: string;
 }
 
+function openSessionStream(
+  method: 'POST' | 'PUT', url: string,
+  onEvent: (event: SseEvent) => void,
+  onError?: (err: unknown) => void,
+  onClose?: () => void,
+  body?: string,
+): AbortController {
+  const controller = new AbortController();
+  const xhr = new XMLHttpRequest();
+  xhr.open(method, url, true);
+  for (const [key, value] of Object.entries(getAuthHeaders())) {
+    xhr.setRequestHeader(key, value);
+  }
+  xhr.setRequestHeader('Accept', 'text/event-stream');
+
+  let offset = 0;
+  let closed = false;
+  let reportedRejection = false;
+  xhr.onreadystatechange = () => {
+    const done = xhr.readyState === xhr.DONE;
+    if (closed || (!done && xhr.readyState !== xhr.LOADING)) return;
+    closed = done;
+    const text = xhr.responseText;
+    let newline = text.indexOf('\n', offset);
+    while (newline >= 0 && !controller.signal.aborted) {
+      const line = text.slice(offset, newline);
+      offset = newline + 1;
+      newline = text.indexOf('\n', offset);
+      if (!line.startsWith('data:')) continue;
+      try {
+        const event = JSON.parse(line.slice(5)) as SseEvent & { errorCode?: string; message?: string };
+        if (event.errorCode) {
+          reportedRejection = true;
+          const message = `SSE request rejected: ${event.errorCode}: ${event.message || 'SSE error'}`;
+          onError?.(xhr.status >= 400 ? new SessionHttpError(xhr.status, message) : new Error(message));
+        } else {
+          onEvent(event);
+        }
+      } catch {
+        // Ignore malformed event lines.
+      }
+    }
+    if (done) {
+      if (xhr.status >= 400 && !reportedRejection) {
+        onError?.(new SessionHttpError(xhr.status, `SSE request rejected: HTTP ${xhr.status}`));
+      }
+      onClose?.();
+    }
+  };
+  xhr.onerror = () => onError?.(new Error('SSE connection error'));
+  controller.signal.addEventListener('abort', () => xhr.abort());
+  xhr.send(body);
+  return controller;
+}
+
 export const sessionApi = {
   create: (agentId: string, options?: CreateSessionOptions | Record<string, unknown>) => {
     // Support legacy call signature: create(agentId, config)
@@ -329,55 +396,8 @@ export const sessionApi = {
     onError?: (err: unknown) => void,
     onClose?: () => void,
   ): AbortController => {
-    const controller = new AbortController();
     const url = `${BASE}/api/sessions/messages/stream?agent-session-id=${encodeURIComponent(sessionId)}`;
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url, true);
-    const authHeaders = getAuthHeaders();
-    for (const [key, value] of Object.entries(authHeaders)) {
-      xhr.setRequestHeader(key, value);
-    }
-    xhr.setRequestHeader('Accept', 'text/event-stream');
-
-    let lastIndex = 0;
-    let buffer = '';
-    xhr.onreadystatechange = () => {
-      if (xhr.readyState === xhr.HEADERS_RECEIVED || xhr.readyState === xhr.LOADING) {
-        const newText = xhr.responseText.substring(lastIndex);
-        lastIndex = xhr.responseText.length;
-        if (!newText) return;
-        buffer += newText;
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-        for (const line of lines) {
-          if (!line.startsWith('data:')) continue;
-          const data = line.slice(5).trim();
-          if (!data) continue;
-          try {
-            const parsed = JSON.parse(data) as SseEvent & { errorCode?: string; message?: string };
-            // server-side auth/connection failures arrive as core-ng ErrorResponse without an `event` field;
-            // route them to onError so callers surface the reason instead of silently dropping them
-            if (parsed.errorCode) {
-              onError?.(new Error(`SSE request rejected: ${parsed.errorCode}: ${parsed.message || 'SSE error'}`));
-              continue;
-            }
-            onEvent(parsed);
-          } catch {
-            // ignore
-          }
-        }
-      }
-      if (xhr.readyState === xhr.DONE) {
-        if (xhr.status >= 400) {
-          onError?.(new Error(`SSE request rejected: HTTP ${xhr.status}`));
-        }
-        onClose?.();
-      }
-    };
-    xhr.onerror = () => onError?.(new Error('SSE connection error'));
-    controller.signal.addEventListener('abort', () => xhr.abort());
-    xhr.send(JSON.stringify({ message, variables, attachments }));
-    return controller;
+    return openSessionStream('POST', url, onEvent, onError, onClose, JSON.stringify({ message, variables, attachments }));
   },
 
   approve: (sessionId: string, callId: string, decision: 'APPROVE' | 'DENY') =>
@@ -390,7 +410,9 @@ export const sessionApi = {
     request<void>(`/api/sessions/${sessionId}`, { method: 'DELETE' }),
 
   history: (sessionId: string) =>
-    request<{ messages: HistoryMessage[]; artifacts?: SessionArtifact[] }>(`/api/sessions/${sessionId}/history`),
+    request<{ messages: HistoryMessage[]; artifacts?: SessionArtifact[] }>(`/api/sessions/${sessionId}/history`, {
+      signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS),
+    }),
 
   listChatSessions: (offset = 0, limit = 50, sources?: string[], agentIds?: string[]) => {
     const qs = [`offset=${offset}`, `limit=${limit}`];
@@ -451,7 +473,9 @@ export const sessionApi = {
     request<SessionInfo>(`/api/sessions/${sessionId}`),
 
   status: (sessionId: string) =>
-    request<SessionStatusResponse>(`/api/sessions/${sessionId}/status`),
+    request<SessionStatusResponse>(`/api/sessions/${sessionId}/status`, {
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+    }),
 
   connectSSE: (
     sessionId: string,
@@ -459,66 +483,7 @@ export const sessionApi = {
     onError?: (err: unknown) => void,
     onClose?: () => void,
   ): AbortController => {
-    const controller = new AbortController();
-    const url = `${BASE}/api/sessions/events?agent-session-id=${sessionId}`;
-
-    const xhr = new XMLHttpRequest();
-    xhr.open('PUT', url, true);
-    const authHeaders = getAuthHeaders();
-    for (const [key, value] of Object.entries(authHeaders)) {
-      xhr.setRequestHeader(key, value);
-    }
-    xhr.setRequestHeader('Accept', 'text/event-stream');
-
-    let lastIndex = 0;
-    let buffer = '';
-
-    xhr.onreadystatechange = () => {
-      if (xhr.readyState === xhr.HEADERS_RECEIVED || xhr.readyState === xhr.LOADING) {
-        const newText = xhr.responseText.substring(lastIndex);
-        lastIndex = xhr.responseText.length;
-        if (!newText) return;
-
-        buffer += newText;
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data:')) {
-            const data = line.slice(5).trim();
-            if (data) {
-              try {
-                const parsed = JSON.parse(data) as SseEvent & { errorCode?: string; message?: string };
-                // server-side auth/connection failures arrive as core-ng ErrorResponse without an `event` field;
-                // route them to onError so callers surface the reason instead of silently dropping them
-                if (parsed.errorCode) {
-                  onError?.(new Error(`SSE request rejected: ${parsed.errorCode}: ${parsed.message || 'SSE error'}`));
-                  continue;
-                }
-                onEvent(parsed);
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-      }
-      if (xhr.readyState === xhr.DONE) {
-        if (xhr.status >= 400) {
-          onError?.(new Error(`SSE request rejected: HTTP ${xhr.status}`));
-        }
-        onClose?.();
-      }
-    };
-
-    xhr.onerror = () => {
-      onError?.(new Error('SSE connection error'));
-    };
-
-    controller.signal.addEventListener('abort', () => xhr.abort());
-
-    xhr.send();
-
-    return controller;
+    const url = `${BASE}/api/sessions/events?agent-session-id=${encodeURIComponent(sessionId)}`;
+    return openSessionStream('PUT', url, onEvent, onError, onClose);
   },
 };

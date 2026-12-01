@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clearActiveAgentBubble, ensureTrailingAgentBubble, mergeHistoryWithLive, resolveRestoredTurn, trackStrandedTurn } from './streamRecovery';
+import { clearActiveAgentBubble, ensureTrailingAgentBubble, needsReplySync, trackStrandedTurn } from './streamRecovery';
 import type { ChatMessage } from './types';
 
 const user = (content: string): ChatMessage => ({
@@ -58,55 +58,6 @@ describe('clearActiveAgentBubble', () => {
   });
 });
 
-describe('mergeHistoryWithLive', () => {
-  it('uses history as-is when it already ends with the persisted agent reply', () => {
-    const hydrated = [user('hi'), agentWith([{ type: 'text', content: 'final answer' }])];
-    const live = [user('hi'), streamingBubble()];
-
-    expect(mergeHistoryWithLive(hydrated, live)).toBe(hydrated);
-  });
-
-  it('grafts the live streaming bubble when history lacks the in-flight reply', () => {
-    const hydrated = [user('hi')];
-    const bubble = streamingBubble();
-    const live = [user('hi'), bubble];
-
-    const result = mergeHistoryWithLive(hydrated, live);
-
-    expect(result).toHaveLength(2);
-    expect(result[1]).toBe(bubble);
-  });
-
-  it('appends an empty placeholder when history ends with user and nothing streamed yet', () => {
-    const hydrated = [user('hi')];
-    const live = [user('hi'), agentWith([])];
-
-    const result = mergeHistoryWithLive(hydrated, live);
-
-    expect(result).toHaveLength(2);
-    expect(result[1].role).toBe('agent');
-    expect(result[1].segments).toEqual([]);
-  });
-
-  it('appends an empty placeholder when history ends with user and live has no agent bubble', () => {
-    const hydrated = [user('hi')];
-    const live = [user('hi')];
-
-    const result = mergeHistoryWithLive(hydrated, live);
-
-    expect(result).toHaveLength(2);
-    expect(result[1].role).toBe('agent');
-    expect(result[1].segments).toEqual([]);
-  });
-
-  it('returns empty history unchanged', () => {
-    const hydrated: ChatMessage[] = [];
-    const live = [user('hi'), streamingBubble()];
-
-    expect(mergeHistoryWithLive(hydrated, live)).toBe(hydrated);
-  });
-});
-
 describe('trackStrandedTurn', () => {
   const base = { strandedPolls: 0, maxStrandedPolls: 2 };
 
@@ -136,25 +87,17 @@ describe('trackStrandedTurn', () => {
   });
 });
 
-describe('resolveRestoredTurn', () => {
-  it('resumes when the backend still reports the turn as running', () => {
-    expect(resolveRestoredTurn('running', [user('q')])).toBe('resume');
-    expect(resolveRestoredTurn('running', [user('q'), agentWith([{ type: 'text', content: 'partial' }])])).toBe('resume');
+describe('needsReplySync', () => {
+  it('checks legacy partial text and tool records as well as an unanswered user', () => {
+    expect(needsReplySync([user('q')])).toBe(true);
+    expect(needsReplySync([user('q'), streamingBubble()])).toBe(true);
+    expect(needsReplySync([user('q'), agentWith([{ type: 'text', content: 'working' }])])).toBe(true);
   });
 
-  it('re-syncs history when the turn ended but the restored list still awaits the reply', () => {
-    expect(resolveRestoredTurn('idle', [user('q')])).toBe('resync');
-    expect(resolveRestoredTurn('idle', [user('q'), agentWith([])])).toBe('resync');
-    expect(resolveRestoredTurn('error', [user('q')])).toBe('resync');
-  });
-
-  it('does nothing when the restored list already ends with a persisted reply', () => {
-    expect(resolveRestoredTurn('idle', [user('q'), agentWith([{ type: 'text', content: 'a' }])])).toBe('none');
-    expect(resolveRestoredTurn('idle', [])).toBe('none');
-  });
-
-  it('does nothing when the status could not be read', () => {
-    expect(resolveRestoredTurn(null, [user('q')])).toBe('none');
+  it('recognizes both persisted and streamed terminal replies', () => {
+    expect(needsReplySync([{ ...agentWith([]), seq: 2 }])).toBe(false);
+    expect(needsReplySync([{ ...agentWith([]), completed: true }])).toBe(false);
+    expect(needsReplySync([])).toBe(false);
   });
 });
 
@@ -164,6 +107,12 @@ describe('ensureTrailingAgentBubble', () => {
     expect(result).toHaveLength(2);
     expect(result[1].role).toBe('agent');
     expect(result[1].segments).toEqual([]);
+  });
+
+  it('keeps the saved reply when a background turn starts without a new user message', () => {
+    const previous = { ...agentWith([{ type: 'text', content: 'previous answer' }]), seq: 2 };
+    const list = [user('q'), previous];
+    expect(ensureTrailingAgentBubble(list)).toEqual([...list, expect.objectContaining({ role: 'agent', segments: [] })]);
   });
 
   it('keeps the list unchanged when it already ends with an agent bubble', () => {

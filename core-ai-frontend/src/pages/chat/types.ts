@@ -153,6 +153,8 @@ export interface ChatAttachment {
 }
 
 export interface ChatMessage {
+  completed?: boolean;
+  sendFailed?: boolean;
   role: 'user' | 'agent';
   seq?: number;
   traceId?: string;

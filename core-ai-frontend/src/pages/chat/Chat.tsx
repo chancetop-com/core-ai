@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Unlink } from 'lucide-react';
-import { sessionApi } from '../../api/session';
+import { sessionApi, SessionHttpError } from '../../api/session';
 import { comparisonApi } from '../../api/comparison';
 import type { ComparisonSessionContext } from '../../api/comparison';
 import { useCapabilities } from '../../api/capabilities';
@@ -23,7 +23,7 @@ import { useSpeechRecognition } from './hooks/useSpeechRecognition';
 import type { AwaitInfo, ChatMessage, ToolEvent, PlanTodo, MessageSegment, ToolsSegment, SandboxSegment, TasksSegment, SandboxTerminalSpec } from './types';
 import { historyToChatMessages, restoreCachedChatMessages, compressionSegment, customEventSegments, appendCustomSegments } from './utils';
 import { adoptCachedChat, chatCacheKeys } from './cache';
-import { clearActiveAgentBubble, ensureTrailingAgentBubble, mergeHistoryWithLive, resolveRestoredTurn, trackStrandedTurn } from './streamRecovery';
+import { clearActiveAgentBubble, ensureTrailingAgentBubble, hasReplySince, hasUnfinishedTools, needsReplySync, replyCursor, trackStrandedTurn, type ReplyCursor } from './streamRecovery';
 import SandboxTerminalPanel from './components/SandboxTerminalPanel';
 import SessionShareModal from './components/SessionShareModal';
 
@@ -32,13 +32,17 @@ const ArtifactDrawer = lazy(() => import('./components/ArtifactDrawer'));
 const FeedbackModal = lazy(() => import('./components/FeedbackModal'));
 
 const DRAFT_CHAT_SESSION_ID = '__new_chat_draft__';
-// Poll interval for the pending-turn status watchdog (see Chat.tsx effect on pendingTurnSid).
 const TURN_WATCHDOG_INTERVAL_MS = 10000;
 // Max SSE re-attach attempts per turn before falling back to watchdog-only recovery.
 const MAX_TURN_RECONNECTS = 3;
 // Consecutive "backend says running" polls with no stream left to hear it on before the
 // watchdog stops believing the status and recovers from history.
 const MAX_STRANDED_POLLS = 2;
+
+interface PendingTurn extends ReplyCursor {
+  sessionId: string;
+  source: 'send' | 'stream' | 'history' | 'cache' | 'terminal';
+}
 
 function toToolRef(id: string, availableTools: ToolRegistryView[] = []): ToolRef {
   const registeredTool = availableTools.find(t => t.id === id);
@@ -69,12 +73,6 @@ function toToolRef(id: string, availableTools: ToolRegistryView[] = []): ToolRef
   return { id, type: 'BUILTIN' };
 }
 
-/**
- * Did this turn actually produce anything? A `tasks` segment does not count: it is a note about
- * background work that finished, written into the bubble before the turn it triggers has produced a
- * single chunk. Counting it would make an empty turn look answered — TURN_COMPLETE would stop
- * back-filling its output, and a lost error would have nowhere to render.
- */
 function hasAnySegments(segments?: MessageSegment[]): boolean {
   return segments != null && segments.some(s => s.type !== 'tasks');
 }
@@ -239,12 +237,9 @@ export default function Chat() {
   // Mirrors the sessionId state so non-reactive callbacks (SSE handlers, timers)
   // can check which session the user is currently viewing without stale closures.
   const sessionIdRef = useRef<string | null>(sessionId);
-  // Session whose turn is still awaiting a terminal SSE event (TURN_COMPLETE/ERROR).
-  // Authoritative copy for handlers (reads without re-render); pendingTurnSid below
-  // drives the status-watchdog effect. When the stream dies before the terminal
-  // event arrives, recovery re-attaches the stream and the watchdog re-syncs history.
-  const pendingTurnRef = useRef<string | null>(null);
-  const [pendingTurnSid, setPendingTurnSid] = useState<string | null>(null);
+  const messagesRef = useRef(messages);
+  const pendingTurnRef = useRef<PendingTurn | null>(null);
+  const [pendingTurn, setPendingTurn] = useState<PendingTurn | null>(null);
   const turnReconnectsRef = useRef(0);
   const recoverTurnRef = useRef<(sid: string) => void>(() => {});
 
@@ -326,15 +321,16 @@ export default function Chat() {
     setActiveSandboxTerminal(null);
   }, [sessionId]);
 
-  const markTurnPending = useCallback((sid: string) => {
-    pendingTurnRef.current = sid;
-    setPendingTurnSid(sid);
+  const markTurnPending = useCallback((sid: string, snapshot = messagesRef.current, source: PendingTurn['source'] = 'stream') => {
+    const turn: PendingTurn = { sessionId: sid, source, ...replyCursor(snapshot, source === 'send') };
+    pendingTurnRef.current = turn;
+    setPendingTurn(turn);
     turnReconnectsRef.current = 0;
   }, []);
 
   const clearTurnPending = useCallback(() => {
     pendingTurnRef.current = null;
-    setPendingTurnSid(null);
+    setPendingTurn(null);
   }, []);
 
   const createDraftSession = useCallback(() => {
@@ -417,6 +413,7 @@ export default function Chat() {
 
   // Persist chat state
   useEffect(() => {
+    messagesRef.current = messages;
     if (messages.length > 0) sessionStorage.setItem(chatCacheKeys.messages, JSON.stringify(messages));
     else sessionStorage.removeItem(chatCacheKeys.messages);
   }, [messages]);
@@ -605,10 +602,7 @@ export default function Chat() {
       const mayHavePendingReply = lastMsg?.role === 'user';
       const locallyCancelled = cancelledSessionIdsRef.current.has(session.id);
       const turnInProgress = sessionStatus?.status === 'running' && !locallyCancelled;
-      if ((turnInProgress || mayHavePendingReply) && lastMsg?.role !== 'agent') {
-        hydrated.push({ role: 'agent', segments: [], timestamp: new Date().toISOString() });
-      }
-      setMessages(hydrated);
+      setMessages(turnInProgress || mayHavePendingReply ? ensureTrailingAgentBubble(hydrated) : hydrated);
       setSessionArtifacts(res.artifacts || []);
       const workspaceId = sessionInfo?.workspace_id;
       if (!workspaceId) {
@@ -632,16 +626,11 @@ export default function Chat() {
       if (sessionAgentId) {
         setSelectedAgentId(sessionAgentId);
       }
-      if (turnInProgress) {
-        setStatus('running');
-        // Track the resumed turn so the watchdog recovers it if this connection
-        // also drops without a terminal event.
-        markTurnPending(session.id);
+      if (!locallyCancelled && (turnInProgress || mayHavePendingReply)) {
+        markTurnPending(session.id, hydrated, 'history');
       }
       if (turnInProgress) {
-        // Reconnect SSE so the backend replays any buffered in-progress events
-        // (text chunks, tool calls, etc.) and resumes live streaming. If a prior
-        // turn was cancelled, no event will arrive and the placeholder remains hidden.
+        setStatus('running');
         doConnectSSE(session.id);
       }
     } catch (e) {
@@ -903,7 +892,7 @@ export default function Chat() {
           setPreToolIds(new Set());
           setPreSkillIds(new Set());
           setPreSubAgentIds(new Set());
-          doStreamMessage(sid, autoMessage, {}, undefined);
+          doStreamMessage(sid, autoMessage, {}, undefined, []);
           setSidebarRefreshKey(k => k + 1);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -1182,23 +1171,20 @@ export default function Chat() {
         setAwaitInfo(null);
         setSidebarRefreshKey(k => k + 1);
         setMessages(prev => {
-          if (prev.length === 0) return prev;
-          const last = prev[prev.length - 1];
-          if (last.role !== 'agent') return prev;
-          if (completeEvent.cancelled && !hasAnySegments(last.segments)) {
+          const last = prev.at(-1);
+          if (!last) return prev;
+          if (completeEvent.cancelled && last.role === 'agent' && !hasAnySegments(last.segments)) {
             return prev.slice(0, -1);
           }
-          const updated = [...prev];
-          // Streaming chunks may have been lost in transit (dropped connection or
-          // pub/sub gap) while the turn still completed server-side; TURN_COMPLETE
-          // carries the full output, so render it into an empty bubble instead of
-          // leaving a blank reply.
-          if (!completeEvent.cancelled && !hasAnySegments(last.segments) && completeEvent.output) {
-            updated[updated.length - 1] = { ...last, timestamp: new Date().toISOString(), segments: [{ type: 'text', content: completeEvent.output }] };
-          } else {
-            updated[updated.length - 1] = { ...last, timestamp: new Date().toISOString() };
-          }
-          return updated;
+          if (last.role !== 'agent' && !completeEvent.output) return prev;
+          const bubble: ChatMessage = last.role === 'agent' ? last : { role: 'agent', segments: [] };
+          const output = completeEvent.cancelled ? undefined : completeEvent.output;
+          const text = bubble.segments.find(segment => segment.type === 'text')?.content;
+          const segments = output && !text?.endsWith(output)
+            ? [...bubble.segments.filter(segment => segment.type !== 'text'), { type: 'text' as const, content: output }]
+            : bubble.segments;
+          return [...(last.role === 'agent' ? prev.slice(0, -1) : prev),
+            { ...bubble, segments, completed: true, timestamp: new Date().toISOString() }];
         });
         break;
       }
@@ -1217,7 +1203,7 @@ export default function Chat() {
           }
           const segments = [...(last.segments || [])];
           segments.push({ type: 'text', content: `Error: ${errMsg}` });
-          updated[updated.length - 1] = { ...last, segments };
+          updated[updated.length - 1] = { ...last, completed: true, segments };
           return updated;
         });
         setStatus('idle');
@@ -1236,13 +1222,14 @@ export default function Chat() {
           // Turn-begin marker: reset the active bubble so replayed events after an
           // SSE reconnect rebuild it instead of duplicating thinking/tool entries.
           // Mirrors the server clearing its replay buffer on the RUNNING event.
-          if (statusEvent.sessionId && pendingTurnRef.current === statusEvent.sessionId) {
+          if (statusEvent.sessionId && pendingTurnRef.current?.sessionId === statusEvent.sessionId && pendingTurnRef.current.source !== 'terminal') {
             setMessages(prev => clearActiveAgentBubble(prev));
           } else if (statusEvent.sessionId) {
             // A turn announced only over the stream — nothing local marked it pending.
             // Arm the watchdog, otherwise this session has no path back to idle if the
             // stream dies or the backend keeps reporting the turn as running.
             markTurnPending(statusEvent.sessionId);
+            setMessages(prev => ensureTrailingAgentBubble(prev));
           }
         }
         break;
@@ -1344,7 +1331,7 @@ export default function Chat() {
         setMessages(prev => {
           const updated = [...prev];
           let last = updated[updated.length - 1];
-          if (!last || last.role !== 'agent') {
+          if (!last || last.role !== 'agent' || last.completed || last.seq !== undefined) {
             last = { role: 'agent', segments: [], timestamp: new Date().toISOString() };
             updated.push(last);
           }
@@ -1422,11 +1409,12 @@ export default function Chat() {
     message: string,
     variables: Record<string, string> | undefined,
     attachments: { url: string; type: string; file_name?: string; content_type?: string; category?: string; container?: string; blob_name?: string }[] | undefined,
+    previousMessages: ChatMessage[],
   ) => {
     abortSSE();
     const connectionSeq = ++sseConnectionSeqRef.current;
     activeSseSessionIdRef.current = sid;
-    markTurnPending(sid);
+    markTurnPending(sid, previousMessages, 'send');
     const controller = sessionApi.sendMessageStream(
       sid,
       message,
@@ -1441,15 +1429,20 @@ export default function Chat() {
         if (sseConnectionSeqRef.current !== connectionSeq || activeSseSessionIdRef.current !== sid) return;
         console.error('SSE error:', err);
         const msg = err instanceof Error ? err.message : String(err);
-        if (msg.startsWith('SSE request rejected')) {
+        const uncertain = err instanceof SessionHttpError && (err.status === 408 || err.status >= 500);
+        if (msg.startsWith('SSE request rejected') && !uncertain) {
           // The server refused the request (auth/quota/bad request) — no turn is
           // running backend-side, so there is nothing to recover; fail the send.
           clearTurnPending();
+          setMessages(prev => {
+            const userIndex = prev.findLastIndex(m => m.role === 'user');
+            return prev.map((m, i) => i >= userIndex ? { ...m, sendFailed: true } : m);
+          });
           showToast(`Send failed: ${msg}`);
           setStatus('idle');
           return;
         }
-        if (pendingTurnRef.current === sid) {
+        if (pendingTurnRef.current?.sessionId === sid) {
           // Turn is still running server-side; the onClose below re-attaches the
           // stream and the status watchdog re-syncs history, so stay in running
           // state instead of telling the user to retry.
@@ -1463,7 +1456,7 @@ export default function Chat() {
         if (sseConnectionSeqRef.current === connectionSeq && sseControllerRef.current === controller) {
           sseControllerRef.current = null;
           activeSseSessionIdRef.current = null;
-          if (pendingTurnRef.current === sid && sessionIdRef.current === sid) {
+          if (pendingTurnRef.current?.sessionId === sid && sessionIdRef.current === sid) {
             // Connection ended before the turn's terminal event arrived — the
             // backend is still executing it (trace shows a normal run). Recover
             // instead of silently giving up.
@@ -1496,13 +1489,10 @@ export default function Chat() {
         console.error('SSE error:', err);
         const msg = err instanceof Error ? err.message : String(err);
         const rejected = msg.startsWith('SSE request rejected');
-        if (pendingTurnRef.current === sid && !rejected) {
-          // Recovery mode: keep the controller refs intact so the onClose handler
-          // can still retry the re-attach (capped); the status watchdog owns the
-          // final history re-sync if reconnecting keeps failing.
+        if (pendingTurnRef.current?.sessionId === sid) {
+          if (rejected) turnReconnectsRef.current = MAX_TURN_RECONNECTS;
           return;
         }
-        if (rejected) clearTurnPending();
         if (sseControllerRef.current === controller) {
           sseControllerRef.current = null;
           activeSseSessionIdRef.current = null;
@@ -1524,7 +1514,7 @@ export default function Chat() {
         if (sseConnectionSeqRef.current === connectionSeq && sseControllerRef.current === controller) {
           sseControllerRef.current = null;
           activeSseSessionIdRef.current = null;
-          if (pendingTurnRef.current === sid && sessionIdRef.current === sid) {
+          if (pendingTurnRef.current?.sessionId === sid && sessionIdRef.current === sid) {
             // This was a recovery connection and it died before the terminal
             // event arrived — retry the re-attach (capped); the status watchdog
             // still guarantees a history re-sync when the backend turn ends.
@@ -1538,7 +1528,7 @@ export default function Chat() {
       },
     );
     sseControllerRef.current = controller;
-  }, [abortSSE, clearTurnPending, handleSSEEvent, showToast]);
+  }, [abortSSE, handleSSEEvent, showToast]);
 
   // Re-attach the SSE stream for a turn whose connection dropped before its
   // terminal event arrived; the server replays buffered turn events and resumes
@@ -1546,7 +1536,7 @@ export default function Chat() {
   // status watchdog below instead of reconnect-looping.
   const recoverTurn = useCallback((sid: string) => {
     if (sessionIdRef.current !== sid) return;
-    if (pendingTurnRef.current !== sid) return;
+    if (pendingTurnRef.current?.sessionId !== sid || pendingTurnRef.current.source === 'terminal') return;
     if (turnReconnectsRef.current >= MAX_TURN_RECONNECTS) return;
     turnReconnectsRef.current += 1;
     setStatus('running');
@@ -1554,82 +1544,58 @@ export default function Chat() {
   }, [doConnectSSE]);
   useEffect(() => { recoverTurnRef.current = recoverTurn; }, [recoverTurn]);
 
-  // Fetch authoritative history and replace the local message list. Used by the
-  // status watchdog when a turn finished server-side without its terminal event
-  // reaching this browser (dropped connection or lost pub/sub events).
-  const syncFromHistory = useCallback(async (sid: string) => {
-    try {
-      const res = await sessionApi.history(sid);
-      if (sessionIdRef.current !== sid) return false;
-      const hydrated = historyToChatMessages(res.messages || []);
-      // Never let a re-sync wipe locally streamed content the history has not
-      // persisted yet — agent replies are only persisted at turn end.
-      setMessages(prev => mergeHistoryWithLive(hydrated, prev));
-      setSessionArtifacts(res.artifacts || []);
-      clearTurnPending();
-      setStatus('idle');
-      setIsThinking(false);
-      setAwaitInfo(null);
-      setSidebarRefreshKey(k => k + 1);
-      return true;
-    } catch (e) {
-      console.warn('failed to sync history after stream loss', e);
-      return false;
-    }
-  }, [clearTurnPending]);
-
-  // Page-reload recovery: sessionId/messages come back from sessionStorage but `status`
-  // does not, so a turn that was running before the reload would show the Send button
-  // and stream nowhere. Ask the backend once on mount and resume (or re-sync) accordingly.
-  // The ?sessionId= URL path hydrates on its own and already performs this check.
   useEffect(() => {
     const sid = sessionIdRef.current;
-    if (!sid || searchParams.get('sessionId')) return;
+    const snapshot = messagesRef.current;
+    const requested = searchParams.get('sessionId');
+    if (!sid || (requested && (requested !== sid || !snapshot.length))) return;
+    if (needsReplySync(snapshot)) {
+      markTurnPending(sid, snapshot, 'cache');
+      return;
+    }
     let cancelled = false;
-    sessionApi.status(sid)
-      .then(res => {
-        if (cancelled || sessionIdRef.current !== sid) return;
-        const action = resolveRestoredTurn(res.status, messages);
-        if (action === 'resume') {
-          setMessages(prev => ensureTrailingAgentBubble(prev));
-          setStatus('running');
-          markTurnPending(sid);
-          doConnectSSE(sid);
-        } else if (action === 'resync') {
-          void syncFromHistory(sid);
-        }
-      })
-      .catch(e => console.warn('failed to check restored session status', e));
+    const hydration = hydrateRequestSeqRef.current;
+    sessionApi.status(sid).then(res => {
+      if (cancelled || hydrateRequestSeqRef.current !== hydration || sessionIdRef.current !== sid || pendingTurnRef.current) return;
+      if (res.status === 'running') {
+        setMessages(prev => ensureTrailingAgentBubble(prev));
+        setStatus('running');
+        markTurnPending(sid, snapshot, 'history');
+        doConnectSSE(sid);
+      }
+    }).catch(e => console.warn('failed to check restored session status', e));
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Status watchdog: while a turn is pending, poll the backend session status.
-  // If the backend says the turn finished but no terminal SSE event ever arrived
-  // here — dropped connection, lost pub/sub events, or a silent LB idle cut —
-  // re-sync history so the completed reply still renders. This is the safety net
-  // behind the SSE re-attach recovery and also covers a live connection whose
-  // terminal event was lost in transit.
   useEffect(() => {
-    if (!pendingTurnSid) return;
+    const last = messages.at(-1);
+    if (sessionId && !pendingTurnRef.current && last?.completed && hasUnfinishedTools(last)
+      && !cancelledSessionIdsRef.current.has(sessionId)) {
+      markTurnPending(sessionId, messages.slice(0, -1), 'terminal');
+    }
+  }, [messages, sessionId, markTurnPending]);
+
+  useEffect(() => {
+    if (!pendingTurn) return;
+    const { sessionId: sid, afterSeq } = pendingTurn;
     let stopped = false;
+    let checking = false;
     let timer: number | undefined;
     let failures = 0;
-    let nonRunningPolls = 0;
+    let idlePolls = 0;
     let strandedPolls = 0;
-    const poll = async () => {
+    const isCurrent = () => !stopped && pendingTurnRef.current === pendingTurn && sessionIdRef.current === sid;
+
+    const poll = async (wake = false) => {
+      if (checking || !isCurrent()) return;
+      window.clearTimeout(timer);
+      checking = true;
       try {
-        const res = await sessionApi.status(pendingTurnSid);
-        if (stopped) return;
-        failures = 0;
-        const status = (res as { status?: string }).status;
-        if (status === 'running') {
-          // turn still active (approval waits also report running) — keep watching
-          nonRunningPolls = 0;
-          // ...unless there is no stream left to hear it on: the connection is gone and
-          // the capped re-attach has given up, so "running" is an answer this client can
-          // neither verify nor ever act on. Recover from history instead of keeping the
-          // composer locked for as long as the backend keeps saying running.
+        const remoteStatus = pendingTurn.source === 'terminal' ? 'idle' : (await sessionApi.status(sid)).status;
+        if (!isCurrent()) return;
+        idlePolls = remoteStatus === 'running' ? 0 : idlePolls + 1;
+        if (remoteStatus === 'running') {
           const stranded = trackStrandedTurn({
             hasLiveStream: sseControllerRef.current !== null,
             reconnectsExhausted: turnReconnectsRef.current >= MAX_TURN_RECONNECTS,
@@ -1637,48 +1603,76 @@ export default function Chat() {
             maxStrandedPolls: MAX_STRANDED_POLLS,
           });
           strandedPolls = stranded.strandedPolls;
-          if (stranded.recover) {
-            showToast('Lost the turn stream — restored this session from history.');
-            await syncFromHistory(pendingTurnSid);
+          if (!sseControllerRef.current && (wake || turnReconnectsRef.current < MAX_TURN_RECONNECTS)) {
+            if (wake) turnReconnectsRef.current = 0;
+            setMessages(prev => ensureTrailingAgentBubble(prev));
+            recoverTurn(sid);
+          }
+          if (sseControllerRef.current || !stranded.recover) {
+            failures = 0;
             return;
           }
-        } else if (nonRunningPolls < 1) {
-          // Require two consecutive non-running answers before the destructive
-          // history re-sync — a single reading may be a transient misreport.
-          nonRunningPolls += 1;
-        } else if (status === 'error') {
-          await syncFromHistory(pendingTurnSid);
-          setMessages(prev => {
-            const last = prev[prev.length - 1];
-            if (last?.role === 'agent' && !hasAnySegments(last.segments)) {
-              const updated = [...prev];
-              updated[updated.length - 1] = { ...last, segments: [{ type: 'text', content: 'Error: turn failed without a streamed error event' }] };
-              return updated;
-            }
-            return prev;
-          });
-          return;
-        } else {
-          await syncFromHistory(pendingTurnSid);
-          return;
+          turnReconnectsRef.current = MAX_TURN_RECONNECTS - 1;
+          strandedPolls = 0;
         }
-      } catch (e) {
-        failures += 1;
-        if (failures >= 5) {
-          // status/history endpoints unreachable for too long — stop watching and
-          // release the composer so the user can retry manually.
-          console.warn('status watchdog gave up', e);
+        const res = await sessionApi.history(sid);
+        if (!isCurrent()) return;
+        const history = res.messages || [];
+        const last = history.at(-1);
+        const savedReplyWasFinal = pendingTurn.source === 'history' && idlePolls >= 2
+          && last?.role !== 'user' && last?.seq === afterSeq;
+        if (hasReplySince(history, pendingTurn) || savedReplyWasFinal) {
+          if (remoteStatus === 'running' && sseControllerRef.current) return;
+          if (remoteStatus !== 'running') {
+            abortSSE();
+            clearTurnPending();
+          }
+          setMessages(historyToChatMessages(history));
+          setSessionArtifacts(res.artifacts || []);
+          setStatus('idle');
+          setIsThinking(false);
+          setAwaitInfo(null);
+          setSidebarRefreshKey(k => k + 1);
+        } else if (idlePolls >= 2) {
+          setStatus('idle');
+          setIsThinking(false);
+        }
+        failures = 0;
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (error instanceof SessionHttpError && [401, 403, 404].includes(error.status)) {
+          abortSSE();
           clearTurnPending();
           setStatus('idle');
           setIsThinking(false);
+          setAwaitInfo(null);
+          showToast(`Unable to restore this chat: ${error.message}`);
           return;
         }
+        failures++;
+      } finally {
+        checking = false;
+        if (isCurrent()) {
+          const delay = TURN_WATCHDOG_INTERVAL_MS * Math.min(6, Math.max(1 + failures, idlePolls - 1));
+          timer = window.setTimeout(poll, delay);
+        }
       }
-      if (!stopped) timer = window.setTimeout(poll, TURN_WATCHDOG_INTERVAL_MS);
     };
-    timer = window.setTimeout(poll, TURN_WATCHDOG_INTERVAL_MS);
-    return () => { stopped = true; if (timer) window.clearTimeout(timer); };
-  }, [pendingTurnSid, syncFromHistory, clearTurnPending, showToast]);
+    const wake = () => { void poll(true); };
+    const onVisible = () => { if (document.visibilityState === 'visible') wake(); };
+    window.addEventListener('online', wake);
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', onVisible);
+    if (pendingTurn.source === 'terminal' || pendingTurn.source === 'cache') void poll(true);
+    else timer = window.setTimeout(poll, TURN_WATCHDOG_INTERVAL_MS);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('online', wake);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [pendingTurn, abortSSE, clearTurnPending, recoverTurn, showToast]);
 
   // Cleanup SSE on unmount. Session changes are handled explicitly by
   // doConnectSSE() and handleNewChat(); aborting from this effect can cancel
@@ -1763,6 +1757,13 @@ export default function Chat() {
       }))
       : undefined;
 
+    const userMessage: ChatMessage = {
+      role: 'user',
+      segments: [{ type: 'text', content: text }],
+      attachments: attachments.length ? attachments : undefined,
+      timestamp: new Date().toISOString(),
+    };
+
     // A message typed while the turn is running steers the current turn; it must not open a
     // second SSE stream (that would replace the stream carrying the running turn's events).
     if (status === 'running') {
@@ -1770,15 +1771,11 @@ export default function Chat() {
         showToast('Session is still starting — try again in a moment.');
         return;
       }
-      setMessages(prev => [...prev, {
-        role: 'user',
-        segments: [{ type: 'text', content: text }],
-        attachments: attachments.length > 0 ? attachments : undefined,
-        timestamp: new Date().toISOString(),
-      }]);
+      setMessages(prev => [...prev, userMessage]);
       try {
         await sessionApi.sendMessage(sessionId, text, variableValues, apiAttachments);
       } catch (err) {
+        setMessages(prev => prev.map(m => m === userMessage ? { ...m, sendFailed: true } : m));
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`Send failed: ${msg}. Please retry.`);
       }
@@ -1787,12 +1784,7 @@ export default function Chat() {
 
     hydrateRequestSeqRef.current += 1;
     if (sessionId) cancelledSessionIdsRef.current.delete(sessionId);
-    setMessages(prev => [...prev, {
-      role: 'user',
-      segments: [{ type: 'text', content: text }],
-      attachments: attachments.length > 0 ? attachments : undefined,
-      timestamp: new Date().toISOString(),
-    }]);
+    setMessages(prev => [...prev, userMessage]);
     setStatus('running');
     streamingContentRef.current = '';
     streamingThinkingRef.current = '';
@@ -1806,15 +1798,16 @@ export default function Chat() {
         text,
         variableValues,
         apiAttachments,
+        messages,
       );
       setSidebarRefreshKey(k => k + 1);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setMessages(prev => {
-        const updated = [...prev];
+        const updated = prev.map(m => m === userMessage ? { ...m, sendFailed: true } : m);
         const last = updated[updated.length - 1];
         if (last?.role === 'agent') {
-          updated[updated.length - 1] = { ...last, segments: [{ type: 'text', content: `Error: ${msg}` }] };
+          updated[updated.length - 1] = { ...last, sendFailed: true, segments: [{ type: 'text', content: `Error: ${msg}` }] };
         }
         return updated;
       });
@@ -1822,7 +1815,7 @@ export default function Chat() {
       setIsThinking(false);
       showToast(`Send failed: ${msg}. Please retry.`);
     }
-  }, [doStreamMessage, ensureSession, selectedAgentId, sessionId, showToast, status, variableValues]);
+  }, [doStreamMessage, ensureSession, messages, selectedAgentId, sessionId, showToast, status, variableValues]);
 
   const handleQuickReply = useCallback((value: string) => {
     void handleSend(value, []);
