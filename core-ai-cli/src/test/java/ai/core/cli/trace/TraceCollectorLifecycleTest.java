@@ -9,13 +9,13 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TraceCollectorLifecycleTest {
@@ -43,7 +43,7 @@ class TraceCollectorLifecycleTest {
         assertEquals("desktop", map.get("clientType"));
         var spans = (List<?>) map.get("spans");
         assertEquals(1, spans.size());
-        var sm = (java.util.Map<?, ?>) spans.get(0);
+        var sm = (Map<?, ?>) spans.get(0);
         assertEquals("t1", sm.get("traceId"));
         assertEquals("LLM", sm.get("type"));
         assertEquals(10L, sm.get("inputTokens"));
@@ -67,7 +67,8 @@ class TraceCollectorLifecycleTest {
 
     @Test
     void buildsNestedSpanTreeForOneTurn() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
 
         lifecycle.beforeAgentRun(new AtomicReference<>("hello"), null);
 
@@ -82,14 +83,13 @@ class TraceCollectorLifecycleTest {
 
         lifecycle.afterAgentRun("hello", new AtomicReference<>("done"), null);
 
-        assertNotNull(captured, "a batch should be uploaded at turn end");
-        assertEquals("cli", captured.clientType);
-        var spans = captured.spans;
-        assertEquals(3, spans.size(), "root + llm + tool");
-
-        var root = spans.stream().filter(s -> "AGENT".equals(s.type)).findFirst().orElseThrow();
-        var llm = spans.stream().filter(s -> "LLM".equals(s.type)).findFirst().orElseThrow();
-        var tool = spans.stream().filter(s -> "TOOL".equals(s.type)).findFirst().orElseThrow();
+        assertEquals(1, recorder.uploads.size(), "a final batch should be uploaded at turn end");
+        var finalRequest = recorder.uploads.get(0);
+        assertEquals("cli", finalRequest.clientType);
+        assertEquals(1, finalRequest.spans.size(), "final carries the root span only");
+        var root = finalRequest.spans.get(0);
+        var llm = recorder.spans.get(0);
+        var tool = recorder.spans.get(1);
 
         assertNull(root.parentSpanId, "root has no parent");
         assertEquals(root.spanId, llm.parentSpanId, "llm nests under root");
@@ -101,12 +101,15 @@ class TraceCollectorLifecycleTest {
         assertEquals(10L, llm.inputTokens);
         assertEquals(5L, llm.outputTokens);
         assertEquals("read_file", tool.name);
-        assertTrue(spans.stream().allMatch(s -> s.traceId.equals(root.traceId)), "all spans share one traceId");
+        assertEquals(root.traceId, llm.traceId);
+        assertEquals(root.traceId, tool.traceId);
+        assertEquals(root.traceId, recorder.starts.get(0).traceId);
     }
 
     @Test
     void llmSpanRecordsTheModelTheUpstreamReported() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
         lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
 
         var request = CompletionRequest.of(new ArrayList<>(), null, 0.8, "deepseek-flash", "agent");
@@ -116,12 +119,14 @@ class TraceCollectorLifecycleTest {
         lifecycle.afterModel(request, response, null);
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
-        var llm = captured.spans.stream().filter(s -> "LLM".equals(s.type)).findFirst().orElseThrow();
+        var llm = recorder.spans.get(0);
         assertEquals("deepseek-flash", llm.model);
         assertEquals("gpt-6-luna", llm.resolvedModel);
 
-        var map = HttpTraceUploader.toMap(captured);
-        var spanMap = (java.util.Map<?, ?>) ((List<?>) map.get("spans")).get(1);
+        var req = new CliTraceRequest();
+        req.serviceName = "core-ai-cli";
+        req.spans = List.of(llm);
+        var spanMap = (Map<?, ?>) ((List<?>) HttpTraceUploader.toMap(req).get("spans")).get(0);
         assertEquals("gpt-6-luna", spanMap.get("resolvedModel"));
     }
 
@@ -132,28 +137,31 @@ class TraceCollectorLifecycleTest {
         lifecycle.afterAgentFailed("hi", null, new RuntimeException("boom"));
 
         assertNotNull(captured);
-        var root = captured.spans.stream().filter(s -> "AGENT".equals(s.type)).findFirst().orElseThrow();
+        var root = captured.spans.get(0);
+        assertEquals("AGENT", root.type);
         assertEquals("ERROR", root.status);
     }
 
     @Test
     void llmSpanSurvivesNullMessagesWithoutBreakingTurn() {
         // req.messages == null must NOT throw out of the hook (JsonUtil.toJson(null) throws Error).
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
         lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
         var request = CompletionRequest.of(null, null, 0.8, "gpt-4o", "agent");
         lifecycle.afterModel(request, CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
-        assertNotNull(captured);
-        var llm = captured.spans.stream().filter(s -> "LLM".equals(s.type)).findFirst().orElseThrow();
+        assertEquals(1, recorder.uploads.size());
+        var llm = recorder.spans.get(0);
         assertNull(llm.input, "null messages -> null input, span still recorded");
         assertEquals("gpt-4o", llm.model);
     }
 
     @Test
     void recoverableToolFailureMarksToolSpanWarning() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
         lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
@@ -162,13 +170,14 @@ class TraceCollectorLifecycleTest {
         lifecycle.afterTool(call, null, ToolCallResult.failed("Error: path does not exist: nope"));
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
-        var tool = captured.spans.stream().filter(s -> "TOOL".equals(s.type)).findFirst().orElseThrow();
+        var tool = recorder.spans.stream().filter(s -> "TOOL".equals(s.type)).findFirst().orElseThrow();
         assertEquals("WARNING", tool.status, "a missing path is a model-level miss, not a failed turn");
     }
 
     @Test
     void hardToolFailureMarksToolSpanError() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
         lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
@@ -177,13 +186,14 @@ class TraceCollectorLifecycleTest {
         lifecycle.afterTool(call, null, ToolCallResult.hardFailed("SANDBOX_UNAVAILABLE: docker is down"));
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
-        var tool = captured.spans.stream().filter(s -> "TOOL".equals(s.type)).findFirst().orElseThrow();
+        var tool = recorder.spans.stream().filter(s -> "TOOL".equals(s.type)).findFirst().orElseThrow();
         assertEquals("ERROR", tool.status);
     }
 
     @Test
     void llmSpanCapturesDurationFromBeforeModel() throws InterruptedException {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
         lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
         var request = CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a");
         lifecycle.beforeModel(request, null);
@@ -191,7 +201,7 @@ class TraceCollectorLifecycleTest {
         lifecycle.afterModel(request, CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
-        var llm = captured.spans.stream().filter(s -> "LLM".equals(s.type)).findFirst().orElseThrow();
+        var llm = recorder.spans.get(0);
         assertNotNull(llm.durationMs);
         assertTrue(llm.durationMs >= 0);
         assertTrue(llm.completedAtEpochMs >= llm.startedAtEpochMs);
@@ -200,7 +210,8 @@ class TraceCollectorLifecycleTest {
 
     @Test
     void multipleToolsNestUnderSameLlmSpan() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
         lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
@@ -212,8 +223,8 @@ class TraceCollectorLifecycleTest {
         lifecycle.afterTool(c2, null, ToolCallResult.completed("b"));
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
-        var llm = captured.spans.stream().filter(s -> "LLM".equals(s.type)).findFirst().orElseThrow();
-        var tools = captured.spans.stream().filter(s -> "TOOL".equals(s.type)).toList();
+        var llm = recorder.spans.get(0);
+        var tools = recorder.spans.stream().filter(s -> "TOOL".equals(s.type)).toList();
         assertEquals(2, tools.size());
         assertTrue(tools.stream().allMatch(t -> llm.spanId.equals(t.parentSpanId)),
                 "both tools nest under the same triggering llm span");
@@ -258,7 +269,7 @@ class TraceCollectorLifecycleTest {
     }
 
     @Test
-    void afterModelAndAfterToolEmitCompletedSpansAndFinalIncludesRootPlusAll() {
+    void afterModelAndAfterToolEmitCompletedSpansAndFinalCarriesOnlyRoot() {
         var recorder = new RecordingUploader();
         var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
 
@@ -285,16 +296,13 @@ class TraceCollectorLifecycleTest {
         assertEquals(1, recorder.uploads.size());
 
         var finalSpans = recorder.uploads.get(0).spans;
-        assertEquals(4, finalSpans.size(), "final batch must carry root + all emitted spans");
+        assertEquals(1, finalSpans.size(), "final batch carries the root span only; spans already streamed live");
         var root = finalSpans.get(0);
         var liveLlm = recorder.spans.get(0);
         var liveTool1 = recorder.spans.get(1);
         var liveTool2 = recorder.spans.get(2);
 
-        assertSame(liveLlm, finalSpans.get(1));
-        assertSame(liveTool1, finalSpans.get(2));
-        assertSame(liveTool2, finalSpans.get(3));
-
+        assertEquals("AGENT", root.type);
         assertEquals(root.spanId, liveLlm.parentSpanId);
         assertEquals("OK", liveLlm.status);
         assertEquals(12L, liveLlm.inputTokens);
@@ -322,10 +330,10 @@ class TraceCollectorLifecycleTest {
         assertEquals(2, flaky.spanCalls.get());
         assertEquals(1, flaky.uploadCalls.get());
         assertNotNull(flaky.capturedFinal.get(), "turn state must survive start/span uploader failures");
-        assertEquals(3, flaky.capturedFinal.get().spans.size(), "root + llm + tool still collected");
+        assertEquals(1, flaky.capturedFinal.get().spans.size(), "final carries the root span only");
         var root = flaky.capturedFinal.get().spans.get(0);
-        var llm = flaky.capturedFinal.get().spans.get(1);
-        var tool = flaky.capturedFinal.get().spans.get(2);
+        var llm = flaky.spans.get(0);
+        var tool = flaky.spans.get(1);
         assertEquals(root.spanId, llm.parentSpanId);
         assertEquals(llm.spanId, tool.parentSpanId);
     }
@@ -335,6 +343,7 @@ class TraceCollectorLifecycleTest {
         final AtomicInteger spanCalls = new AtomicInteger();
         final AtomicInteger uploadCalls = new AtomicInteger();
         final AtomicReference<CliTraceRequest> capturedFinal = new AtomicReference<>();
+        final List<CliTraceSpan> spans = new ArrayList<>();
 
         @Override
         public void start(CliTraceStart start) {
@@ -345,6 +354,7 @@ class TraceCollectorLifecycleTest {
         @Override
         public void span(CliTraceSpan span) {
             spanCalls.incrementAndGet();
+            spans.add(span);
             throw new IllegalStateException("span boom");
         }
 

@@ -4,6 +4,8 @@ import ai.core.cli.DebugLog;
 import ai.core.cli.http.TlsTrust;
 import ai.core.utils.JsonUtil;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -24,14 +26,15 @@ import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * Posts CLI traces through a process-wide bounded queue and one daemon consumer; every failure is only debug-logged.
+ * Posts CLI traces through a process-wide bounded queue and one daemon consumer. Upload failures stay
+ * debug-only except a dropped final batch, which loses the trace's root span and terminal status.
  */
 @SuppressFBWarnings("VO_VOLATILE_INCREMENT")
 public class HttpTraceUploader implements TraceUploader {
+    private static final Logger LOGGER = LoggerFactory.getLogger(HttpTraceUploader.class);
     static final int MAX_QUEUE_ITEMS = 512;
     static final long MAX_QUEUE_BYTES = 8L * 1024 * 1024;
     static final int MAX_BATCH_ITEMS = 32;
@@ -40,12 +43,16 @@ public class HttpTraceUploader implements TraceUploader {
     private static final String PATH = "/api/traces/ingest";
     private static final String START_PATH = "/api/traces/ingest/start";
     private static final Duration LIVE_TIMEOUT = Duration.ofSeconds(3);
-    private static final Duration FINAL_TIMEOUT = Duration.ofSeconds(10);
+    // The final carries one root span (well under 1MB); 15s covers slow links within the shutdown flush budget.
+    private static final Duration FINAL_TIMEOUT = Duration.ofSeconds(15);
     private static final int LIVE_MAX_ATTEMPTS = 2;
     private static final int FINAL_MAX_ATTEMPTS = 3;
     private static final Duration RETRY_BASE_DELAY = Duration.ofMillis(200);
     private static final Duration FLUSH_TIMEOUT = Duration.ofSeconds(15);
     private static final long ITEM_OVERHEAD_BYTES = 256L;
+    private static final SendPolicy START_POLICY = new SendPolicy(LIVE_TIMEOUT, LIVE_MAX_ATTEMPTS, Kind.START);
+    private static final SendPolicy SPAN_POLICY = new SendPolicy(LIVE_TIMEOUT, LIVE_MAX_ATTEMPTS, Kind.SPAN);
+    private static final SendPolicy FINAL_POLICY = new SendPolicy(FINAL_TIMEOUT, FINAL_MAX_ATTEMPTS, Kind.FINAL);
     private static final AtomicBoolean UPLOADED = new AtomicBoolean();
     private static final UploadQueue SHARED_QUEUE = new UploadQueue(
             MAX_QUEUE_ITEMS, MAX_QUEUE_BYTES, System::currentTimeMillis, DISABLE_TTL, RETRY_BASE_DELAY);
@@ -193,8 +200,8 @@ public class HttpTraceUploader implements TraceUploader {
 
     enum Kind { START, SPAN, FINAL, BARRIER }
 
-    private record Target(String serverUrl, String endpoint, String startEndpoint,
-                          String apiKey, HttpClient httpClient, Path mediaRoot) { }
+    private record SendPolicy(Duration timeout, int maxAttempts, Kind kind) { }
+    private record Target(String serverUrl, String endpoint, String startEndpoint, String apiKey, HttpClient httpClient, Path mediaRoot) { }
     private record TraceMeta(String serviceName, String serviceVersion, String environment, String clientType) { }
     private record Outbound(Kind kind, Target target, String traceId, Object payload, TraceMeta meta, long estimatedBytes) { }
 
@@ -239,14 +246,9 @@ public class HttpTraceUploader implements TraceUploader {
             }
         }
 
+        // The final carries only the root span, so pending start/span records (their only copy) stay queued.
         void enqueueFinal(Outbound item) {
             synchronized (this) {
-                if (item.traceId() != null) {
-                    removeMatching(e -> (e.kind() == Kind.START || e.kind() == Kind.SPAN) && item.traceId().equals(e.traceId()), false, false);
-                }
-                while (dataItems >= maxItems || queuedBytes + item.estimatedBytes() > maxBytes && dataItems > 0) {
-                    if (!removeMatching(e -> e.kind() == Kind.SPAN, true, true)) break;
-                }
                 enqueueLocked(item, true);
             }
         }
@@ -270,7 +272,6 @@ public class HttpTraceUploader implements TraceUploader {
         long droppedSpans() {
             return droppedSpans;
         }
-
         long queuedBytes() {
             return queuedBytes;
         }
@@ -297,22 +298,6 @@ public class HttpTraceUploader implements TraceUploader {
                 worker.start();
             }
             notifyAll();
-        }
-
-        private boolean removeMatching(Predicate<Outbound> predicate, boolean firstOnly, boolean countDropped) {
-            var it = deque.iterator();
-            boolean removed = false;
-            while (it.hasNext()) {
-                var existing = it.next();
-                if (!predicate.test(existing)) continue;
-                it.remove();
-                dataItems--;
-                queuedBytes -= existing.estimatedBytes();
-                if (countDropped) DebugLog.log("trace span evicted for final batch (n=" + ++droppedSpans + ")");
-                removed = true;
-                if (firstOnly) return true;
-            }
-            return removed;
         }
 
         private void runLoop() {
@@ -366,12 +351,12 @@ public class HttpTraceUploader implements TraceUploader {
                 var t = first.target();
                 switch (first.kind()) {
                     case START -> {
-                        if (!isLiveDisabled(t.serverUrl())) sendJson(t, t.startEndpoint(), JsonUtil.toJson(startToMap((CliTraceStart) first.payload())), LIVE_TIMEOUT, LIVE_MAX_ATTEMPTS, true);
+                        if (!isLiveDisabled(t.serverUrl())) sendJson(t, t.startEndpoint(), JsonUtil.toJson(startToMap((CliTraceStart) first.payload())), START_POLICY, first.traceId());
                     }
                     case SPAN -> sendSpans(t, batch);
                     case FINAL -> {
                         var req = (CliTraceRequest) first.payload();
-                        sendJson(t, t.endpoint(), JsonUtil.toJson(toMap(req, CliTracePayloads.collect(req.spans, t.mediaRoot()))), FINAL_TIMEOUT, FINAL_MAX_ATTEMPTS, false);
+                        sendJson(t, t.endpoint(), JsonUtil.toJson(toMap(req, CliTracePayloads.collect(req.spans, t.mediaRoot()))), FINAL_POLICY, first.traceId());
                     }
                     default -> DebugLog.log("unexpected trace batch kind: " + first.kind());
                 }
@@ -389,32 +374,43 @@ public class HttpTraceUploader implements TraceUploader {
             req.environment = meta != null ? meta.environment() : null;
             req.clientType = meta != null ? meta.clientType() : null;
             req.spans = batch.stream().map(i -> (CliTraceSpan) i.payload()).toList();
-            sendJson(target, target.endpoint(), JsonUtil.toJson(toMap(req, List.of())), LIVE_TIMEOUT, LIVE_MAX_ATTEMPTS, false);
+            sendJson(target, target.endpoint(), JsonUtil.toJson(toMap(req, List.of())), SPAN_POLICY, batch.get(0).traceId());
         }
 
-        private void sendJson(Target target, String url, String body, Duration timeout, int maxAttempts, boolean isStart) {
-            var request = HttpRequest.newBuilder().uri(URI.create(url)).timeout(timeout)
+        private void sendJson(Target target, String url, String body, SendPolicy policy, String traceId) {
+            var request = HttpRequest.newBuilder().uri(URI.create(url)).timeout(policy.timeout())
                     .header("Content-Type", "application/json").header("Authorization", "Bearer " + target.apiKey())
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build();
-            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-                if (!sendOnce(target, request, attempt, maxAttempts, isStart) || !sleepBackoff(attempt)) return;
+            for (int attempt = 1; attempt <= policy.maxAttempts(); attempt++) {
+                if (!sendOnce(target, request, attempt, policy, traceId) || !sleepBackoff(attempt)) return;
             }
         }
 
+        private void warnDroppedFinal(SendPolicy policy, String traceId, int attempt, String detail) {
+            if (policy.kind() != Kind.FINAL) return;
+            LOGGER.warn("trace final upload dropped, traceId={}, attempts={}, {}", traceId, attempt, detail);
+        }
+
+        private String truncateBody(String body) {
+            if (body == null) return "";
+            return body.length() <= 200 ? body : body.substring(0, 200);
+        }
+
         @SuppressFBWarnings("REC_CATCH_EXCEPTION")
-        private boolean sendOnce(Target target, HttpRequest httpRequest, int attempt, int maxAttempts, boolean isStart) {
+        private boolean sendOnce(Target target, HttpRequest httpRequest, int attempt, SendPolicy policy, String traceId) {
             try {
                 var response = target.httpClient().send(httpRequest, HttpResponse.BodyHandlers.ofString());
                 int status = response.statusCode();
                 if (status == 200) return false;
-                if (isStart && (status == 404 || status == 405)) {
+                if (policy.kind() == Kind.START && (status == 404 || status == 405)) {
                     long until = clockMs.getAsLong() + disableTtl.toMillis();
                     disabledUntil.put(target.serverUrl(), until);
                     DebugLog.log("trace live disabled (server=" + target.serverUrl() + ", status=" + status + ", until=" + until + ")");
                     return false;
                 }
-                if (!retryable(status) || attempt == maxAttempts) {
+                if (!retryable(status) || attempt == policy.maxAttempts()) {
                     DebugLog.log("trace upload failed: status=" + status + " body=" + response.body());
+                    warnDroppedFinal(policy, traceId, attempt, "status=" + status + ", body=" + truncateBody(response.body()));
                     return false;
                 }
                 DebugLog.log("trace upload busy: status=" + status + ", attempt=" + attempt);
@@ -422,10 +418,12 @@ public class HttpTraceUploader implements TraceUploader {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 DebugLog.log("trace upload interrupted", e);
+                warnDroppedFinal(policy, traceId, attempt, "interrupted");
                 return false;
             } catch (Exception e) {
-                DebugLog.log(attempt == maxAttempts ? "trace upload error" : "trace upload error, retrying: " + e.getMessage(), e);
-                return attempt < maxAttempts;
+                DebugLog.log(attempt == policy.maxAttempts() ? "trace upload error" : "trace upload error, retrying: " + e.getMessage(), e);
+                if (attempt == policy.maxAttempts()) warnDroppedFinal(policy, traceId, attempt, "error=" + e);
+                return attempt < policy.maxAttempts();
             }
         }
 

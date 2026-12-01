@@ -11,16 +11,20 @@ import ai.core.utils.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Collects a per-turn span tree (root AGENT -> LLM -> TOOL) from agent lifecycle hooks and uploads it
- * at turn end. V1: single-agent sequential nesting. parentSpanId is populated so the server schema is V2-ready.
+ * Streams LLM/TOOL spans as they complete and uploads the root AGENT span alone at turn end.
+ *
+ * <p>The turn end batch must stay tiny: long turns used to replay every span in one request, and a
+ * several-MB final regularly exceeded the client timeout or the server's 10MB body cap, so the root
+ * span (and with it the trace status) was lost and the trace was later marked "run interrupted".
+ *
+ * <p>V1: single-agent sequential nesting. parentSpanId is populated so the server schema is V2-ready.
  *
  * @author Xander
  */
@@ -128,7 +132,6 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
             span.startedAtEpochMs = start;
             span.completedAtEpochMs = now;
             span.durationMs = now - start;
-            state.spans.add(span);
             state.currentLlmSpanId = span.spanId;
             uploader.span(span);
         });
@@ -165,7 +168,6 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
             span.startedAtEpochMs = start;
             span.completedAtEpochMs = now;
             span.durationMs = now - start;
-            state.spans.add(span);
             uploader.span(span);
         });
     }
@@ -197,16 +199,13 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         root.durationMs = now - state.startedAtMs;
         root.startedAtEpochMs = state.startedAtMs;
         root.completedAtEpochMs = now;
-        var spans = new ArrayList<CliTraceSpan>();
-        spans.add(root);
-        spans.addAll(state.spans);
 
         var request = new CliTraceRequest();
         request.serviceName = SERVICE_NAME;
         request.serviceVersion = SERVICE_VERSION;
         request.environment = ENVIRONMENT;
         request.clientType = clientType;
-        request.spans = spans;
+        request.spans = List.of(root);
         uploader.upload(request);
     }
 
@@ -231,7 +230,6 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         volatile long llmStartMs;
         long startedAtMs;
         String input;
-        final java.util.Queue<CliTraceSpan> spans = new ConcurrentLinkedQueue<>();
         final Map<String, Long> toolStartMs = new ConcurrentHashMap<>();
     }
 }

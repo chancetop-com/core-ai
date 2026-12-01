@@ -205,7 +205,7 @@ class HttpTraceUploaderTest {
     }
 
     @Test
-    void finalJumpsAheadAndRemovesPendingStartAndSpansForSameTrace() throws Exception {
+    void finalJumpsAheadWithoutDroppingPendingStartAndSpans() throws Exception {
         var queue = newQueue(512, 8L * 1024 * 1024, new AtomicLong(1_000L));
         var uploader = newUploader(baseUrl, "k1", queue);
         var blockerStarted = new CountDownLatch(1);
@@ -226,21 +226,24 @@ class HttpTraceUploaderTest {
         uploader.span(span("trace-a", "a1", "LLM"));
         uploader.span(span("trace-b", "b1", "LLM"));
         uploader.span(span("trace-a", "a2", "TOOL"));
-        uploader.upload(request(List.of(rootSpan("trace-a", "root-a"), span("trace-a", "a1", "LLM"))));
+        uploader.upload(request(List.of(rootSpan("trace-a", "root-a"))));
 
         releaseBlocker.countDown();
         assertTrue(queue.flush(Duration.ofSeconds(10)));
 
         var afterBlocker = recorded.subList(1, recorded.size());
-        assertEquals(2, afterBlocker.size(), "unsent start/spans of trace-a must be removed");
+        assertEquals(5, afterBlocker.size(), "final jumps ahead but every pending start/span still goes out");
         assertEquals("/api/traces/ingest", afterBlocker.get(0).path);
-        assertEquals(List.of("root-a", "a1"), spanIds(afterBlocker.get(0)), "final batch must jump ahead of trace-b");
-        assertEquals("/api/traces/ingest", afterBlocker.get(1).path);
-        assertEquals(List.of("b1"), spanIds(afterBlocker.get(1)));
+        assertEquals(List.of("root-a"), spanIds(afterBlocker.get(0)), "final batch must jump ahead of trace-a/b");
+        assertEquals("/api/traces/ingest/start", afterBlocker.get(1).path);
+        assertEquals("trace-a", afterBlocker.get(1).bodyMap().get("traceId"));
+        assertEquals(List.of("a1"), spanIds(afterBlocker.get(2)));
+        assertEquals(List.of("b1"), spanIds(afterBlocker.get(3)));
+        assertEquals(List.of("a2"), spanIds(afterBlocker.get(4)));
     }
 
     @Test
-    void queueFullDropsSpanButFinalStillEnqueuesByEvictingOldestSpan() throws Exception {
+    void queueFullDropsSpanButFinalStillEnqueuesWithoutEviction() throws Exception {
         var queue = newQueue(3, 8L * 1024 * 1024, new AtomicLong(1_000L));
         var uploader = newUploader(baseUrl, "k1", queue);
         var blockerStarted = new CountDownLatch(1);
@@ -264,17 +267,18 @@ class HttpTraceUploaderTest {
         assertEquals(1L, queue.droppedSpans(), "4th span must be dropped when queue is full");
 
         uploader.upload(request(List.of(rootSpan("t-final", "root-f"))));
-        assertEquals(2L, queue.droppedSpans(), "final must evict oldest span to make room");
+        assertEquals(1L, queue.droppedSpans(), "the final carries one root span, so it needs no eviction");
 
         releaseBlocker.countDown();
         assertTrue(queue.flush(Duration.ofSeconds(10)));
         assertEquals(0L, queue.queuedBytes());
 
         var afterBlocker = recorded.subList(1, recorded.size());
-        assertEquals(3, afterBlocker.size());
+        assertEquals(4, afterBlocker.size(), "final plus the three spans still queued");
         assertEquals(List.of("root-f"), spanIds(afterBlocker.get(0)));
-        assertEquals(List.of("s2"), spanIds(afterBlocker.get(1)));
-        assertEquals(List.of("s3"), spanIds(afterBlocker.get(2)));
+        assertEquals(List.of("s1"), spanIds(afterBlocker.get(1)));
+        assertEquals(List.of("s2"), spanIds(afterBlocker.get(2)));
+        assertEquals(List.of("s3"), spanIds(afterBlocker.get(3)));
     }
 
     @Test
