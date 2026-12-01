@@ -9,6 +9,15 @@ from . import testing  # noqa: F401  (importable as `from core_ai_session import
 from .cli import AsyncCliSession, CliSession
 from .datasets import AsyncDatasetNamespace, AsyncDatasetNode, DatasetNamespace, DatasetNode
 from .errors import CoreAiSessionError, NotBoundError, ToolError, ToolNotFoundError
+from .job import (
+    checkpoint_path,
+    is_stopping,
+    job_id,
+    load_checkpoint,
+    remaining_budget_seconds,
+    report_progress,
+    save_checkpoint,
+)
 from .models import (
     Catalog,
     CatalogGroup,
@@ -53,4 +62,11 @@ __all__ = [
     "NotBoundError",
     "ToolError",
     "ToolNotFoundError",
+    "job_id",
+    "report_progress",
+    "checkpoint_path",
+    "save_checkpoint",
+    "load_checkpoint",
+    "is_stopping",
+    "remaining_budget_seconds",
 ]

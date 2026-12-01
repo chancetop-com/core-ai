@@ -117,6 +117,9 @@ def _headers(script: Optional[str]) -> dict[str, str]:
     name = script or _script_name()
     if name:
         headers["X-Core-AI-Script"] = name[:200]
+    job_id = os.environ.get("CORE_AI_JOB_ID", "").strip()
+    if job_id:
+        headers["X-Core-AI-Job-Id"] = job_id[:128]
     return headers
 
 
