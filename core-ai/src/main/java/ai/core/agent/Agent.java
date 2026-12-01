@@ -3,6 +3,8 @@ package ai.core.agent;
 import ai.core.agent.atmention.AtMentionParser;
 import ai.core.agent.internal.AgentHelper;
 import ai.core.agent.slashcommand.SlashCommandParser;
+import ai.core.agent.todo.TodoCompletionGuard;
+import ai.core.agent.todo.TodoStateTracker;
 import ai.core.context.Compression;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.InlineImagePruner;
@@ -66,6 +68,7 @@ public class Agent extends Node<Agent> {
     ToolExecutor toolExecutor;
     Compression compression;
     ReasoningEffort reasoningEffort;
+    TodoCompletionGuard todoCompletionGuard;
     List<SubAgentToolCall> subAgents = new ArrayList<>();
     // Span context of the LLM call whose response triggered the current tool execution, scoped to THIS agent.
     // Kept per-agent (not on the shared ExecutionContext) so a parent agent and its sub-agents each track
@@ -154,6 +157,9 @@ public class Agent extends Node<Agent> {
     }
 
     private String runTurnsLoop(BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
+        var tracker = TodoStateTracker.of(getExecutionContext());
+        if (tracker != null) tracker.beginRun();
+        var todoGuardState = TodoCompletionGuard.newLoopState();
         var currentIteCount = 0;
         var agentOut = new StringBuilder();
         do {
@@ -174,7 +180,9 @@ public class Agent extends Node<Agent> {
             }
             currentIteCount++;
         } while (!isCancelled()
-                && (AgentHelper.lastIsToolMsg(getMessages()) || PendingUserInputInjector.hasPending(this))
+                && (AgentHelper.lastIsToolMsg(getMessages())
+                    || PendingUserInputInjector.hasPending(this)
+                    || shouldContinueForIncompleteTodos(todoGuardState, currentIteCount))
                 && currentIteCount < maxTurnNumber);
 
         applyRetentionBudget();
@@ -324,6 +332,17 @@ public class Agent extends Node<Agent> {
 
     public Compression getCompression() {
         return compression;
+    }
+
+    public TodoCompletionGuard getTodoCompletionGuard() {
+        return todoCompletionGuard;
+    }
+
+    private boolean shouldContinueForIncompleteTodos(TodoCompletionGuard.LoopState loopState, int currentIteCount) {
+        if (todoCompletionGuard == null) return false;
+        int remainingTurns = maxTurnNumber - currentIteCount;
+        return todoCompletionGuard.shouldContinue(this, getTracer(), loopState, remainingTurns,
+                () -> !isCancelled() && !PendingUserInputInjector.hasPending(this));
     }
 
     public void setAuthenticated(boolean authenticated) {

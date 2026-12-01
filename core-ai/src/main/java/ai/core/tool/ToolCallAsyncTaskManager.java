@@ -181,6 +181,11 @@ public class ToolCallAsyncTaskManager {
                 .toList();
     }
 
+    public boolean hasOpenTaskForSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return false;
+        return listTasks().stream().anyMatch(t -> t.open() && sessionId.equals(t.sessionId()));
+    }
+
     public List<TaskSnapshot> listTasks() {
         var snapshots = new ArrayList<TaskSnapshot>();
         for (var entry : persistenceProvider.loadAll(TASK_PREFIX).entrySet()) {

@@ -1,5 +1,6 @@
 package ai.core.server;
 
+import ai.core.agent.todo.TodoCompletionGuardConfig;
 import ai.core.api.server.sandbox.SandboxTerminalWebService;
 import ai.core.api.server.session.ChatSessionWebService;
 import ai.core.api.server.session.sse.SseBaseEvent;
@@ -77,6 +78,8 @@ public class SessionModule extends Module {
     }
 
     private void bindSessionRuntime() {
+        boolean todoGuardEnabled = !"false".equalsIgnoreCase(property("sys.agent.todoCompletionGuard.enabled").orElse("true"));
+        TodoCompletionGuardConfig.configureRuntimeEnabled(() -> todoGuardEnabled);
         bind(SubAgentAssembler.class);
         bind(SessionAgentHelper.class);        // history images are resent on every later turn, so oversized ones are re-encoded as they enter
         // a session; the AWT encoder is JVM-only, which is why it is registered here and not in core-ai

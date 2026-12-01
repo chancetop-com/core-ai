@@ -1,5 +1,6 @@
 package ai.core.bootstrap;
 
+import ai.core.agent.todo.TodoCompletionGuardConfig;
 import ai.core.document.Tokenizer;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderType;
@@ -63,6 +64,7 @@ public class AgentBootstrap {
         configureLangfusePrompts(result);
         configureSystemPromptProvider(result);
         configureLLMProviders(result);
+        configureTodoGuard();
         if (deferMcp) {
             configureDeferredMcpClient(result);
         } else {
@@ -70,6 +72,12 @@ public class AgentBootstrap {
         }
         warmup();
         return result;
+    }
+
+    private void configureTodoGuard() {
+        props.property(TodoCompletionGuardConfig.SYS_PROP_ENABLED)
+                .map(Boolean::parseBoolean)
+                .ifPresent(enabled -> TodoCompletionGuardConfig.configureRuntimeEnabled(() -> enabled));
     }
 
     private void warmup() {

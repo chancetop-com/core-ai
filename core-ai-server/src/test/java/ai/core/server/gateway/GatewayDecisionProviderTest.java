@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -92,6 +93,13 @@ class GatewayDecisionProviderTest {
 
         assertTrue(error.getMessage().contains("does not support endpoint"));
         assertTrue(error.getMessage().contains("decision"));
+        assertFalse(gateway.isAvailable());
+    }
+
+    @Test
+    void reportsAvailableWhenDecisionModelIsEnabled() {
+        var gateway = gateway(provider(), model("decision-1", "Decision-1"));
+        assertTrue(gateway.isAvailable());
     }
 
     @SuppressWarnings("unchecked")

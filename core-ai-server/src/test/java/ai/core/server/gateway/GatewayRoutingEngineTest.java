@@ -119,6 +119,17 @@ class GatewayRoutingEngineTest {
         var route = engine.route(null, GatewayEndpointType.DECISION);
 
         assertEquals("Decision-1", route.upstreamModel());
+        assertTrue(engine.hasDecisionModel());
+    }
+
+    @Test
+    void hasDecisionModelIgnoresLegacyChatModelsWithoutEndpointTypes() {
+        var legacyChat = model("legacy-gpt", false, 100);
+        legacyChat.endpointTypes = null;
+        var engine = engine(List.of(legacyChat));
+
+        assertFalse(engine.hasDecisionModel());
+        assertThrows(BadRequestException.class, () -> engine.route(null, GatewayEndpointType.DECISION));
     }
 
     @Test

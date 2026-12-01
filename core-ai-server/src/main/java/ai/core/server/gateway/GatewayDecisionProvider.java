@@ -40,6 +40,11 @@ public class GatewayDecisionProvider implements DecisionProvider {
     }
 
     @Override
+    public boolean isAvailable() {
+        return routingEngine.hasDecisionModel();
+    }
+
+    @Override
     public DecisionResponse decide(DecisionRequest request) {
         return decide(request, DecisionOptions.none());
     }

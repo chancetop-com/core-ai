@@ -18,6 +18,10 @@ public interface DecisionProvider {
         return decide(request);
     }
 
+    default boolean isAvailable() {
+        return true;
+    }
+
     default String name() {
         return getClass().getSimpleName();
     }

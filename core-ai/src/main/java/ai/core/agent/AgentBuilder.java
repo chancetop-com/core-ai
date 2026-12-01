@@ -2,6 +2,7 @@ package ai.core.agent;
 
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.agent.lifecycle.ResponseValidationLifecycle;
+import ai.core.agent.todo.TodoCompletionGuardConfig;
 import ai.core.context.Compression;
 import ai.core.context.CompressionConfig;
 import ai.core.context.CompressionLifecycle;
@@ -65,6 +66,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     boolean doomLoopEnabled = true;
     int doomLoopWindowSize = 4;
     int doomLoopThreshold = 3;
+    TodoCompletionGuardConfig todoCompletionGuardConfig = TodoCompletionGuardConfig.defaultConfig();
     Memory memory;
     MemoryConfig memoryConfig;
     private SkillRegistry skillRegistry;
@@ -280,10 +282,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     }
 
     public AgentBuilder agentLifecycle(List<AbstractLifecycle> agentLifecycles) {
-        if (agentLifecycles == null) {
-            return this;
-        }
-        this.agentLifecycles.addAll(agentLifecycles);
+        if (agentLifecycles != null) this.agentLifecycles.addAll(agentLifecycles);
         return this;
     }
 
@@ -317,22 +316,27 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
         return this;
     }
 
+    public AgentBuilder todoCompletionGuard(boolean enabled) {
+        this.todoCompletionGuardConfig = enabled ? TodoCompletionGuardConfig.defaultConfig() : TodoCompletionGuardConfig.disabled();
+        return this;
+    }
+
+    public AgentBuilder todoCompletionGuard(TodoCompletionGuardConfig config) {
+        this.todoCompletionGuardConfig = config == null ? TodoCompletionGuardConfig.defaultConfig() : config;
+        return this;
+    }
+
     public AgentBuilder toolRegistry(ToolRegistry toolRegistry) {
         this.toolRegistry = toolRegistry;
         return this;
     }
 
-
     public Agent build() {
         beforeAgentBuildLifecycle();
         var agent = new Agent();
         this.nodeType = NodeType.AGENT;
-        if (name == null) {
-            name = "assistant";
-        }
-        if (description == null) {
-            description = "assistant agent that help with user";
-        }
+        if (name == null) name = "assistant";
+        if (description == null) description = "assistant agent that help with user";
         build(agent);
         configureSubAgents();
         AgentAssembler.configureToolCallPruning(this);

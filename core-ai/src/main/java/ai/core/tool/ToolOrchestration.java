@@ -1,6 +1,7 @@
 package ai.core.tool;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.todo.TodoStateTracker;
 import ai.core.agent.internal.AgentHelper;
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.llm.domain.FunctionCall;
@@ -219,6 +220,7 @@ public class ToolOrchestration {
         }
         var result = toolExecutor.execute(tool, tc, context);
         if (result.isDirectReturn()) {
+            TodoStateTracker.markDirectReturn(context);
             msgs.add(AgentHelper.buildToolMessage(tc, result, true, context));
             msgs.add(Message.of(RoleType.ASSISTANT, result.toResultForLLM()));
         } else {
@@ -230,6 +232,7 @@ public class ToolOrchestration {
     private List<Message> buildMessages(FunctionCall tc, ToolCallResult result) {
         var msgs = new ArrayList<Message>();
         if (result.isDirectReturn()) {
+            TodoStateTracker.markDirectReturn(context);
             msgs.add(AgentHelper.buildToolMessage(tc, result, true, context));
             msgs.add(Message.of(RoleType.ASSISTANT, result.toResultForLLM()));
         } else {

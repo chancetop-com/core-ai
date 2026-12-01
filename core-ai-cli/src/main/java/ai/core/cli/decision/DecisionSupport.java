@@ -33,12 +33,13 @@ public record DecisionSupport(DecisionProvider provider, DecisionModelCatalog ca
         if (current != null && key.equals(cachedKey)) return current;
         synchronized (LOCK) {
             if (cached != null && key.equals(cachedKey)) return cached;
-            var provider = new CoreAiGatewayDecisionProvider(serverUrl + "/api/gateway/v1", auth.apiKey());
             var catalog = DecisionModelCatalog.create(auth);
             if (catalog != null) {
                 catalog.warmUp();
                 catalog.ensureLoaded(1_000);
             }
+            var provider = new CoreAiGatewayDecisionProvider(serverUrl + "/api/gateway/v1", auth.apiKey(),
+                    catalog == null ? null : () -> !catalog.models().isEmpty());
             cached = new DecisionSupport(provider, catalog);
             cachedKey = key;
             return cached;

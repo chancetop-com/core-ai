@@ -1,6 +1,7 @@
 package ai.core.tool.tools;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.todo.TodoStateTracker;
 import ai.core.api.tool.function.CoreAiMethod;
 import ai.core.api.tool.function.CoreAiParameter;
 import ai.core.tool.ToolCall;
@@ -97,6 +98,7 @@ public class WriteTodosTool {
 
     @CoreAiMethod(name = WT_TOOL_NAME, description = WT_TOOL_DESC)
     public String writeTodos(@CoreAiParameter(name = "todos", description = "The updated todo list") List<Todo> todos, ExecutionContext context) {
+        TodoStateTracker.recordWriteTodos(context, todos);
         var todosJson = JsonUtil.toJson(todos);
         return ("Todos have been modified successfully.%n"
                     + "<system-reminder>%n"

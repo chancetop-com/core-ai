@@ -5,6 +5,7 @@ import ai.core.agent.doomloop.DoomLoopStrategy;
 import ai.core.agent.doomloop.RepetitiveCallStrategy;
 import ai.core.agent.doomloop.TaskReminderStrategy;
 import ai.core.agent.doomloop.TodoReminderStrategy;
+import ai.core.agent.todo.TodoCompletionGuard;
 import ai.core.context.ToolCallPruning;
 import ai.core.context.ToolCallPruningLifecycle;
 import ai.core.memory.MemoryConfig;
@@ -61,6 +62,7 @@ final class AgentAssembler {
             });
         }
         agent.reasoningEffort = builder.reasoningEffort;
+        agent.todoCompletionGuard = new TodoCompletionGuard(builder.todoCompletionGuardConfig);
         if (builder.reflectionConfig == null && Boolean.TRUE.equals(builder.enableReflection)) {
             agent.reflectionConfig = ReflectionConfig.defaultReflectionConfig();
         }

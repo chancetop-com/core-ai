@@ -171,10 +171,16 @@ public class GatewayRoutingEngine {
     public List<DecisionModelHint> decisionModelHints() {
         var hints = new LinkedHashMap<String, DecisionModelHint>();
         for (var route : registeredModels(snapshot(), GatewayEndpointType.DECISION)) {
-            if (route.model.endpointTypes == null || route.model.endpointTypes.isEmpty()) continue;
             hints.putIfAbsent(route.model.modelId, new DecisionModelHint(route.model.modelId, route.model.displayName, route.provider.name, route.model.upstreamModel));
         }
         return List.copyOf(hints.values());
+    }
+
+    public boolean hasDecisionModel() {
+        if (!decisionModelHints().isEmpty()) return true;
+        var snapshot = snapshot();
+        return registeredModels(snapshot, null).isEmpty()
+                && snapshot.providers.stream().anyMatch(provider -> hasText(provider.defaultDecisionModel));
     }
 
     private List<MediaModelHint> hints(List<RegisteredGatewayModel> routes) {
@@ -418,6 +424,7 @@ public class GatewayRoutingEngine {
                 .map(route -> new GatewayRoute(route.provider, route.model.upstreamModel, route.model)).orElse(null);
     }
     private boolean supportsEndpoint(GatewayModelConfig model, GatewayEndpointType endpoint) {
+        if (endpoint == GatewayEndpointType.DECISION) return model.endpointTypes != null && model.endpointTypes.contains(endpoint.id);
         if (model.endpointTypes == null || model.endpointTypes.isEmpty()) return true;
         if (endpoint == GatewayEndpointType.MESSAGES) {
             // the messages surface is an Anthropic client protocol: any chat-capable model can serve
@@ -428,7 +435,6 @@ public class GatewayRoutingEngine {
         }
         return model.endpointTypes.contains(endpoint.id);
     }
-
     private String resolveUpstreamModel(String requestedModel, GatewayProviderConfig provider, GatewayEndpointType endpoint) {
         var upstreamModel = requestedModel.substring(provider.modelPrefix.length());
         if (!upstreamModel.isBlank()) return upstreamModel;
@@ -436,9 +442,6 @@ public class GatewayRoutingEngine {
         if (!hasText(model)) throw new BadRequestException("model is required after gateway prefix: " + provider.modelPrefix);
         return model;
     }
-
-    record RegisteredGatewayModel(GatewayModelConfig model, GatewayProviderConfig provider) {
-    }
-    private record Snapshot(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models, long createdAt) {
-    }
+    record RegisteredGatewayModel(GatewayModelConfig model, GatewayProviderConfig provider) { }
+    private record Snapshot(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models, long createdAt) { }
 }

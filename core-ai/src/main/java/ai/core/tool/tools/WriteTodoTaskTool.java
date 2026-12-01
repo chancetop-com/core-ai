@@ -1,6 +1,7 @@
 package ai.core.tool.tools;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.todo.TodoStateTracker;
 import ai.core.api.tool.function.CoreAiMethod;
 import ai.core.api.tool.function.CoreAiParameter;
 import ai.core.tool.ToolCall;
@@ -187,6 +188,7 @@ public class WriteTodoTaskTool {
 
     @CoreAiMethod(name = TOOL_NAME_CREATE, description = TASK_CREATE_DESC, concurrencyGroup = PLAN_GROUP_C)
     public TaskEntity createTask(CreateTaskParams params, ExecutionContext context) {
+        TodoStateTracker.recordTaskV2Touch(context);
         var store = context.getTodoStoreFactory().create(context.getSessionId());
         var task = new TaskEntity();
         task.subject = params.subject;
@@ -202,6 +204,7 @@ public class WriteTodoTaskTool {
 
     @CoreAiMethod(name = TOOL_NAME_UPDATE, description = TASK_UPDATE_DESC, concurrencyGroup = PLAN_GROUP_U)
     public String updateTask(UpdateTaskParams params, ExecutionContext context) {
+        TodoStateTracker.recordTaskV2Touch(context);
         var store = context.getTodoStoreFactory().create(context.getSessionId());
         var task = store.read(params.taskId);
         if (task == null) {
