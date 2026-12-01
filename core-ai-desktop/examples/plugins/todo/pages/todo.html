@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Todo</title>
+  <link rel="stylesheet" href="todo.css" />
+</head>
+<body>
+  <div class="page" id="page">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="4 10.5 8 14.5 16 6"></polyline>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Todo</h1>
+          <div class="sub">Local lists saved on this device</div>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span class="save-status" id="save-status" role="status" aria-live="polite">Loading…</span>
+      </div>
+    </header>
+
+    <div class="banner" id="error-banner" role="alert" hidden>
+      <span class="banner-text" id="error-banner-text"></span>
+      <button type="button" class="banner-dismiss" id="error-dismiss" aria-label="Dismiss error">Dismiss</button>
+    </div>
+
+    <section class="card corrupt-panel" id="corrupt-panel" hidden>
+      <h2>Local todo data could not be read</h2>
+      <p class="corrupt-message" id="corrupt-message"></p>
+      <p class="corrupt-hint">Your existing storage was left untouched. You can reset local todo storage to start fresh with an empty Inbox.</p>
+      <div class="corrupt-actions">
+        <button type="button" class="danger" id="reset-local-btn">Reset local data</button>
+      </div>
+      <div class="inline-confirm" id="reset-confirm-bar" hidden>
+        <span>Erase all local todo lists and create a fresh Inbox?</span>
+        <div class="inline-confirm-actions">
+          <button type="button" class="danger" id="reset-confirm-btn">Confirm reset</button>
+          <button type="button" id="reset-cancel-btn">Cancel</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="layout" id="layout">
+      <aside class="card list-rail" id="list-rail" aria-label="Todo lists">
+        <div class="rail-head">
+          <h2>Lists</h2>
+          <span class="count" id="list-count">0 / 20</span>
+        </div>
+        <ul class="list-items" id="list-items"></ul>
+        <form class="add-list-form" id="add-list-form">
+          <input id="new-list-name" type="text" maxlength="40" placeholder="New list…" autocomplete="off" aria-label="New list name" />
+          <button id="add-list-btn" type="submit">Add</button>
+        </form>
+        <div class="rail-note">At least one list is kept. Deleting a list removes its items.</div>
+      </aside>
+
+      <main class="card workspace" id="todo-workspace">
+        <div class="workspace-head">
+          <div class="workspace-title-group">
+            <h2 id="active-list-title">Inbox</h2>
+            <span class="stats" id="active-list-stats"></span>
+          </div>
+          <div class="workspace-head-actions">
+            <button type="button" class="ghost" id="clear-completed-btn" hidden>Clear completed</button>
+          </div>
+        </div>
+
+        <div class="inline-confirm workspace-confirm" id="clear-completed-confirm" hidden>
+          <span id="clear-completed-text"></span>
+          <div class="inline-confirm-actions">
+            <button type="button" class="danger" id="clear-completed-yes">Clear</button>
+            <button type="button" id="clear-completed-no">Cancel</button>
+          </div>
+        </div>
+
+        <form class="quick-add" id="quick-add">
+          <input id="quick-title" class="quick-title" type="text" maxlength="200" placeholder="Add a todo…" autocomplete="off" aria-label="Todo title" />
+          <div class="quick-controls">
+            <select id="quick-priority" aria-label="Priority">
+              <option value="high">High</option>
+              <option value="normal" selected>Normal</option>
+              <option value="low">Low</option>
+            </select>
+            <input id="quick-due" type="date" aria-label="Due date" />
+            <button id="quick-submit" type="submit" class="primary">Add</button>
+          </div>
+        </form>
+
+        <div class="toolbar" id="toolbar">
+          <div class="search-box">
+            <input id="search-input" type="text" placeholder="Search title or notes…" autocomplete="off" aria-label="Search todos" />
+            <button type="button" class="icon-btn search-clear" id="search-clear" title="Clear search" aria-label="Clear search" hidden>
+              <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="3" y1="3" x2="13" y2="13"></line>
+                <line x1="13" y1="3" x2="3" y2="13"></line>
+              </svg>
+            </button>
+          </div>
+
+          <div class="filter-groups">
+            <div class="segmented" id="filter-status" role="group" aria-label="Filter by status">
+              <button type="button" data-status="all" class="on">All</button>
+              <button type="button" data-status="open">Open</button>
+              <button type="button" data-status="done">Done</button>
+            </div>
+            <div class="segmented" id="filter-priority" role="group" aria-label="Filter by priority">
+              <button type="button" data-priority="all" class="on">All</button>
+              <button type="button" data-priority="high">High</button>
+              <button type="button" data-priority="normal">Normal</button>
+              <button type="button" data-priority="low">Low</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="todo-list" id="todo-list">
+          <div class="empty-state" id="todo-empty" hidden></div>
+          <div class="todo-group" id="todo-open-list"></div>
+          <details class="completed-group" id="todo-completed-group" hidden>
+            <summary id="todo-completed-summary">Completed (<span id="todo-completed-count">0</span>)</summary>
+            <div class="todo-group" id="todo-completed-list"></div>
+          </details>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script src="todo.js"></script>
+</body>
+</html>

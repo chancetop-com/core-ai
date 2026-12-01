@@ -1,0 +1,24 @@
+{
+  "name": "Todo",
+  "version": "0.1.0",
+  "description": "A local-first todo manager stored in desktop plugin storage, with multiple lists, priorities, due dates, search and filters.",
+  "coreai": {
+    "schemaVersion": 1,
+    "id": "core-ai.todo",
+    "desktopApi": "^1.0.0",
+    "capabilities": {
+      "required": ["ui.pages", "plugin.storage"]
+    },
+    "contributes": {
+      "pages": [
+        {
+          "id": "todo",
+          "title": "Todo",
+          "view": "pages/todo.html",
+          "icon": "check",
+          "scope": "workspace"
+        }
+      ]
+    }
+  }
+}

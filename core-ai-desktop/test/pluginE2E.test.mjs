@@ -12,6 +12,7 @@ const sample = path.resolve(here, '..', 'examples', 'plugins', 'hello-plugin');
 const mediaSample = path.resolve(here, '..', 'examples', 'plugins', 'media-studio');
 const insightsSample = path.resolve(here, '..', 'examples', 'plugins', 'workspace-insights');
 const homeSample = path.resolve(here, '..', 'examples', 'plugins', 'home');
+const todoSample = path.resolve(here, '..', 'examples', 'plugins', 'todo');
 
 function tempRoot() {
   return mkdtempSync(path.join(os.tmpdir(), 'coreai-plugin-host-'));
@@ -146,6 +147,34 @@ test('the home plugin installs, needs its data grants and resolves its page', as
 
   await host.revoke('core-ai.home');
   assert.equal(await host.resolvePage('core-ai.home', 'home'), null);
+});
+
+test('the todo plugin installs, needs ui.pages and plugin.storage grants, and resolves its page', async () => {
+  const host = new PluginHost({ root: tempRoot() });
+  const installed = await host.installFolder(todoSample);
+  assert.equal(installed.id, 'core-ai.todo');
+  assert.deepEqual([...installed.requiredCapabilities].sort(), ['plugin.storage', 'ui.pages']);
+
+  await host.setEnabled('core-ai.todo', true);
+  assert.equal(await host.resolvePage('core-ai.todo', 'todo'), null);
+
+  await host.grant('core-ai.todo', ['ui.pages']);
+  assert.equal(await host.resolvePage('core-ai.todo', 'todo'), null);
+
+  const active = await host.grant('core-ai.todo', ['ui.pages', 'plugin.storage']);
+  assert.equal(active.status, 'active');
+
+  const page = await host.resolvePage('core-ai.todo', 'todo');
+  assert.ok(page);
+  assert.equal(page.title, 'Todo');
+  assert.equal(page.view, 'pages/todo.html');
+  assert.equal(page.scope, 'workspace');
+  assert.equal(await fs.stat(path.join(page.dir, 'pages/todo.html')).then((stat) => stat.isFile()), true);
+  assert.equal(await fs.stat(path.join(page.dir, 'pages/todo.js')).then((stat) => stat.isFile()), true);
+  assert.equal(await fs.stat(path.join(page.dir, 'pages/todo.css')).then((stat) => stat.isFile()), true);
+
+  await host.revoke('core-ai.todo');
+  assert.equal(await host.resolvePage('core-ai.todo', 'todo'), null);
 });
 
 test('a read-only insights page resolves with the general host capabilities', async () => {
