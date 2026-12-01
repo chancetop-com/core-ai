@@ -14,6 +14,7 @@ import type { AgentVersion, ComparisonVariantConfig } from '../../api/comparison
 import QualityReportPanel from './QualityReportPanel';
 import { ApiError, publishAgent, qualityApi, type QualityReport } from '../../api/quality';
 import { findReferenceIssue, qualityMessage, referenceLabel, referenceReason } from './agentHealth';
+import { isChatModel } from './modelOptions';
 
 const NEW_AGENT_SKELETON: AgentDefinition = {
   id: '', name: '', description: '', system_prompt: '', system_prompt_id: '',
@@ -353,7 +354,7 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
     update('tools', [...current, ...added]);
   };
 
-  const chatModels = gatewayModels.filter(m => !m.endpointTypes || m.endpointTypes.length === 0 || m.endpointTypes.includes('chat.completions'));
+  const chatModels = gatewayModels.filter(isChatModel);
   const visionModels = chatModels.filter(m => m.supportsVision !== false);
 
   const datasetConfig = agent.dataset_config || [];
