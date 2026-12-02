@@ -1,6 +1,6 @@
 # Web Chat 聊天回复排版优化设计
 
-> 状态：已实现（单测/构建通过，真实页面样式预览已验证；以部署后页面为最终确认）
+> 状态：已实现（已部署 dev `2.0.444` 并完成浅色/深色真实会话验收）
 > 日期：2026-12-02
 > 关联代码：`core-ai-frontend/src/pages/chat/components/ChatMessagesPanel.tsx`、`core-ai-frontend/src/pages/chat/components/chatMarkdown.css`、`core-ai-frontend/src/pages/chat/components/ChatMessagesPanel.test.tsx`
 
@@ -161,12 +161,12 @@ Tailwind CSS v4 的 Preflight（位于 `@layer base`）会主动清空所有块�
      - 本分支（`--maxWorkers=2`）：**4 failed / 407 passed**，失败项均为上述无关页面；
      - 这 4 个文件单独串行运行时 **21 passed (21)** 全绿。
    - 结论：这些失败是仓库既有的测试稳定性问题，与本次排版改动无因果关系；`ChatMessagesPanel.test.tsx` 在所有运行中 8/8 通过。
-3. **真实浏览器样式预览（dev 页面注入验证）**
-   - 在 dev 环境同一会话（`/chat?sessionId=deb560d6-…`）中注入构建产物 CSS 并挂上与组件一致的 `chat-markdown` / `chat-markdown--inverse` 类名，实测计算样式：
+3. **部署后真实浏览器验证（dev，`2.0.444`，无注入）**
+   - dev 环境 `core-ai-server` 滚动到镜像 `chancetop/core-ai-server:2.0.444`，2/2 Ready；页面加载的样式分包为 `ChatMessagesPanel-CkMCAQ9h.css`（与本地构建产物同名同哈希）。
+   - 真实会话（`/chat?sessionId=deb560d6-…`）实测计算样式：
      - 正文 `15px` / `line-height 25.5px`；
-     - 相邻 `<p>` 视觉间隙 `12px`（改前为 `0`）；
-     - 列表 `list-style: disc`、`padding-left: 24.375px`，嵌套层级正常；
-     - 行内 code 有底色（`rgb(51, 65, 85)` 深色主题）；
-     - 用户消息（主色实底）内的段落、列表与行内 code 反色可读。
-   - 深色与浅色主题各截图一次，agent 多段落回复、嵌套列表、行内 code 均呈现预期层级，无文字贴边。
-   - 说明：该验证是「同一份 CSS + 同一套类名」在真实 DOM 上的预览，最终以部署后的页面为准；注入只发生在浏览器侧，不改服务端状态。
+     - 相邻 `<p>` 视觉间隙 `24px`（改前为 `0`）；
+     - 列表 `list-style: disc`、`padding-left: 24.375px`，三级嵌套层级正常；
+     - 行内 code 有底色（深色主题 `rgb(51, 65, 85)`，浅色主题 `rgb(241, 245, 249)`）；
+     - 用户消息（主色实底）内的段落、列表与行内 code 反色可读（正文 `#fff`）。
+   - 深色与浅色主题各截图核对：agent 多段落回复、嵌套列表、行内 code 层级清晰，段落之间有整行空行感，无文字贴边。
