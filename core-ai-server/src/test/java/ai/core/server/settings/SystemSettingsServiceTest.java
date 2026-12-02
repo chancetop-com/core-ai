@@ -1,6 +1,8 @@
 package ai.core.server.settings;
 
 import ai.core.api.server.settings.SystemSettingsRequest;
+import ai.core.server.blob.ObjectStorageService;
+import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.domain.User;
 import ai.core.server.gateway.GatewayModelStore;
@@ -11,6 +13,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -392,5 +397,87 @@ class SystemSettingsServiceTest {
         verify(models).existsEnabledChatModel("image-only-model");
         assertTrue(error.getMessage().contains("chat.completions"));
         assertTrue(error.getMessage().contains("responses"));
+    }
+
+    @Test
+    void partialUpdateCannotStripTheOnlyObjectStorage() {
+        var existing = usableStorageSettings();
+        when(settings.get("default")).thenReturn(Optional.of(existing));
+        var resolver = storageResolvingTo(mock(ObjectStorageService.class));
+        when(resolver.canBuild(null, null, "account-key")).thenReturn(Boolean.FALSE);
+
+        var request = new SystemSettingsRequest();
+        request.sandboxSnapshotEnabled = Boolean.TRUE;
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        assertEquals("OBJECT_STORAGE_REQUIRED", error.errorCode());
+        assertTrue(error.getMessage().contains("object storage"));
+        verify(settings, never()).replace(any());
+    }
+
+    @Test
+    void storageUpdateThatResendsCredentialsIsAllowed() {
+        var newKey = Base64.getEncoder().encodeToString("new-key".getBytes(StandardCharsets.UTF_8));
+        var existing = usableStorageSettings();
+        when(settings.get("default")).thenReturn(Optional.of(existing));
+        when(service.secretProtector.protect(newKey)).thenReturn("enc:v1:new-key");
+        var resolver = storageResolvingTo(mock(ObjectStorageService.class));
+        when(resolver.canBuild(null, "fbrdevbostorage", newKey)).thenReturn(Boolean.TRUE);
+
+        var request = new SystemSettingsRequest();
+        request.azureBlobAccountName = "fbrdevbostorage";
+        request.azureBlobAccountKey = newKey;
+
+        service.update(request, "admin");
+
+        verify(settings).replace(existing);
+        assertEquals("fbrdevbostorage", existing.azureBlobAccountName);
+        assertEquals("enc:v1:new-key", existing.azureBlobAccountKey);
+    }
+
+    @Test
+    void switchingToAPreconfiguredMinioReplacementIsAllowed() {
+        var existing = usableStorageSettings();
+        when(settings.get("default")).thenReturn(Optional.of(existing));
+        var resolver = storageResolvingTo(mock(ObjectStorageService.class));
+        when(resolver.canBuild("minio", null, "account-key")).thenReturn(Boolean.TRUE);
+
+        var request = new SystemSettingsRequest();
+        request.storageProvider = "minio";
+
+        service.update(request, "admin");
+
+        verify(settings).replace(existing);
+        assertEquals("minio", existing.storageProvider);
+    }
+
+    @Test
+    void deploymentWithoutStorageStillSavesUnrelatedSettings() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        service.storageResolver = mock(ObjectStorageServiceResolver.class);
+
+        var request = new SystemSettingsRequest();
+        request.sandboxSnapshotEnabled = Boolean.TRUE;
+
+        service.update(request, "admin");
+
+        verify(settings).insert(any());
+    }
+
+    private SystemSettings usableStorageSettings() {
+        var entity = new SystemSettings();
+        entity.id = "default";
+        entity.azureBlobAccountName = "fbrdevbostorage";
+        entity.azureBlobAccountKey = "enc:v1:key";
+        when(service.secretProtector.unprotect("enc:v1:key")).thenReturn("account-key");
+        return entity;
+    }
+
+    private ObjectStorageServiceResolver storageResolvingTo(ObjectStorageService storage) {
+        var resolver = mock(ObjectStorageServiceResolver.class);
+        when(resolver.resolve()).thenReturn(storage);
+        service.storageResolver = resolver;
+        return resolver;
     }
 }

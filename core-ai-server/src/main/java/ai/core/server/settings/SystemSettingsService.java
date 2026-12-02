@@ -2,6 +2,7 @@ package ai.core.server.settings;
 
 import ai.core.api.server.settings.SystemSettingsRequest;
 import ai.core.api.server.settings.SystemSettingsView;
+import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.gateway.GatewaySecretProtector;
 import ai.core.server.memory.AgentMemoryConsolidationJob;
@@ -37,6 +38,9 @@ public class SystemSettingsService {
     @Inject
     GatewaySecretProtector secretProtector;
 
+    // wired by ObjectStorageModule, which owns the resolver; absent in unit tests that never touch storage
+    public ObjectStorageServiceResolver storageResolver;
+
     public SystemSettingsView get(String userId) {
         requireAdmin(userId);
         return toView(entity());
@@ -50,6 +54,7 @@ public class SystemSettingsService {
 
         var now = ZonedDateTime.now();
         var entity = entity();
+        SystemSettingsStorageGuard.validate(this, request);
         if (entity == null) {
             entity = new SystemSettings();
             entity.id = SETTINGS_ID;

@@ -49,6 +49,9 @@ public class ObjectStorageModule extends Module {
         resolver.minioSandboxBucket = minioSandboxBucket;
         resolver.minioPublicArtifactBucket = minioPublicArtifactBucket;
         resolver.minioPublicBaseUrl = minioPublicBaseUrl;
+        // settings owns the write path; the resolver is injected here instead of with @Inject because the resolver
+        // itself depends on SystemSettingsService, and core-ng resolves @Inject eagerly
+        bean(ai.core.server.settings.SystemSettingsService.class).storageResolver = resolver;
     }
 
     private void readProperties() {

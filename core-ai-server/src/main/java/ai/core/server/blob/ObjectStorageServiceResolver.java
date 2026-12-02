@@ -54,9 +54,12 @@ public class ObjectStorageServiceResolver {
     }
 
     private ObjectStorageService build() {
-        var activeProvider = effectiveProvider();
-        if (activeProvider.isEmpty() || "azure".equals(activeProvider)) {
-            var sas = AzureBlobSasService.tryCreate(settings.azureBlobAccountName(), settings.azureBlobAccountKey());
+        return build(effectiveProvider(), settings.azureBlobAccountName(), settings.azureBlobAccountKey());
+    }
+
+    private ObjectStorageService build(String provider, String accountName, String accountKey) {
+        if (provider == null || provider.isBlank() || "azure".equals(provider)) {
+            var sas = AzureBlobSasService.tryCreate(accountName, accountKey);
             if (sas != null) {
                 return new AzureObjectStorageService(sas, ensureHttps(settings.azureBlobPublicBaseUrl()), ensureHttps(settings.azureBlobCdnBaseUrl()));
             }
@@ -66,6 +69,15 @@ public class ObjectStorageServiceResolver {
             return new MinioObjectStorageService(minioEndpoint, minioRegion, minioAccessKey, minioSecretKey, ensureHttps(minioPublicBaseUrl));
         }
         return null;
+    }
+
+    /**
+     * Whether the deployment would still resolve an object storage service with the given Azure credentials.
+     * Callers use it to reject a settings update that would strip the deployment of its only file store:
+     * PostgreSQL keeps no inline file content, so a resolvable storage service is mandatory.
+     */
+    public boolean canBuild(String provider, String accountName, String accountKey) {
+        return build(provider, accountName, accountKey) != null;
     }
 
     public String multimodalContainer() {
