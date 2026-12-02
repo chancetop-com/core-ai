@@ -21,6 +21,7 @@ import SandboxBlock from './SandboxBlock';
 import SkillAttachNoticeCard from './SkillAttachNoticeCard';
 import ThinkingBlock from './ThinkingBlock';
 import ToolsBlock from './ToolsBlock';
+import './chatMarkdown.css';
 
 export const INITIAL_VISIBLE_MESSAGES = 40;
 export const MESSAGE_RENDER_BATCH = 40;
@@ -281,13 +282,16 @@ export const ChatMessageRow = memo(function ChatMessageRow({
               </div>
             )}
             {hasRenderableText && textSeg && (
-              <div className="rounded-xl px-4 py-3 text-sm overflow-x-auto"
+              <div
+                className={`rounded-xl overflow-x-auto ${msg.role === 'user' ? 'px-4 py-3' : 'px-5 py-3.5'}`}
                 style={{
                   background: msg.role === 'user' ? 'var(--color-primary)' : 'var(--color-bg-secondary)',
                   color: msg.role === 'user' ? 'white' : 'var(--color-text)',
                   border: msg.role === 'agent' ? '1px solid var(--color-border)' : 'none',
                 }}>
-                <div className="font-[inherit] m-0 [&_pre]:bg-[var(--color-bg-tertiary)] [&_pre]:p-2 [&_pre]:rounded [&_pre]:overflow-x-auto [&_code]:text-[inherit] [&_table]:border-collapse [&_table]:my-2 [&_table]:w-auto [&_th]:border [&_th]:border-[var(--color-border)] [&_th]:px-2 [&_th]:py-1 [&_th]:bg-[var(--color-bg-tertiary)] [&_td]:border [&_td]:border-[var(--color-border)] [&_td]:px-2 [&_td]:py-1 [&_svg]:block [&_svg]:max-w-full [&_svg]:h-auto">
+                <div
+                  className={msg.role === 'user' ? 'chat-markdown chat-markdown--inverse' : 'chat-markdown'}
+                  data-chat-markdown-variant={msg.role === 'user' ? 'inverse' : 'default'}>
                   <ReactMarkdown
                     remarkPlugins={REMARK_PLUGINS}
                     rehypePlugins={!readOnly && msg.role === 'agent' && !isStreamingLast ? AGENT_REHYPE_PLUGINS : undefined}
