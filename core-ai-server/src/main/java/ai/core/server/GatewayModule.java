@@ -2,6 +2,7 @@ package ai.core.server;
 
 import ai.core.api.server.gateway.GatewayModelWebService;
 import ai.core.api.server.gateway.GatewayProviderWebService;
+import ai.core.api.server.gateway.GatewayRoutingPolicyWebService;
 import ai.core.api.server.hubmedia.HubMediaUnderstandingWebService;
 import ai.core.api.server.hubmodels.HubDecisionModelWebService;
 import ai.core.api.server.hubmodels.HubMediaModelWebService;
@@ -34,6 +35,8 @@ import ai.core.server.gateway.GatewayProxyService;
 import ai.core.server.gateway.GatewayResponsesChannelListener;
 import ai.core.server.gateway.GatewayResponsesSseEvent;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayRoutingPolicyService;
+import ai.core.server.gateway.GatewayRoutingPolicyWebServiceImpl;
 import ai.core.server.gateway.HubMediaUnderstandingWebServiceImpl;
 import ai.core.server.gateway.HubDecisionModelService;
 import ai.core.server.gateway.HubDecisionModelWebServiceImpl;
@@ -93,6 +96,8 @@ public class GatewayModule extends Module {
         bind(GatewayModelDiscoveryService.class);
         bind(GatewayModelService.class);
         bind(GatewayProviderService.class);
+        var routingPolicyService = bind(GatewayRoutingPolicyService.class);
+        onStartup(routingPolicyService::warnIfEnabledWithUnpooledProviders);
         bind(GatewayCallAuditService.class);
         // media pricing must be bound before MediaJobService: core-ng bind() resolves @Inject eagerly and
         // GatewayModule loads before TraceModule (which owns ModelPricingService)
@@ -164,6 +169,7 @@ public class GatewayModule extends Module {
 
     private void registerGatewayProviderRoutes() {
         api().service(GatewayProviderWebService.class, bind(GatewayProviderWebServiceImpl.class));
+        api().service(GatewayRoutingPolicyWebService.class, bind(GatewayRoutingPolicyWebServiceImpl.class));
     }
 
     private void registerGatewayModelRoutes() {

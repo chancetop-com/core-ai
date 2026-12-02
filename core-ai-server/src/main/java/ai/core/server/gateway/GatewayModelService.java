@@ -85,6 +85,7 @@ public class GatewayModelService {
     public ListGatewayModelsResponse importModels(String providerId, ImportGatewayModelsRequest request, String userId) {
         GatewayAdminGuard.requireAdmin(userStore, userId);
         var provider = provider(providerId);
+        GatewayProviderPoolSupport.rejectExplicitModelRowOnBindingsProvider(provider);
         if (request.models == null || request.models.isEmpty()) throw new BadRequestException("models are required");
 
         var now = ZonedDateTime.now();
@@ -129,6 +130,7 @@ public class GatewayModelService {
         GatewayAdminGuard.requireAdmin(userStore, userId);
         validate(request, true);
         var provider = provider(request.providerId);
+        GatewayProviderPoolSupport.rejectExplicitModelRowOnBindingsProvider(provider);
 
         var now = ZonedDateTime.now();
         var entity = new GatewayModelConfig();
@@ -154,6 +156,7 @@ public class GatewayModelService {
         var entity = getEntity(id);
         var providerId = request.providerId != null ? request.providerId : entity.providerId;
         var provider = provider(providerId);
+        GatewayProviderPoolSupport.rejectExplicitModelRowOnBindingsProvider(provider);
         apply(entity, request, false);
         GatewaySupport.validateProviderEndpointCompatibility(provider, entity.endpointTypes);
         if (Boolean.TRUE.equals(entity.isDefault)) clearDefaults(entity.providerId);
@@ -181,6 +184,7 @@ public class GatewayModelService {
 
     public void delete(String id, String userId) {
         GatewayAdminGuard.requireAdmin(userStore, userId);
+        GatewayProviderPoolSupport.rejectDeleteIfReferencedByBindings(id, modelStore, providerStore);
         modelStore.delete(id);
         invalidateRouting();
     }

@@ -248,11 +248,11 @@ public class GatewayProviderService {
         return !modelStore.listByProviderId(providerId).isEmpty();
     }
 
-    private void apply(GatewayProviderConfig entity, GatewayProviderRequest request, boolean keepExistingSecret) {
+    private void apply(GatewayProviderConfig entity, GatewayProviderRequest request, boolean existing) {
         if (request.name != null) entity.name = request.name.trim();
         if (request.type != null) entity.type = normalizeType(request.type);
         if (request.baseUrl != null) entity.baseUrl = stripTrailingSlash(request.baseUrl.trim());
-        if (request.apiKey != null && (!keepExistingSecret || !request.apiKey.isBlank())) {
+        if (request.apiKey != null && (!existing || !request.apiKey.isBlank())) {
             entity.apiKeyEncrypted = secretProtector.protect(request.apiKey.trim());
             entity.apiKey = null;
         }
@@ -271,7 +271,7 @@ public class GatewayProviderService {
         if (request.mediaProtocol != null) entity.mediaProtocol = normalizeMediaProtocol(request.mediaProtocol);
         if (request.decisionProtocol != null) entity.decisionProtocol = normalizeDecisionProtocol(request.decisionProtocol);
         if (request.mediaAuthType != null) entity.mediaAuthType = normalizeMediaAuthType(request.mediaAuthType);
-        if (request.googleCredentialsJson != null && (!keepExistingSecret || !request.googleCredentialsJson.isBlank())) {
+        if (request.googleCredentialsJson != null && (!existing || !request.googleCredentialsJson.isBlank())) {
             entity.googleCredentialsEncrypted = secretProtector.protect(request.googleCredentialsJson.trim());
         }
         if (request.vertexProjectId != null) entity.vertexProjectId = trimToNull(request.vertexProjectId);
@@ -283,6 +283,7 @@ public class GatewayProviderService {
         if (request.creditUsdRate != null) entity.creditUsdRate = request.creditUsdRate;
         if (entity.timeoutSeconds == null) entity.timeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
         if (entity.connectTimeoutSeconds == null) entity.connectTimeoutSeconds = 10L;
+        GatewayProviderPoolSupport.apply(entity, request, existing, providerStore, modelStore);
     }
 
     private void validate(GatewayProviderRequest request, boolean create) {
@@ -298,15 +299,10 @@ public class GatewayProviderService {
         if (request.mediaAuthType != null) normalizeMediaAuthType(request.mediaAuthType);
         if (request.googleCredentialsJson != null && !request.googleCredentialsJson.isBlank()) validateGoogleCredentials(request.googleCredentialsJson);
         if (request.requestExtraBody != null) validateExtraBody(request.requestExtraBody);
-        if (request.timeoutSeconds != null && request.timeoutSeconds <= 0) {
-            throw new BadRequestException("timeoutSeconds must be positive");
-        }
-        if (request.connectTimeoutSeconds != null && request.connectTimeoutSeconds <= 0) {
-            throw new BadRequestException("connectTimeoutSeconds must be positive");
-        }
-        if (request.creditUsdRate != null && request.creditUsdRate < 0) {
-            throw new BadRequestException("creditUsdRate must not be negative");
-        }
+        if (request.timeoutSeconds != null && request.timeoutSeconds <= 0) throw new BadRequestException("timeoutSeconds must be positive");
+        if (request.connectTimeoutSeconds != null && request.connectTimeoutSeconds <= 0) throw new BadRequestException("connectTimeoutSeconds must be positive");
+        if (request.creditUsdRate != null && request.creditUsdRate < 0) throw new BadRequestException("creditUsdRate must not be negative");
+        GatewayProviderPoolSupport.validateRequest(request);
     }
 
     private GatewayProviderView toView(GatewayProviderConfig entity) {
@@ -338,6 +334,7 @@ public class GatewayProviderService {
         view.timeoutSeconds = entity.timeoutSeconds;
         view.connectTimeoutSeconds = entity.connectTimeoutSeconds;
         view.creditUsdRate = entity.creditUsdRate;
+        GatewayProviderPoolSupport.applyToView(view, entity);
         view.createdBy = entity.createdBy;
         view.updatedBy = entity.updatedBy;
         view.createdAt = entity.createdAt;

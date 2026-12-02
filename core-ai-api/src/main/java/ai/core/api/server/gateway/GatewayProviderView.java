@@ -3,6 +3,7 @@ package ai.core.api.server.gateway;
 import core.framework.api.json.Property;
 
 import java.time.ZonedDateTime;
+import java.util.Map;
 
 /**
  * @author stephen
@@ -85,6 +86,24 @@ public class GatewayProviderView {
 
     @Property(name = "creditUsdRate")
     public Double creditUsdRate;
+
+    @Property(name = "pool")
+    public String pool;
+
+    @Property(name = "poolPriority")
+    public Long poolPriority;
+
+    @Property(name = "billingMode")
+    public String billingMode;
+
+    @Property(name = "monthlyFixedCostUsd")
+    public Double monthlyFixedCostUsd;
+
+    @Property(name = "modelManagementMode")
+    public String modelManagementMode;
+
+    @Property(name = "modelBindings")
+    public Map<String, String> modelBindings;
 
     @Property(name = "createdBy")
     public String createdBy;

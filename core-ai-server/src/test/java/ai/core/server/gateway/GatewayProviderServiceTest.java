@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -218,6 +219,148 @@ class GatewayProviderServiceTest {
         when(providerStore.get("missing")).thenReturn(Optional.empty());
 
         assertThrows(NotFoundException.class, () -> service.delete("missing", "admin-1", false));
+    }
+
+    @Test
+    void createAppliesPoolBillingAndManagementDefaults() {
+        var service = serviceWithUser(admin("admin-1"));
+        var request = new GatewayProviderRequest();
+        request.name = "Official DeepSeek";
+        request.type = "deepseek";
+        request.baseUrl = "https://api.deepseek.com/v1";
+        request.pool = "official";
+        request.monthlyFixedCostUsd = 0D;
+
+        var view = service.create(request, "admin-1");
+
+        assertEquals("official", view.pool);
+        assertEquals(100L, view.poolPriority);
+        assertEquals("PAY_PER_TOKEN", view.billingMode);
+        assertEquals("EXPLICIT_ROWS", view.modelManagementMode);
+        assertNull(view.modelBindings);
+    }
+
+    @Test
+    void rejectsInvalidPoolNameRegex() {
+        var service = serviceWithUser(admin("admin-1"));
+        var request = new GatewayProviderRequest();
+        request.name = "Bad Pool";
+        request.type = "openai";
+        request.baseUrl = "https://api.openai.com/v1";
+        request.pool = "Invalid_Pool";
+
+        assertThrows(BadRequestException.class, () -> service.create(request, "admin-1"));
+    }
+
+    @Test
+    void rejectsUnsupportedBillingModeAndModelManagementMode() {
+        var service = serviceWithUser(admin("admin-1"));
+        var badBilling = new GatewayProviderRequest();
+        badBilling.name = "Neolink";
+        badBilling.type = "openai-compatible";
+        badBilling.baseUrl = "https://neolink.example.com/v1";
+        badBilling.billingMode = "PREPAID";
+        assertThrows(BadRequestException.class, () -> service.create(badBilling, "admin-1"));
+
+        var badMode = new GatewayProviderRequest();
+        badMode.name = "Neolink";
+        badMode.type = "openai-compatible";
+        badMode.baseUrl = "https://neolink.example.com/v1";
+        badMode.modelManagementMode = "HYBRID";
+        assertThrows(BadRequestException.class, () -> service.create(badMode, "admin-1"));
+    }
+
+    @Test
+    void rejectsBindingsProviderWithEmptyBindings() {
+        var service = serviceWithUser(admin("admin-1"));
+        var request = new GatewayProviderRequest();
+        request.name = "Neolink";
+        request.type = "openai-compatible";
+        request.baseUrl = "https://neolink.example.com/v1";
+        request.pool = "coding";
+        request.billingMode = "SUBSCRIPTION";
+        request.monthlyFixedCostUsd = 199D;
+        request.modelManagementMode = "BINDINGS";
+
+        assertThrows(BadRequestException.class, () -> service.create(request, "admin-1"));
+    }
+
+    @Test
+    void rejectsBindingsReferencingModelAbsentFromOfficialPool() {
+        var service = serviceWithUser(admin("admin-1"));
+        var official = provider("official-1");
+        official.pool = "official";
+        official.enabled = Boolean.TRUE;
+        when(providerStore.listAll()).thenReturn(List.of(official));
+
+        var officialModel = new GatewayModelConfig();
+        officialModel.id = "m-1";
+        officialModel.providerId = "official-1";
+        officialModel.modelId = "deepseek-chat";
+        officialModel.enabled = Boolean.TRUE;
+        when(modelStore.listAll()).thenReturn(List.of(officialModel));
+
+        var request = new GatewayProviderRequest();
+        request.name = "Neolink";
+        request.type = "openai-compatible";
+        request.baseUrl = "https://neolink.example.com/v1";
+        request.pool = "coding";
+        request.billingMode = "SUBSCRIPTION";
+        request.modelManagementMode = "BINDINGS";
+        request.modelBindings = Map.of("deepseek-chat", "neolink/deepseek-chat", "ghost-model", "neolink/ghost");
+
+        var error = assertThrows(BadRequestException.class, () -> service.create(request, "admin-1"));
+        assertTrue(error.getMessage().contains("ghost-model"));
+    }
+
+    @Test
+    void createsBindingsProviderWhenModelsExistInOfficialPool() {
+        var service = serviceWithUser(admin("admin-1"));
+        var official = provider("official-1");
+        official.pool = "official";
+        official.enabled = Boolean.TRUE;
+        when(providerStore.listAll()).thenReturn(List.of(official));
+
+        var officialModel = new GatewayModelConfig();
+        officialModel.id = "m-1";
+        officialModel.providerId = "official-1";
+        officialModel.modelId = "deepseek-chat";
+        officialModel.enabled = Boolean.TRUE;
+        when(modelStore.listAll()).thenReturn(List.of(officialModel));
+
+        var request = new GatewayProviderRequest();
+        request.name = "Neolink";
+        request.type = "openai-compatible";
+        request.baseUrl = "https://neolink.example.com/v1";
+        request.pool = "coding";
+        request.poolPriority = 50L;
+        request.billingMode = "subscription";
+        request.monthlyFixedCostUsd = 299D;
+        request.modelManagementMode = "bindings";
+        request.modelBindings = Map.of("deepseek-chat", "neolink/deepseek-chat");
+
+        var view = service.create(request, "admin-1");
+
+        assertEquals("coding", view.pool);
+        assertEquals(50L, view.poolPriority);
+        assertEquals("SUBSCRIPTION", view.billingMode);
+        assertEquals(299D, view.monthlyFixedCostUsd);
+        assertEquals("BINDINGS", view.modelManagementMode);
+        assertEquals(Map.of("deepseek-chat", "neolink/deepseek-chat"), view.modelBindings);
+    }
+
+    @Test
+    void rejectsModelBindingsOnExplicitRowsProvider() {
+        var service = serviceWithUser(admin("admin-1"));
+        var request = new GatewayProviderRequest();
+        request.name = "Official";
+        request.type = "openai";
+        request.baseUrl = "https://api.openai.com/v1";
+        request.pool = "official";
+        request.modelManagementMode = "EXPLICIT_ROWS";
+        request.modelBindings = Map.of("gpt-5", "gpt-5");
+
+        assertThrows(BadRequestException.class, () -> service.create(request, "admin-1"));
     }
 
     private GatewayProviderService serviceWithUser(User user) {

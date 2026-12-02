@@ -3,6 +3,7 @@ package ai.core.server.domain;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 import java.time.ZonedDateTime;
+import java.util.Map;
 
 public class GatewayProviderConfig {
     public String id;
@@ -58,6 +59,18 @@ public class GatewayProviderConfig {
 
     // USD per upstream credit (e.g. KIE credits); null = not configured, credits are recorded but not converted
     public Double creditUsdRate;
+
+    public String pool;
+
+    public Long poolPriority;
+
+    public String billingMode;
+
+    public Double monthlyFixedCostUsd;
+
+    public String modelManagementMode;
+
+    public Map<String, String> modelBindings;
 
     public String createdBy;
 

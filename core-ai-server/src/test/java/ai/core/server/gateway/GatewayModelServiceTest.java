@@ -25,7 +25,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-@SuppressWarnings("PMD.SingularField")
 class GatewayModelServiceTest {
     private GatewayModelStore modelStore;
     private GatewayProviderStore providerStore;
@@ -519,6 +518,83 @@ class GatewayModelServiceTest {
         provider.name = name;
         provider.enabled = Boolean.TRUE;
         return provider;
+    }
+
+    @Test
+    void deleteRejectsLastOfficialModelReferencedByBindingsProvider() {
+        var official = provider("official-1", "Official");
+        official.pool = "official";
+        var neolink = provider("coding-1", "Neolink");
+        neolink.pool = "coding";
+        neolink.modelManagementMode = "BINDINGS";
+        neolink.modelBindings = Map.of("deepseek-chat", "neolink/deepseek-chat");
+
+        var service = serviceWithUser(admin("admin-1"), official);
+        when(providerStore.listAll()).thenReturn(List.of(official, neolink));
+
+        var row = new GatewayModelConfig();
+        row.id = "model-1";
+        row.providerId = "official-1";
+        row.modelId = "deepseek-chat";
+        row.enabled = Boolean.TRUE;
+        when(modelStore.get("model-1")).thenReturn(Optional.of(row));
+        when(modelStore.listByModelId("deepseek-chat")).thenReturn(List.of(row));
+
+        var error = assertThrows(BadRequestException.class, () -> service.delete("model-1", "admin-1"));
+        assertTrue(error.getMessage().contains("Neolink"));
+        verify(modelStore, never()).delete("model-1");
+    }
+
+    @Test
+    void deleteAllowsOfficialModelWhenAnotherOfficialRowExists() {
+        var officialA = provider("official-1", "Official-A");
+        officialA.pool = "official";
+        var officialB = provider("official-2", "Official-B");
+        officialB.pool = "official";
+        var neolink = provider("coding-1", "Neolink");
+        neolink.pool = "coding";
+        neolink.modelManagementMode = "BINDINGS";
+        neolink.modelBindings = Map.of("deepseek-chat", "neolink/deepseek-chat");
+
+        var service = serviceWithUser(admin("admin-1"), officialA);
+        when(providerStore.listAll()).thenReturn(List.of(officialA, officialB, neolink));
+
+        var rowA = new GatewayModelConfig();
+        rowA.id = "model-1";
+        rowA.providerId = "official-1";
+        rowA.modelId = "deepseek-chat";
+        rowA.enabled = Boolean.TRUE;
+        var rowB = new GatewayModelConfig();
+        rowB.id = "model-2";
+        rowB.providerId = "official-2";
+        rowB.modelId = "deepseek-chat";
+        rowB.enabled = Boolean.TRUE;
+        when(modelStore.get("model-1")).thenReturn(Optional.of(rowA));
+        when(modelStore.listByModelId("deepseek-chat")).thenReturn(List.of(rowA, rowB));
+
+        service.delete("model-1", "admin-1");
+
+        verify(modelStore).delete("model-1");
+    }
+
+    @Test
+    void rejectsImportAndCreateOnBindingsProvider() {
+        var neolink = provider("coding-1", "Neolink");
+        neolink.pool = "coding";
+        neolink.modelManagementMode = "BINDINGS";
+        var service = serviceWithUser(admin("admin-1"), neolink);
+
+        var importRequest = new ImportGatewayModelsRequest();
+        var item = new ImportGatewayModelsRequest.Model();
+        item.upstreamModel = "deepseek/deepseek-chat";
+        importRequest.models = List.of(item);
+        assertThrows(BadRequestException.class, () -> service.importModels("coding-1", importRequest, "admin-1"));
+
+        var createRequest = new GatewayModelRequest();
+        createRequest.modelId = "deepseek-chat";
+        createRequest.providerId = "coding-1";
+        createRequest.upstreamModel = "deepseek/deepseek-chat";
+        assertThrows(BadRequestException.class, () -> service.create(createRequest, "admin-1"));
     }
 
     private User admin(String id) {
