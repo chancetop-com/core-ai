@@ -27,4 +27,10 @@ public interface AgentRunStore {
     boolean failIfUnfinished(String id, String error, ZonedDateTime completedAt);
 
     boolean reconcileIfUnfinished(String id, boolean completed, String output, String error, ZonedDateTime completedAt);
+
+    boolean markRunningIfPending(String id, ZonedDateTime startedAt);
+
+    boolean cancelIfUnfinished(String id, ZonedDateTime completedAt);
+
+    boolean replaceIfUnfinished(AgentRun run);
 }

@@ -27,14 +27,24 @@ import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.skill.SkillService;
 import ai.core.server.util.IdLists;
 import core.framework.inject.Inject;
+import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
+import core.framework.web.exception.NotFoundException;
 
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * @author stephen
  */
 public class AgentRunService {
+    private static final int CALL_WAIT_GRACE_SECONDS = 60;
+    private static final int MAX_CALL_WAIT_SECONDS = 600;
+    private static final long CALL_POLL_INTERVAL_MILLIS = 1000;
+
+    int callWaitGraceSeconds = CALL_WAIT_GRACE_SECONDS;
+    long callPollIntervalMillis = CALL_POLL_INTERVAL_MILLIS;
+
     @Inject
     AgentRunner agentRunner;
     @Inject
@@ -66,11 +76,11 @@ public class AgentRunService {
         requireAccessibleEditableSkills(source, definition, callerUserId);
 
         var input = request.input != null ? request.input : resolveInputTemplate(definition);
-        var runId = agentRunner.runAs(definition, input, TriggerType.MANUAL, callerUserId);
+        var runId = agentRunner.runAs(definition, input, TriggerType.MANUAL, callerUserId, request.attachments);
 
         var response = new TriggerRunResponse();
         response.runId = runId;
-        response.status = ai.core.api.server.run.RunStatus.RUNNING;
+        response.status = RunStatusViews.of(RunStatus.PENDING.name());
         return response;
     }
 
@@ -78,7 +88,7 @@ public class AgentRunService {
         var query = new AgentRunQuery();
         query.agentId = agentId;
         if (request.status != null && !request.status.isBlank()) {
-            query.status = RunStatus.valueOf(request.status);
+            query.status = parseStatus(request.status);
         }
         if (!canReadAgentRuns(callerUserId, agentId)) {
             query.userId = callerUserId;
@@ -93,8 +103,7 @@ public class AgentRunService {
     }
 
     public AgentRunDetailView get(String id, String callerUserId) {
-        var entity = agentRunStore.get(id)
-            .orElseThrow(() -> new RuntimeException("run not found, id=" + id));
+        var entity = requireRun(id);
         checkRunAccess(entity, callerUserId);
         return toDetailView(entity);
     }
@@ -131,42 +140,78 @@ public class AgentRunService {
         var input = request.input;
 
         if (definition.type == DefinitionType.LLM_CALL) {
-            var result = llmCallExecutor.execute(definition, input);
+            var result = llmCallExecutor.execute(definition, input, request.attachments);
             // direct LLM_CALL execution bypasses the agent node tree, so token usage never reaches
             // the ExecutionContext quota callback — meter the caller here instead
             apiUserQuotaService.recordUsage(callerUserId, result.inputTokens(), result.outputTokens());
             var response = new AgentCallResponse();
+            response.status = RunStatusViews.of(RunStatus.COMPLETED.name());
             response.output = result.output();
             response.tokenUsage = Map.of("input", result.inputTokens(), "output", result.outputTokens());
             return response;
         }
 
-        // Sync agent execution: create run record, execute, return result
-        var runId = agentRunner.runAs(definition, input, TriggerType.MANUAL, callerUserId);
-        // Wait for completion
-        var maxWait = 600;
-        for (int i = 0; i < maxWait; i++) {
-            var run = agentRunStore.get(runId).orElse(null);
-            if (run != null && run.status != RunStatus.RUNNING && run.status != RunStatus.PENDING) {
-                var response = new AgentCallResponse();
-                response.runId = runId;
-                response.output = run.output != null ? run.output : run.error;
-                if (run.tokenUsage != null) {
-                    response.tokenUsage = Map.of(
-                        "input", run.tokenUsage.input != null ? run.tokenUsage.input : 0L,
-                        "output", run.tokenUsage.output != null ? run.tokenUsage.output : 0L
-                    );
-                }
-                return response;
-            }
-            try {
-                Thread.sleep(1000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
+        var runId = agentRunner.runAs(definition, input, TriggerType.MANUAL, callerUserId, request.attachments);
+        return awaitRun(runId, Math.min(RunTimeouts.seconds(definition) + callWaitGraceSeconds, MAX_CALL_WAIT_SECONDS));
+    }
+
+    private AgentCallResponse awaitRun(String runId, int waitSeconds) {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
+        AgentRun run = null;
+        while (true) {
+            run = agentRunStore.get(runId).orElse(run);
+            if (run != null && !isUnfinished(run.status)) break;
+            if (System.nanoTime() >= deadline || !pause()) break;
         }
-        throw new RuntimeException("agent call timed out after " + maxWait + "s, runId=" + runId);
+        return toCallResponse(runId, run);
+    }
+
+    private boolean pause() {
+        try {
+            Thread.sleep(callPollIntervalMillis);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private boolean isUnfinished(RunStatus status) {
+        return status == RunStatus.PENDING || status == RunStatus.RUNNING || status == RunStatus.PAUSED;
+    }
+
+    private AgentCallResponse toCallResponse(String runId, AgentRun run) {
+        var response = new AgentCallResponse();
+        response.runId = runId;
+        if (run == null) {
+            response.status = RunStatusViews.of(RunStatus.PENDING.name());
+            return response;
+        }
+        response.status = RunStatusViews.of(run.status.name());
+        response.output = run.output;
+        response.error = run.error;
+        response.tokenUsage = tokenUsage(run);
+        return response;
+    }
+
+    private Map<String, Long> tokenUsage(AgentRun run) {
+        if (run.tokenUsage == null) return null;
+        return Map.of(
+            "input", run.tokenUsage.input != null ? run.tokenUsage.input : 0L,
+            "output", run.tokenUsage.output != null ? run.tokenUsage.output : 0L
+        );
+    }
+
+    private AgentRun requireRun(String id) {
+        return agentRunStore.get(id).orElseThrow(() -> new NotFoundException("run not found, id=" + id));
+    }
+
+    private RunStatus parseStatus(String status) {
+        try {
+            return RunStatus.valueOf(status);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("invalid run status, status=" + status, "INVALID_RUN_STATUS", e);
+        }
     }
 
     private void requireAccessibleEditableSkills(AgentDefinition source, AgentDefinition executable,
@@ -185,8 +230,7 @@ public class AgentRunService {
     }
 
     public void cancel(String id, String callerUserId) {
-        var entity = agentRunStore.get(id)
-            .orElseThrow(() -> new RuntimeException("run not found, id=" + id));
+        var entity = requireRun(id);
         checkRunAccess(entity, callerUserId);
         agentRunner.cancel(id);
     }
@@ -233,7 +277,7 @@ public class AgentRunService {
         view.id = entity.id;
         view.agentId = entity.agentId;
         view.triggeredBy = entity.triggeredBy.name();
-        view.status = ai.core.api.server.run.RunStatus.valueOf(entity.status.name());
+        view.status = RunStatusViews.of(entity.status.name());
         view.input = entity.input;
         view.output = entity.output;
         view.error = entity.error;

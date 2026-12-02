@@ -9,6 +9,7 @@ import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +23,9 @@ public class PgAgentRunStore implements AgentRunStore {
         + "started_at, queued_at, completed_at, has_artifacts, output, error, data::text AS data FROM " + TABLE;
     private static final String INSERT = "INSERT INTO " + TABLE + " (id, agent_id, user_id, triggered_by, status, "
         + "schedule_id, trace_id, started_at, queued_at, completed_at, has_artifacts, output, error, data) ";
+    private static final String REPLACE = "UPDATE " + TABLE + " SET agent_id = ?, user_id = ?, triggered_by = ?, status = ?, "
+        + "schedule_id = ?, trace_id = ?, started_at = ?, queued_at = ?, completed_at = ?, has_artifacts = ?, "
+        + "output = ?, error = ?, data = ?::jsonb";
 
     private static AgentRun toRun(PgAgentRunRow row) {
         var run = JsonUtil.fromJson(AgentRun.class, row.data);
@@ -56,13 +60,35 @@ public class PgAgentRunStore implements AgentRunStore {
 
     @Override
     public void replace(AgentRun run) {
-        database.execute("UPDATE " + TABLE + " SET agent_id = ?, user_id = ?, triggered_by = ?, status = ?, "
-                + "schedule_id = ?, trace_id = ?, started_at = ?, queued_at = ?, completed_at = ?, has_artifacts = ?, "
-                + "output = ?, error = ?, data = ?::jsonb WHERE id = ?",
-            run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
+        database.execute(REPLACE + " WHERE id = ?", replaceParams(run));
+    }
+
+    @Override
+    public boolean replaceIfUnfinished(AgentRun run) {
+        var base = replaceParams(run);
+        var params = Arrays.copyOf(base, base.length + 2);
+        params[base.length] = RunStatus.RUNNING.name();
+        params[base.length + 1] = RunStatus.PENDING.name();
+        return database.execute(REPLACE + " WHERE id = ? AND status IN (?, ?)", params) > 0;
+    }
+
+    @Override
+    public boolean markRunningIfPending(String id, ZonedDateTime startedAt) {
+        return database.execute("UPDATE " + TABLE + " SET status = ?, started_at = ? WHERE id = ? AND status = ?",
+            RunStatus.RUNNING.name(), startedAt, id, RunStatus.PENDING.name()) > 0;
+    }
+
+    @Override
+    public boolean cancelIfUnfinished(String id, ZonedDateTime completedAt) {
+        return database.execute("UPDATE " + TABLE + " SET status = ?, completed_at = ? WHERE id = ? AND status IN (?, ?)",
+            RunStatus.CANCELLED.name(), completedAt, id, RunStatus.RUNNING.name(), RunStatus.PENDING.name()) > 0;
+    }
+
+    private Object[] replaceParams(AgentRun run) {
+        return new Object[]{run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
             run.status != null ? run.status.name() : null, run.scheduleId, run.traceId, run.startedAt,
             run.queuedAt, run.completedAt, run.artifacts != null && !run.artifacts.isEmpty(), JsonSanitizer.text(run.output), JsonSanitizer.text(run.error),
-            JsonSanitizer.json(JsonUtil.toJson(run)), run.id);
+            JsonSanitizer.json(JsonUtil.toJson(run)), run.id};
     }
 
     @Override

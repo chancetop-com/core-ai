@@ -49,7 +49,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class AgentRunner {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentRunner.class);
     private static final int MAX_CONCURRENT_RUNS = 10;
-    private static final int DEFAULT_TIMEOUT_SECONDS = 600;
     // backstop for the pool queue: the live bound (runtime.runQueueCapacity) is enforced at admission,
     // this only stops a burst from growing the queue between checks
     private static final int RUN_QUEUE_BACKSTOP = 500;
@@ -63,6 +62,7 @@ public class AgentRunner {
             Executors.defaultThreadFactory(), new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService timeoutScheduler = Executors.newScheduledThreadPool(1);
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<>();
+    private final Map<String, Agent> runningAgents = new ConcurrentHashMap<>();
     /** Queue depth and refusals of this pod's pool; the live capacity comes from system settings. */
     public final RunQueueAdmission admission = new RunQueueAdmission(() -> executorService.getQueue().size());
     private RunChannelDelivery channelDelivery;
@@ -179,24 +179,35 @@ public class AgentRunner {
     }
 
     public String runAs(AgentDefinition definition, String input, TriggerType trigger, String callerUserId) {
-        if (callerUserId == null || callerUserId.isBlank()) {
-            throw new IllegalArgumentException("caller user id is required");
-        }
+        requireCaller(callerUserId);
         return run(new RunParams(definition, input, trigger, callerUserId, null, null, null, null, null));
+    }
+
+    public String runAs(AgentDefinition definition, String input, TriggerType trigger, String callerUserId,
+                        List<LLMCallRequest.Attachment> attachments) {
+        requireCaller(callerUserId);
+        return run(new RunParams(definition, input, trigger, callerUserId, null, null, null, null, attachments));
     }
 
     // run attributed to the caller user with runtime variables injected into tool arguments
     // (used by the project agent: project_id is auto-injected into every tool call)
     public String runAs(AgentDefinition definition, String input, TriggerType trigger, String callerUserId, Map<String, String> runtimeVariables) {
-        if (callerUserId == null || callerUserId.isBlank()) {
-            throw new IllegalArgumentException("caller user id is required");
-        }
+        requireCaller(callerUserId);
         return run(new RunParams(definition, input, trigger, callerUserId, null, runtimeVariables, null, null, null));
     }
 
+    private void requireCaller(String callerUserId) {
+        if (callerUserId == null || callerUserId.isBlank()) {
+            throw new IllegalArgumentException("caller user id is required");
+        }
+    }
+
     private void executeAsync(ExecuteAsyncParams params) {
-        markRunning(params.runEntity);
         try {
+            if (!markRunning(params.runEntity)) {
+                LOGGER.info("run is no longer pending, skip execution, runId={}", params.runEntity.id);
+                return;
+            }
             if (params.staged && params.sandbox != null) {
                 sandboxService.ensurePendingFilesUploaded(params.runEntity.id);
             }
@@ -225,10 +236,13 @@ public class AgentRunner {
         ScheduledFuture<?> ownershipLease = null;
         try {
             agent = builder.buildAgent(runEntity, definition, sandbox, variables, attachments);
+            runningAgents.put(runEntity.id, agent);
+            if (isCancelled(runEntity.id)) {
+                LOGGER.info("run cancelled before the agent started, runId={}", runEntity.id);
+                return;
+            }
             ownershipLease = publishRunAgent(runEntity.id, agent, sandbox);
-            var config = definition.publishedConfig;
-            var timeoutSeconds = config != null && config.timeoutSeconds != null ? config.timeoutSeconds
-                    : definition.timeoutSeconds != null ? definition.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
+            var timeoutSeconds = RunTimeouts.seconds(definition);
             var timeout = scheduleTimeout(runEntity, agent, timeoutSeconds, completed);
             runWithTimeout(runEntity, agent, timeout, completed, definition, traceContext);
         } catch (Exception e) {
@@ -243,6 +257,7 @@ public class AgentRunner {
                 builder.updateRunStatus(runEntity, RunStatus.FAILED, null, AgentRunErrors.message(e), AgentRunErrors.stackTrace(e), agent);
             }
         } finally {
+            runningAgents.remove(runEntity.id);
             if (ownershipLease != null) ownershipLease.cancel(false);
             if (agent != null) {
                 runAgents.unregister(runEntity.id);
@@ -290,7 +305,10 @@ public class AgentRunner {
             runEntity.output = result.output();
             runEntity.completedAt = ZonedDateTime.now();
             runEntity.transcript = builder.buildLLMCallTranscript(systemPrompt, runEntity.input, result.output());
-            agentRunStore.replace(runEntity);
+            if (!agentRunStore.replaceIfUnfinished(runEntity)) {
+                LOGGER.info("llm run already finished, keep its terminal status, runId={}", runEntity.id);
+                return;
+            }
             builder.extractDatasetRecords(result.output(), definition, runEntity.id, runEntity.agentId, runEntity.startedAt);
         } catch (Exception e) {
             LOGGER.error("llm run failed, runId={}", runEntity.id, e);
@@ -316,17 +334,13 @@ public class AgentRunner {
     }
 
     public void cancel(String runId) {
-        var future = runningFutures.get(runId);
-        if (future != null) {
-            future.cancel(true);
-        }
-        agentRunStore.get(runId).ifPresent(run -> {
-            if (run.status == RunStatus.RUNNING) {
-                run.status = RunStatus.CANCELLED;
-                run.completedAt = ZonedDateTime.now();
-                agentRunStore.replace(run);
-            }
-        });
+        if (!agentRunStore.cancelIfUnfinished(runId, ZonedDateTime.now())) return;
+        var agent = runningAgents.get(runId);
+        if (agent != null) agent.cancel(CancelReason.USER_CANCELLED);
+    }
+
+    private boolean isCancelled(String runId) {
+        return agentRunStore.get(runId).filter(run -> run.status == RunStatus.CANCELLED).isPresent();
     }
 
     public boolean isRunning(String agentId, String scheduleId) {
@@ -376,10 +390,12 @@ public class AgentRunner {
     }
 
     /** The queue wait ends here: the run is executing, so started_at stops meaning "accepted". */
-    private void markRunning(AgentRun runEntity) {
+    private boolean markRunning(AgentRun runEntity) {
+        var startedAt = ZonedDateTime.now();
+        if (!agentRunStore.markRunningIfPending(runEntity.id, startedAt)) return false;
         runEntity.status = RunStatus.RUNNING;
-        runEntity.startedAt = ZonedDateTime.now();
-        agentRunStore.replace(runEntity);
+        runEntity.startedAt = startedAt;
+        return true;
     }
 
     private RunChannelDelivery channelDelivery() {

@@ -1,6 +1,7 @@
 package ai.core.server.run;
 
 import ai.core.agent.Agent;
+import ai.core.agent.CancelReason;
 import ai.core.api.server.run.LLMCallRequest;
 import ai.core.sandbox.Sandbox;
 import ai.core.server.domain.AgentDefinition;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.Timeout;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -34,8 +36,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -104,6 +109,98 @@ class AgentRunnerTest {
             releaseExecution.countDown();
             harness.runner.shutdown();
         }
+    }
+
+    @Test
+    @Timeout(30)
+    void cancelStopsTheAgentExecutingOnThisPod() throws InterruptedException {
+        var harness = executionHarness();
+        var executionStarted = new CountDownLatch(1);
+        var agentCancelled = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            agentCancelled.countDown();
+            return null;
+        }).when(harness.agent).cancel(CancelReason.USER_CANCELLED);
+        when(harness.tracer.runAgentWithTrace(any(), any(), any(), any())).thenAnswer(invocation -> {
+            executionStarted.countDown();
+            agentCancelled.await(10, TimeUnit.SECONDS);
+            return "partial output";
+        });
+        when(harness.runner.agentRunStore.cancelIfUnfinished(any(), any())).thenReturn(Boolean.TRUE);
+
+        try {
+            var runId = harness.runner.run(executableDefinition(30), "input", TriggerType.WORKFLOW);
+            assertTrue(executionStarted.await(10, TimeUnit.SECONDS));
+
+            harness.runner.cancel(runId);
+
+            assertTrue(agentCancelled.await(10, TimeUnit.SECONDS));
+            verify(harness.runner.agentRunStore).cancelIfUnfinished(eq(runId), any());
+        } finally {
+            agentCancelled.countDown();
+            harness.runner.shutdown();
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    void callerAttachmentsReachTheAgentBuilder() throws InterruptedException {
+        var harness = executionHarness();
+        when(harness.tracer.runAgentWithTrace(any(), any(), any(), any())).thenReturn("output");
+        var attachment = new LLMCallRequest.Attachment();
+        attachment.url = "https://example.com/invoice.png";
+        attachment.type = LLMCallRequest.AttachmentType.IMAGE;
+
+        try {
+            harness.runner.runAs(executableDefinition(30), "input", TriggerType.MANUAL, "caller-1", List.of(attachment));
+
+            assertTrue(harness.builder.terminalUpdate.await(10, TimeUnit.SECONDS));
+            assertEquals(List.of(attachment), harness.builder.builtAttachments);
+        } finally {
+            harness.runner.shutdown();
+        }
+    }
+
+    @Test
+    void cancelOfFinishedRunLeavesItsOutcomeAlone() {
+        var harness = executionHarness();
+        when(harness.runner.agentRunStore.cancelIfUnfinished(any(), any())).thenReturn(Boolean.FALSE);
+
+        harness.runner.cancel("run-1");
+
+        verifyNoInteractions(harness.agent);
+    }
+
+    @Test
+    @Timeout(30)
+    void runNoLongerPendingIsNotExecuted() {
+        var harness = executionHarness();
+        when(harness.runner.agentRunStore.markRunningIfPending(any(), any())).thenReturn(Boolean.FALSE);
+
+        harness.runner.run(executableDefinition(30), "input", TriggerType.WORKFLOW);
+        harness.runner.shutdown();
+
+        verifyNoInteractions(harness.tracer);
+        assertTrue(harness.builder.statuses.isEmpty());
+    }
+
+    @Test
+    void terminalStatusUpdateDoesNotOverrideAFinishedRun() {
+        var store = mock(AgentRunStore.class);
+        var run = new AgentRun();
+        run.id = "run-1";
+        run.status = RunStatus.RUNNING;
+        var cancelled = new AgentRun();
+        cancelled.id = "run-1";
+        cancelled.status = RunStatus.CANCELLED;
+        when(store.get("run-1")).thenReturn(Optional.of(cancelled));
+        var builder = new AgentRunBuilder();
+        builder.agentRunStore = store;
+
+        builder.updateRunStatus(run, RunStatus.COMPLETED, "output", null, null);
+
+        verify(store).replaceIfUnfinished(run);
+        verify(store, never()).replace(any());
     }
 
     @Test
@@ -284,11 +381,12 @@ class AgentRunnerTest {
         var tracer = mock(AgentRunTracer.class);
         runner.skillService = mock(SkillService.class);
         runner.agentRunStore = mock(AgentRunStore.class);
+        when(runner.agentRunStore.markRunningIfPending(any(), any())).thenReturn(Boolean.TRUE);
         runner.artifactBinder = mock(ai.core.server.project.ProjectArtifactBinder.class);
         runner.sandboxService = mock(SandboxService.class);
         runner.builder = builder;
         runner.tracer = tracer;
-        return new ExecutionHarness(runner, builder, tracer);
+        return new ExecutionHarness(runner, builder, tracer, agent);
     }
 
     private AgentDefinition executableDefinition(int timeoutSeconds) {
@@ -312,7 +410,7 @@ class AgentRunnerTest {
                                  AgentRunBuilder builder) {
     }
 
-    private record ExecutionHarness(AgentRunner runner, RecordingRunBuilder builder, AgentRunTracer tracer) {
+    private record ExecutionHarness(AgentRunner runner, RecordingRunBuilder builder, AgentRunTracer tracer, Agent agent) {
     }
 
     private static final class RecordingRunBuilder extends AgentRunBuilder {
@@ -320,6 +418,7 @@ class AgentRunnerTest {
         private final CountDownLatch terminalUpdate = new CountDownLatch(1);
         private final List<RunStatus> statuses = new CopyOnWriteArrayList<>();
         private volatile AgentRun run;
+        private volatile List<LLMCallRequest.Attachment> builtAttachments;
 
         private RecordingRunBuilder(Agent agent) {
             this.agent = agent;
@@ -329,6 +428,7 @@ class AgentRunnerTest {
         Agent buildAgent(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox,
                          Map<String, Object> variables, List<LLMCallRequest.Attachment> attachments) {
             run = runEntity;
+            builtAttachments = attachments;
             return agent;
         }
 

@@ -340,17 +340,32 @@ POST /api/agents/:agentId/call
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `input` | string | 是 | 用户输入 |
-| `attachments` | array | 否 | 附件（图片等），结构见 LLM 附件 |
+| `attachments` | array | 否 | 附件（图片等），结构见 LLM 附件；AGENT 与 LLM_CALL 均会透传给模型 |
 
 响应（200）：
 
 ```json
 {
+  "status": "COMPLETED",
   "output": "订单 SO-20260804-001 当前状态：已发货，预计 8 月 6 日送达。",
-  "token_usage": { "input": 320, "output": 45, "total": 365 },
+  "error": null,
+  "token_usage": { "input": 320, "output": 45 },
   "run_id": "run-..."
 }
 ```
+
+| 字段 | 说明 |
+| --- | --- |
+| `status` | 必有。**以此判断成败**，取值同 4.3 |
+| `output` | Agent 输出；失败、超时时为 `null`，不会再把错误信息放进 `output` |
+| `error` | 未正常完成的原因；`COMPLETED` 时也可能有值（例如达到最大轮数） |
+| `run_id` | AGENT 类型必有；LLM_CALL 直连执行没有 run 记录，为空 |
+
+等待规则：
+
+- 同步等待上限 = min(Agent 自身配置的执行超时 + 60s 排队余量, 600s)。
+- 等待用尽时 run 仍未结束，返回 200 且 `status` 为 `PENDING` / `RUNNING`，带 `run_id`；run 会继续执行，请改用 4.3 查询结果，**不要重新发起调用**（否则会重复执行）。
+- 网关 / 代理通常有 60s 左右的超时，长任务建议直接使用 4.2 异步触发。
 
 ### 4.2 异步触发
 
@@ -369,6 +384,8 @@ POST /api/runs/agent/:agentId/trigger
 }
 ```
 
+取消：`POST /api/runs/:runId/cancel`。仅对尚未结束的 run 生效；已结束的 run 保持原有结果。
+
 ### 4.3 查询 run 结果
 
 ```
@@ -385,7 +402,7 @@ GET /api/runs/:runId
   "input": "...",
   "output": "订单 SO-20260804-001 当前状态：已发货。",
   "error": null,
-  "token_usage": { "input": 320, "output": 45, "total": 365 },
+  "token_usage": { "input": 320, "output": 45 },
   "trace_id": "...",
   "started_at": "...",
   "completed_at": "...",
@@ -397,7 +414,7 @@ GET /api/runs/:runId
 }
 ```
 
-`status` 取值：`PENDING` / `RUNNING` / `COMPLETED` / `FAILED` / `TIMEOUT` / `CANCELLED` / `SKIPPED`。建议轮询间隔 ≥ 2s。
+`status` 取值：`PENDING`（排队中）/ `RUNNING` / `PAUSED` / `COMPLETED` / `FAILED` / `TIMEOUT` / `CANCELLED` / `SKIPPED` / `REJECTED`（被运行时准入拒绝，对应提交时的 429）。其中 `PENDING` / `RUNNING` / `PAUSED` 为未结束状态。run 不存在返回 404。建议轮询间隔 ≥ 2s。
 
 ### 4.4 多轮会话（SSE 流式）
 

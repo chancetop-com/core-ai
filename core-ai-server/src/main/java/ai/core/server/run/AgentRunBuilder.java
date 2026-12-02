@@ -327,7 +327,9 @@ public class AgentRunBuilder {
             runEntity.transcript = buildTranscript(agent);
         }
 
-        agentRunStore.replace(runEntity);
+        if (!agentRunStore.replaceIfUnfinished(runEntity)) {
+            LOGGER.info("run already finished, keep its terminal status, runId={}, ignoredStatus={}", runEntity.id, status);
+        }
     }
 
     List<TranscriptEntry> buildTranscript(Agent agent) {

@@ -110,6 +110,33 @@ class PgAgentRunStoreTest {
     }
 
     @Test
+    void conditionalTransitionsOnlyApplyToUnfinishedRuns() {
+        var store = new PgAgentRunStore();
+        store.database = DATABASE;
+        store.insert(run("run-1", RunStatus.PENDING));
+
+        assertTrue(store.markRunningIfPending("run-1", ZonedDateTime.now()));
+        assertFalse(store.markRunningIfPending("run-1", ZonedDateTime.now()));
+        assertEquals(RunStatus.RUNNING, store.get("run-1").orElseThrow().status);
+
+        assertTrue(store.cancelIfUnfinished("run-1", ZonedDateTime.now()));
+        assertFalse(store.cancelIfUnfinished("run-1", ZonedDateTime.now()));
+        var lateCompletion = store.get("run-1").orElseThrow();
+        lateCompletion.status = RunStatus.COMPLETED;
+        lateCompletion.output = "late output";
+        assertFalse(store.replaceIfUnfinished(lateCompletion));
+        assertEquals(RunStatus.CANCELLED, store.get("run-1").orElseThrow().status);
+
+        var second = run("run-2", RunStatus.RUNNING);
+        store.insert(second);
+        second.status = RunStatus.COMPLETED;
+        second.output = "done";
+        assertTrue(store.replaceIfUnfinished(second));
+        assertEquals(RunStatus.COMPLETED, store.get("run-2").orElseThrow().status);
+        assertEquals("done", store.get("run-2").orElseThrow().output);
+    }
+
+    @Test
     void nulCharactersInOutputAndTranscriptAreRemoved() {
         var store = new PgAgentRunStore();
         store.database = DATABASE;

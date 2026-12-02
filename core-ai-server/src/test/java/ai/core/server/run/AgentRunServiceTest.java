@@ -2,6 +2,7 @@ package ai.core.server.run;
 
 import ai.core.api.server.run.AgentCallRequest;
 import ai.core.api.server.run.LLMCallRequest;
+import ai.core.api.server.run.ListRunsRequest;
 import ai.core.api.server.run.TriggerRunRequest;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantStubs;
@@ -14,7 +15,9 @@ import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
 import ai.core.server.skill.SkillService;
+import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
+import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -26,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -33,11 +37,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentRunServiceTest {
+    private static final List<LLMCallRequest.Attachment> NO_ATTACHMENTS = null;
+
+    private static List<LLMCallRequest.Attachment> noAttachments() {
+        return isNull();
+    }
+
     @Test
     void triggerThreadsAuthenticatedCallerIntoAgentRunner() {
         var definition = definition();
         var runner = mock(AgentRunner.class);
-        when(runner.runAs(definition, "hello", TriggerType.MANUAL, "agent-owner")).thenReturn("run-1");
+        when(runner.runAs(definition, "hello", TriggerType.MANUAL, "agent-owner", NO_ATTACHMENTS)).thenReturn("run-1");
         var service = service(definition, runner, null);
         var request = new TriggerRunRequest();
         request.input = "hello";
@@ -45,20 +55,33 @@ class AgentRunServiceTest {
         var response = service.trigger(definition.id, request, "agent-owner");
 
         assertEquals("run-1", response.runId);
-        verify(runner).runAs(definition, "hello", TriggerType.MANUAL, "agent-owner");
+        assertEquals("PENDING", response.status.name());
+        verify(runner).runAs(definition, "hello", TriggerType.MANUAL, "agent-owner", NO_ATTACHMENTS);
+    }
+
+    @Test
+    void triggerPassesAttachmentsToAgentRunner() {
+        var definition = definition();
+        var runner = mock(AgentRunner.class);
+        var attachments = List.of(attachment());
+        when(runner.runAs(definition, "look", TriggerType.MANUAL, "agent-owner", attachments)).thenReturn("run-1");
+        var service = service(definition, runner, null);
+        var request = new TriggerRunRequest();
+        request.input = "look";
+        request.attachments = attachments;
+
+        service.trigger(definition.id, request, "agent-owner");
+
+        verify(runner).runAs(definition, "look", TriggerType.MANUAL, "agent-owner", attachments);
     }
 
     @Test
     void synchronousCallThreadsAuthenticatedCallerIntoAgentRunner() {
         var definition = definition();
         var runner = mock(AgentRunner.class);
-        when(runner.runAs(definition, "hello", TriggerType.MANUAL, "agent-owner")).thenReturn("run-1");
-        var completed = new AgentRun();
-        completed.id = "run-1";
-        completed.status = RunStatus.COMPLETED;
-        completed.output = "done";
+        when(runner.runAs(definition, "hello", TriggerType.MANUAL, "agent-owner", NO_ATTACHMENTS)).thenReturn("run-1");
         AgentRunStore runStore = mock(AgentRunStore.class);
-        when(runStore.get("run-1")).thenReturn(Optional.of(completed));
+        when(runStore.get("run-1")).thenReturn(Optional.of(run("run-1", RunStatus.COMPLETED, "done", null)));
         var service = service(definition, runner, runStore);
         var request = new AgentCallRequest();
         request.input = "hello";
@@ -66,7 +89,104 @@ class AgentRunServiceTest {
         var response = service.call(definition.id, request, "agent-owner");
 
         assertEquals("done", response.output);
-        verify(runner).runAs(definition, "hello", TriggerType.MANUAL, "agent-owner");
+        assertEquals("COMPLETED", response.status.name());
+        verify(runner).runAs(definition, "hello", TriggerType.MANUAL, "agent-owner", NO_ATTACHMENTS);
+    }
+
+    @Test
+    void synchronousCallPassesAttachmentsToAgentRunner() {
+        var definition = definition();
+        var runner = mock(AgentRunner.class);
+        var attachments = List.of(attachment());
+        when(runner.runAs(definition, "look", TriggerType.MANUAL, "agent-owner", attachments)).thenReturn("run-1");
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        when(runStore.get("run-1")).thenReturn(Optional.of(run("run-1", RunStatus.COMPLETED, "done", null)));
+        var service = service(definition, runner, runStore);
+        var request = new AgentCallRequest();
+        request.input = "look";
+        request.attachments = attachments;
+
+        service.call(definition.id, request, "agent-owner");
+
+        verify(runner).runAs(definition, "look", TriggerType.MANUAL, "agent-owner", attachments);
+    }
+
+    @Test
+    void synchronousCallReportsFailureInStatusAndErrorInsteadOfOutput() {
+        var definition = definition();
+        var runner = mock(AgentRunner.class);
+        when(runner.runAs(definition, "hello", TriggerType.MANUAL, "agent-owner", NO_ATTACHMENTS)).thenReturn("run-1");
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        when(runStore.get("run-1")).thenReturn(Optional.of(run("run-1", RunStatus.FAILED, null, "rate limit exceeded")));
+        var service = service(definition, runner, runStore);
+        var request = new AgentCallRequest();
+        request.input = "hello";
+
+        var response = service.call(definition.id, request, "agent-owner");
+
+        assertEquals("FAILED", response.status.name());
+        assertNull(response.output);
+        assertEquals("rate limit exceeded", response.error);
+        assertEquals("run-1", response.runId);
+    }
+
+    @Test
+    void synchronousCallReturnsUnfinishedRunWhenTheWaitRunsOut() {
+        var definition = definition();
+        definition.timeoutSeconds = 0;
+        var runner = mock(AgentRunner.class);
+        when(runner.runAs(definition, "hello", TriggerType.MANUAL, "agent-owner", NO_ATTACHMENTS)).thenReturn("run-1");
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        when(runStore.get("run-1")).thenReturn(Optional.of(run("run-1", RunStatus.RUNNING, null, null)));
+        var service = service(definition, runner, runStore);
+        service.callWaitGraceSeconds = 0;
+        service.callPollIntervalMillis = 1;
+        var request = new AgentCallRequest();
+        request.input = "hello";
+
+        var response = service.call(definition.id, request, "agent-owner");
+
+        assertEquals("RUNNING", response.status.name());
+        assertEquals("run-1", response.runId);
+        assertNull(response.output);
+    }
+
+    @Test
+    void getMapsRejectedRunInsteadOfFailing() {
+        var definition = definition();
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var rejected = run("run-1", RunStatus.REJECTED, null, "rejected by runtime admission: run_queue");
+        when(runStore.get("run-1")).thenReturn(Optional.of(rejected));
+        var service = service(definition, mock(AgentRunner.class), runStore);
+
+        var view = service.get("run-1", "agent-owner");
+
+        assertEquals("REJECTED", view.status.name());
+    }
+
+    @Test
+    void getMissingRunIsNotFound() {
+        var service = service(definition(), mock(AgentRunner.class), null);
+
+        assertThrows(NotFoundException.class, () -> service.get("missing", "agent-owner"));
+    }
+
+    @Test
+    void cancelMissingRunIsNotFound() {
+        var runner = mock(AgentRunner.class);
+        var service = service(definition(), runner, null);
+
+        assertThrows(NotFoundException.class, () -> service.cancel("missing", "agent-owner"));
+        verifyNoInteractions(runner);
+    }
+
+    @Test
+    void listByAgentRejectsUnknownStatus() {
+        var service = service(definition(), mock(AgentRunner.class), null);
+        var request = new ListRunsRequest();
+        request.status = "DONE";
+
+        assertThrows(BadRequestException.class, () -> service.listByAgent("agent-1", request, "agent-owner"));
     }
 
     @Test
@@ -127,7 +247,7 @@ class AgentRunServiceTest {
         definition.publishedConfig.sandboxConfig = new AgentSandboxConfig();
         definition.publishedConfig.sandboxConfig.enabled = Boolean.TRUE;
         var runner = mock(AgentRunner.class);
-        when(runner.runAs(any(AgentDefinition.class), eq("published-input"), eq(TriggerType.MANUAL), eq("caller-1")))
+        when(runner.runAs(any(AgentDefinition.class), eq("published-input"), eq(TriggerType.MANUAL), eq("caller-1"), noAttachments()))
             .thenReturn("run-1");
         var service = service(definition, runner, null);
         var request = new TriggerRunRequest();
@@ -136,7 +256,7 @@ class AgentRunServiceTest {
 
         var definitionCaptor = org.mockito.ArgumentCaptor.forClass(AgentDefinition.class);
         verify(runner).runAs(
-            definitionCaptor.capture(), eq("published-input"), eq(TriggerType.MANUAL), eq("caller-1"));
+            definitionCaptor.capture(), eq("published-input"), eq(TriggerType.MANUAL), eq("caller-1"), noAttachments());
         AgentDefinition executable = definitionCaptor.getValue();
         assertNotSame(definition, executable);
         assertNotSame(definition.publishedConfig, executable.publishedConfig);
@@ -213,13 +333,36 @@ class AgentRunServiceTest {
         var service = service(definition, runner, null);
         service.llmCallExecutor = mock(LLMCallExecutor.class);
         var result = new LLMCallExecutor.Result("output", 200, 50);
-        when(service.llmCallExecutor.execute(any(AgentDefinition.class), eq("hello"))).thenReturn(result);
+        var attachments = List.of(attachment());
+        when(service.llmCallExecutor.execute(any(AgentDefinition.class), eq("hello"), eq(attachments))).thenReturn(result);
         var request = new AgentCallRequest();
         request.input = "hello";
+        request.attachments = attachments;
 
-        service.call(definition.id, request, "caller-1");
+        var response = service.call(definition.id, request, "caller-1");
 
+        assertEquals("COMPLETED", response.status.name());
+        assertEquals("output", response.output);
         verify(service.apiUserQuotaService).recordUsage("caller-1", 200L, 50L);
+    }
+
+    private LLMCallRequest.Attachment attachment() {
+        var attachment = new LLMCallRequest.Attachment();
+        attachment.url = "https://example.com/invoice.png";
+        attachment.type = LLMCallRequest.AttachmentType.IMAGE;
+        return attachment;
+    }
+
+    private AgentRun run(String id, RunStatus status, String output, String error) {
+        var run = new AgentRun();
+        run.id = id;
+        run.agentId = "agent-1";
+        run.userId = "agent-owner";
+        run.triggeredBy = TriggerType.MANUAL;
+        run.status = status;
+        run.output = output;
+        run.error = error;
+        return run;
     }
 
     private AgentRunService service(AgentDefinition definition, AgentRunner runner,

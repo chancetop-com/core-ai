@@ -3,6 +3,7 @@ package ai.core.server.web;
 import ai.core.server.agent.AgentDefinitionStore;
 
 import ai.core.api.server.AgentScheduleWebService;
+import ai.core.api.server.run.RunStatus;
 import ai.core.api.server.run.TriggerRunResponse;
 import ai.core.api.server.schedule.AgentScheduleView;
 import ai.core.api.server.schedule.CreateScheduleRequest;
@@ -146,7 +147,7 @@ public class AgentScheduleWebServiceImpl implements AgentScheduleWebService {
 
         var response = new TriggerRunResponse();
         response.runId = runId;
-        response.status = ai.core.api.server.run.RunStatus.RUNNING;
+        response.status = RunStatus.PENDING;
         return response;
     }
 }

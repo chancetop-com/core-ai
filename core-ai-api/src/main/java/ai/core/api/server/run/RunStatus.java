@@ -19,5 +19,9 @@ public enum RunStatus {
     @Property(name = "CANCELLED")
     CANCELLED,
     @Property(name = "SKIPPED")
-    SKIPPED
+    SKIPPED,
+    @Property(name = "PAUSED")
+    PAUSED,
+    @Property(name = "REJECTED")
+    REJECTED
 }
