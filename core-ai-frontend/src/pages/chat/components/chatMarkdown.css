@@ -11,6 +11,11 @@
     margin-bottom: 0.8em;
   }
 
+  /* Collapsed sibling margins would halve the gap; a paragraph break should read as one blank line. */
+  .chat-markdown p + p {
+    margin-top: 1.6em;
+  }
+
   .chat-markdown h1,
   .chat-markdown h2,
   .chat-markdown h3,
