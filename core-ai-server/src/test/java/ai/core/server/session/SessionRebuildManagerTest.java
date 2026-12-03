@@ -1,5 +1,6 @@
 package ai.core.server.session;
 
+import ai.core.agent.Agent;
 import ai.core.api.server.session.SessionConfig;
 import ai.core.media.MediaProvider;
 import ai.core.server.agent.AgentDefinitionStore;
@@ -27,10 +28,12 @@ import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.user.UserStore;
 import ai.core.session.InProcessAgentSession;
+import ai.core.tool.registry.ToolRegistryFactory;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -47,6 +50,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class SessionRebuildManagerTest {
@@ -68,8 +72,8 @@ class SessionRebuildManagerTest {
         definition.type = DefinitionType.AGENT;
         definition.status = AgentStatus.DRAFT;
         definition.preferCaptionPath = Boolean.TRUE;
-        definition.skillIds = java.util.List.of("definition-skill");
-        meta.loadedSkillIds = java.util.List.of("definition-skill", "dynamic-skill");
+        definition.skillIds = List.of("definition-skill");
+        meta.loadedSkillIds = List.of("definition-skill", "dynamic-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var skillManager = mock(SessionSkillManager.class);
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
@@ -83,10 +87,10 @@ class SessionRebuildManagerTest {
                 restored.agentSnapshotSecurityVersion);
         assertNull(restored.sandboxBindingSecurityVersion);
         assertEquals(Boolean.TRUE, restored.agentConfig.preferCaptionPath);
-        assertEquals(java.util.List.of("definition-skill"), restored.agentConfig.skillIds);
-        assertEquals(java.util.List.of("dynamic-skill"), restored.skillIds);
+        assertEquals(List.of("definition-skill"), restored.agentConfig.skillIds);
+        assertEquals(List.of("dynamic-skill"), restored.skillIds);
         verify(skillManager).resolveAccessibleDefinitionSkills(argThat(value ->
-                java.util.List.of("definition-skill").equals(value.publishedConfig.skillIds)), eq("user-1"));
+                List.of("definition-skill").equals(value.publishedConfig.skillIds)), eq("user-1"));
     }
 
     @Test
@@ -106,8 +110,8 @@ class SessionRebuildManagerTest {
         definition.model = "editable-secret-model";
         definition.systemPromptId = "editable-secret-prompt";
         definition.preferCaptionPath = Boolean.TRUE;
-        definition.tools = java.util.List.of(ToolRef.of("private-mcp", ToolSourceType.MCP));
-        definition.subAgentIds = java.util.List.of("editable-secret-sub-agent");
+        definition.tools = List.of(ToolRef.of("private-mcp", ToolSourceType.MCP));
+        definition.subAgentIds = List.of("editable-secret-sub-agent");
         definition.publishedConfig = new AgentPublishedConfig();
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
@@ -122,7 +126,7 @@ class SessionRebuildManagerTest {
         assertNull(restored.agentConfig.preferCaptionPath);
         assertNull(restored.agentConfig.tools);
         assertNull(restored.agentConfig.skillIds);
-        assertEquals(java.util.List.of(), state.subAgentIds);
+        assertEquals(List.of(), state.subAgentIds);
     }
 
     @Test
@@ -147,12 +151,12 @@ class SessionRebuildManagerTest {
     @Test
     void rebuildUsesSnapshottedSandboxConfiguration() {
         var chatMessageService = mock(ChatMessageService.class);
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
-            var agent = mock(ai.core.agent.Agent.class);
+            var agent = mock(Agent.class);
             when(agent.getExecutionContext()).thenReturn(params.context());
             return agent;
         });
@@ -166,7 +170,7 @@ class SessionRebuildManagerTest {
         var mediaProvider = mock(MediaProvider.class);
         var toolRegistry = mock(ToolRegistryService.class);
         when(toolRegistry.resolveToToolRegistryForChatSession(any(), any(), any()))
-                .thenReturn(ai.core.tool.registry.ToolRegistryFactory.createEmpty());
+                .thenReturn(ToolRegistryFactory.createEmpty());
         var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
             chatMessageService, agents, mock(SessionSkillManager.class), subAgentManager,
             sandboxService, artifactSetup, toolRegistry, mock(SystemPromptService.class),
@@ -206,12 +210,12 @@ class SessionRebuildManagerTest {
     @Test
     void trustedSnapshotWithoutBindingProvenanceInvalidatesAndCreatesFreshSandbox() {
         var chatMessageService = mock(ChatMessageService.class);
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
-            var agent = mock(ai.core.agent.Agent.class);
+            var agent = mock(Agent.class);
             when(agent.getExecutionContext()).thenReturn(params.context());
             return agent;
         });
@@ -240,7 +244,7 @@ class SessionRebuildManagerTest {
     void legacyAgentSnapshotIsRederivedAndNeverReattachesItsSandboxOrRestoresRawDependencies() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("viewer"));
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         var safeTool = ToolRef.of("builtin-safe", ToolSourceType.BUILTIN);
         when(agents.get("agent-1")).thenReturn(Optional.of(safePublishedDefinition(safeTool)));
@@ -252,7 +256,7 @@ class SessionRebuildManagerTest {
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
-            var agent = mock(ai.core.agent.Agent.class);
+            var agent = mock(Agent.class);
             when(agent.getExecutionContext()).thenReturn(params.context());
             return agent;
         });
@@ -261,8 +265,8 @@ class SessionRebuildManagerTest {
         when(sandboxService.getEffectiveConfig(any(AgentSandboxConfig.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0, AgentSandboxConfig.class).toConfig());
         var toolRegistry = mock(ToolRegistryService.class);
-        when(toolRegistry.resolveToToolRegistryForChatSession(java.util.List.of(safeTool), "session-1", "viewer"))
-                .thenReturn(ai.core.tool.registry.ToolRegistryFactory.createEmpty());
+        when(toolRegistry.resolveToToolRegistryForChatSession(List.of(safeTool), "session-1", "viewer"))
+                .thenReturn(ToolRegistryFactory.createEmpty());
         var manager = runtimeRebuildManager(chatMessageService, agents, skillManager, subAgentManager,
                 sandboxService, toolRegistry);
 
@@ -278,9 +282,9 @@ class SessionRebuildManagerTest {
         assertEquals("safe-dataset", build.getValue().config().datasetId);
         assertTrue(build.getValue().config().systemPrompt.startsWith("safe published prompt"));
         assertFalse(build.getValue().config().systemPrompt.contains("legacy private prompt"));
-        verify(toolRegistry).resolveToToolRegistryForChatSession(java.util.List.of(safeTool), "session-1", "viewer");
-        verify(toolRegistry, never()).resolveToolRefs(eq(java.util.List.of(privateTool)), eq("session-1"), any());
-        verify(skillManager).restoreDefinitionSkills(any(), eq(java.util.List.of("safe-skill")));
+        verify(toolRegistry).resolveToToolRegistryForChatSession(List.of(safeTool), "session-1", "viewer");
+        verify(toolRegistry, never()).resolveToolRefs(eq(List.of(privateTool)), eq("session-1"), any());
+        verify(skillManager).restoreDefinitionSkills(any(), eq(List.of("safe-skill")));
         verify(skillManager, never()).resolveAccessibleDefinitionSkills(any(), any());
         verify(agents, never()).get("legacy-private-sub-agent");
         verify(subAgentManager).applySubAgentsToSession(any(),
@@ -298,12 +302,12 @@ class SessionRebuildManagerTest {
     @Test
     void trustedAgentSnapshotFailsClosedWhenExplicitCallerDoesNotOwnPersistedState() {
         var chatMessageService = mock(ChatMessageService.class);
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
-            var agent = mock(ai.core.agent.Agent.class);
+            var agent = mock(Agent.class);
             when(agent.getExecutionContext()).thenReturn(params.context());
             return agent;
         });
@@ -376,10 +380,10 @@ class SessionRebuildManagerTest {
     void legacyOwnerDraftRebuildRejectsMissingDefinitionSkill() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("owner"));
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         var definition = definition("owner", AgentStatus.DRAFT);
-        definition.skillIds = java.util.List.of("missing-skill");
+        definition.skillIds = List.of("missing-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var skillManager = mock(SessionSkillManager.class);
         when(skillManager.resolveAccessibleDefinitionSkills(any(), eq("owner")))
@@ -387,7 +391,7 @@ class SessionRebuildManagerTest {
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
-            var agent = mock(ai.core.agent.Agent.class);
+            var agent = mock(Agent.class);
             when(agent.getExecutionContext()).thenReturn(params.context());
             return agent;
         });
@@ -411,10 +415,10 @@ class SessionRebuildManagerTest {
     void versionOneOwnerDraftSnapshotIsRederivedAndRejectsMissingDefinitionSkill() {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("owner"));
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         var definition = definition("owner", AgentStatus.DRAFT);
-        definition.skillIds = java.util.List.of("missing-skill");
+        definition.skillIds = List.of("missing-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var skillManager = mock(SessionSkillManager.class);
         when(skillManager.resolveAccessibleDefinitionSkills(any(), eq("owner")))
@@ -422,7 +426,7 @@ class SessionRebuildManagerTest {
         var subAgentManager = mock(SessionSubAgentManager.class);
         when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
             var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
-            var agent = mock(ai.core.agent.Agent.class);
+            var agent = mock(Agent.class);
             when(agent.getExecutionContext()).thenReturn(params.context());
             return agent;
         });
@@ -432,7 +436,7 @@ class SessionRebuildManagerTest {
         var state = legacyUnsafeState(ToolRef.of("private", ToolSourceType.BUILTIN));
         state.agentSnapshotSecurityVersion = 1;
         state.userId = "owner";
-        state.agentConfig.skillIds = java.util.List.of("missing-skill");
+        state.agentConfig.skillIds = List.of("missing-skill");
 
         var rebuilt = manager.rebuildSession("session-1", state, "owner");
         try {
@@ -452,7 +456,7 @@ class SessionRebuildManagerTest {
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta("owner"));
         var agents = mock(AgentDefinitionStore.class);
         var definition = definition("owner", AgentStatus.DRAFT);
-        definition.skillIds = java.util.List.of("missing-skill");
+        definition.skillIds = List.of("missing-skill");
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var skillManager = mock(SessionSkillManager.class);
         when(skillManager.resolveAccessibleDefinitionSkills(any(), eq("owner")))
@@ -562,16 +566,60 @@ class SessionRebuildManagerTest {
         var ref = ToolRef.fromLegacyToolId("llm-call:published-llm");
         var state = new SessionState();
         state.userId = null;
-        state.tools = java.util.List.of(ref);
-        state.skillIds = java.util.List.of("dynamic-skill");
+        state.tools = List.of(ref);
+        state.skillIds = List.of("dynamic-skill");
         var session = mock(InProcessAgentSession.class);
 
         restoreHelper.restoreDynamicallyLoaded(state, "session-1", session, "caller-1");
 
-        verify(toolRegistry).resolveToolRefs(java.util.List.of(ref), "session-1", "caller-1");
+        verify(toolRegistry).resolveToolRefs(List.of(ref), "session-1", "caller-1");
         verify(skillManager).applyCallerSkillsToSession(session,
-                java.util.List.of("dynamic-skill"), "caller-1");
-        verify(skillManager, never()).applySkillsToSession(session, java.util.List.of("dynamic-skill"));
+                List.of("dynamic-skill"), "caller-1");
+        verify(skillManager, never()).applySkillsToSession(session, List.of("dynamic-skill"));
+    }
+
+    @Test
+    void rebuildFromSnapshotFallsBackToInlinePromptWhenSystemPromptIdIsBlank() {
+        var chatMessageService = mock(ChatMessageService.class);
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
+        var agents = mock(AgentDefinitionStore.class);
+        var subAgentManager = mock(SessionSubAgentManager.class);
+        when(subAgentManager.buildAgent(any())).thenAnswer(invocation -> {
+            var params = invocation.getArgument(0, SessionSubAgentManager.BuildAgentParams.class);
+            var agent = mock(Agent.class);
+            when(agent.getExecutionContext()).thenReturn(params.context());
+            return agent;
+        });
+        var systemPromptService = mock(SystemPromptService.class);
+        when(systemPromptService.resolveContent("")).thenThrow(new RuntimeException("system prompt not found, promptId="));
+        var toolRegistry = mock(ToolRegistryService.class);
+        when(toolRegistry.resolveToToolRegistryForChatSession(any(), any(), any()))
+                .thenReturn(ToolRegistryFactory.createEmpty());
+        var manager = new SessionRebuildManager(new SessionRebuildManager.Deps(
+                chatMessageService, agents, mock(SessionSkillManager.class), subAgentManager,
+                mock(SandboxService.class), mock(ChatArtifactSetup.class), toolRegistry, systemPromptService,
+                mock(DatasetService.class), mock(DatasetRecordService.class), mock(FileService.class),
+                mock(PublicUrlConfiguration.class), null, null, mock(SystemSettingsService.class), users,
+                memoryExperimentService(), agentMemoryService(), sessionSearchService(),
+                mock(MediaProvider.class), null, mock(ApiUserQuotaService.class), null, null, null, null, null, null));
+        var state = new SessionState();
+        state.agentSnapshotSecurityVersion = SessionState.CURRENT_AGENT_SNAPSHOT_SECURITY_VERSION;
+        state.fromAgent = true;
+        state.userId = "user-1";
+        state.agentConfig = new SessionState.AgentConfigSnapshot();
+        state.agentConfig.agentId = "agent-1";
+        state.agentConfig.agentName = "Agent One";
+        state.agentConfig.systemPromptId = "";
+        state.agentConfig.systemPrompt = "Inline prompt preserved across rebuild.";
+
+        var rebuilt = manager.rebuildSession("session-1", state, "user-1");
+
+        assertNotNull(rebuilt);
+        var build = ArgumentCaptor.forClass(SessionSubAgentManager.BuildAgentParams.class);
+        verify(subAgentManager).buildAgent(build.capture());
+        assertEquals("Inline prompt preserved across rebuild.", build.getValue().config().systemPrompt);
+        verifyNoInteractions(systemPromptService);
+        rebuilt.close();
     }
 
     private ChatSession sessionMeta(String userId) {
@@ -614,12 +662,12 @@ class SessionRebuildManagerTest {
         definition.publishedConfig = new AgentPublishedConfig();
         definition.publishedConfig.systemPrompt = "safe published prompt";
         definition.publishedConfig.model = "safe-published-model";
-        definition.publishedConfig.tools = java.util.List.of(safeTool);
-        definition.publishedConfig.datasetConfig = java.util.List.of(dataset("safe-dataset", true));
+        definition.publishedConfig.tools = List.of(safeTool);
+        definition.publishedConfig.datasetConfig = List.of(dataset("safe-dataset", true));
         definition.publishedConfig.sandboxConfig = sandbox("safe-image", false);
-        definition.publishedConfig.skillIds = java.util.List.of("safe-skill");
+        definition.publishedConfig.skillIds = List.of("safe-skill");
         definition.publishedConfig.skillValidationVersion = 1;
-        definition.publishedConfig.subAgentIds = java.util.List.of("safe-sub-agent");
+        definition.publishedConfig.subAgentIds = List.of("safe-sub-agent");
         return definition;
     }
 
@@ -632,25 +680,25 @@ class SessionRebuildManagerTest {
         state.agentConfig.agentName = "Forged Agent";
         state.agentConfig.systemPrompt = "legacy private prompt";
         state.agentConfig.model = "legacy-private-model";
-        state.agentConfig.tools = java.util.List.of(privateTool);
-        state.agentConfig.datasetConfig = java.util.List.of(dataset("legacy-private-dataset", true));
+        state.agentConfig.tools = List.of(privateTool);
+        state.agentConfig.datasetConfig = List.of(dataset("legacy-private-dataset", true));
         state.agentConfig.sandboxConfig = sandbox("legacy-private-image", true);
         state.config = new SessionConfig();
         state.config.datasetId = "legacy-config-dataset";
-        state.tools = java.util.List.of(privateTool);
-        state.skillIds = java.util.List.of("legacy-private-skill");
-        state.subAgentIds = java.util.List.of("legacy-private-sub-agent");
+        state.tools = List.of(privateTool);
+        state.skillIds = List.of("legacy-private-skill");
+        state.subAgentIds = List.of("legacy-private-sub-agent");
         return state;
     }
 
     private void assertLegacySnapshotFailsClosed(AgentDefinition definition, String callerUserId) {
         var chatMessageService = mock(ChatMessageService.class);
         when(chatMessageService.getSessionMeta("session-1")).thenReturn(sessionMeta(callerUserId));
-        when(chatMessageService.history("session-1")).thenReturn(java.util.List.of());
+        when(chatMessageService.history("session-1")).thenReturn(List.of());
         var agents = mock(AgentDefinitionStore.class);
         when(agents.get("agent-1")).thenReturn(Optional.of(definition));
         var subAgentManager = mock(SessionSubAgentManager.class);
-        when(subAgentManager.buildAgent(any())).thenReturn(mock(ai.core.agent.Agent.class));
+        when(subAgentManager.buildAgent(any())).thenReturn(mock(Agent.class));
         var sandboxService = mock(SandboxService.class);
         var manager = runtimeRebuildManager(chatMessageService, agents, mock(SessionSkillManager.class),
                 subAgentManager, sandboxService, mock(ToolRegistryService.class));
@@ -674,7 +722,7 @@ class SessionRebuildManagerTest {
                                                          SandboxService sandboxService,
                                                          ToolRegistryService toolRegistryService) {
         when(toolRegistryService.resolveToToolRegistryForChatSession(any(), any(), any()))
-                .thenReturn(ai.core.tool.registry.ToolRegistryFactory.createEmpty());
+                .thenReturn(ToolRegistryFactory.createEmpty());
         var users = mock(UserStore.class);
         return new SessionRebuildManager(new SessionRebuildManager.Deps(
                 chatMessageService, agents, skillManager, subAgentManager, sandboxService,

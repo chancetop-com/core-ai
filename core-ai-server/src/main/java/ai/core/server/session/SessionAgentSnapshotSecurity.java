@@ -5,6 +5,7 @@ import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.util.IdLists;
+import core.framework.util.Strings;
 
 /**
  * Security boundary for persisted agent session snapshots.
@@ -70,7 +71,8 @@ final class SessionAgentSnapshotSecurity {
         snapshot.agentId = definition.id;
         snapshot.agentName = definition.name;
         snapshot.systemPrompt = published != null ? published.systemPrompt : definition.systemPrompt;
-        snapshot.systemPromptId = published != null ? published.systemPromptId : definition.systemPromptId;
+        var systemPromptId = published != null ? published.systemPromptId : definition.systemPromptId;
+        snapshot.systemPromptId = Strings.isBlank(systemPromptId) ? null : systemPromptId;
         snapshot.model = published != null ? published.model : definition.model;
         snapshot.multiModalModel = published != null ? published.multiModalModel : definition.multiModalModel;
         snapshot.preferCaptionPath = published != null ? published.preferCaptionPath : definition.preferCaptionPath;

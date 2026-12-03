@@ -29,6 +29,7 @@ import ai.core.server.domain.ToolRef;
 import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.skill.SkillToolAssembler;
+import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.tool.ToolCall;
 import ai.core.tool.registry.ToolRegistryFactory;
@@ -319,6 +320,48 @@ class SubAgentAssemblerTest {
 
         assertTrue(agent.getExecutionContext().getToolRegistry().getToolCalls().isEmpty());
         verifyNoInteractions(assembler.datasetService);
+    }
+
+    @Test
+    void toSessionConfigFallsBackToInlinePromptWhenPublishedSystemPromptIdIsBlank() {
+        assembler.systemPromptService = mock(SystemPromptService.class);
+        var definition = definition("blank-prompt-agent", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        definition.publishedConfig = new AgentPublishedConfig();
+        definition.publishedConfig.systemPromptId = "";
+        definition.publishedConfig.systemPrompt = "You are a helpful image generator.";
+
+        var config = assembler.toSessionConfig(definition);
+
+        assertEquals("You are a helpful image generator.", config.systemPrompt);
+        verifyNoInteractions(assembler.systemPromptService);
+    }
+
+    @Test
+    void toSessionConfigFallsBackToInlinePromptWhenEditableSystemPromptIdIsWhitespace() {
+        assembler.systemPromptService = mock(SystemPromptService.class);
+        var definition = definition("whitespace-prompt-agent", DefinitionType.AGENT, AgentStatus.DRAFT);
+        definition.systemPromptId = "   ";
+        definition.systemPrompt = "Inline draft prompt.";
+
+        var config = assembler.toSessionConfig(definition);
+
+        assertEquals("Inline draft prompt.", config.systemPrompt);
+        verifyNoInteractions(assembler.systemPromptService);
+    }
+
+    @Test
+    void toSessionConfigResolvesManagedPromptWhenSystemPromptIdIsNonBlank() {
+        assembler.systemPromptService = mock(SystemPromptService.class);
+        when(assembler.systemPromptService.resolveContent("prompt-1")).thenReturn("Managed prompt content.");
+        var definition = definition("managed-prompt-agent", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        definition.publishedConfig = new AgentPublishedConfig();
+        definition.publishedConfig.systemPromptId = "prompt-1";
+        definition.publishedConfig.systemPrompt = "Stale inline prompt.";
+
+        var config = assembler.toSessionConfig(definition);
+
+        assertEquals("Managed prompt content.", config.systemPrompt);
+        verify(assembler.systemPromptService).resolveContent("prompt-1");
     }
 
     private AgentDefinition definition(String id, DefinitionType type, AgentStatus status) {

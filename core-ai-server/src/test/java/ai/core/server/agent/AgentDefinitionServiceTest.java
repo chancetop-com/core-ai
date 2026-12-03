@@ -816,6 +816,55 @@ class AgentDefinitionServiceTest {
         assertNull(AgentDefinitionService.resolveOutputDatasetId(definition));
     }
 
+    @Test
+    void updateNormalizesBlankSystemPromptIdToNull() {
+        var store = agentStore();
+        var agent = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
+        agent.systemPromptId = "prompt-1";
+        when(store.get(agent.id)).thenReturn(Optional.of(agent));
+        var service = service(store);
+
+        var clearRequest = new UpdateAgentRequest();
+        clearRequest.systemPromptId = "";
+        service.update(agent.id, clearRequest, "owner");
+        assertNull(agent.systemPromptId);
+
+        agent.systemPromptId = "prompt-1";
+        var whitespaceRequest = new UpdateAgentRequest();
+        whitespaceRequest.systemPromptId = "   ";
+        service.update(agent.id, whitespaceRequest, "owner");
+        assertNull(agent.systemPromptId);
+
+        var setRequest = new UpdateAgentRequest();
+        setRequest.systemPromptId = "prompt-2";
+        service.update(agent.id, setRequest, "owner");
+        assertEquals("prompt-2", agent.systemPromptId);
+
+        var omitRequest = new UpdateAgentRequest();
+        omitRequest.description = "updated description";
+        service.update(agent.id, omitRequest, "owner");
+        assertEquals("prompt-2", agent.systemPromptId);
+    }
+
+    @Test
+    void executableConfigFactoryNormalizesBlankSystemPromptIdToNull() {
+        var definition = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
+        definition.systemPromptId = "";
+        definition.systemPrompt = "inline prompt";
+
+        var fromEditable = AgentExecutableConfigFactory.fromEditableDefinition(definition);
+        assertNull(fromEditable.systemPromptId);
+        assertEquals("inline prompt", fromEditable.systemPrompt);
+
+        var published = new AgentPublishedConfig();
+        published.systemPromptId = "   ";
+        published.systemPrompt = "published inline prompt";
+
+        var fromPublished = AgentExecutableConfigFactory.fromPublishedConfig(published);
+        assertNull(fromPublished.systemPromptId);
+        assertEquals("published inline prompt", fromPublished.systemPrompt);
+    }
+
     private AgentDefinition agent(String id) {
         var agent = new AgentDefinition();
         agent.id = id;

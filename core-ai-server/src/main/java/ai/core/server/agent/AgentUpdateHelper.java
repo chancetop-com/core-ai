@@ -21,7 +21,7 @@ final class AgentUpdateHelper {
         }
         if (request.description != null) entity.description = request.description;
         if (request.systemPrompt != null) entity.systemPrompt = request.systemPrompt;
-        if (request.systemPromptId != null) entity.systemPromptId = request.systemPromptId;
+        if (request.systemPromptId != null) entity.systemPromptId = Strings.isBlank(request.systemPromptId) ? null : request.systemPromptId;
         if (request.model != null) entity.model = request.model;
         if (request.multiModalModel != null) entity.multiModalModel = Strings.isBlank(request.multiModalModel) ? null : request.multiModalModel;
         if (request.preferCaptionPath != null) entity.preferCaptionPath = request.preferCaptionPath;

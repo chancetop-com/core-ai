@@ -27,6 +27,7 @@ import ai.core.tool.registry.ToolRegistry;
 import ai.core.tool.registry.ToolRegistryFactory;
 import ai.core.tool.tools.SubAgentToolCall;
 import core.framework.inject.Inject;
+import core.framework.util.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -191,7 +192,7 @@ public class SubAgentAssembler {
         var hasSource = source != null;
         var systemPromptId = hasSource ? source.systemPromptId : definition.systemPromptId;
         var inlineSystemPrompt = hasSource ? source.systemPrompt : definition.systemPrompt;
-        config.systemPrompt = systemPromptId != null ? systemPromptService.resolveContent(systemPromptId) : inlineSystemPrompt;
+        config.systemPrompt = !Strings.isBlank(systemPromptId) ? systemPromptService.resolveContent(systemPromptId) : inlineSystemPrompt;
         config.model = hasSource ? source.model : definition.model;
         config.multiModalModel = hasSource ? source.multiModalModel : definition.multiModalModel;
         config.preferCaptionPath = hasSource ? source.preferCaptionPath : definition.preferCaptionPath;

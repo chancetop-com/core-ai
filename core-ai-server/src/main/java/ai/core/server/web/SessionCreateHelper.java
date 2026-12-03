@@ -12,6 +12,7 @@ import ai.core.server.tool.LoadedToolRefNames;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.util.IdLists;
 import core.framework.inject.Inject;
+import core.framework.util.Strings;
 import core.framework.web.WebContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,7 +81,8 @@ public class SessionCreateHelper {
         snapshot.agentId = agent.id;
         snapshot.agentName = agent.name;
         snapshot.systemPrompt = published != null ? published.systemPrompt : agent.systemPrompt;
-        snapshot.systemPromptId = published != null ? published.systemPromptId : agent.systemPromptId;
+        var systemPromptId = published != null ? published.systemPromptId : agent.systemPromptId;
+        snapshot.systemPromptId = Strings.isBlank(systemPromptId) ? null : systemPromptId;
         snapshot.model = published != null ? published.model : agent.model;
         snapshot.temperature = published != null ? published.temperature : agent.temperature;
         snapshot.thinkingEffort = published != null ? published.thinkingEffort : agent.thinkingEffort;

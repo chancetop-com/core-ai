@@ -4,12 +4,13 @@ import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.util.IdLists;
 import core.framework.json.JSON;
+import core.framework.util.Strings;
 
 public final class AgentExecutableConfigFactory {
     public static AgentPublishedConfig fromEditableDefinition(AgentDefinition definition) {
         var config = new AgentPublishedConfig();
         config.systemPrompt = definition.systemPrompt;
-        config.systemPromptId = definition.systemPromptId;
+        config.systemPromptId = Strings.isBlank(definition.systemPromptId) ? null : definition.systemPromptId;
         config.model = definition.model;
         config.multiModalModel = definition.multiModalModel;
         config.preferCaptionPath = definition.preferCaptionPath;
@@ -31,7 +32,9 @@ public final class AgentExecutableConfigFactory {
 
     public static AgentPublishedConfig fromPublishedConfig(AgentPublishedConfig config) {
         if (config == null) throw new IllegalArgumentException("published agent config is missing");
-        return JSON.fromJSON(AgentPublishedConfig.class, JSON.toJSON(config));
+        var copy = JSON.fromJSON(AgentPublishedConfig.class, JSON.toJSON(config));
+        copy.systemPromptId = Strings.isBlank(copy.systemPromptId) ? null : copy.systemPromptId;
+        return copy;
     }
 
     private AgentExecutableConfigFactory() {

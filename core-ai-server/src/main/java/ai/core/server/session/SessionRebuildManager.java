@@ -42,6 +42,7 @@ import ai.core.session.InMemoryToolPermissionStore;
 import ai.core.session.InProcessAgentSession;
 import ai.core.tool.registry.ToolRegistry;
 import ai.core.tool.registry.ToolRegistryFactory;
+import core.framework.util.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -235,7 +236,7 @@ public class SessionRebuildManager {
                                                       String userId, SessionState state,
                                                       boolean allowSandboxReattach) {
         var config = new SessionConfig();
-        config.systemPrompt = snapshot.systemPromptId != null ? systemPromptService.resolveContent(snapshot.systemPromptId) : snapshot.systemPrompt;
+        config.systemPrompt = !Strings.isBlank(snapshot.systemPromptId) ? systemPromptService.resolveContent(snapshot.systemPromptId) : snapshot.systemPrompt;
         config.model = snapshot.model;
         config.multiModalModel = snapshot.multiModalModel;
         config.preferCaptionPath = snapshot.preferCaptionPath;

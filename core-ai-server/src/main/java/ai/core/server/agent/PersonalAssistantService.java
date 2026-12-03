@@ -15,6 +15,7 @@ import ai.core.server.skill.SkillService;
 import ai.core.server.util.IdLists;
 import ai.core.server.util.MigrationErrors;
 import core.framework.inject.Inject;
+import core.framework.util.Strings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -205,7 +206,7 @@ public class PersonalAssistantService {
 
     private void applyConfig(AgentDefinition fork, AgentPublishedConfig config) {
         fork.systemPrompt = config.systemPrompt;
-        fork.systemPromptId = config.systemPromptId;
+        fork.systemPromptId = Strings.isBlank(config.systemPromptId) ? null : config.systemPromptId;
         fork.model = config.model;
         fork.multiModalModel = config.multiModalModel;
         fork.preferCaptionPath = config.preferCaptionPath;

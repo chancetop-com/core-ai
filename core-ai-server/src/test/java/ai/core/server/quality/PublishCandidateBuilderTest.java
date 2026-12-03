@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class PublishCandidateBuilderTest {
@@ -42,5 +44,28 @@ class PublishCandidateBuilderTest {
         assertEquals(3, candidate.definitionRevision());
         assertEquals("MANAGED", candidate.promptSource());
         assertTrue(candidate.executionCandidateHash().startsWith("sha256:"));
+    }
+
+    @Test
+    void blankSystemPromptIdNormalizesToNullAndPreservesInlinePrompt() {
+        var builder = new PublishCandidateBuilder();
+        builder.systemPromptService = mock(SystemPromptService.class);
+
+        var entity = new AgentDefinition();
+        entity.id = "agent-1";
+        entity.name = "Agent";
+        entity.description = "does something";
+        entity.systemPromptId = "";
+        entity.systemPrompt = "Inline prompt text";
+        entity.definitionRevision = 1;
+
+        var candidate = builder.build(entity);
+
+        assertNull(candidate.config().systemPromptId);
+        assertEquals("Inline prompt text", candidate.config().systemPrompt);
+        assertEquals("INLINE", candidate.promptSource());
+        assertFalse(candidate.prompt().managedPrompt());
+        assertNull(candidate.prompt().systemPromptId());
+        verifyNoInteractions(builder.systemPromptService);
     }
 }
