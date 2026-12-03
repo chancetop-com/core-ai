@@ -186,9 +186,9 @@ export default function LlmOps() {
         <div className="p-4 border-b" style={{ borderColor: 'var(--color-border)' }}>
           <h3 className="font-semibold text-sm">Per-model metrics</h3>
           <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-            TTFT is measured from the provider request to the first content/reasoning token; Out tok/s is the median answer
-            speed (reasoning tokens and thinking time excluded, answer windows under 200 ms ignored). Hover a value for the
-            weighted average and p95.
+            TTFT is measured from the provider request to the first content/reasoning token; Out tok/s and TOPT are the median
+            answer speed and its per-token time (reasoning tokens and thinking time excluded, answer windows under 200 ms ignored).
+            Hover a value for the weighted average and p95.
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -203,6 +203,7 @@ export default function LlmOps() {
                 <Th label="Latency p50" />
                 <Th label="Latency p95" />
                 <Th label="Out tok/s" />
+                <Th label="TOPT ms/tok" />
                 <Th label="In / Out tokens" />
                 <Th label="Cost" />
               </tr>
@@ -222,13 +223,14 @@ export default function LlmOps() {
                   <Td>{formatMsOrDash(model.p50DurationMs)}</Td>
                   <Td>{formatMsOrDash(model.p95DurationMs)}</Td>
                   <Td><span title={outputSpeedTitle(model)}>{formatTps(model.p50OutputTokensPerSecond)}</span></Td>
+                  <Td><span title={toptTitle(model)}>{formatTopt(model.p50ToptMs)}</span></Td>
                   <Td>{formatCompact(model.inputTokens)} / {formatCompact(model.outputTokens)}</Td>
                   <Td>${model.costUsd.toFixed(2)}</Td>
                 </tr>
               ))}
               {models.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+                  <td colSpan={11} className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-secondary)' }}>
                     No LLM calls recorded in this window.
                   </td>
                 </tr>
@@ -300,6 +302,20 @@ function outputSpeedTitle(model: LlmModelMetrics) {
   return `answer tokens/s · p50 ${formatTps(model.p50OutputTokensPerSecond)}`
     + ` · weighted avg ${formatTps(model.avgOutputTokensPerSecond)}`
     + ` · p95 ${formatTps(model.p95OutputTokensPerSecond)}`;
+}
+
+function formatTopt(value: number | null) {
+  return value != null ? value.toFixed(1) : '—';
+}
+
+function toptTitle(model: LlmModelMetrics) {
+  if (model.p50ToptMs == null) {
+    return 'no call in this window streamed an answer for at least 200 ms';
+  }
+  return `time per answer token · p50 ${formatTopt(model.p50ToptMs)} ms`
+    + ` · weighted avg ${formatTopt(model.avgToptMs)} ms`
+    + ` · p95 ${formatTopt(model.p95ToptMs)} ms`
+    + ` · ${formatCompact(model.callsWithDecode)} measured calls`;
 }
 
 function formatMs(value: number) {

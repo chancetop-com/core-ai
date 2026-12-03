@@ -249,6 +249,7 @@ class PgSpanStoreTest {
         assertEquals(5L, m1.calls);
         assertEquals(1L, m1.errors);
         assertEquals(4L, m1.callsWithTtft);
+        assertEquals(3L, m1.callsWithDecode);
         assertEquals(400.0, m1.avgTtftMs, 1e-9);
         assertEquals(200.0, m1.p50TtftMs, 1e-9);
         assertEquals(1000.0, m1.p95TtftMs, 1e-9);
@@ -256,11 +257,17 @@ class PgSpanStoreTest {
         assertEquals(45.0, m1.avgOutputTokensPerSecond, 0.01);
         assertEquals(50.0, m1.p50OutputTokensPerSecond, 0.01);
         assertEquals(100.0, m1.p95OutputTokensPerSecond, 0.01);
+        // per-token answer time: 10, 20, 100 ms; token-weighted mean is 6000 ms / 270 tokens
+        assertEquals(6000.0 / 270.0, m1.avgToptMs, 0.01);
+        assertEquals(20.0, m1.p50ToptMs, 0.01);
+        assertEquals(100.0, m1.p95ToptMs, 0.01);
         assertEquals("m2", models.get(1).model);
         assertEquals(1L, models.get(1).calls);
         assertEquals(0L, models.get(1).callsWithTtft);
+        assertEquals(0L, models.get(1).callsWithDecode);
         assertNull(models.get(1).p50TtftMs);
         assertNull(models.get(1).p50OutputTokensPerSecond);
+        assertNull(models.get(1).p50ToptMs);
     }
 
     private void insertModelMetricFixtures(PgSpanStore store, ZonedDateTime base) {

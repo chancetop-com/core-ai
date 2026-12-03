@@ -18,6 +18,9 @@ public class PgLlmModelMetricsRow {
     @Column(name = "calls_with_ttft")
     public Long callsWithTtft;
 
+    @Column(name = "calls_with_decode")
+    public Long callsWithDecode;
+
     @Column(name = "input_tokens")
     public Long inputTokens;
 
@@ -56,4 +59,13 @@ public class PgLlmModelMetricsRow {
 
     @Column(name = "p95_output_tokens_per_second")
     public Double p95OutputTokensPerSecond;
+
+    @Column(name = "avg_topt_ms")
+    public Double avgToptMs;
+
+    @Column(name = "p50_topt_ms")
+    public Double p50ToptMs;
+
+    @Column(name = "p95_topt_ms")
+    public Double p95ToptMs;
 }

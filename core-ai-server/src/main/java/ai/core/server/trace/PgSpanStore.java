@@ -292,6 +292,7 @@ public class PgSpanStore implements SpanStore {
             + ", COUNT(*) AS calls"
             + ", COUNT(*) FILTER (WHERE status = ?) AS errors"
             + ", COUNT(ttft_ms) AS calls_with_ttft"
+            + ", COUNT(*) FILTER (WHERE " + DECODE_SAMPLE + ") AS calls_with_decode"
             + ", COALESCE(SUM(input_tokens), 0)::bigint AS input_tokens"
             + ", COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens"
             + ", COALESCE(SUM(cached_tokens), 0)::bigint AS cached_tokens"
@@ -310,6 +311,15 @@ public class PgSpanStore implements SpanStore {
             + " AS p50_output_tokens_per_second"
             + ", percentile_disc(0.95) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_RATE + " END)::float8"
             + " AS p95_output_tokens_per_second"
+            // TOPT is per-call window/tokens, so its p95 is a separately ordered percentile, not the
+            // reciprocal of p5 of the rate; the average stays the reciprocal of the weighted rate
+            + ", (CASE WHEN SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_TOKENS + " END) > 0"
+            + " THEN SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_WINDOW_MS + " END)::float8"
+            + " / SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_TOKENS + " END) END) AS avg_topt_ms"
+            + ", percentile_disc(0.5) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN "
+            + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p50_topt_ms"
+            + ", percentile_disc(0.95) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN "
+            + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p95_topt_ms"
             + " FROM " + TABLE + " WHERE type = ? AND started_at >= ? AND started_at < ?"
             + " GROUP BY 1 ORDER BY calls DESC";
         return database.select(sql, PgLlmModelMetricsRow.class,
@@ -320,6 +330,7 @@ public class PgSpanStore implements SpanStore {
                 value.calls = row.calls;
                 value.errors = row.errors;
                 value.callsWithTtft = row.callsWithTtft;
+                value.callsWithDecode = row.callsWithDecode;
                 value.inputTokens = row.inputTokens;
                 value.outputTokens = row.outputTokens;
                 value.cachedTokens = row.cachedTokens;
@@ -333,6 +344,9 @@ public class PgSpanStore implements SpanStore {
                 value.avgOutputTokensPerSecond = row.avgOutputTokensPerSecond;
                 value.p50OutputTokensPerSecond = row.p50OutputTokensPerSecond;
                 value.p95OutputTokensPerSecond = row.p95OutputTokensPerSecond;
+                value.avgToptMs = row.avgToptMs;
+                value.p50ToptMs = row.p50ToptMs;
+                value.p95ToptMs = row.p95ToptMs;
                 return value;
             }).toList();
     }

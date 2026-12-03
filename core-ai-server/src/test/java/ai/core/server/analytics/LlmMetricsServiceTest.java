@@ -90,6 +90,7 @@ class LlmMetricsServiceTest {
         row.calls = 10L;
         row.errors = 1L;
         row.callsWithTtft = 8L;
+        row.callsWithDecode = 7L;
         row.inputTokens = 100L;
         row.outputTokens = 200L;
         row.cachedTokens = 0L;
@@ -103,6 +104,9 @@ class LlmMetricsServiceTest {
         row.avgOutputTokensPerSecond = 42.5;
         row.p50OutputTokensPerSecond = 40.1;
         row.p95OutputTokensPerSecond = 77.0;
+        row.avgToptMs = 22.2;
+        row.p50ToptMs = 20.0;
+        row.p95ToptMs = 100.5;
         when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(row));
 
         var metrics = service.metrics(60, 1);
@@ -117,7 +121,11 @@ class LlmMetricsServiceTest {
         assertEquals(42.5, model.avgOutputTokensPerSecond());
         assertEquals(40.1, model.p50OutputTokensPerSecond());
         assertEquals(77.0, model.p95OutputTokensPerSecond());
+        assertEquals(22.2, model.avgToptMs());
+        assertEquals(20.0, model.p50ToptMs());
+        assertEquals(100.5, model.p95ToptMs());
         assertEquals(8L, model.callsWithTtft());
+        assertEquals(7L, model.callsWithDecode());
     }
 
     @Test

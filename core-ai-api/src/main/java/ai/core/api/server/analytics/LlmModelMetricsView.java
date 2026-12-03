@@ -26,6 +26,10 @@ public class LlmModelMetricsView {
     @Property(name = "callsWithTtft")
     public Long callsWithTtft;
 
+    /** Calls whose answer window is long enough to measure a decode rate (and therefore a TOPT). */
+    @Property(name = "callsWithDecode")
+    public Long callsWithDecode;
+
     @Property(name = "inputTokens")
     public Long inputTokens;
 
@@ -64,5 +68,15 @@ public class LlmModelMetricsView {
 
     @Property(name = "p95OutputTokensPerSecond")
     public Double p95OutputTokensPerSecond;
+
+    /** Answer time per output token in milliseconds: the inverse of the speeds above, per call then aggregated. */
+    @Property(name = "avgToptMs")
+    public Double avgToptMs;
+
+    @Property(name = "p50ToptMs")
+    public Double p50ToptMs;
+
+    @Property(name = "p95ToptMs")
+    public Double p95ToptMs;
 }
 

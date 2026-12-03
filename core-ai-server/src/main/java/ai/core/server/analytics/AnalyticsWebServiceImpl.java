@@ -159,6 +159,7 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
             modelView.calls = model.calls();
             modelView.errors = model.errors();
             modelView.callsWithTtft = model.callsWithTtft();
+            modelView.callsWithDecode = model.callsWithDecode();
             modelView.inputTokens = model.inputTokens();
             modelView.outputTokens = model.outputTokens();
             modelView.cachedTokens = model.cachedTokens();
@@ -172,6 +173,9 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
             modelView.avgOutputTokensPerSecond = model.avgOutputTokensPerSecond();
             modelView.p50OutputTokensPerSecond = model.p50OutputTokensPerSecond();
             modelView.p95OutputTokensPerSecond = model.p95OutputTokensPerSecond();
+            modelView.avgToptMs = model.avgToptMs();
+            modelView.p50ToptMs = model.p50ToptMs();
+            modelView.p95ToptMs = model.p95ToptMs();
             return modelView;
         }).toList();
         return view;

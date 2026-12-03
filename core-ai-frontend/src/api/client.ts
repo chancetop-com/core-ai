@@ -3614,6 +3614,7 @@ export interface LlmModelMetrics {
   calls: number;
   errors: number;
   callsWithTtft: number;
+  callsWithDecode: number;
   inputTokens: number;
   outputTokens: number;
   cachedTokens: number;
@@ -3627,6 +3628,9 @@ export interface LlmModelMetrics {
   avgOutputTokensPerSecond: number | null;
   p50OutputTokensPerSecond: number | null;
   p95OutputTokensPerSecond: number | null;
+  avgToptMs: number | null;
+  p50ToptMs: number | null;
+  p95ToptMs: number | null;
 }
 
 export interface LlmMetrics {

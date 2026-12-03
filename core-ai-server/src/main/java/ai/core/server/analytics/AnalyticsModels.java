@@ -103,7 +103,11 @@ public final class AnalyticsModels {
         Long p95DurationMs,
         Double avgOutputTokensPerSecond,
         Double p50OutputTokensPerSecond,
-        Double p95OutputTokensPerSecond
+        Double p95OutputTokensPerSecond,
+        long callsWithDecode,
+        Double avgToptMs,
+        Double p50ToptMs,
+        Double p95ToptMs
     ) {
     }
 
