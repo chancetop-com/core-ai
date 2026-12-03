@@ -116,6 +116,32 @@ public class PgSpanStore implements SpanStore {
         return value == null ? 0 : value.length();
     }
 
+    private static LlmModelMetricsRow toModelMetricsRow(PgLlmModelMetricsRow row) {
+        var value = new LlmModelMetricsRow();
+        value.model = row.model;
+        value.calls = row.calls;
+        value.errors = row.errors;
+        value.callsWithTtft = row.callsWithTtft;
+        value.callsWithDecode = row.callsWithDecode;
+        value.inputTokens = row.inputTokens;
+        value.outputTokens = row.outputTokens;
+        value.cachedTokens = row.cachedTokens;
+        value.costUsd = row.costUsd;
+        value.avgTtftMs = row.avgTtftMs;
+        value.p50TtftMs = row.p50TtftMs;
+        value.p95TtftMs = row.p95TtftMs;
+        value.avgDurationMs = row.avgDurationMs;
+        value.p50DurationMs = row.p50DurationMs;
+        value.p95DurationMs = row.p95DurationMs;
+        value.avgOutputTokensPerSecond = row.avgOutputTokensPerSecond;
+        value.p50OutputTokensPerSecond = row.p50OutputTokensPerSecond;
+        value.p95OutputTokensPerSecond = row.p95OutputTokensPerSecond;
+        value.avgToptMs = row.avgToptMs;
+        value.p50ToptMs = row.p50ToptMs;
+        value.p95ToptMs = row.p95ToptMs;
+        return value;
+    }
+
     private static final TypeReference<Map<String, String>> ATTRIBUTES_TYPE = new TypeReference<>() { };
 
     @Inject
@@ -324,31 +350,7 @@ public class PgSpanStore implements SpanStore {
             + " GROUP BY 1 ORDER BY calls DESC";
         return database.select(sql, PgLlmModelMetricsRow.class,
                 "(unknown)", SpanStatus.ERROR.name(), SpanType.LLM.name(), from, to)
-            .stream().map(row -> {
-                var value = new LlmModelMetricsRow();
-                value.model = row.model;
-                value.calls = row.calls;
-                value.errors = row.errors;
-                value.callsWithTtft = row.callsWithTtft;
-                value.callsWithDecode = row.callsWithDecode;
-                value.inputTokens = row.inputTokens;
-                value.outputTokens = row.outputTokens;
-                value.cachedTokens = row.cachedTokens;
-                value.costUsd = row.costUsd;
-                value.avgTtftMs = row.avgTtftMs;
-                value.p50TtftMs = row.p50TtftMs;
-                value.p95TtftMs = row.p95TtftMs;
-                value.avgDurationMs = row.avgDurationMs;
-                value.p50DurationMs = row.p50DurationMs;
-                value.p95DurationMs = row.p95DurationMs;
-                value.avgOutputTokensPerSecond = row.avgOutputTokensPerSecond;
-                value.p50OutputTokensPerSecond = row.p50OutputTokensPerSecond;
-                value.p95OutputTokensPerSecond = row.p95OutputTokensPerSecond;
-                value.avgToptMs = row.avgToptMs;
-                value.p50ToptMs = row.p50ToptMs;
-                value.p95ToptMs = row.p95ToptMs;
-                return value;
-            }).toList();
+            .stream().map(PgSpanStore::toModelMetricsRow).toList();
     }
 
     @Override
