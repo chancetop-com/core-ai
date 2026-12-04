@@ -1,11 +1,10 @@
 # 声音克隆（Voice Cloning）技术设计
 
-> 文档状态：Draft（仅设计，未编码）
-> 日期：2026-12-03
+> 文档状态：Implemented（2026-12-04，server + CLI 已交付）
+> 日期：2026-12-03（设计），2026-12-04（实现）
 > 范围：`core-ai` / `core-ai-api` / `core-ai-server` / `core-ai-server-db-migration` / `core-ai-cli`
 > 关联文档：
 > - [语音转写（Speech-to-Text）设计](design-speech-transcription.md)
-> - [MongoDB 下线设计](design-mongo-decommission.md)
 > - `docs/skills/core-ai-cli-manual/references/hub.md`
 
 ---
