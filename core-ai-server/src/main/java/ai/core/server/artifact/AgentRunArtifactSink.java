@@ -4,8 +4,7 @@ import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.project.ProjectArtifactBinder;
 import ai.core.server.project.ProjectAttributionStore;
 import ai.core.server.run.AgentRunStore;
-
-import java.util.ArrayList;
+import core.framework.web.exception.NotFoundException;
 
 /**
  * @author xander
@@ -27,14 +26,13 @@ public final class AgentRunArtifactSink implements ArtifactSink {
 
     @Override
     public void append(AgentRunArtifact artifact) {
-        var run = agentRunStore.get(runId)
-            .orElseThrow(() -> new RuntimeException("run not found, id=" + runId));
-        var artifacts = run.artifacts != null ? new ArrayList<>(run.artifacts) : new ArrayList<AgentRunArtifact>();
-        artifacts.add(artifact);
-        run.artifacts = artifacts;
-        agentRunStore.replace(run);
-        // project attribution is inherited from the run (schedule binding or attributor) once persisted
-        if (binder != null) binder.onArtifact(ProjectAttributionStore.TARGET_RUN, runId, artifact.fileId, run.agentId, artifact.createdAt);
+        if (!agentRunStore.appendArtifact(runId, artifact)) {
+            throw new NotFoundException("run not found, id=" + runId);
+        }
+        if (binder != null) {
+            var agentId = agentRunStore.get(runId).map(run -> run.agentId).orElse(null);
+            binder.onArtifact(ProjectAttributionStore.TARGET_RUN, runId, artifact.fileId, agentId, artifact.createdAt);
+        }
     }
 }
 

@@ -162,6 +162,35 @@ class AgentRunnerTest {
     }
 
     @Test
+    @Timeout(30)
+    void asyncLlmCallPassesAttachmentsToTracer() throws InterruptedException {
+        var harness = executionHarness();
+        harness.runner.llmCallExecutor = mock(LLMCallExecutor.class);
+        var attachment = new LLMCallRequest.Attachment();
+        attachment.url = "https://example.com/invoice.png";
+        attachment.type = LLMCallRequest.AttachmentType.IMAGE;
+        var attachments = List.of(attachment);
+        var traced = new CountDownLatch(1);
+        when(harness.tracer.runLLMCallWithTrace(any(), any(), any(), eq(harness.runner.llmCallExecutor), eq(attachments)))
+            .thenAnswer(invocation -> {
+                traced.countDown();
+                return new LLMCallExecutor.Result("ok", 10, 5);
+            });
+        when(harness.runner.agentRunStore.replaceIfUnfinished(any())).thenReturn(Boolean.TRUE);
+        var definition = executableDefinition(30);
+        definition.type = DefinitionType.LLM_CALL;
+
+        try {
+            harness.runner.runAs(definition, "read invoice", TriggerType.MANUAL, "caller-1", attachments);
+
+            assertTrue(traced.await(10, TimeUnit.SECONDS));
+            verify(harness.tracer).runLLMCallWithTrace(any(), eq(definition), any(), eq(harness.runner.llmCallExecutor), eq(attachments));
+        } finally {
+            harness.runner.shutdown();
+        }
+    }
+
+    @Test
     void cancelOfFinishedRunLeavesItsOutcomeAlone() {
         var harness = executionHarness();
         when(harness.runner.agentRunStore.cancelIfUnfinished(any(), any())).thenReturn(Boolean.FALSE);

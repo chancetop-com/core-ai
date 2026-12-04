@@ -223,7 +223,7 @@ public class AgentRunner {
     private void execute(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox, Map<String, Object> variables,
                          WorkflowTraceContext traceContext, List<LLMCallRequest.Attachment> attachments) {
         if (definition.type == DefinitionType.LLM_CALL) {
-            executeLLMCall(runEntity, definition, traceContext);
+            executeLLMCall(runEntity, definition, traceContext, attachments);
         } else {
             executeAgent(runEntity, definition, sandbox, variables, traceContext, attachments);
         }
@@ -296,9 +296,9 @@ public class AgentRunner {
         }
     }
 
-    private void executeLLMCall(AgentRun runEntity, AgentDefinition definition, WorkflowTraceContext traceContext) {
+    private void executeLLMCall(AgentRun runEntity, AgentDefinition definition, WorkflowTraceContext traceContext, List<LLMCallRequest.Attachment> attachments) {
         try {
-            var result = tracer.runLLMCallWithTrace(runEntity, definition, traceContext, llmCallExecutor);
+            var result = tracer.runLLMCallWithTrace(runEntity, definition, traceContext, llmCallExecutor, attachments);
             var config = definition.publishedConfig;
             var systemPrompt = config != null && config.systemPromptId != null ? null : "llm_call";
             runEntity.status = RunStatus.COMPLETED;

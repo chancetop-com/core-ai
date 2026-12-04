@@ -1,6 +1,7 @@
 package ai.core.server.run;
 
 import ai.core.agent.Agent;
+import ai.core.api.server.run.LLMCallRequest;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentRun;
@@ -12,6 +13,7 @@ import io.opentelemetry.api.trace.SpanBuilder;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -78,9 +80,10 @@ public class AgentRunTracer {
     }
 
     LLMCallExecutor.Result runLLMCallWithTrace(AgentRun runEntity, AgentDefinition definition,
-                              WorkflowTraceContext traceContext, LLMCallExecutor llmCallExecutor) {
+                              WorkflowTraceContext traceContext, LLMCallExecutor llmCallExecutor,
+                              List<LLMCallRequest.Attachment> attachments) {
         return runWithTrace(runEntity, definition, traceContext, "llm_call.run", span -> {
-            var result = llmCallExecutor.execute(definition, runEntity.input);
+            var result = llmCallExecutor.execute(definition, runEntity.input, attachments);
             if (result.output() != null) span.setAttribute(OUTPUT_VALUE, result.output());
             // LLM_CALL runs bypass the agent node tree, so token usage never reaches the
             // ExecutionContext quota callback — meter the run initiator here instead

@@ -85,6 +85,10 @@ public class AgentRunService {
     }
 
     public ListRunsResponse listByAgent(String agentId, ListRunsRequest request, String callerUserId) {
+        var apiCaller = isApiCaller(callerUserId);
+        if (apiCaller) {
+            permissionService.check(callerUserId, PermissionService.RESOURCE_TYPE_AGENT, agentId);
+        }
         var query = new AgentRunQuery();
         query.agentId = agentId;
         if (request.status != null && !request.status.isBlank()) {
@@ -97,7 +101,7 @@ public class AgentRunService {
 
         var runs = agentRunStore.find(query);
         var response = new ListRunsResponse();
-        response.runs = runs.stream().map(this::toView).toList();
+        response.runs = runs.stream().map(run -> toView(run, apiCaller)).toList();
         response.total = agentRunStore.count(query);
         return response;
     }
@@ -105,7 +109,7 @@ public class AgentRunService {
     public AgentRunDetailView get(String id, String callerUserId) {
         var entity = requireRun(id);
         checkRunAccess(entity, callerUserId);
-        return toDetailView(entity);
+        return toDetailView(entity, isApiCaller(callerUserId));
     }
 
     public LLMCallResponse llmCall(String id, LLMCallRequest request, String callerUserId) {
@@ -235,22 +239,29 @@ public class AgentRunService {
         agentRunner.cancel(id);
     }
 
-    /** A run is readable by the user who triggered it, by the owner of the agent it ran, and by agent managers. */
     private void checkRunAccess(AgentRun run, String callerUserId) {
         if (callerUserId == null || callerUserId.equals(run.userId)) return;
-        if (permissionService.has(callerUserId, PermissionCodes.AGENT_MANAGE)) return;
+        if (permissionService.isApiUser(callerUserId)) {
+            if (permissionService.ownsApiUser(callerUserId, run.userId)) return;
+            throw new ForbiddenException("run belongs to another user, id=" + run.id);
+        }
         if (canReadAgentRuns(callerUserId, run.agentId)) return;
         throw new ForbiddenException("run belongs to another user, id=" + run.id);
     }
 
     private boolean canReadAgentRuns(String callerUserId, String agentId) {
         if (callerUserId == null) return true;
-        if (permissionService.has(callerUserId, PermissionCodes.AGENT_MANAGE)) return true;
+        if (permissionService.isApiUser(callerUserId)) return false;
+        if (permissionService.hasInternalPermission(callerUserId, PermissionCodes.AGENT_MANAGE)) return true;
         var definition = agentDefinitionStore.get(agentId).orElse(null);
         return definition != null && callerUserId.equals(definition.userId);
     }
 
-    private AgentRunView toView(AgentRun entity) {
+    private boolean isApiCaller(String callerUserId) {
+        return callerUserId != null && permissionService.isApiUser(callerUserId);
+    }
+
+    private AgentRunView toView(AgentRun entity, boolean apiCaller) {
         var view = new AgentRunView();
         view.id = entity.id;
         view.agentId = entity.agentId;
@@ -259,20 +270,15 @@ public class AgentRunService {
         view.input = entity.input;
         view.output = entity.output;
         view.error = entity.error;
-        view.errorStack = entity.errorStack;
+        view.errorStack = apiCaller ? null : entity.errorStack;
         view.traceId = entity.traceId;
         view.startedAt = entity.startedAt;
         view.completedAt = entity.completedAt;
-        if (entity.tokenUsage != null) {
-            view.tokenUsage = Map.of(
-                "input", entity.tokenUsage.input != null ? entity.tokenUsage.input : 0L,
-                "output", entity.tokenUsage.output != null ? entity.tokenUsage.output : 0L
-            );
-        }
+        view.tokenUsage = tokenUsage(entity);
         return view;
     }
 
-    private AgentRunDetailView toDetailView(AgentRun entity) {
+    private AgentRunDetailView toDetailView(AgentRun entity, boolean apiCaller) {
         var view = new AgentRunDetailView();
         view.id = entity.id;
         view.agentId = entity.agentId;
@@ -281,16 +287,11 @@ public class AgentRunService {
         view.input = entity.input;
         view.output = entity.output;
         view.error = entity.error;
-        view.errorStack = entity.errorStack;
+        view.errorStack = apiCaller ? null : entity.errorStack;
         view.traceId = entity.traceId;
         view.startedAt = entity.startedAt;
         view.completedAt = entity.completedAt;
-        if (entity.tokenUsage != null) {
-            view.tokenUsage = Map.of(
-                "input", entity.tokenUsage.input != null ? entity.tokenUsage.input : 0L,
-                "output", entity.tokenUsage.output != null ? entity.tokenUsage.output : 0L
-            );
-        }
+        view.tokenUsage = tokenUsage(entity);
         if (entity.transcript != null) {
             view.transcript = entity.transcript.stream().map(t -> {
                 var entry = new AgentRunDetailView.TranscriptEntryView();

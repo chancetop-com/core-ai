@@ -1,6 +1,7 @@
 package ai.core.server.run;
 
 import ai.core.server.domain.AgentRun;
+import ai.core.server.domain.AgentRunArtifact;
 
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -33,4 +34,6 @@ public interface AgentRunStore {
     boolean cancelIfUnfinished(String id, ZonedDateTime completedAt);
 
     boolean replaceIfUnfinished(AgentRun run);
+
+    boolean appendArtifact(String id, AgentRunArtifact artifact);
 }

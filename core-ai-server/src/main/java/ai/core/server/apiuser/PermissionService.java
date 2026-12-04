@@ -57,6 +57,35 @@ public class PermissionService {
         var user = userStore.get(userId).orElse(null);
         if (user == null) return false;
         if (USER_TYPE_API.equals(user.userType)) return true;
+        return hasRolePermission(user, permission);
+    }
+
+    public boolean hasInternalPermission(String userId, String permission) {
+        var user = userStore.get(userId).orElse(null);
+        if (user == null || USER_TYPE_API.equals(user.userType)) return false;
+        return hasRolePermission(user, permission);
+    }
+
+    public boolean isApiUser(String userId) {
+        var user = userStore.get(userId).orElse(null);
+        return user != null && USER_TYPE_API.equals(user.userType);
+    }
+
+    public boolean ownsApiUser(String managerUserId, String subUserId) {
+        if (managerUserId == null || subUserId == null) return false;
+        var manager = userStore.get(managerUserId).orElse(null);
+        if (manager == null || !USER_TYPE_API.equals(manager.userType) || manager.ownerId != null) return false;
+        var subUser = userStore.get(subUserId).orElse(null);
+        return subUser != null && USER_TYPE_API.equals(subUser.userType) && managerUserId.equals(subUser.ownerId);
+    }
+
+    public List<String> permissionsOf(String userId) {
+        var user = userStore.get(userId).orElse(null);
+        if (user == null) return List.of();
+        return roleRegistry.permissionsOf(user.role);
+    }
+
+    private boolean hasRolePermission(User user, String permission) {
         var permissions = roleRegistry.permissionsOf(user.role);
         if (permissions.contains(RoleRegistry.ALL_PERMISSIONS)) return true;
         if (permissions.contains(permission)) return true;
@@ -67,17 +96,6 @@ public class PermissionService {
             return permissions.contains(permission.substring(0, permission.length() - ".call".length()) + ".manage");
         }
         return false;
-    }
-
-    public boolean isApiUser(String userId) {
-        var user = userStore.get(userId).orElse(null);
-        return user != null && USER_TYPE_API.equals(user.userType);
-    }
-
-    public List<String> permissionsOf(String userId) {
-        var user = userStore.get(userId).orElse(null);
-        if (user == null) return List.of();
-        return roleRegistry.permissionsOf(user.role);
     }
 
     private boolean hasResourcePermission(User user, String resourceType, String resourceId) {

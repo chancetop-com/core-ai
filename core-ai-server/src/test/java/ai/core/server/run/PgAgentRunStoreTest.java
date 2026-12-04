@@ -137,6 +137,37 @@ class PgAgentRunStoreTest {
     }
 
     @Test
+    void appendArtifactPreservesCancelledStatusAndConcurrentAppends() {
+        var store = new PgAgentRunStore();
+        store.database = DATABASE;
+        store.insert(run("run-1", RunStatus.RUNNING));
+        assertTrue(store.cancelIfUnfinished("run-1", ZonedDateTime.now()));
+
+        var first = artifact("file-1", "a.png");
+        var second = artifact("file-2", "b.png");
+        assertTrue(store.appendArtifact("run-1", first));
+        assertTrue(store.appendArtifact("run-1", second));
+        assertFalse(store.appendArtifact("missing", first));
+
+        var stored = store.get("run-1").orElseThrow();
+        assertEquals(RunStatus.CANCELLED, stored.status);
+        assertEquals(2, stored.artifacts.size());
+        assertEquals("file-1", stored.artifacts.get(0).fileId);
+        assertEquals("file-2", stored.artifacts.get(1).fileId);
+
+        var secondRun = run("run-2", RunStatus.RUNNING);
+        store.insert(secondRun);
+        assertTrue(store.appendArtifact("run-2", first));
+        secondRun.status = RunStatus.COMPLETED;
+        secondRun.output = "done";
+        assertTrue(store.replaceIfUnfinished(secondRun));
+        var completed = store.get("run-2").orElseThrow();
+        assertEquals(RunStatus.COMPLETED, completed.status);
+        assertEquals(1, completed.artifacts.size());
+        assertEquals("file-1", completed.artifacts.getFirst().fileId);
+    }
+
+    @Test
     void nulCharactersInOutputAndTranscriptAreRemoved() {
         var store = new PgAgentRunStore();
         store.database = DATABASE;
@@ -147,6 +178,16 @@ class PgAgentRunStoreTest {
         store.insert(run);
         assertEquals("ab", store.get("run-1").orElseThrow().output);
         assertEquals("xy", store.get("run-1").orElseThrow().transcript.getFirst().content);
+    }
+
+    private AgentRunArtifact artifact(String fileId, String fileName) {
+        var artifact = new AgentRunArtifact();
+        artifact.fileId = fileId;
+        artifact.fileName = fileName;
+        artifact.contentType = "image/png";
+        artifact.size = 128L;
+        artifact.createdAt = ZonedDateTime.now();
+        return artifact;
     }
 
     private AgentRun run(String id, RunStatus status) {

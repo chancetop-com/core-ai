@@ -6,6 +6,7 @@ import ai.core.api.server.run.ListRunsRequest;
 import ai.core.api.server.run.TriggerRunRequest;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantStubs;
+import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentRun;
@@ -14,11 +15,13 @@ import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
+import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.skill.SkillService;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Optional;
@@ -190,6 +193,84 @@ class AgentRunServiceTest {
     }
 
     @Test
+    void apiUserCannotReadOrCancelAnotherUsersRun() {
+        var definition = definition();
+        var runner = mock(AgentRunner.class);
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var otherRun = run("run-b", RunStatus.RUNNING, null, null);
+        otherRun.userId = "api-biz-b";
+        when(runStore.get("run-b")).thenReturn(Optional.of(otherRun));
+        var service = service(definition, runner, runStore);
+        when(service.permissionService.isApiUser("api-biz-a")).thenReturn(Boolean.TRUE);
+        when(service.permissionService.has("api-biz-a", PermissionCodes.AGENT_MANAGE)).thenReturn(Boolean.TRUE);
+
+        assertThrows(ForbiddenException.class, () -> service.get("run-b", "api-biz-a"));
+        assertThrows(ForbiddenException.class, () -> service.cancel("run-b", "api-biz-a"));
+        verifyNoInteractions(runner);
+    }
+
+    @Test
+    void apiManagerCanReadAndCancelOwnSubUsersRunWithoutErrorStack() {
+        var definition = definition();
+        var runner = mock(AgentRunner.class);
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var subRun = run("run-sub", RunStatus.FAILED, null, "upstream error");
+        subRun.userId = "api-sub-a";
+        subRun.errorStack = "java.lang.IllegalStateException: secret stack";
+        when(runStore.get("run-sub")).thenReturn(Optional.of(subRun));
+        var service = service(definition, runner, runStore);
+        when(service.permissionService.isApiUser("api-mgr-a")).thenReturn(Boolean.TRUE);
+        when(service.permissionService.ownsApiUser("api-mgr-a", "api-sub-a")).thenReturn(Boolean.TRUE);
+
+        var view = service.get("run-sub", "api-mgr-a");
+        service.cancel("run-sub", "api-mgr-a");
+
+        assertEquals("run-sub", view.id);
+        assertNull(view.errorStack);
+        verify(runner).cancel("run-sub");
+    }
+
+    @Test
+    void apiUserListByAgentIsScopedToCallerAndOmitsErrorStack() {
+        var definition = definition();
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var ownRun = run("run-own", RunStatus.FAILED, null, "boom");
+        ownRun.userId = "api-biz-a";
+        ownRun.errorStack = "java.lang.RuntimeException: internal";
+        when(runStore.find(any(AgentRunQuery.class))).thenReturn(List.of(ownRun));
+        when(runStore.count(any(AgentRunQuery.class))).thenReturn(1L);
+        var service = service(definition, mock(AgentRunner.class), runStore);
+        when(service.permissionService.isApiUser("api-biz-a")).thenReturn(Boolean.TRUE);
+        when(service.permissionService.has("api-biz-a", PermissionCodes.AGENT_MANAGE)).thenReturn(Boolean.TRUE);
+
+        var response = service.listByAgent("agent-1", new ListRunsRequest(), "api-biz-a");
+
+        var queryCaptor = ArgumentCaptor.forClass(AgentRunQuery.class);
+        verify(runStore).find(queryCaptor.capture());
+        assertEquals("api-biz-a", queryCaptor.getValue().userId);
+        verify(service.permissionService).check("api-biz-a", PermissionService.RESOURCE_TYPE_AGENT, "agent-1");
+        assertEquals(1, response.runs.size());
+        assertNull(response.runs.getFirst().errorStack);
+    }
+
+    @Test
+    void internalAgentManagerCanReadAnotherUsersRunWithErrorStack() {
+        var definition = definition();
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var otherRun = run("run-other", RunStatus.FAILED, null, "boom");
+        otherRun.userId = "api-biz-b";
+        otherRun.errorStack = "java.lang.RuntimeException: trace";
+        when(runStore.get("run-other")).thenReturn(Optional.of(otherRun));
+        var service = service(definition, mock(AgentRunner.class), runStore);
+        when(service.permissionService.hasInternalPermission("admin-1", PermissionCodes.AGENT_MANAGE))
+            .thenReturn(Boolean.TRUE);
+
+        var view = service.get("run-other", "admin-1");
+
+        assertEquals("java.lang.RuntimeException: trace", view.errorStack);
+    }
+
+    @Test
     void triggerRejectsAnotherUsersDraftAgent() {
         var definition = definition();
         var runner = mock(AgentRunner.class);
@@ -254,7 +335,7 @@ class AgentRunServiceTest {
 
         service.trigger(definition.id, request, "caller-1");
 
-        var definitionCaptor = org.mockito.ArgumentCaptor.forClass(AgentDefinition.class);
+        var definitionCaptor = ArgumentCaptor.forClass(AgentDefinition.class);
         verify(runner).runAs(
             definitionCaptor.capture(), eq("published-input"), eq(TriggerType.MANUAL), eq("caller-1"), noAttachments());
         AgentDefinition executable = definitionCaptor.getValue();
@@ -374,7 +455,7 @@ class AgentRunServiceTest {
         service.agentDefinitionStore = definitionStore;
         service.agentRunStore = runStore != null ? runStore : mock(AgentRunStore.class);
         service.skillService = mock(SkillService.class);
-        service.permissionService = mock(ai.core.server.apiuser.PermissionService.class);
+        service.permissionService = mock(PermissionService.class);
         service.apiUserQuotaService = mock(ai.core.server.apiuser.ApiUserQuotaService.class);
         service.personalAssistantService = PersonalAssistantStubs.passThrough();
         return service;

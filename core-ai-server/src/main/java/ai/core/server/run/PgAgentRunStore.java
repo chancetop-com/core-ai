@@ -1,6 +1,7 @@
 package ai.core.server.run;
 
 import ai.core.server.domain.AgentRun;
+import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.util.JsonSanitizer;
 import ai.core.utils.JsonUtil;
@@ -9,7 +10,6 @@ import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
@@ -18,6 +18,9 @@ import java.util.Optional;
  * @author stephen
  */
 public class PgAgentRunStore implements AgentRunStore {
+    private static final String ARTIFACTS_KEY = "artifacts";
+    private static final String JSONB_ARRAY = "array";
+    private static final String EMPTY_JSON_ARRAY = "[]";
     private static final String TABLE = "app.agent_runs";
     private static final String SELECT = "SELECT id, agent_id, user_id, triggered_by, status, schedule_id, trace_id, "
         + "started_at, queued_at, completed_at, has_artifacts, output, error, data::text AS data FROM " + TABLE;
@@ -65,11 +68,30 @@ public class PgAgentRunStore implements AgentRunStore {
 
     @Override
     public boolean replaceIfUnfinished(AgentRun run) {
-        var base = replaceParams(run);
-        var params = Arrays.copyOf(base, base.length + 2);
-        params[base.length] = RunStatus.RUNNING.name();
-        params[base.length + 1] = RunStatus.PENDING.name();
-        return database.execute(REPLACE + " WHERE id = ? AND status IN (?, ?)", params) > 0;
+        var incomingArtifactCount = run.artifacts != null ? run.artifacts.size() : 0;
+        var runJson = JsonSanitizer.json(JsonUtil.toJson(run));
+        return database.execute("UPDATE " + TABLE + " SET agent_id = ?, user_id = ?, triggered_by = ?, status = ?, "
+                + "schedule_id = ?, trace_id = ?, started_at = ?, queued_at = ?, completed_at = ?, "
+                + "has_artifacts = (has_artifacts OR ?), output = ?, error = ?, "
+                + "data = CASE WHEN jsonb_typeof(data -> ?) = ? AND jsonb_array_length(data -> ?) > ? "
+                + "THEN jsonb_set(?::jsonb, ARRAY[?]::text[], data -> ?, true) ELSE ?::jsonb END "
+                + "WHERE id = ? AND status IN (?, ?)",
+            run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
+            run.status != null ? run.status.name() : null, run.scheduleId, run.traceId, run.startedAt,
+            run.queuedAt, run.completedAt, incomingArtifactCount > 0, JsonSanitizer.text(run.output), JsonSanitizer.text(run.error),
+            ARTIFACTS_KEY, JSONB_ARRAY, ARTIFACTS_KEY, incomingArtifactCount,
+            runJson, ARTIFACTS_KEY, ARTIFACTS_KEY, runJson,
+            run.id, RunStatus.RUNNING.name(), RunStatus.PENDING.name()) > 0;
+    }
+
+    @Override
+    public boolean appendArtifact(String id, AgentRunArtifact artifact) {
+        var artifactJson = JsonSanitizer.json(JsonUtil.toJson(artifact));
+        return database.execute("UPDATE " + TABLE + " SET has_artifacts = true, "
+                + "data = jsonb_set(data, ARRAY[?]::text[], "
+                + "(CASE WHEN jsonb_typeof(data -> ?) = ? THEN data -> ? ELSE ?::jsonb END) "
+                + "|| jsonb_build_array(?::jsonb), true) WHERE id = ?",
+            ARTIFACTS_KEY, ARTIFACTS_KEY, JSONB_ARRAY, ARTIFACTS_KEY, EMPTY_JSON_ARRAY, artifactJson, id) > 0;
     }
 
     @Override
