@@ -47,7 +47,22 @@ import {
   type RemoteTranscriptHandle,
 } from './remoteChat';
 import type { RemoteMessage, RemoteEventRecord } from './remoteProtocol';
-import { SessionSurfaces, type SessionSurface, type DockKind, type ArtifactScope } from './sessionSurfaces';
+import {
+  legacyProviderForConnection,
+  normalizeConnectionId,
+  normalizeConnectionsFromModelList,
+  pickModelForConnectionSwitch,
+  resolveActiveBinding,
+  resolveInitialSessionBinding,
+  scopedModelsForConnection,
+  SessionSurfaces,
+  type ConnectionOption,
+  type PendingBinding,
+  type RawModelListResponse,
+  type SessionSurface,
+  type DockKind,
+  type ArtifactScope,
+} from './sessionSurfaces';
 import { toolUseKind, toolUseLabel, type ToolUseKind } from './transcript/classify';
 import type { TranscriptPage, TranscriptRecord, RecordAttachment } from './transcript/records';
 import {
@@ -347,21 +362,43 @@ function baseName(path: string): string {
   return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
+type ProviderReloadState = 'reloaded' | 'pending' | 'no_engine';
+
+interface EffectiveDefaultConnection {
+  connectionId: string | null;
+  kind: 'server' | 'direct' | null;
+  label: string | null;
+  endpointHost: string | null;
+  defaultModel: string | null;
+  reason: 'explicit' | 'legacy' | 'first_direct' | 'signed_in_server' | 'none';
+}
+
 interface ProviderProfileView {
   id: string;
-  type: string;
+  protocol: string;
+  preset?: string | null;
+  type?: string | null;
   label: string;
   baseUrl: string;
   models: string[];
   defaultModel?: string | null;
   reasoningLevels?: string[];
+  reasoningEffortMap?: Record<string, string>;
+  reasoningEffort?: string | null;
+  legacyAliases?: string[];
   hasApiKey: boolean;
   apiKeyHint: string | null;
+  endpointHost?: string | null;
+  presetMismatch?: boolean;
 }
 
 interface ProviderListResult {
   signedIn: boolean;
   defaultConnection: string | null;
+  effectiveDefaultConnection?: EffectiveDefaultConnection;
+  defaultReason?: EffectiveDefaultConnection['reason'];
+  activeServerHost?: string | null;
+  pendingReloadWorkspaces?: string[];
   serverModel: string | null;
   profiles: ProviderProfileView[];
   storePath: string;
@@ -370,7 +407,24 @@ interface ProviderListResult {
 
 interface ProviderSaveResult extends Partial<ProviderListResult> {
   ok: boolean;
+  reloadState?: ProviderReloadState;
+  profile?: ProviderProfileView;
   error?: string;
+}
+
+interface ProviderChangedEvent {
+  reason?: string;
+  reloadState?: ProviderReloadState;
+}
+
+interface ModelGetMeta {
+  isOverride: boolean;
+  stale: boolean;
+  staleReason: string | null;
+  requestedConnectionId: string | null;
+  requestedModel: string | null;
+  defaultConnectionId: string | null;
+  label: string | null;
 }
 
 interface ProviderProbeResult {
@@ -486,9 +540,22 @@ interface CoreAiBridge {
   providerSave(payload: Record<string, unknown>): Promise<ProviderSaveResult>;
   providerDelete(id: string): Promise<ProviderSaveResult>;
   providerSetDefault(connection: string): Promise<ProviderSaveResult>;
+  providerRename(payload: Record<string, unknown>): Promise<ProviderSaveResult>;
   providerTest(payload: Record<string, unknown>): Promise<ProviderProbeResult>;
   providerDiscover(payload: Record<string, unknown>): Promise<ProviderProbeResult>;
   providerReset(): Promise<ProviderSaveResult>;
+  onProvidersChanged(callback: (payload: ProviderChangedEvent) => void): () => void;
+  providers: {
+    list(): Promise<ProviderListResult>;
+    save(payload: Record<string, unknown>): Promise<ProviderSaveResult>;
+    delete(id: string): Promise<ProviderSaveResult>;
+    setDefault(connectionId: string): Promise<ProviderSaveResult>;
+    rename(payload: Record<string, unknown>): Promise<ProviderSaveResult>;
+    test(payload: Record<string, unknown>): Promise<ProviderProbeResult>;
+    discover(payload: Record<string, unknown>): Promise<ProviderProbeResult>;
+    reset(): Promise<ProviderSaveResult>;
+    onChanged(callback: (payload: ProviderChangedEvent) => void): () => void;
+  };
   onEngineReloaded(callback: (payload: { workspace?: string; revision?: number }) => void): () => void;
   restartEngine(workspace: string): Promise<void>;
   engineCapabilities(workspace: string): Promise<string[]>;
@@ -664,12 +731,18 @@ const state: {
   sessionId: string | null;
   sessionTitle: string;
   status: string;
-  models: Array<{ model: string; provider?: string; providerType?: string; source?: string; displayName?: string; reasoningEfforts?: string[] }>;
+  models: Array<{ model: string; connectionId?: string; provider?: string; providerType?: string; upstreamProvider?: string; source?: string; displayName?: string; reasoningEfforts?: string[] }>;
+  connections: ConnectionOption[];
+  defaultConnectionId: string | null;
   modelSource: string | null;
+  currentConnectionId: string | null;
   currentModel: string | null;
   currentProvider: string | null;
-  /** Model picked in a blank window (no session yet); applied to the session the first message creates. */
-  pendingModel: { model: string; provider?: string } | null;
+  /** Connection + model picked in a blank window (no session yet); applied when the first message creates the session. */
+  pendingBinding: PendingBinding | null;
+  modelGetMeta: ModelGetMeta | null;
+  dismissedStaleKey: string | null;
+  providers: ProviderListResult | null;
   thinkingLevel: string;
   pendingEngineRestart: boolean;
   browserStatus: BrowserStatus | null;
@@ -708,10 +781,16 @@ const state: {
   sessionTitle: '',
   status: 'idle',
   models: [],
+  connections: [],
+  defaultConnectionId: null,
   modelSource: null,
+  currentConnectionId: null,
   currentModel: null,
   currentProvider: null,
-  pendingModel: null,
+  pendingBinding: null,
+  modelGetMeta: null,
+  dismissedStaleKey: null,
+  providers: null,
   thinkingLevel: 'off',
   pendingEngineRestart: false,
   browserStatus: null,
@@ -762,6 +841,7 @@ const browserCalls = new Map<string, string | null>();
 /** Attachments staged for the open session and not yet sent; cleared when the session changes. */
 let pendingAttachments: PendingAttachment[] = [];
 let chatTitleEl: HTMLElement | null = null;
+let chatBadgesEl: HTMLElement | null = null;
 let statusChip: HTMLElement | null = null;
 let stopButton: HTMLButtonElement | null = null;
 let browserPanelEl: HTMLElement | null = null;
@@ -1464,6 +1544,186 @@ function renderSidebar(): void {
   paintUpdateBadge();
 }
 
+let connectionPopover: HTMLElement | null = null;
+let disposeConnectionPopover: (() => void) | null = null;
+
+function closeConnectionPopover(): void {
+  connectionPopover?.remove();
+  connectionPopover = null;
+  disposeConnectionPopover?.();
+  disposeConnectionPopover = null;
+}
+
+function openProviderSettings(): void {
+  closeConnectionPopover();
+  closeProfileMenu();
+  state.nav = 'settings';
+  renderSidebar();
+  void renderContent();
+}
+
+function reloadToastSuffix(reloadState: ProviderReloadState | undefined): string {
+  if (reloadState === 'reloaded') return ' — engine reloaded';
+  if (reloadState === 'pending') return ' — reload pending until current turn ends';
+  return '';
+}
+
+function effectiveProviderConnection(): EffectiveDefaultConnection {
+  const cached = state.providers?.effectiveDefaultConnection;
+  if (cached) return cached;
+  const profiles = state.providers?.profiles ?? [];
+  const signedIn = Boolean(state.providers?.signedIn ?? state.auth?.loggedIn);
+  if (profiles.length > 0) {
+    const first = profiles[0];
+    return {
+      connectionId: first.id,
+      kind: 'direct',
+      label: first.label || first.id,
+      endpointHost: first.endpointHost ?? hostOf(first.baseUrl),
+      defaultModel: first.defaultModel ?? first.models[0] ?? null,
+      reason: 'first_direct',
+    };
+  }
+  if (signedIn) {
+    return {
+      connectionId: 'server',
+      kind: 'server',
+      label: 'core-ai server',
+      endpointHost: state.providers?.activeServerHost ?? hostOf(state.auth?.serverUrl),
+      defaultModel: state.providers?.serverModel ?? null,
+      reason: 'signed_in_server',
+    };
+  }
+  return { connectionId: null, kind: null, label: null, endpointHost: null, defaultModel: null, reason: 'none' };
+}
+
+function hasNoProvidersConfigured(): boolean {
+  const effective = effectiveProviderConnection();
+  if (effective.connectionId) return false;
+  if (state.connections.length > 0 || state.models.length > 0) return false;
+  if (state.auth?.loggedIn) return false;
+  return (state.providers?.profiles?.length ?? 0) === 0;
+}
+
+function connectionDisplayName(connectionId: string | null | undefined): string {
+  const normalized = normalizeConnectionId(connectionId);
+  if (!normalized) return 'unknown';
+  if (normalized === 'server') {
+    const serverHost = state.providers?.activeServerHost || hostOf(state.auth?.serverUrl);
+    return serverHost ? `Server (${serverHost})` : 'Server';
+  }
+  const fromList = state.connections.find((item) => item.connectionId.toLowerCase() === normalized.toLowerCase());
+  if (fromList) return `Direct · ${fromList.label}`;
+  const fromStore = state.providers?.profiles.find((item) => item.id.toLowerCase() === normalized.toLowerCase());
+  if (fromStore) return `Direct · ${fromStore.label}`;
+  return `Direct · ${normalized}`;
+}
+
+async function refreshProviderState(): Promise<void> {
+  try {
+    state.providers = await window.coreai.providers.list();
+  } catch {
+    // Keep last known snapshot when IPC is unavailable.
+  }
+  if (!state.workspace) {
+    const effective = effectiveProviderConnection();
+    state.defaultConnectionId = effective.connectionId;
+  }
+  renderSidebarFooter();
+  renderComposerControls();
+  updateChatHeader();
+}
+
+function openConnectionPopover(anchor: HTMLElement): void {
+  closeConnectionPopover();
+  closeProfileMenu();
+  const providers = state.providers;
+  const effective = effectiveProviderConnection();
+  const menu = el('div', 'profile-menu connection-popover');
+  menu.append(el('div', 'profile-menu-title', 'Default chat connection'));
+  menu.append(el('div', 'profile-menu-sub', 'Used for new conversations. Existing sessions keep their own binding.'));
+  menu.append(el('div', 'profile-menu-sep'));
+
+  const signedIn = Boolean(providers?.signedIn ?? state.auth?.loggedIn);
+  const serverHost = providers?.activeServerHost || hostOf(state.auth?.serverUrl);
+  const serverActive = effective.connectionId === 'server';
+  if (signedIn) {
+    const item = el('button', `profile-menu-item conn-choice${serverActive ? ' active' : ''}`) as HTMLButtonElement;
+    item.type = 'button';
+    item.append(el('span', 'conn-choice-mark', serverActive ? '●' : '○'));
+    const body = el('span', 'conn-choice-body');
+    body.append(el('span', 'conn-choice-name', 'core-ai server'));
+    body.append(el('span', 'conn-choice-meta', serverHost || 'Gateway'));
+    item.append(body);
+    item.onclick = async () => {
+      closeConnectionPopover();
+      const result = await window.coreai.providers.setDefault('server');
+      if (result.ok) toast(`Default connection: core-ai server${reloadToastSuffix(result.reloadState)}`);
+      else toast(`Could not change default: ${result.error ?? 'unknown error'}`, 'error');
+    };
+    menu.append(item);
+  } else {
+    const row = el('div', 'conn-choice-disabled');
+    const body = el('span', 'conn-choice-body');
+    body.append(el('span', 'conn-choice-name', 'core-ai server'));
+    body.append(el('span', 'conn-choice-meta', 'Not signed in'));
+    const signIn = el('button', 'btn small', 'Sign in') as HTMLButtonElement;
+    signIn.type = 'button';
+    signIn.onclick = () => {
+      closeConnectionPopover();
+      openLoginDialog();
+    };
+    row.append(body, signIn);
+    menu.append(row);
+  }
+
+  for (const profile of providers?.profiles ?? []) {
+    const active = effective.connectionId?.toLowerCase() === profile.id.toLowerCase();
+    const item = el('button', `profile-menu-item conn-choice${active ? ' active' : ''}`) as HTMLButtonElement;
+    item.type = 'button';
+    item.append(el('span', 'conn-choice-mark', active ? '●' : '○'));
+    const body = el('span', 'conn-choice-body');
+    body.append(el('span', 'conn-choice-name', `Direct · ${profile.label}`));
+    const host = profile.endpointHost || hostOf(profile.baseUrl);
+    const count = `${profile.models.length} model${profile.models.length === 1 ? '' : 's'}`;
+    body.append(el('span', 'conn-choice-meta', host ? `${host} · ${count}` : count));
+    item.append(body);
+    item.title = profile.baseUrl;
+    item.onclick = async () => {
+      closeConnectionPopover();
+      const result = await window.coreai.providers.setDefault(profile.id);
+      if (result.ok) toast(`Default connection: Direct · ${profile.label}${reloadToastSuffix(result.reloadState)}`);
+      else toast(`Could not change default: ${result.error ?? 'unknown error'}`, 'error');
+    };
+    menu.append(item);
+  }
+
+  menu.append(el('div', 'profile-menu-sep'));
+  const manage = el('button', 'profile-menu-item', 'Manage providers…') as HTMLButtonElement;
+  manage.type = 'button';
+  manage.onclick = () => openProviderSettings();
+  menu.append(manage);
+
+  document.body.append(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, rect.left)}px`;
+  menu.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 6)}px`;
+  connectionPopover = menu;
+
+  const onDown = (event: MouseEvent) => {
+    if (!menu.contains(event.target as Node)) closeConnectionPopover();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') closeConnectionPopover();
+  };
+  document.addEventListener('mousedown', onDown);
+  document.addEventListener('keydown', onKey);
+  disposeConnectionPopover = () => {
+    document.removeEventListener('mousedown', onDown);
+    document.removeEventListener('keydown', onKey);
+  };
+}
+
 function renderSidebarFooter(): void {
   const footer = document.getElementById('sidebar-footer') as HTMLElement;
   footer.replaceChildren();
@@ -1480,20 +1740,68 @@ function renderSidebarFooter(): void {
     footer.append(button);
   }
 
+  const effective = effectiveProviderConnection();
+  const pendingReload = (state.providers?.pendingReloadWorkspaces?.length ?? 0) > 0;
+  const serverSignedOutFallback = state.providers?.defaultConnection === 'server'
+    && !state.providers?.signedIn
+    && effective.kind === 'direct';
+
+  const connRow = el('button', `connection-row${effective.connectionId ? '' : ' warn'}`) as HTMLButtonElement;
+  connRow.type = 'button';
+  if (!effective.connectionId) {
+    connRow.append(el('span', 'conn-dot warn'));
+    const connBox = el('span', 'connection-box');
+    connBox.append(el('span', 'connection-name', 'No provider configured'));
+    connBox.append(el('span', 'connection-sub', 'Open Model providers'));
+    connRow.append(connBox);
+    connRow.title = 'No chat provider configured — click to add a direct provider or sign in';
+    connRow.onclick = () => openProviderSettings();
+  } else {
+    const isDirect = effective.kind === 'direct';
+    connRow.append(el('span', `conn-dot ${isDirect ? 'direct' : 'server'}`));
+    const connBox = el('span', 'connection-box');
+    const primary = isDirect
+      ? `Direct · ${effective.label ?? effective.connectionId}`
+      : `Server · ${effective.endpointHost || hostOf(state.auth?.serverUrl) || 'core-ai'}`;
+    const sub = isDirect
+      ? `${effective.endpointHost ?? ''}${serverSignedOutFallback ? `${effective.endpointHost ? ' · ' : ''}server signed out` : ''}`
+      : `Gateway${effective.defaultModel ? ` · ${effective.defaultModel}` : ''}`;
+    const topLine = el('span', 'connection-head');
+    topLine.append(el('span', 'connection-name', primary));
+    if (pendingReload) topLine.append(el('span', 'conn-pending', 'Reload pending'));
+    connBox.append(topLine, el('span', 'connection-sub', sub || (isDirect ? 'Direct endpoint' : 'Gateway')));
+    connRow.append(connBox);
+    connRow.title = pendingReload
+      ? `${primary}${sub ? ` (${sub})` : ''} — reload pending until current turn ends`
+      : `${primary}${sub ? ` (${sub})` : ''} — click to switch default chat connection`;
+    connRow.onclick = (event) => {
+      event.stopPropagation();
+      openConnectionPopover(connRow);
+    };
+  }
+  footer.append(connRow);
+
   const auth = state.auth;
   const loggedIn = Boolean(auth?.loggedIn);
+  const directDefault = effective.kind === 'direct';
   const display = loggedIn ? (auth?.name ?? auth?.userId ?? '?') : '?';
-  const row = el('button', 'profile-row');
-  row.append(el('span', loggedIn ? 'avatar' : 'avatar off', display.trim().charAt(0).toUpperCase() || '?'));
+  const row = el('button', `profile-row${directDefault ? ' muted-account' : ''}`) as HTMLButtonElement;
+  row.type = 'button';
+  row.append(el('span', loggedIn ? (directDefault ? 'avatar muted' : 'avatar') : 'avatar off', display.trim().charAt(0).toUpperCase() || '?'));
   const box = el('span', 'profile-box');
   box.append(el('span', 'profile-name', loggedIn ? (auth?.name ?? auth?.userId ?? '(authenticated)') : 'Not signed in'));
-  box.append(el('span', 'profile-server', loggedIn ? hostOf(auth?.serverUrl) : 'Sign in to core-ai-server'));
+  box.append(el('span', 'profile-server', loggedIn
+    ? `Account · ${hostOf(auth?.serverUrl)}`
+    : (directDefault ? 'Platform account (optional)' : 'Sign in to core-ai-server')));
   row.append(box);
   row.title = loggedIn
-    ? `${auth?.userId ?? ''} @ ${auth?.serverUrl ?? ''}`
-    : 'Sign in to core-ai-server (shared with the CLI)';
+    ? (directDefault
+      ? `Platform account (${auth?.userId ?? ''} @ ${auth?.serverUrl ?? ''}) for Hub, Remote, Media and Server models. Chat default is Direct · ${effective.label ?? effective.connectionId}.`
+      : `Platform account (${auth?.userId ?? ''} @ ${auth?.serverUrl ?? ''})`)
+    : 'Sign in to core-ai-server (shared with the CLI; optional when using direct providers)';
   row.onclick = (event) => {
     event.stopPropagation();
+    closeConnectionPopover();
     if (state.auth?.loggedIn) openProfileMenu(row);
     else openLoginDialog();
   };
@@ -1899,41 +2207,96 @@ function summaryCount(workspace: string): number {
   return state.summaries.find((summary) => summary.path === workspace)?.count ?? 0;
 }
 
-/** Model registry + current model / thinking level, straight from the engine. */
-async function refreshModelState(): Promise<void> {
+/** Model registry + current connection / model / thinking level, straight from the engine. */
+async function refreshThinkingForConnection(connectionId: string | null, sessionId: string | null): Promise<void> {
   if (!state.workspace) return;
+  const normalized = normalizeConnectionId(connectionId);
+  const thinking = await call('thinking/get', {
+    sessionId: sessionId ?? undefined,
+    connectionId: normalized ?? undefined,
+    provider: legacyProviderForConnection(normalized),
+  });
+  if (thinking?.level) state.thinkingLevel = String(thinking.level);
+}
+
+async function refreshModelState(): Promise<void> {
+  if (!state.workspace) {
+    renderComposerControls();
+    updateChatHeader();
+    return;
+  }
   const sessionId = state.sessionId;
-  const listed = await call('model/list', {});
-  if (listed?.models) {
-    const seen = new Set<string>();
-    const models: typeof state.models = [];
-    for (const entry of listed.models as Array<{ model?: string; provider?: string; providerType?: string; source?: string; displayName?: string; reasoningEfforts?: string[] }>) {
-      if (!entry?.model) continue;
-      const key = `${entry.providerType ?? entry.provider ?? ''}\u0000${entry.model}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      models.push({
-        model: entry.model,
-        provider: entry.provider,
-        providerType: entry.providerType,
-        source: entry.source,
-        displayName: entry.displayName,
-        reasoningEfforts: entry.reasoningEfforts,
-      });
+  const listed = await call('model/list', {}) as RawModelListResponse | null;
+  if (listed) {
+    const serverHost = state.providers?.activeServerHost || hostOf(state.auth?.serverUrl) || null;
+    state.connections = normalizeConnectionsFromModelList(listed, serverHost);
+    state.defaultConnectionId = normalizeConnectionId(listed.defaultConnectionId)
+      ?? effectiveProviderConnection().connectionId
+      ?? state.connections[0]?.connectionId
+      ?? null;
+    if (Array.isArray(listed.models)) {
+      const seen = new Set<string>();
+      const models: typeof state.models = [];
+      for (const entry of listed.models) {
+        if (!entry?.model) continue;
+        const connId = normalizeConnectionId(entry.connectionId ?? entry.providerType ?? entry.provider) ?? '';
+        const key = `${connId}\u0000${entry.model}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        models.push({
+          model: entry.model,
+          connectionId: connId || undefined,
+          provider: entry.provider,
+          providerType: entry.providerType,
+          upstreamProvider: entry.upstreamProvider,
+          source: entry.source,
+          displayName: entry.displayName,
+          reasoningEfforts: entry.reasoningEfforts,
+        });
+      }
+      state.models = models;
+    } else {
+      state.models = state.connections.flatMap((conn) => conn.models);
     }
-    state.models = models;
     state.modelSource = typeof listed.source === 'string' ? listed.source : null;
   }
+
   const current = await call('model/get', sessionId ? { sessionId } : {});
-  // A reply that raced a session switch or a blank-window pick must not overwrite the newer state.
-  const stillCurrent = state.sessionId === sessionId && (sessionId !== null || state.pendingModel == null);
-  if (current?.model && stillCurrent) {
-    state.currentModel = String(current.model);
-    state.currentProvider = current.provider ? String(current.provider) : null;
+  const stillCurrent = state.sessionId === sessionId && (sessionId !== null || state.pendingBinding == null);
+  if (current && stillCurrent) {
+    const connId = normalizeConnectionId(current.connectionId ?? current.provider);
+    if (connId) {
+      state.currentConnectionId = connId;
+      state.currentProvider = legacyProviderForConnection(connId) ?? null;
+    }
+    if (current.model) {
+      state.currentModel = String(current.model);
+    }
+    state.modelGetMeta = sessionId ? {
+      isOverride: current.isOverride === true,
+      stale: current.stale === true,
+      staleReason: typeof current.staleReason === 'string' ? current.staleReason : null,
+      requestedConnectionId: typeof current.requestedConnectionId === 'string' ? current.requestedConnectionId : null,
+      requestedModel: typeof current.requestedModel === 'string' ? current.requestedModel : null,
+      defaultConnectionId: normalizeConnectionId(current.defaultConnectionId) ?? state.defaultConnectionId,
+      label: typeof current.label === 'string' ? current.label : null,
+    } : null;
+  } else if (!sessionId) {
+    state.modelGetMeta = null;
   }
-  const thinking = await call('thinking/get', { sessionId: sessionId ?? undefined, provider: state.currentProvider ?? undefined });
-  if (thinking?.level) state.thinkingLevel = String(thinking.level);
+
+  const resolved = resolveActiveBinding({
+    sessionId: state.sessionId,
+    pendingBinding: state.pendingBinding,
+    currentConnectionId: state.currentConnectionId,
+    currentModel: state.currentModel,
+    connections: state.connections,
+    defaultConnectionId: state.defaultConnectionId,
+    providerEffectiveDefault: effectiveProviderConnection(),
+  });
+  await refreshThinkingForConnection(resolved.connectionId, state.sessionId);
   renderComposerControls();
+  updateChatHeader();
 }
 
 /** Reasoning effort only takes effect in a fresh engine process: dispose + lazily respawn. */
@@ -2518,70 +2881,224 @@ function renderComposerControls(): void {
   workspacePair.append(workspace);
   composerControlsEl.append(workspacePair);
 
-  const modelPair = el('span', 'control-pair');
-  modelPair.append(el('span', 'composer-label', 'Model'));
-  const modelSelect = el('select', 'model-select') as HTMLSelectElement;
-  const currentEntry = state.models.find((entry) =>
-    entry.model === state.currentModel && (entry.providerType ?? null) === (state.currentProvider ?? null))
-    ?? state.models.find((entry) => entry.model === state.currentModel);
-  const modelOptions = state.models.length ? state.models : (state.currentModel ? [{ model: state.currentModel, providerType: state.currentProvider ?? undefined }] : []);
-  const duplicateModels = new Set(modelOptions
-    .map((entry) => entry.model)
-    .filter((model, index, all) => all.indexOf(model) !== index));
-  modelOptions.forEach((entry, index) => {
-    const baseLabel = entry.displayName && entry.displayName !== entry.model ? entry.displayName : entry.model;
-    const label = duplicateModels.has(entry.model)
-      ? `${baseLabel} (${entry.source === 'server' ? 'Server' : entry.provider ?? entry.providerType ?? 'direct'})`
-      : baseLabel;
-    const option = el('option', undefined, label);
-    option.value = String(index);
-    option.title = entry.providerType ? `${entry.providerType} · ${entry.model}` : entry.model;
-    modelSelect.append(option);
-  });
-  let selectedIndex = modelOptions.findIndex((entry) =>
-    entry.model === state.currentModel && (entry.providerType ?? null) === (state.currentProvider ?? null));
-  if (selectedIndex < 0) selectedIndex = modelOptions.findIndex((entry) => entry.model === state.currentModel);
-  if (selectedIndex >= 0) modelSelect.value = String(selectedIndex);
-  modelSelect.disabled = modelOptions.length === 0 || !state.workspace;
-  modelSelect.title = state.modelSource === 'mixed'
-    ? 'Models from the server hub and direct providers; each entry routes to its own provider'
-    : state.modelSource === 'server'
-      ? 'Models from the server hub (the same list the gateway will route)'
-      : 'Models for this workspace (local registry + direct providers)';
-  modelSelect.onchange = async () => {
-    const picked = modelOptions[Number(modelSelect.value)];
-    if (!picked) return;
-    const provider = picked.providerType;
-    if (!state.sessionId) {
-      // No session yet: the pick lands on the session the first message creates.
-      state.pendingModel = { model: picked.model, provider };
-      state.currentModel = picked.model;
-      state.currentProvider = provider ?? null;
-      toast(`Model: ${picked.model} — applies to the new session`);
+  const running = state.status === 'running';
+  const effectiveDefault = effectiveProviderConnection();
+  const zeroProviders = hasNoProvidersConfigured();
+
+  let activeConnectionId: string | null = null;
+  let activeModel: string | null = null;
+  let activeModelEfforts: string[] = [];
+
+  if (zeroProviders) {
+    const guide = el('span', 'composer-provider-guide');
+    const addBtn = el('button', 'btn small primary', 'Add provider') as HTMLButtonElement;
+    addBtn.type = 'button';
+    addBtn.onclick = () => openProviderSettings();
+    const signInBtn = el('button', 'btn small', 'Sign in') as HTMLButtonElement;
+    signInBtn.type = 'button';
+    signInBtn.onclick = () => openLoginDialog();
+    guide.append(addBtn, signInBtn);
+    composerControlsEl.append(guide);
+  } else if (!state.workspace) {
+    const connPair = el('span', 'control-pair');
+    connPair.append(el('span', 'composer-label', 'Connection'));
+    const connSelect = el('select', 'connection-select') as HTMLSelectElement;
+    const label = effectiveDefault.kind === 'direct'
+      ? `Direct · ${effectiveDefault.label ?? effectiveDefault.connectionId}`
+      : `Server (${effectiveDefault.endpointHost || hostOf(state.auth?.serverUrl) || 'gateway'})`;
+    const opt = el('option', undefined, label);
+    opt.value = effectiveDefault.connectionId ?? '';
+    connSelect.append(opt);
+    connSelect.disabled = true;
+    connSelect.title = 'Default connection preview — send a message or choose a workspace to switch per session';
+    connPair.prepend(iconMenuButton('hub', connSelect, 'Connection'));
+    connPair.append(connSelect);
+    composerControlsEl.append(connPair);
+
+    const modelPair = el('span', 'control-pair');
+    modelPair.append(el('span', 'composer-label', 'Model'));
+    const modelSelect = el('select', 'model-select') as HTMLSelectElement;
+    const modelOpt = el('option', undefined, effectiveDefault.defaultModel ?? '(default model)');
+    modelOpt.value = effectiveDefault.defaultModel ?? '';
+    modelSelect.append(modelOpt);
+    modelSelect.disabled = true;
+    modelSelect.title = 'Default model preview — workspace is created on first message';
+    modelPair.prepend(iconMenuButton('cpu', modelSelect, 'Model'));
+    modelPair.append(modelSelect);
+    composerControlsEl.append(modelPair);
+    activeConnectionId = effectiveDefault.connectionId;
+    activeModel = effectiveDefault.defaultModel;
+  } else {
+    const active = resolveActiveBinding({
+      sessionId: state.sessionId,
+      pendingBinding: state.pendingBinding,
+      currentConnectionId: state.currentConnectionId,
+      currentModel: state.currentModel,
+      connections: state.connections,
+      defaultConnectionId: state.defaultConnectionId,
+      providerEffectiveDefault: effectiveDefault,
+    });
+    activeConnectionId = active.connectionId;
+    activeModel = active.model;
+
+    const connPair = el('span', 'control-pair');
+    connPair.append(el('span', 'composer-label', 'Connection'));
+    const connSelect = el('select', 'connection-select') as HTMLSelectElement;
+    for (const conn of state.connections) {
+      const connLabel = conn.kind === 'direct'
+        ? `Direct · ${conn.label}`
+        : `Server (${conn.endpointHost || hostOf(state.auth?.serverUrl) || 'gateway'})${conn.status === 'degraded' ? ' · degraded' : ''}`;
+      const option = el('option', undefined, connLabel);
+      option.value = conn.connectionId;
+      option.title = conn.endpointHost ? `${connLabel} — ${conn.endpointHost}` : connLabel;
+      connSelect.append(option);
+    }
+    if (activeConnectionId && !state.connections.some((c) => c.connectionId.toLowerCase() === activeConnectionId!.toLowerCase())) {
+      const fallbackOpt = el('option', undefined, connectionDisplayName(activeConnectionId));
+      fallbackOpt.value = activeConnectionId;
+      connSelect.append(fallbackOpt);
+    }
+    if (activeConnectionId) connSelect.value = activeConnectionId;
+    connSelect.disabled = running || state.connections.length === 0;
+    connSelect.title = running
+      ? 'Cannot switch connection while a turn is running'
+      : 'Connection for this conversation (does not change global default)';
+    connSelect.onchange = async () => {
+      const pickedConn = state.connections.find((c) => c.connectionId === connSelect.value);
+      if (!pickedConn) return;
+      const nextModel = pickModelForConnectionSwitch(pickedConn) ?? activeModel ?? '';
+      const legacyProvider = legacyProviderForConnection(pickedConn.connectionId);
+      if (!state.sessionId) {
+        state.pendingBinding = { connectionId: pickedConn.connectionId, model: nextModel };
+        state.currentConnectionId = pickedConn.connectionId;
+        state.currentModel = nextModel;
+        state.currentProvider = legacyProvider ?? null;
+        await refreshThinkingForConnection(pickedConn.connectionId, null);
+        toast(`Connection: ${connectionDisplayName(pickedConn.connectionId)}${nextModel ? ` · ${nextModel}` : ''} — applies to the new session`);
+        renderComposerControls();
+        return;
+      }
+      const target = state.sessionId;
+      const applied = await call('model/set', {
+        sessionId: target,
+        connectionId: pickedConn.connectionId,
+        provider: legacyProvider,
+        model: nextModel,
+        scope: 'session',
+      });
+      if (state.sessionId !== target) return;
+      if (!applied) {
+        renderComposerControls();
+        return;
+      }
+      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? pickedConn.connectionId;
+      state.currentModel = String(applied.model ?? nextModel);
+      state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
+      if (applied.warn) toast(String(applied.warn));
+      toast(`Connection: ${connectionDisplayName(state.currentConnectionId)} · ${state.currentModel} — this session`);
+      await refreshModelState();
+    };
+    connPair.prepend(iconMenuButton('hub', connSelect, 'Connection'));
+    connPair.append(connSelect);
+    composerControlsEl.append(connPair);
+
+    const scoped = scopedModelsForConnection(state.connections, activeConnectionId, activeModel);
+    const activeEntry = scoped.models.find((entry) => entry.model === activeModel);
+    activeModelEfforts = activeEntry?.reasoningEfforts ?? [];
+
+    const modelPair = el('span', 'control-pair');
+    modelPair.append(el('span', 'composer-label', 'Model'));
+    const modelSelect = el('select', 'model-select') as HTMLSelectElement;
+
+    const appendModelOption = (parent: HTMLElement, entry: { model: string; displayName?: string; upstreamProvider?: string }): void => {
+      const label = entry.displayName && entry.displayName !== entry.model ? entry.displayName : entry.model;
+      const option = el('option', undefined, label);
+      option.value = entry.model;
+      option.title = entry.upstreamProvider ? `${entry.upstreamProvider} · ${entry.model}` : entry.model;
+      parent.append(option);
+    };
+
+    if (scoped.connection?.kind === 'server' && scoped.models.some((entry) => Boolean(entry.upstreamProvider))) {
+      const unlistedEntries = scoped.unlisted ? scoped.models.slice(0, 1) : [];
+      const listedEntries = scoped.unlisted ? scoped.models.slice(1) : scoped.models;
+      for (const entry of unlistedEntries) appendModelOption(modelSelect, entry);
+      const groups = new Map<string, typeof listedEntries>();
+      for (const entry of listedEntries) {
+        const key = entry.upstreamProvider ?? 'Other';
+        const bucket = groups.get(key) ?? [];
+        bucket.push(entry);
+        groups.set(key, bucket);
+      }
+      for (const [groupLabel, entries] of groups) {
+        const optgroup = el('optgroup') as HTMLOptGroupElement;
+        optgroup.label = groupLabel;
+        for (const entry of entries) appendModelOption(optgroup, entry);
+        modelSelect.append(optgroup);
+      }
+    } else {
+      for (const entry of scoped.models) appendModelOption(modelSelect, entry);
+    }
+
+    if (scoped.models.length === 0 && scoped.connection?.status === 'degraded') {
+      const degradedOpt = el('option', undefined, 'Failed to load server models');
+      degradedOpt.value = '';
+      degradedOpt.disabled = true;
+      modelSelect.append(degradedOpt);
+    }
+    if (activeModel && scoped.models.some((entry) => entry.model === activeModel)) {
+      modelSelect.value = activeModel;
+    }
+    modelSelect.disabled = running || scoped.models.length === 0;
+    modelSelect.title = running
+      ? 'Cannot switch model while a turn is running'
+      : scoped.connection?.status === 'degraded'
+        ? `Server model list unavailable${scoped.connection.error ? `: ${scoped.connection.error}` : ''}`
+        : scoped.connection
+          ? `Models available on ${connectionDisplayName(scoped.connection.connectionId)}`
+          : 'Models for the selected connection';
+    modelSelect.onchange = async () => {
+      const pickedModel = modelSelect.value;
+      if (!pickedModel || !activeConnectionId) return;
+      const legacyProvider = legacyProviderForConnection(activeConnectionId);
+      if (!state.sessionId) {
+        state.pendingBinding = { connectionId: activeConnectionId, model: pickedModel };
+        state.currentConnectionId = activeConnectionId;
+        state.currentModel = pickedModel;
+        state.currentProvider = legacyProvider ?? null;
+        await refreshThinkingForConnection(activeConnectionId, null);
+        toast(`Model: ${pickedModel} — applies to the new session`);
+        renderComposerControls();
+        return;
+      }
+      const target = state.sessionId;
+      const applied = await call('model/set', {
+        sessionId: target,
+        connectionId: activeConnectionId,
+        provider: legacyProvider,
+        model: pickedModel,
+        scope: 'session',
+      });
+      if (state.sessionId !== target) return;
+      if (!applied) {
+        renderComposerControls();
+        return;
+      }
+      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? activeConnectionId;
+      state.currentModel = String(applied.model ?? pickedModel);
+      state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
+      if (applied.warn) toast(String(applied.warn));
+      toast(`Model: ${state.currentModel} — this session`);
       renderComposerControls();
-      return;
-    }
-    const target = state.sessionId;
-    const applied = await call('model/set', { model: picked.model, provider, sessionId: target });
-    if (state.sessionId !== target) return;
-    if (!applied) {
-      modelSelect.value = String(selectedIndex);
-      return;
-    }
-    state.currentModel = String(applied.model ?? picked.model);
-    state.currentProvider = applied.provider ? String(applied.provider) : provider ?? null;
-    if (applied.warn) toast(String(applied.warn));
-    toast(`Model: ${state.currentModel} — this session`);
-    renderComposerControls();
-  };
-  modelPair.prepend(iconMenuButton('cpu', modelSelect, 'Model'));
-  modelPair.append(modelSelect);
-  composerControlsEl.append(modelPair);
+    };
+    modelPair.prepend(iconMenuButton('cpu', modelSelect, 'Model'));
+    modelPair.append(modelSelect);
+    composerControlsEl.append(modelPair);
+  }
 
   const thinkingPair = el('span', 'control-pair');
   thinkingPair.append(el('span', 'composer-label', 'Thinking'));
   const thinkingSelect = el('select', 'thinking-select') as HTMLSelectElement;
-  const efforts = currentEntry?.reasoningEfforts ?? [];
+  const efforts = activeModelEfforts;
   const levels = efforts.length ? [...efforts] : ['none', 'low', 'high', 'max'];
   if (state.thinkingLevel !== 'off' && !levels.includes(state.thinkingLevel)) levels.unshift(state.thinkingLevel);
   levels.push('off');
@@ -2591,16 +3108,18 @@ function renderComposerControls(): void {
     thinkingSelect.append(option);
   }
   thinkingSelect.value = state.thinkingLevel;
-  thinkingSelect.disabled = !state.workspace;
+  thinkingSelect.disabled = !state.workspace || zeroProviders;
   thinkingSelect.title = efforts.length
     ? 'Reasoning effort — levels this model declares; takes effect after the engine reloads'
     : 'Reasoning effort — takes effect after the engine reloads';
   thinkingSelect.onchange = async () => {
     const picked = thinkingSelect.value;
+    const normalizedConn = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
     const applied = await call('thinking/set', {
       level: picked,
       sessionId: state.sessionId ?? undefined,
-      provider: state.currentProvider ?? undefined,
+      connectionId: normalizedConn ?? undefined,
+      provider: legacyProviderForConnection(normalizedConn),
     });
     if (!applied) {
       thinkingSelect.value = state.thinkingLevel;
@@ -2662,8 +3181,11 @@ async function connect(workspace: string): Promise<void> {
   state.sessions = [];
   sessionRename = null;
   state.pendingSessionIds.clear();
-  state.pendingModel = null;
+  state.pendingBinding = null;
+  state.currentConnectionId = null;
   state.currentProvider = null;
+  state.modelGetMeta = null;
+  state.dismissedStaleKey = null;
   state.notifyPending = false;
   state.sessionCursor = null;
   state.hasMoreSessions = false;
@@ -2674,6 +3196,7 @@ async function connect(workspace: string): Promise<void> {
   chatView = null;
   sessionStackEl = null;
   chatTitleEl = null;
+  chatBadgesEl = null;
   applyComposerStatus('idle');
   void refreshVoiceState();
   if (!state.workspaces.includes(workspace)) {
@@ -2706,8 +3229,13 @@ async function enterDefaultMode(): Promise<void> {
   state.sessions = [];
   sessionRename = null;
   state.pendingSessionIds.clear();
-  state.pendingModel = null;
+  state.pendingBinding = null;
+  state.currentConnectionId = null;
   state.currentProvider = null;
+  state.modelGetMeta = null;
+  state.dismissedStaleKey = null;
+  state.connections = [];
+  state.models = [];
   state.notifyPending = false;
   state.sessionCursor = null;
   state.hasMoreSessions = false;
@@ -2718,6 +3246,7 @@ async function enterDefaultMode(): Promise<void> {
   chatView = null;
   sessionStackEl = null;
   chatTitleEl = null;
+  chatBadgesEl = null;
   applyComposerStatus('idle');
   state.artifacts = [];
   sessionArtifacts.clear();
@@ -2808,8 +3337,11 @@ async function startNewConversation(): Promise<void> {
   deactivateRemoteSession();
   state.sessionId = null;
   state.sessionTitle = '';
-  state.pendingModel = null;
+  state.pendingBinding = null;
+  state.currentConnectionId = null;
   state.currentProvider = null;
+  state.modelGetMeta = null;
+  state.dismissedStaleKey = null;
   state.notifyPending = false;
   clearPendingAttachments();
   surfaces.resetDraft();
@@ -2829,18 +3361,39 @@ async function startNewConversation(): Promise<void> {
 
 /** The first message of a blank window creates the session (and, in `default`, the workspace). */
 async function startNewSession(firstMessage: string): Promise<boolean> {
+  const preservedPending = state.pendingBinding;
   if (!state.workspace) {
     await materializeDefaultWorkspace();
     if (!state.workspace) return false;
+    if (preservedPending && !state.pendingBinding) state.pendingBinding = preservedPending;
   }
   const created = await call('session/create', {});
   if (!created) return false;
   const createdId = created.sessionId as string;
-  // A model picked in the blank window becomes this session's model before its first turn runs.
-  if (state.pendingModel) {
-    const pending = state.pendingModel;
-    state.pendingModel = null;
-    await call('model/set', { sessionId: createdId, model: pending.model, provider: pending.provider });
+  // Unconditionally pin this session's initial (connectionId, model) to the sidecar (R2)
+  // so future global default changes never silently rewrite this conversation's route.
+  const initialBinding = resolveInitialSessionBinding({
+    pendingBinding: state.pendingBinding,
+    currentConnectionId: state.currentConnectionId,
+    currentModel: state.currentModel,
+    connections: state.connections,
+    providerEffectiveDefault: effectiveProviderConnection(),
+  });
+  state.pendingBinding = null;
+  if (initialBinding) {
+    const legacyProvider = legacyProviderForConnection(initialBinding.connectionId);
+    const applied = await call('model/set', {
+      sessionId: createdId,
+      connectionId: initialBinding.connectionId,
+      provider: legacyProvider,
+      model: initialBinding.model,
+      scope: 'session',
+    });
+    if (applied) {
+      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? initialBinding.connectionId;
+      state.currentModel = String(applied.model ?? initialBinding.model);
+      state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
+    }
   }
   // Remember it until an engine listing carries it: refreshes triggered before its first save
   // point (another session starting, any turn ending) rebuild the list from disk alone.
@@ -2897,8 +3450,11 @@ async function openSession(sessionId: string): Promise<void> {
   const target = sessionId;
   state.sessionId = sessionId;
   state.sessionTitle = state.sessions.find((session) => session.sessionId === sessionId)?.title ?? sessionId;
-  state.pendingModel = null;
+  state.pendingBinding = null;
+  state.currentConnectionId = null;
   state.currentProvider = null;
+  state.modelGetMeta = null;
+  state.dismissedStaleKey = null;
   state.notifyPending = false;
   renderComposerControls();
   clearPendingAttachments();
@@ -2938,6 +3494,66 @@ async function openSession(sessionId: string): Promise<void> {
 
 function updateChatHeader(): void {
   if (chatTitleEl) chatTitleEl.textContent = state.sessionTitle || 'new session';
+  if (chatBadgesEl) {
+    chatBadgesEl.replaceChildren();
+    const meta = state.modelGetMeta;
+    if (state.sessionId && meta) {
+      const staleKey = `${state.sessionId}:${meta.requestedConnectionId ?? ''}`;
+      if (meta.stale && state.dismissedStaleKey !== staleKey) {
+        const badge = el('span', 'header-badge stale');
+        const requested = meta.requestedConnectionId ?? 'previous';
+        const fallbackLabel = connectionDisplayName(state.currentConnectionId);
+        badge.append(el('span', 'header-badge-text', `Connection "${requested}" unavailable — using ${fallbackLabel}`));
+        const openBtn = el('button', 'header-badge-btn', 'Settings') as HTMLButtonElement;
+        openBtn.type = 'button';
+        openBtn.onclick = () => openProviderSettings();
+        const closeBtn = el('button', 'header-badge-btn', '×') as HTMLButtonElement;
+        closeBtn.type = 'button';
+        closeBtn.title = 'Dismiss notice';
+        closeBtn.onclick = () => {
+          state.dismissedStaleKey = staleKey;
+          updateChatHeader();
+        };
+        badge.append(openBtn, closeBtn);
+        chatBadgesEl.append(badge);
+      } else if (meta.isOverride && !meta.stale) {
+        const defaultId = meta.defaultConnectionId ?? state.defaultConnectionId ?? effectiveProviderConnection().connectionId;
+        const badge = el('span', 'header-badge override');
+        badge.append(el('span', 'header-badge-text',
+          `Using ${connectionDisplayName(state.currentConnectionId)} (default: ${connectionDisplayName(defaultId)})`));
+        if (defaultId) {
+          const revertBtn = el('button', 'header-badge-btn', 'Use default') as HTMLButtonElement;
+          revertBtn.type = 'button';
+          revertBtn.disabled = state.status === 'running';
+          revertBtn.title = state.status === 'running'
+            ? 'Cannot switch connection while a turn is running'
+            : `Switch this session back to ${connectionDisplayName(defaultId)}`;
+          revertBtn.onclick = async () => {
+            if (!state.sessionId) return;
+            const targetConn = state.connections.find((c) => c.connectionId.toLowerCase() === defaultId.toLowerCase());
+            const targetModel = pickModelForConnectionSwitch(targetConn)
+              ?? (effectiveProviderConnection().connectionId?.toLowerCase() === defaultId.toLowerCase()
+                ? effectiveProviderConnection().defaultModel
+                : null)
+              ?? state.currentModel
+              ?? '';
+            const applied = await call('model/set', {
+              sessionId: state.sessionId,
+              connectionId: defaultId,
+              provider: legacyProviderForConnection(defaultId),
+              model: targetModel,
+              scope: 'session',
+            });
+            if (!applied) return;
+            toast(`Switched session to ${connectionDisplayName(defaultId)}`);
+            await refreshModelState();
+          };
+          badge.append(revertBtn);
+        }
+        chatBadgesEl.append(badge);
+      }
+    }
+  }
   renderWorkspaceTrust();
 }
 
@@ -3033,7 +3649,8 @@ function buildChatView(): void {
 
   const header = el('div', 'chat-header');
   chatTitleEl = el('span', 'chat-title', 'no session selected');
-  header.append(chatTitleEl, buildDockToggles());
+  chatBadgesEl = el('span', 'chat-header-badges');
+  header.append(chatTitleEl, chatBadgesEl, buildDockToggles());
 
   // One session window is mounted at a time; the others keep their DOM (and scroll position) in
   // memory while their session works, and are dropped once idle.
@@ -5226,8 +5843,8 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
   // A card reply answers the card only: a draft and its staged attachments stay for the user's own message.
   const attachments = override ? [] : [...pendingAttachments];
   if (!text.trim() && attachments.length === 0) return;
-  if (state.workspace && state.models.length === 0) {
-    toast('No provider configured — open Settings → Model providers', 'error');
+  if (hasNoProvidersConfigured() || (state.workspace && state.connections.length === 0 && state.models.length === 0)) {
+    toast('No provider configured — open Settings → Model providers or sign in', 'error');
     return;
   }
   if (!state.sessionId && !(await startNewSession(text.trim() || baseNameOf(attachments[0]?.path ?? '')))) return;
@@ -5924,13 +6541,19 @@ function removeApprovalBar(view: SessionView): void {
 }
 
 function applyComposerStatus(status: string): void {
+  const wasRunning = state.status === 'running';
   state.status = status.toLowerCase();
+  const isRunning = state.status === 'running';
   if (statusChip) {
     statusChip.textContent = state.status;
     statusChip.className = `composer-status ${state.status}`;
   }
   if (stopButton) {
-    stopButton.disabled = state.status !== 'running';
+    stopButton.disabled = !isRunning;
+  }
+  if (wasRunning !== isRunning) {
+    renderComposerControls();
+    updateChatHeader();
   }
 }
 
@@ -8531,11 +9154,123 @@ function insertComposerText(text: string): void {
  * Settings → Media generation: which gateway the engine uses, and the default image/video model.
  * The values live in ~/.core-ai/agent.properties (shared with the CLI); the engine reloads to apply them.
  */
-const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; models: string[]; defaultModel: string }> = {
-  deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', models: ['deepseek-chat', 'deepseek-reasoner'], defaultModel: 'deepseek-chat' },
-  openai: { label: 'OpenAI-compatible', baseUrl: 'https://api.openai.com/v1', models: [], defaultModel: 'gpt-4o' },
-  openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', models: [], defaultModel: 'minimax/minimax-m2.7' },
+const PROVIDER_SLUG_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
+const PROVIDER_RESERVED_IDS = new Set(['server', 'litellm', 'llm', 'llmprovider', 'core-ai']);
+
+interface ProviderPresetSpec {
+  key: 'deepseek' | 'minimax' | 'openrouter' | 'openai' | 'custom';
+  title: string;
+  label: string;
+  baseUrl: string;
+  models: string[];
+  defaultModel: string | null;
+  reasoningLevels: string[];
+  reasoningEffortMap: Record<string, string>;
+}
+
+const PROVIDER_PRESETS: Record<ProviderPresetSpec['key'], ProviderPresetSpec> = {
+  deepseek: {
+    key: 'deepseek',
+    title: 'DeepSeek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    defaultModel: 'deepseek-chat',
+    reasoningLevels: ['low', 'high', 'max'],
+    reasoningEffortMap: { low: 'low', high: 'high', max: 'xhigh' },
+  },
+  minimax: {
+    key: 'minimax',
+    title: 'MiniMax',
+    label: 'MiniMax',
+    baseUrl: 'https://api.minimax.cn/v1',
+    models: [],
+    defaultModel: null,
+    reasoningLevels: [],
+    reasoningEffortMap: {},
+  },
+  openrouter: {
+    key: 'openrouter',
+    title: 'OpenRouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    models: [],
+    defaultModel: 'minimax/minimax-m2.7',
+    reasoningLevels: [],
+    reasoningEffortMap: {},
+  },
+  openai: {
+    key: 'openai',
+    title: 'OpenAI',
+    label: 'OpenAI-compatible',
+    baseUrl: 'https://api.openai.com/v1',
+    models: [],
+    defaultModel: 'gpt-4o',
+    reasoningLevels: [],
+    reasoningEffortMap: {},
+  },
+  custom: {
+    key: 'custom',
+    title: 'Custom OpenAI-compatible',
+    label: 'Custom OpenAI-compatible',
+    baseUrl: '',
+    models: [],
+    defaultModel: null,
+    reasoningLevels: [],
+    reasoningEffortMap: {},
+  },
 };
+
+function slugifyProviderId(raw: string, taken: Set<string>): string {
+  let base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[-_]+$/, '');
+  if (!base || PROVIDER_RESERVED_IDS.has(base)) base = 'provider';
+  if (base.length > 64) base = base.slice(0, 64).replace(/[-_]+$/, '') || 'provider';
+  if (!taken.has(base) && !PROVIDER_RESERVED_IDS.has(base)) return base;
+  for (let n = 2; n < 1000; n++) {
+    const candidate = `${base.slice(0, 60)}-${n}`;
+    if (!taken.has(candidate) && !PROVIDER_RESERVED_IDS.has(candidate)) return candidate;
+  }
+  return `provider-${Date.now()}`;
+}
+
+function validateProviderSlugInput(value: string, existingIds: Set<string>, allowEmpty: boolean): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return allowEmpty ? null : 'ID is required.';
+  if (PROVIDER_RESERVED_IDS.has(trimmed.toLowerCase())) return `"${trimmed}" is a reserved connection ID.`;
+  if (trimmed.length > 64 || !PROVIDER_SLUG_PATTERN.test(trimmed)) {
+    return 'Use lowercase letters, digits, "-" or "_", starting with a letter or digit (max 64 chars).';
+  }
+  if (existingIds.has(trimmed.toLowerCase())) return `ID "${trimmed}" is already used by another provider.`;
+  return null;
+}
+
+function defaultReasonDescription(providers: ProviderListResult): string {
+  const reason = providers.defaultReason ?? providers.effectiveDefaultConnection?.reason ?? 'none';
+  if (reason === 'explicit') return 'Explicitly selected as the global default connection.';
+  if (reason === 'first_direct') {
+    if (providers.defaultConnection === 'server' && !providers.signedIn) {
+      return 'Default is core-ai server, but you are signed out — falling back to the first direct provider.';
+    }
+    return 'No default explicitly set — automatically using the first direct provider.';
+  }
+  if (reason === 'signed_in_server') return 'No direct provider configured — automatically using core-ai server.';
+  if (reason === 'legacy') return 'Inherited from legacy active.provider configuration.';
+  return 'No connection available yet. Add a direct provider or sign in to core-ai-server.';
+}
+
+function suggestedRenameTarget(profile: ProviderProfileView, taken: Set<string>): { id: string; preset: string | null } {
+  const host = (profile.endpointHost || hostOf(profile.baseUrl) || '').toLowerCase();
+  if (host.includes('minimax')) return { id: slugifyProviderId('minimax', taken), preset: 'minimax' };
+  if (host.includes('deepseek')) return { id: slugifyProviderId('deepseek', taken), preset: 'deepseek' };
+  if (host.includes('openrouter')) return { id: slugifyProviderId('openrouter', taken), preset: 'openrouter' };
+  if (host.includes('openai')) return { id: slugifyProviderId('openai', taken), preset: 'openai' };
+  return { id: slugifyProviderId(profile.label || host || 'provider', taken), preset: 'custom' };
+}
 
 /**
  * Settings → Model providers. The data lives in ~/.core-ai/llm-providers.json and is managed by the
@@ -8544,11 +9279,12 @@ const PROVIDER_PRESETS: Record<string, { label: string; baseUrl: string; models:
 async function renderProvidersSection(): Promise<HTMLElement> {
   const section = el('div');
   section.append(el('h2', undefined, 'Model providers'));
-  const providers = await window.coreai.providerList().catch(() => null);
+  const providers = await window.coreai.providers.list().catch(() => null);
   if (!providers) {
     section.append(el('div', 'notice error', 'Provider settings are unavailable.'));
     return section;
   }
+  state.providers = providers;
   section.append(el('div', 'hint', 'Uses a vendor API key stored on this machine (~/.core-ai/llm-providers.json). '
     + 'It is independent of core-ai-server sign-in and environment switching.'));
   if (providers.error) {
@@ -8556,8 +9292,8 @@ async function renderProvidersSection(): Promise<HTMLElement> {
     const reset = el('button', 'btn small', 'Reset store');
     reset.onclick = async () => {
       if (!window.confirm('Move the unreadable provider store aside and start empty?')) return;
-      const result = await window.coreai.providerReset();
-      toast(result.ok ? 'Provider store reset' : `Reset failed: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
+      const result = await window.coreai.providers.reset();
+      toast(result.ok ? `Provider store reset${reloadToastSuffix(result.reloadState)}` : `Reset failed: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
       if (result.ok) void renderContent();
     };
     section.append(reset);
@@ -8565,39 +9301,63 @@ async function renderProvidersSection(): Promise<HTMLElement> {
   }
 
   const connection = el('div', 'provider-connection');
-  connection.append(el('div', 'composer-label', 'Connection'));
-  const effective = providers.defaultConnection ?? (providers.signedIn ? 'server' : providers.profiles[0]?.id ?? null);
+  connection.append(el('div', 'composer-label', 'Default connection'));
+  const effectiveId = providers.effectiveDefaultConnection?.connectionId ?? null;
+  const serverHost = providers.activeServerHost || hostOf(state.auth?.serverUrl);
   const choices: Array<{ id: string; label: string; disabled?: boolean }> = [
-    { id: 'server', label: providers.signedIn ? `core-ai server${state.auth?.name ? ` — ${state.auth.name}` : ''}` : 'core-ai server (sign in first)', disabled: !providers.signedIn },
-    ...providers.profiles.map((profile) => ({ id: profile.id, label: `Direct — ${profile.label}` })),
+    {
+      id: 'server',
+      label: providers.signedIn
+        ? `core-ai server${serverHost ? ` · ${serverHost}` : ''}${state.auth?.name ? ` (${state.auth.name})` : ''}`
+        : 'core-ai server (sign in first)',
+      disabled: !providers.signedIn,
+    },
+    ...providers.profiles.map((profile) => ({
+      id: profile.id,
+      label: `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
+    })),
   ];
   for (const choice of choices) {
     const row = el('label', 'schedule-filter');
     const radio = el('input') as HTMLInputElement;
     radio.type = 'radio';
     radio.name = 'provider-connection';
-    radio.checked = effective === choice.id;
+    radio.checked = effectiveId !== null && effectiveId.toLowerCase() === choice.id.toLowerCase();
     radio.disabled = choice.disabled === true;
     radio.onchange = async () => {
-      const result = await window.coreai.providerSetDefault(choice.id);
-      toast(result.ok ? `Default connection: ${choice.label}` : `Could not change default: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
+      const result = await window.coreai.providers.setDefault(choice.id);
+      toast(result.ok
+        ? `Default connection: ${choice.label}${reloadToastSuffix(result.reloadState)}`
+        : `Could not change default: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
       if (result.ok) void renderContent();
     };
     row.append(radio, document.createTextNode(` ${choice.label}`));
     connection.append(row);
   }
-  if (providers.profiles.length === 0) {
-    connection.append(el('div', 'hint', 'No direct provider yet. Add one to use chat without a server login.'));
+  connection.append(el('div', 'hint', defaultReasonDescription(providers)));
+  if ((providers.pendingReloadWorkspaces?.length ?? 0) > 0) {
+    connection.append(el('div', 'notice', 'Engine reload is pending — changes will take effect after the running turn finishes.'));
   }
   section.append(connection);
 
   const list = el('div', 'provider-list');
   for (const profile of providers.profiles) {
+    const card = el('div', 'provider-card');
+    card.dataset.providerId = profile.id;
     const row = el('div', 'provider-row');
-    row.dataset.providerId = profile.id;
     const identity = el('div', 'provider-identity');
-    identity.append(el('div', 'provider-name', profile.label));
-    identity.append(el('div', 'provider-meta', `${profile.baseUrl}${profile.hasApiKey ? ` · key ${profile.apiKeyHint ?? '••••'}` : ' · no key'}`));
+    const titleLine = el('div', 'provider-title-line');
+    titleLine.append(el('span', 'provider-name', profile.label));
+    titleLine.append(el('span', 'provider-id-chip', profile.id));
+    identity.append(titleLine);
+    const metaParts = [
+      profile.baseUrl,
+      `${profile.models.length} model${profile.models.length === 1 ? '' : 's'}`,
+      ...(profile.defaultModel ? [`default ${profile.defaultModel}`] : []),
+      profile.hasApiKey ? `key ${profile.apiKeyHint ?? '••••'}` : 'no key',
+      ...(profile.reasoningEffort ? [`thinking ${profile.reasoningEffort}`] : []),
+    ];
+    identity.append(el('div', 'provider-meta', metaParts.join(' · ')));
     row.append(identity);
     const actions = el('div', 'provider-actions');
     const edit = el('button', 'btn small', 'Edit');
@@ -8605,7 +9365,7 @@ async function renderProvidersSection(): Promise<HTMLElement> {
     const test = el('button', 'btn small', 'Test');
     test.onclick = async () => {
       test.disabled = true;
-      const result = await window.coreai.providerTest({ id: profile.id });
+      const result = await window.coreai.providers.test({ id: profile.id });
       test.disabled = false;
       toast(result.ok
         ? `${profile.label}: connected${result.models.length ? ` · ${result.models.length} models` : ''} (${result.latencyMs}ms)`
@@ -8613,7 +9373,19 @@ async function renderProvidersSection(): Promise<HTMLElement> {
     };
     actions.append(edit, test);
     row.append(actions);
-    list.append(row);
+    card.append(row);
+
+    if (profile.presetMismatch) {
+      const warnBar = el('div', 'provider-mismatch-bar');
+      warnBar.append(el('span', 'provider-mismatch-text',
+        `Uses "${profile.id}" identity while pointing to ${profile.endpointHost || hostOf(profile.baseUrl)} — may carry mismatched reasoning settings.`));
+      const organize = el('button', 'btn small', 'Organize ID & reasoning') as HTMLButtonElement;
+      organize.type = 'button';
+      organize.onclick = () => openRenameProviderDialog(providers, profile);
+      warnBar.append(organize);
+      card.append(warnBar);
+    }
+    list.append(card);
   }
   section.append(list);
   const add = el('button', 'btn small primary', 'Add provider');
@@ -8622,54 +9394,211 @@ async function renderProvidersSection(): Promise<HTMLElement> {
   return section;
 }
 
-function openProviderDialog(providers: ProviderListResult, existing?: ProviderProfileView): void {
+function openRenameProviderDialog(providers: ProviderListResult, profile: ProviderProfileView): void {
   const overlay = el('div', 'overlay');
   const dialog = el('div', 'login-dialog');
+  dialog.append(el('div', 'login-title', `Organize "${profile.label}"`));
+  dialog.append(el('div', 'login-hint',
+    `Rename connection ID "${profile.id}" to match ${profile.endpointHost || profile.baseUrl} and clean up mismatched reasoning settings.`));
+
+  const otherIds = new Set(providers.profiles
+    .filter((item) => item.id.toLowerCase() !== profile.id.toLowerCase())
+    .map((item) => item.id.toLowerCase()));
+  const suggestion = suggestedRenameTarget(profile, otherIds);
+
+  dialog.append(el('div', 'login-label', 'New connection ID'));
+  const newIdInput = el('input', 'login-input') as HTMLInputElement;
+  newIdInput.value = suggestion.id;
+  newIdInput.placeholder = 'e.g. minimax';
+  dialog.append(newIdInput);
+
+  const idHint = el('div', 'login-status');
+  dialog.append(idHint);
+
+  const clearMapLabel = el('label', 'schedule-filter');
+  const clearMapCheck = el('input') as HTMLInputElement;
+  clearMapCheck.type = 'checkbox';
+  clearMapCheck.checked = true;
+  clearMapLabel.append(clearMapCheck, document.createTextNode(' Clear mismatched reasoningEffortMap (recommended)'));
+  dialog.append(clearMapLabel);
+
+  const aliasLabel = el('label', 'schedule-filter');
+  const aliasCheck = el('input') as HTMLInputElement;
+  aliasCheck.type = 'checkbox';
+  aliasCheck.checked = !otherIds.has(profile.id.toLowerCase());
+  aliasLabel.append(aliasCheck, document.createTextNode(` Keep "${profile.id}" as legacy alias for existing sessions`));
+  dialog.append(aliasLabel);
+
+  const actions = el('div', 'login-actions');
+  const confirmBtn = el('button', 'btn primary', 'Organize') as HTMLButtonElement;
+  const updateValidation = (): boolean => {
+    const err = validateProviderSlugInput(newIdInput.value, otherIds, false);
+    idHint.textContent = err ?? '';
+    idHint.className = err ? 'login-status error' : 'login-status';
+    confirmBtn.disabled = Boolean(err);
+    return !err;
+  };
+  newIdInput.oninput = () => updateValidation();
+  updateValidation();
+
+  confirmBtn.onclick = async () => {
+    if (!updateValidation()) return;
+    const result = await window.coreai.providers.rename({
+      id: profile.id,
+      newId: newIdInput.value.trim(),
+      clearReasoningEffortMap: clearMapCheck.checked,
+      addLegacyAlias: aliasCheck.checked,
+      newPreset: suggestion.preset,
+    });
+    if (!result.ok) {
+      idHint.textContent = result.error ?? 'Rename failed';
+      idHint.className = 'login-status error';
+      return;
+    }
+    overlay.remove();
+    toast(`Organized connection ID → ${newIdInput.value.trim()}${reloadToastSuffix(result.reloadState)}`);
+    void renderContent();
+  };
+  const cancelBtn = el('button', 'btn', 'Cancel');
+  cancelBtn.onclick = () => overlay.remove();
+  actions.append(confirmBtn, cancelBtn);
+  dialog.append(actions);
+  overlay.append(dialog);
+  document.body.append(overlay);
+}
+
+function openProviderDialog(providers: ProviderListResult, existing?: ProviderProfileView): void {
+  const overlay = el('div', 'overlay');
+  const dialog = el('div', 'login-dialog provider-dialog');
   dialog.append(el('div', 'login-title', existing ? `Edit ${existing.label}` : 'Add provider'));
-  dialog.append(el('div', 'login-hint', 'The key is stored locally and never returned to the interface.'));
+  dialog.append(el('div', 'login-hint', 'The key is stored locally in ~/.core-ai/llm-providers.json and never returned to the interface.'));
 
-  const typeLabel = el('div', 'login-label', 'Provider');
-  const typeSelect = el('select', 'login-input') as HTMLSelectElement;
-  typeSelect.dataset.providerField = 'type';
-  for (const type of Object.keys(PROVIDER_PRESETS)) {
-    const option = el('option', undefined, PROVIDER_PRESETS[type].label);
-    option.value = type;
-    typeSelect.append(option);
+  const otherIds = new Set(providers.profiles
+    .filter((item) => !existing || item.id.toLowerCase() !== existing.id.toLowerCase())
+    .map((item) => item.id.toLowerCase()));
+
+  const initialPresetKey: ProviderPresetSpec['key'] = existing
+    ? ((existing.preset && existing.preset in PROVIDER_PRESETS ? existing.preset : 'custom') as ProviderPresetSpec['key'])
+    : 'deepseek';
+  let activeEffortMap: Record<string, string> = existing
+    ? { ...(existing.reasoningEffortMap ?? {}) }
+    : { ...PROVIDER_PRESETS[initialPresetKey].reasoningEffortMap };
+  let initialHost = hostOf(existing?.baseUrl ?? PROVIDER_PRESETS[initialPresetKey].baseUrl).toLowerCase();
+  let idTouched = Boolean(existing);
+
+  dialog.append(el('div', 'login-label', 'Template'));
+  const templateSelect = el('select', 'login-input') as HTMLSelectElement;
+  templateSelect.dataset.providerField = 'preset';
+  for (const key of Object.keys(PROVIDER_PRESETS) as Array<ProviderPresetSpec['key']>) {
+    const option = el('option', undefined, PROVIDER_PRESETS[key].title);
+    option.value = key;
+    templateSelect.append(option);
   }
-  typeSelect.value = existing?.type ?? 'deepseek';
-  typeSelect.disabled = Boolean(existing);
-  dialog.append(typeLabel, typeSelect);
+  templateSelect.value = initialPresetKey;
+  templateSelect.disabled = Boolean(existing);
+  dialog.append(templateSelect);
 
+  dialog.append(el('div', 'login-label', 'Protocol'));
+  const protocolInput = el('input', 'login-input') as HTMLInputElement;
+  protocolInput.value = 'OpenAI-compatible (openai-compatible)';
+  protocolInput.readOnly = true;
+  protocolInput.disabled = true;
+  dialog.append(protocolInput);
+
+  dialog.append(el('div', 'login-label', 'Label'));
   const labelInput = el('input', 'login-input') as HTMLInputElement;
   labelInput.dataset.providerField = 'label';
-  labelInput.placeholder = 'Label (optional)';
-  labelInput.value = existing?.label ?? PROVIDER_PRESETS[typeSelect.value].label;
+  labelInput.placeholder = 'Display name (e.g. MiniMax)';
+  labelInput.value = existing?.label ?? PROVIDER_PRESETS[initialPresetKey].label;
   dialog.append(labelInput);
 
+  dialog.append(el('div', 'login-label', 'Connection ID'));
+  const idInput = el('input', 'login-input') as HTMLInputElement;
+  idInput.dataset.providerField = 'id';
+  idInput.placeholder = 'Unique slug (leave blank to auto-generate from label)';
+  idInput.value = existing?.id ?? slugifyProviderId(PROVIDER_PRESETS[initialPresetKey].key, otherIds);
+  dialog.append(idInput);
+  const idValidationEl = el('div', 'login-status');
+  dialog.append(idValidationEl);
+
+  dialog.append(el('div', 'login-label', 'Base URL'));
   const baseInput = el('input', 'login-input') as HTMLInputElement;
   baseInput.dataset.providerField = 'base';
-  baseInput.placeholder = 'API base URL';
-  baseInput.value = existing?.baseUrl ?? PROVIDER_PRESETS[typeSelect.value].baseUrl;
+  baseInput.placeholder = 'https://api.example.com/v1';
+  baseInput.value = existing?.baseUrl ?? PROVIDER_PRESETS[initialPresetKey].baseUrl;
   dialog.append(baseInput);
 
+  const hostMismatchBox = el('div', 'provider-host-warning');
+  hostMismatchBox.hidden = true;
+  const clearEffortMapLabel = el('label', 'schedule-filter');
+  const clearEffortMapCheck = el('input') as HTMLInputElement;
+  clearEffortMapCheck.type = 'checkbox';
+  clearEffortMapLabel.append(clearEffortMapCheck, document.createTextNode(' Base URL host changed — clear existing reasoningEffortMap (recommended)'));
+  hostMismatchBox.append(clearEffortMapLabel);
+  dialog.append(hostMismatchBox);
+
+  dialog.append(el('div', 'login-label', 'API Key'));
   const keyInput = el('input', 'login-input') as HTMLInputElement;
   keyInput.dataset.providerField = 'key';
   keyInput.type = 'password';
   keyInput.placeholder = existing?.hasApiKey ? `${existing.apiKeyHint ?? '••••'} (saved — leave blank to keep)` : 'API key (blank for none)';
   dialog.append(keyInput);
 
+  let clearKeyCheck: HTMLInputElement | null = null;
+  if (existing?.hasApiKey) {
+    const clearKeyLabel = el('label', 'schedule-filter');
+    clearKeyCheck = el('input') as HTMLInputElement;
+    clearKeyCheck.type = 'checkbox';
+    clearKeyLabel.append(clearKeyCheck, document.createTextNode(' Clear saved API key'));
+    dialog.append(clearKeyLabel);
+  }
+
+  dialog.append(el('div', 'login-label', 'Models (one per line)'));
   const modelsInput = el('textarea', 'login-input') as HTMLTextAreaElement;
   modelsInput.dataset.providerField = 'models';
   modelsInput.rows = 3;
   modelsInput.placeholder = 'Models, one per line';
-  modelsInput.value = (existing?.models ?? PROVIDER_PRESETS[typeSelect.value].models).join('\n');
+  modelsInput.value = (existing?.models ?? PROVIDER_PRESETS[initialPresetKey].models).join('\n');
   dialog.append(modelsInput);
 
+  dialog.append(el('div', 'login-label', 'Default model'));
   const defaultInput = el('input', 'login-input') as HTMLInputElement;
   defaultInput.dataset.providerField = 'default';
-  defaultInput.placeholder = 'Default model';
-  defaultInput.value = existing?.defaultModel ?? PROVIDER_PRESETS[typeSelect.value].defaultModel;
+  defaultInput.placeholder = 'Default model (optional)';
+  defaultInput.value = existing?.defaultModel ?? PROVIDER_PRESETS[initialPresetKey].defaultModel ?? '';
   dialog.append(defaultInput);
+
+  dialog.append(el('div', 'login-label', 'Reasoning levels (comma-separated, optional)'));
+  const levelsInput = el('input', 'login-input') as HTMLInputElement;
+  levelsInput.dataset.providerField = 'reasoningLevels';
+  levelsInput.placeholder = 'e.g. low, high, max (leave blank for standard levels)';
+  levelsInput.value = (existing?.reasoningLevels ?? PROVIDER_PRESETS[initialPresetKey].reasoningLevels).join(', ');
+  dialog.append(levelsInput);
+
+  dialog.append(el('div', 'login-label', 'Thinking (reasoning effort)'));
+  const effortSelect = el('select', 'login-input') as HTMLSelectElement;
+  effortSelect.dataset.providerField = 'reasoningEffort';
+  const parseLevels = (): string[] => levelsInput.value
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item, idx, arr) => item.length > 0 && arr.indexOf(item) === idx);
+  const rebuildEffortOptions = (preferred: string): void => {
+    const parsed = parseLevels();
+    const choices = parsed.length > 0 ? parsed : ['none', 'low', 'high', 'max'];
+    effortSelect.replaceChildren();
+    const offOpt = el('option', undefined, 'off (provider default)');
+    offOpt.value = 'off';
+    effortSelect.append(offOpt);
+    for (const lvl of choices) {
+      const opt = el('option', undefined, lvl);
+      opt.value = lvl;
+      effortSelect.append(opt);
+    }
+    effortSelect.value = choices.includes(preferred) ? preferred : 'off';
+  };
+  rebuildEffortOptions(existing?.reasoningEffort ?? 'off');
+  levelsInput.oninput = () => rebuildEffortOptions(effortSelect.value);
+  dialog.append(effortSelect);
 
   const status = el('div', 'login-status');
   dialog.append(status);
@@ -8678,43 +9607,97 @@ function openProviderDialog(providers: ProviderListResult, existing?: ProviderPr
     status.className = isError ? 'login-status error' : 'login-status';
   };
 
-  typeSelect.onchange = () => {
-    const preset = PROVIDER_PRESETS[typeSelect.value];
-    if (!existing) {
-      labelInput.value = preset.label;
-      baseInput.value = preset.baseUrl;
-      modelsInput.value = preset.models.join('\n');
-      defaultInput.value = preset.defaultModel;
-    }
+  const actions = el('div', 'login-actions');
+  const save = el('button', 'btn primary', 'Save') as HTMLButtonElement;
+
+  const refreshIdValidation = (): boolean => {
+    const err = validateProviderSlugInput(idInput.value, otherIds, !existing);
+    idValidationEl.textContent = err ?? '';
+    idValidationEl.className = err ? 'login-status error' : 'login-status';
+    save.disabled = Boolean(err);
+    return !err;
   };
 
-  const actions = el('div', 'login-actions');
-  const save = el('button', 'btn primary', 'Save');
+  const refreshHostMismatchWarning = (): void => {
+    const hasMap = Object.keys(activeEffortMap).length > 0;
+    const currentHost = hostOf(baseInput.value.trim()).toLowerCase();
+    const changed = Boolean(hasMap && initialHost && currentHost && currentHost !== initialHost);
+    hostMismatchBox.hidden = !changed;
+    if (changed) clearEffortMapCheck.checked = true;
+    else clearEffortMapCheck.checked = false;
+  };
+
+  idInput.oninput = () => {
+    idTouched = true;
+    refreshIdValidation();
+  };
+  labelInput.oninput = () => {
+    if (!existing && !idTouched) {
+      idInput.value = slugifyProviderId(labelInput.value || templateSelect.value, otherIds);
+      refreshIdValidation();
+    }
+  };
+  baseInput.oninput = () => refreshHostMismatchWarning();
+
+  templateSelect.onchange = () => {
+    if (existing) return;
+    const spec = PROVIDER_PRESETS[templateSelect.value as ProviderPresetSpec['key']];
+    if (!spec) return;
+    labelInput.value = spec.label;
+    idTouched = false;
+    idInput.value = spec.key === 'custom'
+      ? ''
+      : slugifyProviderId(spec.key, otherIds);
+    baseInput.value = spec.baseUrl;
+    modelsInput.value = spec.models.join('\n');
+    defaultInput.value = spec.defaultModel ?? '';
+    levelsInput.value = spec.reasoningLevels.join(', ');
+    activeEffortMap = { ...spec.reasoningEffortMap };
+    initialHost = hostOf(spec.baseUrl).toLowerCase();
+    rebuildEffortOptions('off');
+    refreshIdValidation();
+    refreshHostMismatchWarning();
+  };
+  refreshIdValidation();
+  refreshHostMismatchWarning();
+
   save.onclick = async () => {
+    if (!refreshIdValidation()) return;
     const models = modelsInput.value.split(/[\n,]/).map((model) => model.trim()).filter(Boolean);
-    const result = await window.coreai.providerSave({
+    const reasoningLevels = parseLevels();
+    const reasoningEffortMap = clearEffortMapCheck.checked ? {} : activeEffortMap;
+    const reasoningEffort = effortSelect.value === 'off' ? null : effortSelect.value;
+    const enteredId = idInput.value.trim();
+    const result = await window.coreai.providers.save({
       profile: {
-        type: typeSelect.value,
-        label: labelInput.value.trim() || PROVIDER_PRESETS[typeSelect.value].label,
+        ...(enteredId ? { id: enteredId } : {}),
+        ...(existing ? { originalId: existing.id } : {}),
+        protocol: 'openai-compatible',
+        preset: templateSelect.value,
+        label: labelInput.value.trim() || PROVIDER_PRESETS[templateSelect.value as ProviderPresetSpec['key']]?.label || enteredId || 'Provider',
         baseUrl: baseInput.value.trim(),
         models,
         defaultModel: defaultInput.value.trim() || null,
+        reasoningLevels,
+        reasoningEffortMap,
+        reasoningEffort,
       },
       apiKey: keyInput.value.trim() || undefined,
-      makeDefault: !providers.defaultConnection,
+      clearApiKey: clearKeyCheck?.checked === true,
+      makeDefault: !providers.effectiveDefaultConnection?.connectionId,
     });
     if (!result.ok) {
       setStatus(result.error ?? 'Save failed', true);
       return;
     }
     overlay.remove();
-    toast('Provider saved — engine reloads');
+    toast(`Provider saved${reloadToastSuffix(result.reloadState)}`);
     void renderContent();
   };
   const test = el('button', 'btn', 'Test connection');
   test.onclick = async () => {
     setStatus('Testing…');
-    const result = await window.coreai.providerTest({
+    const result = await window.coreai.providers.test({
       id: existing?.id,
       baseUrl: baseInput.value.trim(),
       apiKey: keyInput.value.trim() || undefined,
@@ -8725,7 +9708,7 @@ function openProviderDialog(providers: ProviderListResult, existing?: ProviderPr
   const fetchModels = el('button', 'btn', 'Fetch models');
   fetchModels.onclick = async () => {
     setStatus('Fetching models…');
-    const result = await window.coreai.providerDiscover({
+    const result = await window.coreai.providers.discover({
       id: existing?.id,
       baseUrl: baseInput.value.trim(),
       apiKey: keyInput.value.trim() || undefined,
@@ -8749,13 +9732,13 @@ function openProviderDialog(providers: ProviderListResult, existing?: ProviderPr
     const remove = el('button', 'btn danger', 'Delete');
     remove.onclick = async () => {
       if (!window.confirm(`Delete the ${existing.label} provider?`)) return;
-      const result = await window.coreai.providerDelete(existing.id);
+      const result = await window.coreai.providers.delete(existing.id);
       if (!result.ok) {
         setStatus(result.error ?? 'Delete failed', true);
         return;
       }
       overlay.remove();
-      toast('Provider deleted');
+      toast(`Provider deleted${reloadToastSuffix(result.reloadState)}`);
       void renderContent();
     };
     actions.append(remove);
@@ -10566,9 +11549,26 @@ async function bootstrap(): Promise<void> {
   } catch {
     state.auth = null;
   }
+  await refreshProviderState();
   await loadSummaries();
   renderSidebar();
   renderComposerControls();
+
+  window.coreai.providers.onChanged((payload) => {
+    void (async () => {
+      if (payload?.reason?.startsWith('auth:')) {
+        await refreshAuth();
+      }
+      await refreshProviderState();
+      if (state.nav === 'settings') void renderContent();
+      if (payload?.reason === 'reloaded') {
+        toast('Provider changes applied — engine reloaded');
+      }
+      if (state.workspace && (payload?.reloadState === 'no_engine' || payload?.reason?.startsWith('auth:'))) {
+        await refreshModelState();
+      }
+    })();
+  });
 
   window.addEventListener('focus', () => {
     flushLiveRenders();

@@ -84,3 +84,316 @@ export class SessionSurfaces {
     this.bySession.delete(sessionId);
   }
 }
+
+export interface ConnectionModelOption {
+  model: string;
+  displayName?: string;
+  connectionId: string;
+  providerType?: string;
+  provider?: string;
+  upstreamProvider?: string;
+  source?: string;
+  reasoningEfforts?: string[];
+}
+
+export interface ConnectionOption {
+  connectionId: string;
+  kind: 'server' | 'direct';
+  label: string;
+  endpointHost?: string | null;
+  status: string;
+  defaultModel?: string | null;
+  error?: string | null;
+  models: ConnectionModelOption[];
+}
+
+export interface PendingBinding {
+  connectionId: string;
+  model: string;
+}
+
+export interface EffectiveConnectionSummary {
+  connectionId: string | null;
+  kind: 'server' | 'direct' | null;
+  label: string | null;
+  endpointHost: string | null;
+  defaultModel: string | null;
+}
+
+export function normalizeConnectionId(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === 'litellm' || trimmed.toLowerCase() === 'server') return 'server';
+  return trimmed;
+}
+
+export function legacyProviderForConnection(connectionId: string | null | undefined): string | undefined {
+  const normalized = normalizeConnectionId(connectionId);
+  if (!normalized) return undefined;
+  return normalized === 'server' ? 'litellm' : normalized;
+}
+
+interface RawModelRow {
+  model?: string;
+  displayName?: string;
+  connectionId?: string;
+  providerType?: string;
+  provider?: string;
+  upstreamProvider?: string;
+  source?: string;
+  reasoningEfforts?: string[];
+}
+
+interface RawConnectionRow {
+  connectionId?: string;
+  kind?: string;
+  label?: string;
+  endpointHost?: string | null;
+  status?: string;
+  defaultModel?: string | null;
+  error?: string | null;
+  models?: RawModelRow[];
+}
+
+export interface RawModelListResponse {
+  source?: string;
+  defaultConnectionId?: string | null;
+  connections?: RawConnectionRow[];
+  models?: RawModelRow[];
+}
+
+function dedupeModels(rows: RawModelRow[] | undefined, connectionId: string, defaultSource: string): ConnectionModelOption[] {
+  const seen = new Set<string>();
+  const out: ConnectionModelOption[] = [];
+  for (const row of rows ?? []) {
+    if (!row?.model || typeof row.model !== 'string' || !row.model.trim()) continue;
+    const model = row.model.trim();
+    if (seen.has(model)) continue;
+    seen.add(model);
+    out.push({
+      model,
+      displayName: typeof row.displayName === 'string' && row.displayName.trim() ? row.displayName.trim() : undefined,
+      connectionId,
+      providerType: typeof row.providerType === 'string' ? row.providerType : undefined,
+      provider: typeof row.provider === 'string' ? row.provider : undefined,
+      upstreamProvider: typeof row.upstreamProvider === 'string' && row.upstreamProvider.trim() ? row.upstreamProvider.trim() : undefined,
+      source: typeof row.source === 'string' ? row.source : defaultSource,
+      reasoningEfforts: Array.isArray(row.reasoningEfforts)
+        ? row.reasoningEfforts.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : undefined,
+    });
+  }
+  return out;
+}
+
+function orderConnectionsWithDefaultFirst(connections: ConnectionOption[], defaultConnectionId: string | null): ConnectionOption[] {
+  if (!defaultConnectionId) return connections;
+  const target = defaultConnectionId.toLowerCase();
+  const index = connections.findIndex((conn) => conn.connectionId.toLowerCase() === target);
+  if (index <= 0) return connections;
+  return [connections[index], ...connections.slice(0, index), ...connections.slice(index + 1)];
+}
+
+/**
+ * Normalizes a `model/list` RPC payload into grouped connections. Supports both v2 engines
+ * (native `connections[]`) and legacy engines (flat `models[]` grouped by `source`/`providerType`).
+ */
+export function normalizeConnectionsFromModelList(
+  listed: RawModelListResponse | null | undefined,
+  activeServerHost: string | null = null,
+): ConnectionOption[] {
+  if (!listed || typeof listed !== 'object') return [];
+  const defaultConnId = normalizeConnectionId(listed.defaultConnectionId);
+  if (Array.isArray(listed.connections)) {
+    const out: ConnectionOption[] = [];
+    const seen = new Set<string>();
+    for (const raw of listed.connections) {
+      const connId = normalizeConnectionId(raw?.connectionId);
+      if (!connId || seen.has(connId.toLowerCase())) continue;
+      seen.add(connId.toLowerCase());
+      const kind: 'server' | 'direct' = raw.kind === 'server' || connId === 'server' ? 'server' : 'direct';
+      const models = dedupeModels(raw.models, connId, kind);
+      out.push({
+        connectionId: connId,
+        kind,
+        label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : (kind === 'server' ? 'core-ai server' : connId),
+        endpointHost: typeof raw.endpointHost === 'string' && raw.endpointHost.trim()
+          ? raw.endpointHost.trim()
+          : (kind === 'server' ? activeServerHost : null),
+        status: typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : 'ready',
+        defaultModel: typeof raw.defaultModel === 'string' && raw.defaultModel.trim() ? raw.defaultModel.trim() : (models[0]?.model ?? null),
+        error: typeof raw.error === 'string' && raw.error.trim() ? raw.error.trim() : null,
+        models,
+      });
+    }
+    return orderConnectionsWithDefaultFirst(out, defaultConnId);
+  }
+
+  const byId = new Map<string, ConnectionOption>();
+  for (const entry of listed.models ?? []) {
+    if (!entry?.model || typeof entry.model !== 'string' || !entry.model.trim()) continue;
+    const isServer = entry.source === 'server'
+      || normalizeConnectionId(entry.connectionId) === 'server'
+      || normalizeConnectionId(entry.providerType) === 'server';
+    const connId = isServer
+      ? 'server'
+      : normalizeConnectionId(entry.connectionId)
+        ?? normalizeConnectionId(entry.providerType)
+        ?? normalizeConnectionId(entry.provider)
+        ?? 'local';
+    const key = connId.toLowerCase();
+    let group = byId.get(key);
+    if (!group) {
+      group = {
+        connectionId: connId,
+        kind: isServer ? 'server' : 'direct',
+        label: isServer ? 'core-ai server' : (entry.provider?.trim() || connId),
+        endpointHost: isServer ? activeServerHost : null,
+        status: 'ready',
+        defaultModel: entry.model.trim(),
+        error: null,
+        models: [],
+      };
+      byId.set(key, group);
+    }
+    const model = entry.model.trim();
+    if (!group.models.some((item) => item.model === model)) {
+      group.models.push({
+        model,
+        displayName: typeof entry.displayName === 'string' && entry.displayName.trim() ? entry.displayName.trim() : undefined,
+        connectionId: connId,
+        providerType: entry.providerType,
+        provider: entry.provider,
+        upstreamProvider: isServer ? (entry.upstreamProvider ?? entry.provider) : undefined,
+        source: entry.source ?? group.kind,
+        reasoningEfforts: Array.isArray(entry.reasoningEfforts) ? entry.reasoningEfforts : undefined,
+      });
+    }
+  }
+  return orderConnectionsWithDefaultFirst([...byId.values()], defaultConnId);
+}
+
+export function pickModelForConnectionSwitch(connection: Pick<ConnectionOption, 'defaultModel' | 'models'> | null | undefined): string | null {
+  if (!connection) return null;
+  if (connection.defaultModel && connection.defaultModel.trim()) return connection.defaultModel.trim();
+  return connection.models[0]?.model ?? null;
+}
+
+export function scopedModelsForConnection(
+  connections: ConnectionOption[],
+  connectionId: string | null | undefined,
+  currentModel: string | null | undefined,
+): { connection: ConnectionOption | null; models: ConnectionModelOption[]; unlisted: boolean } {
+  const normalized = normalizeConnectionId(connectionId);
+  const connection = normalized
+    ? connections.find((item) => item.connectionId.toLowerCase() === normalized.toLowerCase()) ?? null
+    : null;
+  if (!connection) {
+    return { connection: null, models: [], unlisted: false };
+  }
+  const models = [...connection.models];
+  const trimmedModel = typeof currentModel === 'string' ? currentModel.trim() : '';
+  if (trimmedModel && !models.some((entry) => entry.model === trimmedModel)) {
+    models.unshift({
+      model: trimmedModel,
+      displayName: `${trimmedModel} (unlisted)`,
+      connectionId: connection.connectionId,
+      source: connection.kind,
+    });
+    return { connection, models, unlisted: true };
+  }
+  return { connection, models, unlisted: false };
+}
+
+export function resolveActiveBinding(input: {
+  sessionId: string | null;
+  pendingBinding: PendingBinding | null;
+  currentConnectionId: string | null;
+  currentModel: string | null;
+  connections: ConnectionOption[];
+  defaultConnectionId: string | null;
+  providerEffectiveDefault?: EffectiveConnectionSummary | null;
+}): { connectionId: string | null; model: string | null } {
+  const findConn = (id: string | null | undefined): ConnectionOption | null => {
+    const norm = normalizeConnectionId(id);
+    if (!norm) return null;
+    return input.connections.find((item) => item.connectionId.toLowerCase() === norm.toLowerCase()) ?? null;
+  };
+
+  if (!input.sessionId && input.pendingBinding) {
+    const pendingConn = findConn(input.pendingBinding.connectionId);
+    if (pendingConn || input.connections.length === 0) {
+      return {
+        connectionId: pendingConn?.connectionId ?? normalizeConnectionId(input.pendingBinding.connectionId),
+        model: input.pendingBinding.model,
+      };
+    }
+  }
+
+  if (input.sessionId) {
+    const connId = normalizeConnectionId(input.currentConnectionId)
+      ?? normalizeConnectionId(input.defaultConnectionId)
+      ?? input.connections[0]?.connectionId
+      ?? input.providerEffectiveDefault?.connectionId
+      ?? null;
+    const conn = findConn(connId);
+    const model = input.currentModel
+      ?? pickModelForConnectionSwitch(conn)
+      ?? input.providerEffectiveDefault?.defaultModel
+      ?? null;
+    return { connectionId: conn?.connectionId ?? connId, model };
+  }
+
+  const defaultConn = findConn(input.defaultConnectionId)
+    ?? findConn(input.providerEffectiveDefault?.connectionId)
+    ?? findConn(input.currentConnectionId)
+    ?? input.connections[0]
+    ?? null;
+  if (defaultConn) {
+    const matchesCurrent = input.currentConnectionId
+      && normalizeConnectionId(input.currentConnectionId)?.toLowerCase() === defaultConn.connectionId.toLowerCase();
+    const model = (matchesCurrent && input.currentModel)
+      ? input.currentModel
+      : pickModelForConnectionSwitch(defaultConn);
+    return { connectionId: defaultConn.connectionId, model };
+  }
+  return {
+    connectionId: normalizeConnectionId(input.providerEffectiveDefault?.connectionId ?? input.currentConnectionId),
+    model: input.providerEffectiveDefault?.defaultModel ?? input.currentModel ?? null,
+  };
+}
+
+/**
+ * Resolves the binding that must be unconditionally pinned via `model/set` right after `session/create` (R2).
+ */
+export function resolveInitialSessionBinding(input: {
+  pendingBinding: PendingBinding | null;
+  currentConnectionId: string | null;
+  currentModel: string | null;
+  connections: ConnectionOption[];
+  providerEffectiveDefault?: EffectiveConnectionSummary | null;
+}): PendingBinding | null {
+  if (input.pendingBinding && input.pendingBinding.connectionId && input.pendingBinding.model) {
+    return {
+      connectionId: normalizeConnectionId(input.pendingBinding.connectionId) ?? input.pendingBinding.connectionId,
+      model: input.pendingBinding.model,
+    };
+  }
+  const effectiveId = normalizeConnectionId(input.providerEffectiveDefault?.connectionId)
+    ?? normalizeConnectionId(input.currentConnectionId)
+    ?? input.connections[0]?.connectionId
+    ?? null;
+  if (!effectiveId) return null;
+  const conn = input.connections.find((item) => item.connectionId.toLowerCase() === effectiveId.toLowerCase()) ?? null;
+  const model = pickModelForConnectionSwitch(conn)
+    ?? (input.providerEffectiveDefault?.connectionId?.toLowerCase() === effectiveId.toLowerCase()
+      ? input.providerEffectiveDefault?.defaultModel
+      : null)
+    ?? (normalizeConnectionId(input.currentConnectionId)?.toLowerCase() === effectiveId.toLowerCase()
+      ? input.currentModel
+      : null)
+    ?? null;
+  if (!model) return null;
+  return { connectionId: conn?.connectionId ?? effectiveId, model };
+}

@@ -43,13 +43,17 @@ import { HomeDataClient } from './home/HomeDataClient';
 import { CompletionNotifier, normalizeNotifySessions, normalizeNotifyTarget, notifyHandshakeText, notifySessionKey, type NotifyTarget } from './notifications/CompletionNotifier';
 import { probeModels } from './providers/ProviderProbe';
 import {
+  blankStore,
   deleteProfile,
+  extractHost,
   fallbackConnection,
   loadProviderStore,
   providersFile,
+  renameProfile,
   saveProviderStore,
   setDefaultConnection,
   storeView,
+  toProfileView,
   upsertProfile,
   type ProviderDraft,
 } from './providers/ProviderStore';
@@ -446,9 +450,21 @@ function buildWorkspaceSummaries(): WorkspaceSessionSummary[] {
 function authStatus(): AuthStatus { return authStatusOf(loadAuthEntries()); }
 function listAuthServers(): AuthServerEntry[] { return authServersOf(loadAuthEntries()); }
 
+type ProviderReloadState = 'reloaded' | 'pending' | 'no_engine';
+
 function providerListView(): Record<string, unknown> {
   const loaded = loadProviderStore();
-  return { ...storeView(loaded.store, providersFile(), loaded.error), signedIn: authStatus().loggedIn };
+  const status = authStatus();
+  const activeServerHost = status.loggedIn ? extractHost(status.serverUrl) : null;
+  return storeView(loaded.store, providersFile(), loaded.error, {
+    signedIn: status.loggedIn,
+    activeServerHost,
+    pendingReloadWorkspaces: [...providerPendingReload],
+  }) as unknown as Record<string, unknown>;
+}
+
+function notifyProvidersChanged(reason: string, reloadState?: ProviderReloadState): void {
+  send('providers:changed', reloadState ? { reason, reloadState } : { reason });
 }
 
 function usableProviderDefault(defaultConnection: string | null | undefined, hasProfile: (id: string) => boolean, signedIn: boolean): boolean {
@@ -470,10 +486,10 @@ function trackProviderTurnStatus(workspace: string, method: string, params: Reco
     return;
   }
   providerRunningSessions.delete(workspace);
-  if (providerPendingReload.has(workspace)) void applyProviderReload(workspace);
+  if (providerPendingReload.has(workspace)) void applyProviderReload(workspace, true);
 }
 
-async function applyProviderReload(workspace: string): Promise<boolean> {
+async function applyProviderReload(workspace: string, notifyAfterReload = false): Promise<boolean> {
   if (providerReloadInFlight.has(workspace)) return false;
   providerReloadInFlight.add(workspace);
   try {
@@ -494,6 +510,7 @@ async function applyProviderReload(workspace: string): Promise<boolean> {
       }
       providerPendingReload.delete(workspace);
       send('engine:reloaded', { workspace });
+      if (notifyAfterReload) notifyProvidersChanged('reloaded', 'reloaded');
       return true;
     });
   } finally {
@@ -502,13 +519,25 @@ async function applyProviderReload(workspace: string): Promise<boolean> {
 }
 
 /** Applies a provider edit: idle engines restart now, busy ones after their last turn ends. */
-async function reloadEnginesForProviderChange(): Promise<void> {
-  if (!supervisor) return;
-  for (const workspace of supervisor.runningWorkspaces()) {
+async function reloadEnginesForProviderChange(): Promise<ProviderReloadState> {
+  if (!supervisor) return 'no_engine';
+  const workspaces = supervisor.runningWorkspaces();
+  if (workspaces.length === 0) return 'no_engine';
+  let anyPending = false;
+  let anyReloaded = false;
+  for (const workspace of workspaces) {
     const running = providerRunningSessions.get(workspace);
-    if (running && running.size > 0) providerPendingReload.add(workspace);
-    else await applyProviderReload(workspace);
+    if (running && running.size > 0) {
+      providerPendingReload.add(workspace);
+      anyPending = true;
+    } else {
+      const reloaded = await applyProviderReload(workspace, false);
+      if (reloaded) anyReloaded = true;
+      else if (providerPendingReload.has(workspace)) anyPending = true;
+    }
   }
+  if (anyPending) return 'pending';
+  return anyReloaded ? 'reloaded' : 'no_engine';
 }
 
 /**
@@ -516,13 +545,14 @@ async function reloadEnginesForProviderChange(): Promise<void> {
  * safe-point rule: an engine with a running turn is reloaded after that turn instead of being
  * killed mid-flight.
  */
-function reloadEnginesAtSafePoint(): Promise<void> {
-  return reloadEnginesForProviderChange();
+async function reloadEnginesAtSafePoint(): Promise<void> {
+  await reloadEnginesForProviderChange();
 }
 
 function savedProviderKey(store: ReturnType<typeof loadProviderStore>['store'], idOrType: string | null | undefined): string | null {
   if (!idOrType) return null;
-  const profile = store.profiles.find((item) => item.id === idOrType || item.type === idOrType);
+  const target = idOrType.trim().toLowerCase();
+  const profile = store.profiles.find((item) => item.id.toLowerCase() === target || (item.type ?? '').toLowerCase() === target);
   return profile?.apiKey ?? null;
 }
 
@@ -654,7 +684,9 @@ async function loginViaBrowser(serverUrl: string, insecure: boolean): Promise<Au
   providerRunningSessions.clear();
   providerPendingReload.clear();
   await supervisor?.shutdownAll();
-  return authStatus();
+  const next = authStatus();
+  notifyProvidersChanged('auth:login');
+  return next;
 }
 async function loginWithApiKey(serverUrl: string, apiKey: string, insecure: boolean): Promise<AuthStatus> {
   const profile = await fetchUserProfile(serverUrl, apiKey, insecure);
@@ -667,7 +699,9 @@ async function loginWithApiKey(serverUrl: string, apiKey: string, insecure: bool
   providerRunningSessions.clear();
   providerPendingReload.clear();
   await supervisor?.shutdownAll();
-  return authStatus();
+  const next = authStatus();
+  notifyProvidersChanged('auth:login');
+  return next;
 }
 function saveSettings(): void {
   try {
@@ -1226,7 +1260,9 @@ function registerIpc(): void {
     providerRunningSessions.clear();
     providerPendingReload.clear();
     await supervisor?.shutdownAll();
-    return authStatus();
+    const next = authStatus();
+    notifyProvidersChanged('auth:switch');
+    return next;
   });
   ipcMain.handle('auth:login', async (_event, serverUrl: string, insecure: boolean) => {
     const normalized = normalizeServerUrl(serverUrl ?? '');
@@ -1256,7 +1292,9 @@ function registerIpc(): void {
     providerRunningSessions.clear();
     providerPendingReload.clear();
     await supervisor?.shutdownAll();
-    return authStatus();
+    const next = authStatus();
+    notifyProvidersChanged('auth:logout');
+    return next;
   });
   ipcMain.handle('providers:list', () => providerListView());
   ipcMain.handle('providers:save', async (_event, payload: { profile: ProviderDraft; apiKey?: string | null; clearApiKey?: boolean; makeDefault?: boolean }) => {
@@ -1270,8 +1308,9 @@ function registerIpc(): void {
         store.default = profile.id;
       }
       saveProviderStore(store);
-      await reloadEnginesForProviderChange();
-      return { ok: true, ...providerListView() };
+      const reloadState = await reloadEnginesForProviderChange();
+      notifyProvidersChanged('save', reloadState);
+      return { ok: true, reloadState, profile: toProfileView(profile), ...providerListView() };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -1286,37 +1325,60 @@ function registerIpc(): void {
         store.default = fallbackConnection(store, authStatus().loggedIn);
       }
       saveProviderStore(store);
-      await reloadEnginesForProviderChange();
-      return { ok: true, ...providerListView() };
+      const reloadState = await reloadEnginesForProviderChange();
+      notifyProvidersChanged('delete', reloadState);
+      return { ok: true, reloadState, ...providerListView() };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
-  ipcMain.handle('providers:setDefault', async (_event, connection: string) => {
+  ipcMain.handle('providers:setDefault', async (_event, connectionId: string) => {
     try {
-      if (String(connection ?? '') === 'server' && !authStatus().loggedIn) {
+      if (String(connectionId ?? '').trim().toLowerCase() === 'server' && !authStatus().loggedIn) {
         return { ok: false, error: 'sign in to core-ai-server before using it as the default connection' };
       }
       const loaded = loadProviderStore();
       if (loaded.error) return { ok: false, error: loaded.error };
       const store = loaded.store;
-      setDefaultConnection(store, String(connection ?? ''));
+      setDefaultConnection(store, String(connectionId ?? ''));
       saveProviderStore(store);
-      await reloadEnginesForProviderChange();
-      return { ok: true, ...providerListView() };
+      const reloadState = await reloadEnginesForProviderChange();
+      notifyProvidersChanged('setDefault', reloadState);
+      return { ok: true, reloadState, ...providerListView() };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle('providers:rename', async (_event, payload: { id: string; newId: string; clearReasoningEffortMap?: boolean; addLegacyAlias?: boolean; newPreset?: string | null; newLabel?: string }) => {
+    try {
+      const loaded = loadProviderStore();
+      if (loaded.error) return { ok: false, error: loaded.error };
+      const store = loaded.store;
+      const renamed = renameProfile(store, String(payload?.id ?? ''), String(payload?.newId ?? ''), {
+        clearReasoningEffortMap: payload?.clearReasoningEffortMap === true,
+        addLegacyAlias: payload?.addLegacyAlias !== false,
+        newPreset: payload?.newPreset,
+        newLabel: payload?.newLabel,
+      });
+      saveProviderStore(store);
+      const reloadState = await reloadEnginesForProviderChange();
+      notifyProvidersChanged('rename', reloadState);
+      return { ok: true, reloadState, profile: toProfileView(renamed), ...providerListView() };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
   ipcMain.handle('providers:test', async (_event, payload: { id?: string; baseUrl?: string; apiKey?: string | null }) => {
     const loaded = loadProviderStore();
-    const baseUrl = payload?.baseUrl || loaded.store.profiles.find((profile) => profile.id === payload?.id)?.baseUrl || '';
+    const targetId = String(payload?.id ?? '').toLowerCase();
+    const baseUrl = payload?.baseUrl || loaded.store.profiles.find((profile) => profile.id.toLowerCase() === targetId)?.baseUrl || '';
     const apiKey = payload?.apiKey?.trim() ? payload.apiKey.trim() : savedProviderKey(loaded.store, payload?.id);
     return probeModels(baseUrl, apiKey);
   });
   ipcMain.handle('providers:discover', async (_event, payload: { id?: string; baseUrl?: string; apiKey?: string | null }) => {
     const loaded = loadProviderStore();
-    const baseUrl = payload?.baseUrl || loaded.store.profiles.find((profile) => profile.id === payload?.id)?.baseUrl || '';
+    const targetId = String(payload?.id ?? '').toLowerCase();
+    const baseUrl = payload?.baseUrl || loaded.store.profiles.find((profile) => profile.id.toLowerCase() === targetId)?.baseUrl || '';
     const apiKey = payload?.apiKey?.trim() ? payload.apiKey.trim() : savedProviderKey(loaded.store, payload?.id);
     return probeModels(baseUrl, apiKey);
   });
@@ -1324,8 +1386,10 @@ function registerIpc(): void {
     try {
       const file = providersFile();
       if (existsSync(file)) renameSync(file, `${file}.bad-${Date.now()}`);
-      saveProviderStore({ version: 1, default: null, serverModel: null, profiles: [] });
-      return { ok: true, ...providerListView() };
+      saveProviderStore(blankStore());
+      const reloadState = await reloadEnginesForProviderChange();
+      notifyProvidersChanged('reset', reloadState);
+      return { ok: true, reloadState, ...providerListView() };
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -1921,6 +1985,9 @@ function isBounds(value: unknown): value is BoundsPayload {
   return ['x', 'y', 'width', 'height'].every((key) => typeof bounds[key] === 'number' && Number.isFinite(bounds[key]));
 }
 
+// A dev/E2E instance must not share the packaged app's userData: the single-instance lock and
+// settings.json live there, and the second window would quit before it ever opened.
+if (process.env.CORE_AI_DESKTOP_USER_DATA) app.setPath('userData', path.resolve(process.env.CORE_AI_DESKTOP_USER_DATA));
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 else {

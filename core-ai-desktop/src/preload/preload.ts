@@ -28,10 +28,31 @@ contextBridge.exposeInMainWorld('coreai', {
   providerList: () => ipcRenderer.invoke('providers:list'),
   providerSave: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:save', payload),
   providerDelete: (id: string) => ipcRenderer.invoke('providers:delete', id),
-  providerSetDefault: (connection: string) => ipcRenderer.invoke('providers:setDefault', connection),
+  providerSetDefault: (connectionId: string) => ipcRenderer.invoke('providers:setDefault', connectionId),
+  providerRename: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:rename', payload),
   providerTest: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:test', payload),
   providerDiscover: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:discover', payload),
   providerReset: () => ipcRenderer.invoke('providers:reset'),
+  onProvidersChanged: (callback: (payload: { reason?: string; reloadState?: string }) => void) => {
+    const listener = (_event: unknown, payload: { reason?: string; reloadState?: string }) => callback(payload);
+    ipcRenderer.on('providers:changed', listener);
+    return () => ipcRenderer.removeListener('providers:changed', listener);
+  },
+  providers: {
+    list: () => ipcRenderer.invoke('providers:list'),
+    save: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:save', payload),
+    delete: (id: string) => ipcRenderer.invoke('providers:delete', id),
+    setDefault: (connectionId: string) => ipcRenderer.invoke('providers:setDefault', connectionId),
+    rename: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:rename', payload),
+    test: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:test', payload),
+    discover: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:discover', payload),
+    reset: () => ipcRenderer.invoke('providers:reset'),
+    onChanged: (callback: (payload: { reason?: string; reloadState?: string }) => void) => {
+      const listener = (_event: unknown, payload: { reason?: string; reloadState?: string }) => callback(payload);
+      ipcRenderer.on('providers:changed', listener);
+      return () => ipcRenderer.removeListener('providers:changed', listener);
+    },
+  },
   onEngineReloaded: (callback: (payload: { workspace?: string; revision?: number }) => void) => {
     const listener = (_event: unknown, payload: { workspace?: string; revision?: number }) => callback(payload);
     ipcRenderer.on('engine:reloaded', listener);
