@@ -3,6 +3,8 @@ package ai.core.server.web.sse;
 import ai.core.llm.LLMProviders;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.streaming.StreamingCallback;
+import ai.core.server.gateway.GatewayLLMProvider;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.sse.RawSseChannel;
 import ai.core.utils.JsonUtil;
@@ -83,7 +85,7 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
         var rawChannel = (RawSseChannel<Object>) channel;
 
         try {
-            llmProviders.getProvider().completionStream(completionRequest, new StreamingCallback() {
+            var callback = new StreamingCallback() {
                 @Override
                 public void onChunk(String chunk) {
                 }
@@ -92,7 +94,13 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
                 public void onRawData(String sseData) {
                     rawChannel.sendRawData(sseData);
                 }
-            }, null, false);
+            };
+            var provider = llmProviders.getProvider();
+            if (provider instanceof GatewayLLMProvider gatewayProvider) {
+                gatewayProvider.completionStream(completionRequest, callback, GatewayTrafficPlane.EXTERNAL);
+            } else {
+                provider.completionStream(completionRequest, callback, null, false);
+            }
         } catch (RuntimeException e) {
             // The upstream rejected the request (e.g. 400 context-length exceeded). The SSE response is
             // already committed as 200, so surface the real error to the client as an OpenAI-style error

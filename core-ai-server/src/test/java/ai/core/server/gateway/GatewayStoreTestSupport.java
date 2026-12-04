@@ -2,10 +2,15 @@ package ai.core.server.gateway;
 
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
+import ai.core.server.domain.GatewayRoutingPolicyConfig;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -52,6 +57,17 @@ public final class GatewayStoreTestSupport {
                     && !Boolean.FALSE.equals(model.enabled)
                     && Objects.equals(model.modelId, modelId));
         });
+        return store;
+    }
+
+    public static GatewayRoutingPolicyStore policyStore(GatewayRoutingPolicyConfig policy) {
+        var ref = new AtomicReference<>(policy);
+        var store = mock(GatewayRoutingPolicyStore.class);
+        when(store.get()).thenAnswer(invocation -> Optional.ofNullable(ref.get()));
+        doAnswer(invocation -> {
+            ref.set(invocation.getArgument(0));
+            return null;
+        }).when(store).save(any());
         return store;
     }
 

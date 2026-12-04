@@ -13,6 +13,7 @@ import ai.core.api.server.gateway.GatewayAvailableModelView;
 import ai.core.api.server.tool.ListToolsRequest;
 import ai.core.server.agent.AgentDefinitionService;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
@@ -326,7 +327,7 @@ public class SelfHarnessDispatcher {
     // mirrors AgentRunBuilder.resolveModel, so the builder reports the same default the runtime applies
     private String resolveDefaultChatModel() {
         var model = systemSettingsService.configuredLlmModel();
-        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId();
+        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT);
         if (model == null || model.isBlank()) model = systemSettingsService.llmModel();
         return model;
     }

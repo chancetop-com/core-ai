@@ -195,7 +195,7 @@ public class ImageEditService {
     }
 
     private ResolvedEdit requestedEdit(ImageEditRequest request) {
-        var route = routingEngine.route(request.model, GatewayEndpointType.IMAGE_EDIT);
+        var route = routingEngine.routeForAgent(request.model, GatewayEndpointType.IMAGE_EDIT);
         var capabilities = MediaProviderCapabilities.of(route.provider());
         if (capabilities.supportsMask()) return new ResolvedEdit(route, true);
         if (ANNOTATION.equals(request.maskFallback) && acceptsReferences(capabilities)) return new ResolvedEdit(route, false);
@@ -225,7 +225,7 @@ public class ImageEditService {
     /** A candidate that cannot route is skipped rather than fatal: it is one of several options. */
     private GatewayRoute routeOrNull(String model) {
         try {
-            return routingEngine.route(model, GatewayEndpointType.IMAGE_EDIT);
+            return routingEngine.routeForAgent(model, GatewayEndpointType.IMAGE_EDIT);
         } catch (BadRequestException e) {
             return null;
         }

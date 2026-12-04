@@ -115,9 +115,9 @@ class ImageEditServiceTest {
         service.mediaJobService = mediaJobService;
         service.routingEngine = routingEngine;
         service.systemSettingsService = systemSettingsService;
-        when(routingEngine.route("gpt-image-2", GatewayEndpointType.IMAGE_EDIT))
+        when(routingEngine.routeForAgent("gpt-image-2", GatewayEndpointType.IMAGE_EDIT))
             .thenReturn(route(provider("azure", "OPENAI_IMAGES"), "gpt-image-2"));
-        when(routingEngine.route("seedream-5-pro-image-to-image", GatewayEndpointType.IMAGE_EDIT))
+        when(routingEngine.routeForAgent("seedream-5-pro-image-to-image", GatewayEndpointType.IMAGE_EDIT))
             .thenReturn(route(provider("kie", "KIE"), "seedream/5-pro-image-to-image"));
     }
 

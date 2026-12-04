@@ -10,6 +10,7 @@ import ai.core.llm.domain.ResponseFormat;
 import ai.core.llm.providers.LLMStreamException;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.server.domain.GatewayModelConfig;
+import ai.core.server.domain.GatewayProviderConfig;
 import core.framework.http.HTTPClientException;
 
 import java.io.IOException;
@@ -18,9 +19,12 @@ import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+
+import static ai.core.server.gateway.GatewaySupport.hasText;
 
 /**
  * Failover policy for gateway model attempts.
@@ -57,6 +61,47 @@ final class GatewayModelFailover {
             if (cause instanceof IOException) return true;
         }
         return transientMessage(error.getMessage());
+    }
+
+    static boolean quota(Throwable error, List<String> keywords) {
+        if (error == null) return false;
+        for (var cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof CancellationException || cause instanceof InterruptedException) return false;
+        }
+        var normalizedKeywords = normalizedKeywords(keywords);
+        for (var cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HTTPClientException httpClientException && "INVALID_URL".equals(httpClientException.errorCode())) {
+                return false;
+            }
+            var statusCode = statusCode(cause.getMessage());
+            if (statusCode != null && (statusCode == 402 || statusCode == 429)) return true;
+            if (matchesQuotaKeyword(cause.getMessage(), normalizedKeywords)) return true;
+        }
+        return false;
+    }
+
+    static String providerKey(GatewayProviderConfig provider) {
+        if (provider == null) return null;
+        if (hasText(provider.id)) return provider.id;
+        return hasText(provider.name) ? provider.name : null;
+    }
+
+    private static List<String> normalizedKeywords(List<String> keywords) {
+        if (keywords == null || keywords.isEmpty()) return List.of();
+        var normalized = new ArrayList<String>(keywords.size());
+        for (var keyword : keywords) {
+            if (hasText(keyword)) normalized.add(keyword.trim().toLowerCase(Locale.ROOT));
+        }
+        return normalized;
+    }
+
+    private static boolean matchesQuotaKeyword(String message, List<String> normalizedKeywords) {
+        if (!hasText(message) || normalizedKeywords.isEmpty()) return false;
+        var lower = message.toLowerCase(Locale.ROOT);
+        for (var keyword : normalizedKeywords) {
+            if (lower.contains(keyword)) return true;
+        }
+        return false;
     }
 
     // a fallback must accept everything the request carries, otherwise the retry fails for a second reason
@@ -99,20 +144,35 @@ final class GatewayModelFailover {
         return false;
     }
 
-    private final Map<String, Long> unhealthyUntil = new ConcurrentHashMap<>();
+    private final Map<RouteHealthKey, Cooldown> unhealthyUntil = new ConcurrentHashMap<>();
 
-    boolean isUnhealthy(String modelId) {
-        if (modelId == null) return false;
-        var until = unhealthyUntil.get(modelId);
-        return until != null && until - System.nanoTime() > 0;
+    boolean isUnhealthy(String providerId, String modelId) {
+        return activeCooldown(providerId, modelId) != null;
     }
 
-    void recordFailure(String modelId) {
-        if (modelId != null) unhealthyUntil.put(modelId, System.nanoTime() + FAILURE_COOLDOWN.toNanos());
+    boolean isQuotaCooledDown(String providerId, String modelId) {
+        var cooldown = activeCooldown(providerId, modelId);
+        return cooldown != null && cooldown.quota();
     }
 
-    void recordSuccess(String modelId) {
-        if (modelId != null) unhealthyUntil.remove(modelId);
+    private Cooldown activeCooldown(String providerId, String modelId) {
+        if (!hasText(providerId) || !hasText(modelId)) return null;
+        var cooldown = unhealthyUntil.get(new RouteHealthKey(providerId, modelId));
+        if (cooldown == null || cooldown.untilNanos() - System.nanoTime() <= 0) return null;
+        return cooldown;
+    }
+
+    void recordFailure(String providerId, String modelId, boolean quota) {
+        if (hasText(providerId) && hasText(modelId)) {
+            unhealthyUntil.put(new RouteHealthKey(providerId, modelId),
+                    new Cooldown(System.nanoTime() + FAILURE_COOLDOWN.toNanos(), quota));
+        }
+    }
+
+    void recordSuccess(String providerId, String modelId) {
+        if (hasText(providerId) && hasText(modelId)) {
+            unhealthyUntil.remove(new RouteHealthKey(providerId, modelId));
+        }
     }
 
     /**
@@ -287,5 +347,13 @@ final class GatewayModelFailover {
             // restore a fresh copy: preprocessing mutates messages in place
             request.messages = copyMessages(messages);
         }
+    }
+
+    /**
+     * A cooldown remembers whether it came from a quota-class failure: only a quota cooldown justifies
+     * skipping the primary pool before any attempt, because QUOTA_ONLY overflow must not be triggered
+     * by an outage on the primary side.
+     */
+    private record Cooldown(long untilNanos, boolean quota) {
     }
 }

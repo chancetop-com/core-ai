@@ -3,7 +3,9 @@ package ai.core.server.gateway;
 import ai.core.api.server.gateway.GatewayAvailableModelView;
 import ai.core.decision.DecisionModelHint;
 import ai.core.server.domain.GatewayModelConfig;
+import ai.core.server.domain.GatewayPlaneRule;
 import ai.core.server.domain.GatewayProviderConfig;
+import ai.core.server.domain.GatewayRoutingPolicyConfig;
 import ai.core.tool.tools.MediaModelHint;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
@@ -15,12 +17,23 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.function.BiPredicate;
 
-import static ai.core.server.gateway.GatewayRouteSupport.prefixModel;
+import static ai.core.server.gateway.GatewayRouteSupport.addLegacyAvailableModel;
+import static ai.core.server.gateway.GatewayRouteSupport.addLegacyModel;
+import static ai.core.server.gateway.GatewayRouteSupport.availableModel;
+import static ai.core.server.gateway.GatewayRouteSupport.defaultModel;
+import static ai.core.server.gateway.GatewayRouteSupport.hints;
+import static ai.core.server.gateway.GatewayRouteSupport.resolveUpstreamModel;
 import static ai.core.server.gateway.GatewayRouteSupport.stripPrefix;
+import static ai.core.server.gateway.GatewayRouteSupport.supportsEndpoint;
 import static ai.core.server.gateway.GatewaySupport.hasText;
 
+/**
+ * Resolves gateway providers, models, and traffic-plane attempt plans from a short-lived snapshot.
+ *
+ * @author stephen
+ */
 public class GatewayRoutingEngine {
     // model/provider configs change rarely; short TTL keeps the proxy hot path off Mongo
     private static final long CACHE_TTL_NANOS = Duration.ofSeconds(5).toNanos();
@@ -29,7 +42,10 @@ public class GatewayRoutingEngine {
     GatewayProviderStore providerStore;
     @Inject
     GatewayModelStore modelStore;
+    @Inject
+    GatewayRoutingPolicyStore policyStore;
 
+    private final GatewayAttemptPlanner attemptPlanner = new GatewayAttemptPlanner();
     private volatile Snapshot cache;
 
     public List<GatewayPublishedModel> models() {
@@ -73,8 +89,45 @@ public class GatewayRoutingEngine {
         return data;
     }
 
-    public GatewayRoute route(String requestedModel, GatewayEndpointType endpoint) {
-        var snapshot = snapshot();
+    public GatewayAttemptPlan planAttempts(String requestedModel, GatewayEndpointType endpoint, GatewayTrafficPlane plane) {
+        return planAttempts(requestedModel, endpoint, plane, null, null, true);
+    }
+
+    GatewayAttemptPlan planAttempts(String requestedModel, GatewayEndpointType endpoint, GatewayTrafficPlane plane,
+                                    BiPredicate<String, String> isUnhealthy, boolean overflowAllowed) {
+        return planAttempts(requestedModel, endpoint, plane, isUnhealthy, null, overflowAllowed);
+    }
+
+    GatewayAttemptPlan planAttempts(String requestedModel, GatewayEndpointType endpoint, GatewayTrafficPlane plane,
+                                    BiPredicate<String, String> isUnhealthy, BiPredicate<String, String> isQuotaCooledDown,
+                                    boolean overflowAllowed) {
+        var options = new GatewayAttemptPlanner.PlanOptions(isUnhealthy, isQuotaCooledDown, overflowAllowed);
+        return attemptPlanner.plan(this, snapshot(), requestedModel, endpoint, plane, options);
+    }
+
+    public GatewayRoute routeForAgent(String requestedModel, GatewayEndpointType endpoint) {
+        var plan = planAttempts(requestedModel, endpoint, GatewayTrafficPlane.AGENT);
+        var first = plan.orderedAttempts().getFirst();
+        return new GatewayRoute(first.provider(), first.upstreamModel(), first.modelConfig());
+    }
+
+    boolean isPolicyActiveFor(GatewayEndpointType endpoint) {
+        return GatewayAttemptPlanner.isPolicyActiveFor(snapshot().policy(), endpoint);
+    }
+
+    GatewayRoutingPolicyConfig currentPolicy() {
+        return snapshot().policy();
+    }
+
+    GatewayPlaneRule planeRule(GatewayRoutingPolicyConfig policy, GatewayTrafficPlane plane) {
+        return GatewayAttemptPlanner.findRule(policy, plane);
+    }
+
+    GatewayRoute route(String requestedModel, GatewayEndpointType endpoint) {
+        return routeSnapshot(snapshot(), requestedModel, endpoint);
+    }
+
+    GatewayRoute routeSnapshot(Snapshot snapshot, String requestedModel, GatewayEndpointType endpoint) {
         if (snapshot.providers.isEmpty()) throw new BadRequestException("no enabled gateway providers configured");
         var registeredModels = registeredModels(snapshot, null);
         var endpointModels = registeredModels.stream()
@@ -107,7 +160,7 @@ public class GatewayRoutingEngine {
             if (modelExists) throw new BadRequestException("gateway model does not support endpoint, model=" + requestedModel
                     + ", endpoint=" + endpoint.id + ", registered=" + registeredEndpoints(registeredModels, requestedModel));
             // a disabled model must not be served by provider-prefix or provider-fallback routing either
-            if (isDisabled(requestedModel)) throw new BadRequestException("gateway model is disabled: " + requestedModel);
+            if (isDisabled(snapshot, requestedModel)) throw new BadRequestException("gateway model is disabled: " + requestedModel);
             // Anthropic clients send names the gateway does not register (Claude Code sends claude-*)
             var messagesFallback = endpoint == GatewayEndpointType.MESSAGES ? messagesFallbackRoute(endpointModels) : null;
             if (messagesFallback != null) return messagesFallback;
@@ -116,7 +169,7 @@ public class GatewayRoutingEngine {
         }
 
         if (!endpointModels.isEmpty()) {
-            var route = endpointModels.get(0);
+            var route = endpointModels.getFirst();
             return new GatewayRoute(route.provider, route.model.upstreamModel, route.model);
         }
         if (!registeredModels.isEmpty()) throw new BadRequestException("no enabled gateway model configured for endpoint: " + endpoint.id);
@@ -158,8 +211,7 @@ public class GatewayRoutingEngine {
     }
 
     /**
-     * Catalog view: only models that explicitly declare this endpoint. A model with no endpoint types
-     * stays routable on every endpoint for backwards compatibility, but a chat model must not be offered
+     * Catalog view: only models that explicitly declare this endpoint, so a chat model is not offered
      * as an image/video choice in the desktop settings or in a tool description.
      */
     public List<MediaModelHint> explicitMediaModelHints(GatewayEndpointType endpoint) {
@@ -171,7 +223,8 @@ public class GatewayRoutingEngine {
     public List<DecisionModelHint> decisionModelHints() {
         var hints = new LinkedHashMap<String, DecisionModelHint>();
         for (var route : registeredModels(snapshot(), GatewayEndpointType.DECISION)) {
-            hints.putIfAbsent(route.model.modelId, new DecisionModelHint(route.model.modelId, route.model.displayName, route.provider.name, route.model.upstreamModel));
+            hints.putIfAbsent(route.model.modelId, new DecisionModelHint(route.model.modelId, route.model.displayName,
+                    route.provider.name, route.model.upstreamModel));
         }
         return List.copyOf(hints.values());
     }
@@ -181,13 +234,6 @@ public class GatewayRoutingEngine {
         var snapshot = snapshot();
         return registeredModels(snapshot, null).isEmpty()
                 && snapshot.providers.stream().anyMatch(provider -> hasText(provider.defaultDecisionModel));
-    }
-
-    private List<MediaModelHint> hints(List<RegisteredGatewayModel> routes) {
-        return routes.stream()
-                .map(route -> new MediaModelHint(route.model.modelId, route.model.upstreamModel,
-                        route.provider.name == null ? null : route.provider.name, route.model.displayName))
-                .toList();
     }
 
     /**
@@ -205,8 +251,12 @@ public class GatewayRoutingEngine {
      * or a legacy provider-prefix route that silently keeps serving it.
      */
     public boolean isDisabled(String modelId) {
+        return isDisabled(snapshot(), modelId);
+    }
+
+    private boolean isDisabled(Snapshot snapshot, String modelId) {
         if (!hasText(modelId)) return false;
-        return snapshot().models.stream()
+        return snapshot.models.stream()
                 .anyMatch(model -> modelId.equals(model.modelId) && Boolean.FALSE.equals(model.enabled));
     }
 
@@ -232,14 +282,19 @@ public class GatewayRoutingEngine {
     }
 
     /**
-     * The gateway's default chat model id: the enabled chat.completions model marked default,
-     * or the highest-priority one when no default is marked. Null when the gateway has no
-     * routable chat model, so callers can fall back to their own configuration.
+     * The gateway's default chat model id for a plane: the enabled chat.completions model marked default,
+     * or the highest-priority one when no default is marked. Null when the gateway has no routable chat
+     * model, so callers can fall back to their own configuration.
      */
-    public String defaultChatModelId() {
+    public String defaultChatModelId(GatewayTrafficPlane plane) {
+        if (plane == null) throw new BadRequestException("traffic plane is required");
+        var snapshot = snapshot();
+        if (Boolean.TRUE.equals(snapshot.policy.enabled)) {
+            return attemptPlanner.defaultChatModelId(snapshot, plane);
+        }
         // both chat.completions and responses serve chat turns; a responses-only model (e.g. KIE
         // gpt-6.1-sol) is still a valid default for agents that leave the model unset
-        var models = registeredModels(snapshot(), null).stream()
+        var models = registeredModels(snapshot, null).stream()
                 .filter(route -> supportsEndpoint(route.model, GatewayEndpointType.CHAT_COMPLETIONS)
                         || supportsEndpoint(route.model, GatewayEndpointType.RESPONSES))
                 .toList();
@@ -283,10 +338,7 @@ public class GatewayRoutingEngine {
         return fallbacks;
     }
 
-    /**
-     * Same as {@link #fallbackModels(String)} for the exact model row that served the request,
-     * which matters when the same modelId is registered on several providers as failover routes.
-     */
+    /** Same as {@link #fallbackModels(String)} for the exact model row that served the request. */
     public List<GatewayModelConfig> fallbackModelsOf(GatewayModelConfig primary) {
         return fallbackModels(snapshot(), primary);
     }
@@ -299,9 +351,14 @@ public class GatewayRoutingEngine {
     private Snapshot snapshot() {
         var current = cache;
         if (current != null && System.nanoTime() - current.createdAt < CACHE_TTL_NANOS) return current;
-        var refreshed = new Snapshot(enabledProviders(), allModels(), System.nanoTime());
+        var refreshed = new Snapshot(enabledProviders(), allModels(), routingPolicy(), System.nanoTime());
         cache = refreshed;
         return refreshed;
+    }
+
+    private GatewayRoutingPolicyConfig routingPolicy() {
+        if (policyStore == null) return GatewayRoutingPolicyService.defaultPolicyConfig();
+        return policyStore.get().orElseGet(GatewayRoutingPolicyService::defaultPolicyConfig);
     }
 
     private List<String> registeredEndpoints(List<RegisteredGatewayModel> registeredModels, String modelId) {
@@ -362,7 +419,7 @@ public class GatewayRoutingEngine {
             }
         }
         if (!models.isEmpty()) {
-            var first = models.get(0);
+            var first = models.getFirst();
             return new GatewayRoute(first.provider, first.model.upstreamModel, first.model);
         }
         throw new BadRequestException("model is required");
@@ -379,69 +436,14 @@ public class GatewayRoutingEngine {
         return modelStore.listAll();
     }
 
-    private void addLegacyModel(List<GatewayPublishedModel> data, Set<String> seen, GatewayProviderConfig provider, String model) {
-        if (!hasText(model)) return;
-        var modelId = prefixModel(stripPrefix(model, provider.modelPrefix), provider.modelPrefix);
-        if (seen.add(modelId)) data.add(new GatewayPublishedModel(modelId, provider.name, null));
-    }
-
-    private void addLegacyAvailableModel(List<GatewayAvailableModelView> data, Set<String> seen, GatewayProviderConfig provider, String model, String endpointType) {
-        if (!hasText(model)) return;
-        var view = new GatewayAvailableModelView();
-        view.modelId = prefixModel(stripPrefix(model, provider.modelPrefix), provider.modelPrefix);
-        view.providerName = provider.name;
-        view.endpointTypes = List.of(endpointType);
-        if (seen.add(view.modelId)) data.add(view);
-    }
-
-    private GatewayAvailableModelView availableModel(RegisteredGatewayModel route) {
-        var view = new GatewayAvailableModelView();
-        view.modelId = route.model.modelId;
-        view.displayName = route.model.displayName;
-        view.providerName = route.provider.name;
-        view.endpointTypes = route.model.endpointTypes;
-        view.contextWindow = route.model.contextWindow;
-        view.supportsVision = route.model.supportsVision;
-        view.supportsVideo = route.model.supportsVideo;
-        view.supportsFile = route.model.supportsFile;
-        view.reasoningEfforts = route.model.reasoningEfforts;
-        return view;
-    }
-
-    private String defaultModel(GatewayProviderConfig provider, GatewayEndpointType endpoint) {
-        return switch (endpoint) {
-            case CHAT_COMPLETIONS, MESSAGES -> provider.defaultChatModel;
-            case RESPONSES -> provider.defaultResponsesModel;
-            case IMAGE_GENERATION, IMAGE_EDIT -> provider.defaultImageModel;
-            case VIDEO_GENERATION -> provider.defaultVideoModel;
-            case AUDIO_TRANSCRIPTION, AUDIO_SPEECH -> null; case DECISION -> provider.defaultDecisionModel;
-        };
-    }
-
     private GatewayRoute messagesFallbackRoute(List<RegisteredGatewayModel> endpointModels) {
         return endpointModels.stream().filter(route -> Boolean.TRUE.equals(route.model.messagesFallback))
                 .findFirst()
                 .map(route -> new GatewayRoute(route.provider, route.model.upstreamModel, route.model)).orElse(null);
     }
-    private boolean supportsEndpoint(GatewayModelConfig model, GatewayEndpointType endpoint) {
-        if (endpoint == GatewayEndpointType.DECISION) return model.endpointTypes != null && model.endpointTypes.contains(endpoint.id);
-        if (model.endpointTypes == null || model.endpointTypes.isEmpty()) return true;
-        if (endpoint == GatewayEndpointType.MESSAGES) {
-            // the messages surface is an Anthropic client protocol: any chat-capable model can serve
-            // it (the proxy bridges the request to that model's chat transport), not only native
-            // anthropic models registered on the messages endpoint
-            return model.endpointTypes.contains(GatewayModelService.ENDPOINT_MESSAGES)
-                    || model.endpointTypes.contains(GatewayModelService.ENDPOINT_CHAT_COMPLETIONS);
-        }
-        return model.endpointTypes.contains(endpoint.id);
-    }
-    private String resolveUpstreamModel(String requestedModel, GatewayProviderConfig provider, GatewayEndpointType endpoint) {
-        var upstreamModel = requestedModel.substring(provider.modelPrefix.length());
-        if (!upstreamModel.isBlank()) return upstreamModel;
-        var model = defaultModel(provider, endpoint);
-        if (!hasText(model)) throw new BadRequestException("model is required after gateway prefix: " + provider.modelPrefix);
-        return model;
-    }
+
     record RegisteredGatewayModel(GatewayModelConfig model, GatewayProviderConfig provider) { }
-    private record Snapshot(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models, long createdAt) { }
+
+    record Snapshot(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models,
+                    GatewayRoutingPolicyConfig policy, long createdAt) { }
 }

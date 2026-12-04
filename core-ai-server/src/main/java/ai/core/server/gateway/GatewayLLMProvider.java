@@ -10,7 +10,6 @@ import ai.core.llm.domain.Content;
 import ai.core.llm.domain.EmbeddingRequest;
 import ai.core.llm.domain.EmbeddingResponse;
 import ai.core.llm.domain.Message;
-import ai.core.llm.domain.ReasoningEffort;
 import ai.core.llm.domain.RerankingRequest;
 import ai.core.llm.domain.RerankingResponse;
 import ai.core.llm.domain.ResponseFormat;
@@ -27,7 +26,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,47 +46,13 @@ import static ai.core.server.trace.TraceAttribute.GEN_AI_RESOLVED_MODEL;
 public class GatewayLLMProvider extends LLMProvider {
     private static final Logger LOGGER = LoggerFactory.getLogger(GatewayLLMProvider.class);
     private static final int MAX_CACHED_UPSTREAM_PROVIDERS = 32;
-    private static final List<String> REASONING_EFFORT_ORDER = List.of("minimal", "low", "medium", "high", "xhigh", "max");
-
-    private static String resolveReasoningEffort(ReasoningEffort effort, List<String> supported) {
-        if (supported == null || supported.isEmpty()) return null;
-        var ranked = supported.stream()
-                .filter(value -> value != null && !"none".equalsIgnoreCase(value))
-                .sorted(Comparator.comparingInt(GatewayLLMProvider::rank))
-                .toList();
-        // a none-only declaration is sent explicitly: some upstreams (e.g. Azure gpt-6-luna on
-        // chat completions) reject function tools unless reasoning_effort is literally "none",
-        // while an omitted field falls back to the model's default reasoning instead
-        if (ranked.isEmpty()) return "none";
-        if (effort == null || effort == ReasoningEffort.NONE) return null;
-        if (effort == ReasoningEffort.MAX) return ranked.getLast();
-        var target = rank(effort);
-        return ranked.stream().filter(value -> rank(value) >= target).findFirst().orElse(ranked.getLast());
-    }
-
-    private static int rank(ReasoningEffort effort) {
-        return switch (effort) {
-            case NONE -> -1;
-            case LOW -> REASONING_EFFORT_ORDER.indexOf("low");
-            case HIGH -> REASONING_EFFORT_ORDER.indexOf("high");
-            case MAX -> REASONING_EFFORT_ORDER.size();
-        };
-    }
-
-    private static int rank(String value) {
-        var index = REASONING_EFFORT_ORDER.indexOf(value);
-        return index < 0 ? REASONING_EFFORT_ORDER.size() : index;
-    }
-
-    private static boolean declaresReasoningLevel(List<String> efforts) {
-        if (efforts == null) return false;
-        return efforts.stream().anyMatch(value -> value != null && !"none".equalsIgnoreCase(value));
-    }
+    private static final ThreadLocal<GatewayTrafficPlane> ACTIVE_PLANE = new ThreadLocal<>();
 
     private final GatewayRoutingEngine routingEngine;
     private final GatewaySecretProtector secretProtector;
     private final LLMProvider fallback;
     private final GatewayModelFailover failover = new GatewayModelFailover();
+    private final GatewayPolicyAttemptExecutor policyExecutor;
     private final Map<String, LiteLLMProvider> upstreamProviders = new ConcurrentHashMap<>();
     private final Map<String, ai.core.media.GoogleAccessTokenProvider> vertexTokenProviders = new ConcurrentHashMap<>();
 
@@ -97,14 +61,25 @@ public class GatewayLLMProvider extends LLMProvider {
         this.routingEngine = routingEngine;
         this.secretProtector = secretProtector;
         this.fallback = fallback;
+        this.policyExecutor = new GatewayPolicyAttemptExecutor(routingEngine, failover);
     }
 
-    /**
-     * Deferred on purpose: the base template calls preprocess before doCompletionStream,
-     * when request.model is still the gateway alias. Model-specific request rewrites
-     * (o1 system-role conversion, model-level temperature) must run against the real upstream
-     * model name, so doCompletionStream applies {@link #applyPreprocess} after routing.
-     */
+    public CompletionResponse completionStream(CompletionRequest request, StreamingCallback callback, GatewayTrafficPlane plane) {
+        var previous = ACTIVE_PLANE.get();
+        ACTIVE_PLANE.set(plane);
+        try {
+            return super.completionStream(request, callback, null, false);
+        } finally {
+            if (previous == null) ACTIVE_PLANE.remove();
+            else ACTIVE_PLANE.set(previous);
+        }
+    }
+
+    GatewayTrafficPlane currentPlane() {
+        var plane = ACTIVE_PLANE.get();
+        return plane == null ? GatewayTrafficPlane.AGENT : plane;
+    }
+
     @Override
     public void preprocess(CompletionRequest request) {
     }
@@ -120,9 +95,18 @@ public class GatewayLLMProvider extends LLMProvider {
         // without exception-driven routing attempts or log noise on every call
         if (!routingEngine.hasEnabledProviders()) return fallbackCompletionStream(request, callback);
         var endpoint = resolveEndpoint(request);
+        if (routingEngine.isPolicyActiveFor(endpointType(endpoint))) {
+            return policyExecutor.execute(this, request, callback, endpoint, currentPlane());
+        }
         var resolved = resolveRoute(request.model, endpoint);
         if (resolved == null) return fallbackCompletionStream(request, callback);
         return completionWithFailover(request, callback, endpoint, resolved);
+    }
+
+    private GatewayEndpointType endpointType(String endpoint) {
+        return GatewayModelService.ENDPOINT_RESPONSES.equals(endpoint)
+                ? GatewayEndpointType.RESPONSES
+                : GatewayEndpointType.CHAT_COMPLETIONS;
     }
 
     // FILE content (PDF attachments) is only expressible through the responses transport;
@@ -157,36 +141,16 @@ public class GatewayLLMProvider extends LLMProvider {
                 if (snapshot != null) snapshot.restore(request);
                 attemptEndpoint = attempt.responses() ? GatewayModelService.ENDPOINT_RESPONSES : endpoint;
                 var provider = attempt.route().provider();
-                var upstreamModel = attempt.route().upstreamModel();
-                // Persist the provider that actually serves this attempt on the LLM span, so trace
-                // analytics and pricing do not have to guess it from the (possibly duplicated) alias.
-                if (hasText(provider.id)) Span.current().setAttribute(GATEWAY_PROVIDER_ID, provider.id);
-                // the span's gen_ai.request.model keeps the caller's alias (frozen before failover);
-                // this attribute is the model that really answered once an attempt succeeded
-                var servedModel = modelId(attempt);
-                if (hasText(servedModel)) Span.current().setAttribute(GEN_AI_RESOLVED_MODEL, servedModel);
-                var upstream = upstreamProvider(provider, upstreamModel, attemptEndpoint);
-                request.setEndpoint(attemptEndpoint);
-                if ("gemini".equals(provider.type) && GatewaySupport.isVertexGeminiBaseUrl(provider.baseUrl)) {
-                    // Vertex short-lived OAuth tokens expire within the hour; refresh before every call
-                    upstream.updateCredentials(GatewaySupport.geminiOpenAiCompatibleUrl(provider), vertexTokenProvider(provider).accessToken());
-                    // Vertex OpenAI-compatible endpoints address models as google/{model}
-                    request.model = "google/" + upstreamModel;
-                } else {
-                    request.model = upstreamModel;
-                }
                 var modelId = modelId(attempt);
-                var modelConfig = attempt.route().model();
-                applyReasoningEffort(request, modelConfig);
-                applyResponseFormat(request, modelConfig);
-                applyPreprocess(request);
-                applyTemperature(request, modelConfig);
-                var response = upstream.delegateCompletionStream(request, attemptCallback);
-                failover.recordSuccess(modelId);
+                var target = new AttemptTarget(provider, attempt.route().upstreamModel(), attempt.route().model(), modelId, attemptEndpoint);
+                var response = executeAttempt(request, attemptCallback, target);
+                failover.recordSuccess(GatewayModelFailover.providerKey(provider), modelId);
                 return response;
             } catch (RuntimeException e) {
                 var modelId = modelId(attempt);
-                if (GatewayModelFailover.retryable(e)) failover.recordFailure(modelId);
+                if (GatewayModelFailover.retryable(e)) {
+                    failover.recordFailure(GatewayModelFailover.providerKey(attempt.route().provider()), modelId, false);
+                }
                 if (index == attempts.size() - 1 || !canFailover(e, callback, tracking)) throw e;
                 LOGGER.warn("gateway model failed before producing output, switching to fallback, model={}, fallback={}, attempt={}/{}, endpoint={}, error={}",
                         modelId, modelId(attempts.get(index + 1)), index + 1, attempts.size(), attemptEndpoint, e.getMessage());
@@ -196,6 +160,25 @@ public class GatewayLLMProvider extends LLMProvider {
             }
         }
         throw new IllegalStateException("gateway failover exhausted every attempt without a result");
+    }
+
+    CompletionResponse executeAttempt(CompletionRequest request, StreamingCallback attemptCallback, AttemptTarget target) {
+        var provider = target.provider();
+        if (hasText(provider.id)) Span.current().setAttribute(GATEWAY_PROVIDER_ID, provider.id);
+        if (hasText(target.servedModel())) Span.current().setAttribute(GEN_AI_RESOLVED_MODEL, target.servedModel());
+        var upstream = upstreamProvider(provider, target.upstreamModel(), target.endpoint());
+        request.setEndpoint(target.endpoint());
+        if ("gemini".equals(provider.type) && GatewaySupport.isVertexGeminiBaseUrl(provider.baseUrl)) {
+            upstream.updateCredentials(GatewaySupport.geminiOpenAiCompatibleUrl(provider), vertexTokenProvider(provider).accessToken());
+            request.model = "google/" + target.upstreamModel();
+        } else {
+            request.model = target.upstreamModel();
+        }
+        applyReasoningEffort(request, target.modelConfig());
+        applyResponseFormat(request, target.modelConfig());
+        applyPreprocess(request);
+        applyTemperature(request, target.modelConfig());
+        return upstream.delegateCompletionStream(request, attemptCallback);
     }
 
     private List<ResolvedRoute> attempts(CompletionRequest request, ResolvedRoute primary, String endpoint) {
@@ -222,7 +205,7 @@ public class GatewayLLMProvider extends LLMProvider {
         var healthy = new ArrayList<ResolvedRoute>();
         var unhealthy = new ArrayList<ResolvedRoute>();
         for (var attempt : attempts) {
-            if (failover.isUnhealthy(modelId(attempt))) {
+            if (failover.isUnhealthy(GatewayModelFailover.providerKey(attempt.route().provider()), modelId(attempt))) {
                 unhealthy.add(attempt);
             } else {
                 healthy.add(attempt);
@@ -274,7 +257,7 @@ public class GatewayLLMProvider extends LLMProvider {
         if (request.tools == null || request.tools.isEmpty()) return false;
         var modelConfig = routingEngine.modelConfig(request.model);
         if (modelConfig == null) return false;
-        if (!declaresReasoningLevel(modelConfig.reasoningEfforts)) return false;
+        if (!GatewayReasoningEffort.declaresLevel(modelConfig.reasoningEfforts)) return false;
         return modelConfig.endpointTypes != null
                 && modelConfig.endpointTypes.contains(GatewayModelService.ENDPOINT_RESPONSES);
     }
@@ -286,7 +269,7 @@ public class GatewayLLMProvider extends LLMProvider {
         if (modelConfig == null || modelConfig.reasoningEfforts == null) return;
         var effort = request.reasoningEffort;
         request.reasoningEffort = null;
-        request.setReasoningEffortValue(resolveReasoningEffort(effort, modelConfig.reasoningEfforts));
+        request.setReasoningEffortValue(GatewayReasoningEffort.resolve(effort, modelConfig.reasoningEfforts));
     }
 
     // JSON-mode models (e.g. DeepSeek) reject response_format type json_schema; downgrade to
@@ -440,5 +423,9 @@ public class GatewayLLMProvider extends LLMProvider {
     }
 
     private record ResolvedRoute(GatewayRoute route, boolean responses) {
+    }
+
+    record AttemptTarget(GatewayProviderConfig provider, String upstreamModel, GatewayModelConfig modelConfig,
+                         String servedModel, String endpoint) {
     }
 }

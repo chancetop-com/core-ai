@@ -27,6 +27,7 @@ import ai.core.server.domain.DatasetType;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.skill.SkillToolAssembler;
 import ai.core.server.systemprompt.SystemPromptService;
@@ -77,7 +78,7 @@ class SubAgentAssemblerTest {
     @Test
     void blankModelFallsBackToSystemSettingsModel() {
         when(systemSettingsService.configuredLlmModel()).thenReturn("deepseek-flash");
-        when(assembler.gatewayRoutingEngine.defaultChatModelId()).thenReturn("deepseek-v4-flash");
+        when(assembler.gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT)).thenReturn("deepseek-v4-flash");
         var config = new SessionConfig();
         config.model = "";
 
@@ -88,7 +89,7 @@ class SubAgentAssemblerTest {
 
     @Test
     void blankModelFallsBackToGatewayDefaultWhenSystemSettingsUnset() {
-        when(assembler.gatewayRoutingEngine.defaultChatModelId()).thenReturn("deepseek-v4-flash");
+        when(assembler.gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT)).thenReturn("deepseek-v4-flash");
         var config = new SessionConfig();
         config.model = "   ";
 
@@ -99,7 +100,7 @@ class SubAgentAssemblerTest {
 
     @Test
     void blankModelFallsBackToLegacyConfigWhenGatewayHasNoDefault() {
-        when(assembler.gatewayRoutingEngine.defaultChatModelId()).thenReturn(null);
+        when(assembler.gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT)).thenReturn(null);
         when(systemSettingsService.llmModel()).thenReturn("deepseek/deepseek-v4-flash");
         var config = new SessionConfig();
         config.model = "   ";

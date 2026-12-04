@@ -16,6 +16,7 @@ import ai.core.server.domain.Dataset;
 import ai.core.server.domain.SchemaField;
 import ai.core.server.domain.SchemaFieldType;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.utils.JsonUtil;
@@ -139,7 +140,7 @@ public class LLMCallExecutor {
         var model = config != null ? config.model : fallback;
         // mirrors AgentRunBuilder.resolveModel: settings page model, then gateway default, then legacy config
         if (model == null || model.isBlank()) model = systemSettingsService.configuredLlmModel();
-        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId();
+        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT);
         if (model == null || model.isBlank()) model = systemSettingsService.llmModel();
         return model;
     }

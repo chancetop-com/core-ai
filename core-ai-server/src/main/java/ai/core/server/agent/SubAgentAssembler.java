@@ -15,6 +15,7 @@ import ai.core.server.dataset.DatasetService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.session.SessionDatasetHelper;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.skill.SkillToolAssembler;
@@ -267,7 +268,7 @@ public class SubAgentAssembler {
     // and the gateway default wins over the static provider default (which is a legacy prefixed name)
     private String resolveDefaultModel() {
         var model = systemSettingsService.configuredLlmModel();
-        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId();
+        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT);
         if (model == null || model.isBlank()) model = systemSettingsService.llmModel();
         return model;
     }

@@ -35,7 +35,7 @@ public class QualityDecisionGateway {
     public String currentRouteFingerprint(String modelAlias) {
         if (routingEngine == null) return null;
         try {
-            var route = routingEngine.route(modelAlias, ai.core.server.gateway.GatewayEndpointType.DECISION);
+            var route = routingEngine.routeForAgent(modelAlias, ai.core.server.gateway.GatewayEndpointType.DECISION);
             return route.fingerprint(modelAlias);
         } catch (RuntimeException e) {
             return null;

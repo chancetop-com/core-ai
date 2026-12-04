@@ -1,6 +1,8 @@
 package ai.core.server.gateway;
 
+import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.server.domain.GatewayModelConfig;
+import ai.core.server.domain.GatewayPlaneRule;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.tool.tools.MediaModelHint;
 import core.framework.web.exception.BadRequestException;
@@ -19,14 +21,14 @@ class GatewayRoutingEngineTest {
     void defaultChatModelIdPrefersMarkedDefault() {
         var engine = engine(List.of(model("a", false, 100), model("b", true, 200), model("c", false, 300)));
 
-        assertEquals("b", engine.defaultChatModelId());
+        assertEquals("b", engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
     }
 
     @Test
     void defaultChatModelIdFallsBackToHighestPriority() {
         var engine = engine(List.of(model("a", false, 100), model("b", false, 200)));
 
-        assertEquals("a", engine.defaultChatModelId());
+        assertEquals("a", engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
     }
 
     @Test
@@ -37,7 +39,7 @@ class GatewayRoutingEngineTest {
         videoOnly.endpointTypes = List.of("video.generations");
         var engine = engine(List.of(disabled, videoOnly, model("fallback", false, 300)));
 
-        assertEquals("fallback", engine.defaultChatModelId());
+        assertEquals("fallback", engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
     }
 
     @Test
@@ -45,7 +47,7 @@ class GatewayRoutingEngineTest {
         var responsesOnly = model("gpt-6.1-sol", false, 100);
         responsesOnly.endpointTypes = List.of("responses");
 
-        assertEquals("gpt-6.1-sol", engine(List.of(responsesOnly)).defaultChatModelId());
+        assertEquals("gpt-6.1-sol", engine(List.of(responsesOnly)).defaultChatModelId(GatewayTrafficPlane.AGENT));
     }
 
     @Test
@@ -54,7 +56,76 @@ class GatewayRoutingEngineTest {
         videoOnly.endpointTypes = List.of("video.generations");
         var engine = engine(List.of(videoOnly));
 
-        assertNull(engine.defaultChatModelId());
+        assertNull(engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
+    }
+
+    @Test
+    void defaultChatModelIdRestrictsToOfficialPoolWhenPolicyEnabledAndReloadsOnInvalidate() {
+        var coding = provider(null);
+        coding.id = "coding-1";
+        coding.name = "neolink";
+        coding.pool = GatewayRoutingConstants.POOL_CODING;
+        coding.poolPriority = 10L;
+
+        var official = provider(null);
+        official.id = "official-1";
+        official.name = "official";
+        official.pool = GatewayRoutingConstants.POOL_OFFICIAL;
+        official.poolPriority = 100L;
+
+        var codingDefault = model("coding-only", true, 10);
+        codingDefault.providerId = coding.id;
+        var officialModel = model("official-chat", false, 200);
+        officialModel.providerId = official.id;
+
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.FALSE;
+
+        var engine = new GatewayRoutingEngine();
+        engine.providerStore = GatewayStoreTestSupport.providerStore(List.of(coding, official));
+        engine.modelStore = GatewayStoreTestSupport.modelStore(List.of(codingDefault, officialModel));
+        engine.policyStore = GatewayStoreTestSupport.policyStore(policy);
+
+        // Policy disabled: matches legacy behavior (marked default wins regardless of pool)
+        assertEquals("coding-only", engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
+
+        // Enable policy and invalidate snapshot: AGENT now resolves only from official pool
+        var enabledPolicy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        enabledPolicy.enabled = Boolean.TRUE;
+        engine.policyStore.save(enabledPolicy);
+        engine.invalidate();
+
+        assertEquals("official-chat", engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
+    }
+
+    @Test
+    void defaultChatModelIdPrefersRuleDefaultInOfficialPoolWhenPolicyEnabled() {
+        var official = provider(null);
+        official.id = "official-1";
+        official.name = "official";
+        official.pool = GatewayRoutingConstants.POOL_OFFICIAL;
+
+        var firstOfficial = model("official-first", true, 100);
+        firstOfficial.providerId = official.id;
+        var secondOfficial = model("official-second", false, 300);
+        secondOfficial.providerId = official.id;
+
+        var customPolicy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        customPolicy.enabled = Boolean.TRUE;
+        var agentRule = new GatewayPlaneRule();
+        agentRule.plane = GatewayRoutingConstants.PLANE_AGENT;
+        agentRule.primaryPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
+        agentRule.overflowEnabled = Boolean.FALSE;
+        agentRule.overflowPools = List.of();
+        agentRule.defaultChatModelId = "official-second";
+        customPolicy.planes = List.of(customPolicy.planes.getFirst(), agentRule);
+
+        var engine = new GatewayRoutingEngine();
+        engine.providerStore = GatewayStoreTestSupport.providerStore(List.of(official));
+        engine.modelStore = GatewayStoreTestSupport.modelStore(List.of(firstOfficial, secondOfficial));
+        engine.policyStore = GatewayStoreTestSupport.policyStore(customPolicy);
+
+        assertEquals("official-second", engine.defaultChatModelId(GatewayTrafficPlane.AGENT));
     }
 
     @Test

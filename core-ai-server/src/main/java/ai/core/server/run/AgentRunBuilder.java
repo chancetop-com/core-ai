@@ -13,6 +13,7 @@ import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.gateway.ContextualMediaProvider;
 import ai.core.server.gateway.GatewayMediaProvider;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.gateway.MediaJobOwner;
 import ai.core.sandbox.Sandbox;
 import ai.core.telemetry.AgentTracer;
@@ -268,7 +269,7 @@ public class AgentRunBuilder {
         // the model configured on the settings page wins over the gateway default, the gateway default
         // wins over the legacy config; treat blank as unset since the UI clears the field to an empty string
         if (model == null || model.isBlank()) model = systemSettingsService.configuredLlmModel();
-        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId();
+        if (model == null || model.isBlank()) model = gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT);
         if (model == null || model.isBlank()) model = systemSettingsService.llmModel();
         return model;
     }

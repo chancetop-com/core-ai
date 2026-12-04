@@ -47,7 +47,7 @@ class GeminiVideoUnderstandingServiceTest {
         assertEquals("gemini-video", result.model());
         assertEquals("memory", result.fileCache());
         assertEquals(0, result.totalTokens());
-        verify(routing, never()).route(any(), any());
+        verify(routing, never()).routeForAgent(any(), any());
         verify(files, never()).ensureActive(any(), any(SessionAttachmentRef.class), any(), any(), any());
         verify(memory, never()).record(any(), any(), any(), any());
     }

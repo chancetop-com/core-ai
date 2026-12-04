@@ -1,6 +1,7 @@
 package ai.core.server.gateway;
 
 import ai.core.api.jsonschema.JsonSchema;
+import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.ModalitySupport;
 import ai.core.llm.domain.Choice;
@@ -16,9 +17,12 @@ import ai.core.llm.domain.Tool;
 import ai.core.llm.domain.ToolType;
 import ai.core.llm.domain.Usage;
 import ai.core.llm.providers.LiteLLMProvider;
+import ai.core.llm.streaming.DefaultStreamingCallback;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.server.domain.GatewayModelConfig;
+import ai.core.server.domain.GatewayPlaneRule;
 import ai.core.server.domain.GatewayProviderConfig;
+import ai.core.server.domain.GatewayRoutingPolicyConfig;
 import ai.core.server.run.ResponseSchemaConverter;
 import core.framework.http.HTTPClientException;
 import core.framework.web.exception.BadRequestException;
@@ -29,6 +33,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -668,6 +673,211 @@ class GatewayLLMProviderTest {
         assertFalse(autoGateway.createUpstreamProvider(provider, "deepseek-v4.1-flash-1017", null).config.isHttp1Only());
     }
 
+    @Test
+    void defaultsToAgentPlaneAndCleansUpThreadLocalAcrossNormalExceptionAndNestedCalls() {
+        var official = pooledProvider("official-1", "official", GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var coding = pooledProvider("coding-1", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "neolink-sonnet"));
+        var canonical = model("claude-sonnet", official.id, "official-sonnet");
+        var policy = enabledPolicy(GatewayRoutingConstants.MISSING_MODEL_ALLOW_OFFICIAL_DIRECT,
+                GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY, true);
+
+        var gateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(canonical), policy, null);
+        gateway.upstream(official.id).reply("official-sonnet", "from official");
+        gateway.upstream(coding.id).reply("neolink-sonnet", "from coding");
+
+        assertEquals(GatewayTrafficPlane.AGENT, gateway.currentPlane());
+
+        // Normal AGENT call
+        var agentResp = gateway.completion(request("claude-sonnet"));
+        assertEquals("from official", agentResp.choices.getFirst().message.content);
+        assertEquals(GatewayTrafficPlane.AGENT, gateway.currentPlane());
+
+        // Normal EXTERNAL call restores ThreadLocal to default AGENT after return
+        var externalResp = gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("from coding", externalResp.choices.getFirst().message.content);
+        assertEquals(GatewayTrafficPlane.AGENT, gateway.currentPlane());
+
+        // Exception inside EXTERNAL call still cleans up ThreadLocal
+        gateway.upstream(coding.id).fail("neolink-sonnet", new HTTPClientException(
+                "invalid sse response, statusCode=400, content-type=application/json", "HTTP_REQUEST_FAILED"));
+        assertThrows(RuntimeException.class,
+                () -> gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL));
+        assertEquals(GatewayTrafficPlane.AGENT, gateway.currentPlane());
+
+        // Nested EXTERNAL -> AGENT call restores outer EXTERNAL plane and cleans up completely afterwards
+        var observedPlanes = new ArrayList<GatewayTrafficPlane>();
+        gateway.upstream(coding.id).onCall("neolink-sonnet", () -> {
+            observedPlanes.add(gateway.currentPlane());
+            gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.AGENT);
+            observedPlanes.add(gateway.currentPlane());
+            return response("nested done");
+        });
+        gateway.upstream(official.id).onCall("official-sonnet", () -> {
+            observedPlanes.add(gateway.currentPlane());
+            return response("inner agent");
+        });
+        var nestedResp = gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("nested done", nestedResp.choices.getFirst().message.content);
+        assertEquals(List.of(GatewayTrafficPlane.EXTERNAL, GatewayTrafficPlane.AGENT, GatewayTrafficPlane.EXTERNAL), observedPlanes);
+        assertEquals(GatewayTrafficPlane.AGENT, gateway.currentPlane());
+    }
+
+    @Test
+    void policyEnabledExternalOverflowsOnQuotaErrorAndCoolsDownCodingWithoutAffectingAgent() {
+        var official = pooledProvider("official-1", "official", GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var coding = pooledProvider("coding-1", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "neolink-sonnet"));
+        var canonical = model("claude-sonnet", official.id, "official-sonnet");
+        var policy = enabledPolicy(GatewayRoutingConstants.MISSING_MODEL_ALLOW_OFFICIAL_DIRECT,
+                GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY, true);
+
+        var gateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(canonical), policy, null);
+        gateway.upstream(coding.id).fail("neolink-sonnet", new HTTPClientException(
+                "invalid sse response, statusCode=429, content-type=application/json", "HTTP_REQUEST_FAILED"));
+        gateway.upstream(official.id).reply("official-sonnet", "served by official");
+
+        var first = gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("served by official", first.choices.getFirst().message.content);
+        assertEquals(List.of("neolink-sonnet"), gateway.upstream(coding.id).calledModels);
+        assertEquals(List.of("official-sonnet"), gateway.upstream(official.id).calledModels);
+
+        // Second EXTERNAL call during cooldown bypasses coding directly (zero extra 429 RTT)
+        var second = gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("served by official", second.choices.getFirst().message.content);
+        assertEquals(List.of("neolink-sonnet"), gateway.upstream(coding.id).calledModels);
+        assertEquals(List.of("official-sonnet", "official-sonnet"), gateway.upstream(official.id).calledModels);
+
+        // AGENT call uses official cleanly without being cooled down by coding's 429
+        var agentResp = gateway.completion(request("claude-sonnet"));
+        assertEquals("served by official", agentResp.choices.getFirst().message.content);
+        assertEquals(List.of("official-sonnet", "official-sonnet", "official-sonnet"), gateway.upstream(official.id).calledModels);
+    }
+
+    @Test
+    void policyEnabledRespectsOverflowTriggerAndNeverCrossesPoolForAgentOrAfterOutput() {
+        var official = pooledProvider("official-1", "official", GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var coding = pooledProvider("coding-1", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "neolink-sonnet"));
+        var canonical = model("claude-sonnet", official.id, "official-sonnet");
+
+        // QUOTA_ONLY: 503 outage must NOT cross to official
+        var quotaOnlyPolicy = enabledPolicy(GatewayRoutingConstants.MISSING_MODEL_STRICT,
+                GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY, true);
+        var quotaOnlyGateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(canonical), quotaOnlyPolicy, null);
+        quotaOnlyGateway.upstream(coding.id).fail("neolink-sonnet", unavailable());
+        quotaOnlyGateway.upstream(official.id).reply("official-sonnet", "should not run");
+
+        assertThrows(RuntimeException.class, () -> quotaOnlyGateway.completionStream(
+                request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL));
+        assertEquals(List.of("neolink-sonnet"), quotaOnlyGateway.upstream(coding.id).calledModels);
+        assertTrue(quotaOnlyGateway.upstream(official.id).calledModels.isEmpty());
+
+        // An outage cooldown must not pre-empt overflow on the next call either: QUOTA_ONLY never crosses pool
+        assertThrows(RuntimeException.class, () -> quotaOnlyGateway.completionStream(
+                request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL));
+        assertEquals(List.of("neolink-sonnet", "neolink-sonnet"), quotaOnlyGateway.upstream(coding.id).calledModels);
+        assertTrue(quotaOnlyGateway.upstream(official.id).calledModels.isEmpty());
+
+        // QUOTA_AND_OUTAGE: 503 outage DOES cross to official
+        var outagePolicy = enabledPolicy(GatewayRoutingConstants.MISSING_MODEL_STRICT,
+                GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_AND_OUTAGE, true);
+        var outageGateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(canonical), outagePolicy, null);
+        outageGateway.upstream(coding.id).fail("neolink-sonnet", unavailable());
+        outageGateway.upstream(official.id).reply("official-sonnet", "overflow on outage");
+
+        var outageResp = outageGateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("overflow on outage", outageResp.choices.getFirst().message.content);
+
+        // Once output was emitted on coding, even a quota error must NOT switch pools
+        var emittedGateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(canonical), quotaOnlyPolicy, null);
+        emittedGateway.upstream(coding.id).emitThenFail("neolink-sonnet", "partial", new HTTPClientException(
+                "invalid sse response, statusCode=429, content-type=application/json", "HTTP_REQUEST_FAILED"));
+        emittedGateway.upstream(official.id).reply("official-sonnet", "should not run");
+
+        assertThrows(RuntimeException.class, () -> emittedGateway.completionStream(
+                request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL));
+        assertTrue(emittedGateway.upstream(official.id).calledModels.isEmpty());
+
+        // AGENT never crosses pool to coding when official fails with 429
+        var agentGateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(canonical), quotaOnlyPolicy, null);
+        agentGateway.upstream(official.id).fail("official-sonnet", new HTTPClientException(
+                "invalid sse response, statusCode=429, content-type=application/json", "HTTP_REQUEST_FAILED"));
+        agentGateway.upstream(coding.id).reply("neolink-sonnet", "should not run");
+
+        assertThrows(RuntimeException.class, () -> agentGateway.completion(request("claude-sonnet")));
+        assertTrue(agentGateway.upstream(coding.id).calledModels.isEmpty());
+    }
+
+    @Test
+    void policyEnabledHandlesMissingModelDirectAndBlocksStaticFallback() {
+        var official = pooledProvider("official-1", "official", GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var coding = pooledProvider("coding-1", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("shared", "neolink-shared"));
+        var shared = model("shared", official.id, "official-shared");
+        var officialOnly = model("o3-pro", official.id, "official-o3-pro");
+        var staticFallback = new CapturingLiteLLMProvider(new LLMProviderConfig(null, null, null),
+                "https://static.example.com", "static answer");
+
+        var directPolicy = enabledPolicy(GatewayRoutingConstants.MISSING_MODEL_ALLOW_OFFICIAL_DIRECT,
+                GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY, true);
+        var directGateway = scriptedGatewayWithPolicy(List.of(official, coding), List.of(shared, officialOnly),
+                directPolicy, staticFallback);
+        directGateway.upstream(official.id).reply("official-o3-pro", "direct official");
+
+        var resp = directGateway.completionStream(request("o3-pro"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("direct official", resp.choices.getFirst().message.content);
+        assertNull(staticFallback.capturedModel);
+
+        // Unknown model under active policy must throw 400 and never fall back to static provider
+        assertThrows(BadRequestException.class, () -> directGateway.completionStream(
+                request("completely-unknown"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL));
+        assertNull(staticFallback.capturedModel);
+    }
+
+    private ScriptedGateway scriptedGatewayWithPolicy(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models,
+                                                      GatewayRoutingPolicyConfig policy, LiteLLMProvider fallback) {
+        var routingEngine = new GatewayRoutingEngine();
+        routingEngine.providerStore = GatewayStoreTestSupport.providerStore(providers);
+        routingEngine.modelStore = GatewayStoreTestSupport.modelStore(models);
+        routingEngine.policyStore = GatewayStoreTestSupport.policyStore(policy);
+        var gateway = new ScriptedGateway(new LLMProviderConfig(null, null, null), routingEngine,
+                new GatewaySecretProtector("test-secret"), fallback);
+        gateway.setModalityRegistry((model, modality) -> ModalitySupport.SUPPORTED);
+        return gateway;
+    }
+
+    private GatewayProviderConfig pooledProvider(String id, String pool, String managementMode, Map<String, String> bindings) {
+        var provider = provider(id, "litellm", "https://" + id + ".example.com");
+        provider.pool = pool;
+        provider.poolPriority = 100L;
+        provider.modelManagementMode = managementMode;
+        provider.modelBindings = bindings;
+        return provider;
+    }
+
+    private GatewayRoutingPolicyConfig enabledPolicy(String missingModelPolicy, String overflowTrigger, boolean overflowEnabled) {
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.TRUE;
+        var external = new GatewayPlaneRule();
+        external.plane = GatewayRoutingConstants.PLANE_EXTERNAL;
+        external.primaryPools = List.of(GatewayRoutingConstants.POOL_CODING);
+        external.overflowEnabled = overflowEnabled;
+        external.overflowPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
+        external.overflowTrigger = overflowTrigger;
+        external.missingModelPolicy = missingModelPolicy;
+
+        var agent = new GatewayPlaneRule();
+        agent.plane = GatewayRoutingConstants.PLANE_AGENT;
+        agent.primaryPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
+        agent.overflowEnabled = Boolean.FALSE;
+        agent.overflowPools = List.of();
+        agent.overflowTrigger = GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
+        agent.missingModelPolicy = GatewayRoutingConstants.MISSING_MODEL_STRICT;
+        policy.planes = List.of(external, agent);
+        return policy;
+    }
+
     private static final class TestGatewayLLMProvider extends GatewayLLMProvider {
         CapturingLiteLLMProvider upstream;
         String upstreamBaseUrl;
@@ -727,7 +937,12 @@ class GatewayLLMProviderTest {
         final Map<String, ScriptedUpstream> upstreams = new LinkedHashMap<>();
 
         ScriptedGateway(LLMProviderConfig config, GatewayRoutingEngine routingEngine, GatewaySecretProtector secretProtector) {
-            super(config, routingEngine, secretProtector, null);
+            this(config, routingEngine, secretProtector, null);
+        }
+
+        ScriptedGateway(LLMProviderConfig config, GatewayRoutingEngine routingEngine,
+                        GatewaySecretProtector secretProtector, LiteLLMProvider fallback) {
+            super(config, routingEngine, secretProtector, fallback);
         }
 
         ScriptedUpstream upstream(String providerId) {
@@ -757,7 +972,11 @@ class GatewayLLMProviderTest {
         }
 
         void emitThenFail(String model, String chunk, RuntimeException error) {
-            scripts.put(model, new Script(null, List.of(chunk), error));
+            scripts.put(model, new Script(null, List.of(chunk), error, null));
+        }
+
+        void onCall(String model, Supplier<CompletionResponse> supplier) {
+            scripts.put(model, new Script(null, List.of(), null, supplier));
         }
 
         @Override
@@ -769,10 +988,15 @@ class GatewayLLMProviderTest {
                 callback.onChunk(chunk);
             }
             if (script.error() != null) throw script.error();
+            if (script.supplier() != null) return script.supplier().get();
             return response(script.content());
         }
 
-        private record Script(String content, List<String> chunks, RuntimeException error) {
+        private record Script(String content, List<String> chunks, RuntimeException error,
+                              Supplier<CompletionResponse> supplier) {
+            Script(String content, List<String> chunks, RuntimeException error) {
+                this(content, chunks, error, null);
+            }
         }
     }
 }

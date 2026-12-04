@@ -1,11 +1,14 @@
 package ai.core.server.gateway;
 
+import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.llm.streaming.DefaultStreamingCallback;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
+import ai.core.server.domain.GatewayRoutingPolicyConfig;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +18,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -101,6 +105,61 @@ class GatewayLLMProviderFailoverIntegrationTest {
         assertEquals(0, healthyCalls[0]);
     }
 
+    @Test
+    void externalOverflowsFromCodingQuotaErrorToOfficialOverRealHttpWhileAgentUsesOfficialDirectly() throws IOException {
+        var codingCalls = new int[1];
+        failingServer = server(exchange -> {
+            codingCalls[0]++;
+            var bytes = "{\"error\":{\"message\":\"insufficient_quota\"}}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(402, bytes.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+        var officialCalls = new int[1];
+        healthyServer = server(exchange -> {
+            officialCalls[0]++;
+            respond(exchange, """
+                    data: {"choices":[{"delta":{"role":"assistant"},"index":0}]}
+
+                    data: {"choices":[{"delta":{"content":"served by official"},"index":0}]}
+
+                    data: [DONE]
+
+                    """);
+        });
+
+        var codingProvider = provider("neolink", "http://127.0.0.1:" + failingServer.getAddress().getPort() + "/v1");
+        codingProvider.pool = GatewayRoutingConstants.POOL_CODING;
+        codingProvider.modelManagementMode = GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS;
+        codingProvider.modelBindings = Map.of("claude-sonnet", "neolink-sonnet");
+
+        var officialProvider = provider("official", "http://127.0.0.1:" + healthyServer.getAddress().getPort() + "/v1");
+        officialProvider.pool = GatewayRoutingConstants.POOL_OFFICIAL;
+        officialProvider.modelManagementMode = GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS;
+
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.TRUE;
+
+        var gateway = gateway(List.of(codingProvider, officialProvider), List.of(model("claude-sonnet", officialProvider.id)), policy);
+
+        var externalResponse = gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("served by official", externalResponse.choices.getFirst().message.content);
+        assertEquals(1, codingCalls[0]);
+        assertEquals(1, officialCalls[0]);
+
+        var secondExternalResponse = gateway.completionStream(request("claude-sonnet"), new DefaultStreamingCallback(), GatewayTrafficPlane.EXTERNAL);
+        assertEquals("served by official", secondExternalResponse.choices.getFirst().message.content);
+        assertEquals(1, codingCalls[0]);
+        assertEquals(2, officialCalls[0]);
+
+        var agentResponse = gateway.completion(request("claude-sonnet"));
+        assertEquals("served by official", agentResponse.choices.getFirst().message.content);
+        assertEquals(1, codingCalls[0]);
+        assertEquals(3, officialCalls[0]);
+    }
+
     private HttpServer server(ExchangeHandler handler) throws IOException {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", handler::handle);
@@ -119,9 +178,15 @@ class GatewayLLMProviderFailoverIntegrationTest {
 
     @SuppressWarnings("unchecked")
     private GatewayLLMProvider gateway(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models) {
+        return gateway(providers, models, null);
+    }
+
+    private GatewayLLMProvider gateway(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models,
+                                       GatewayRoutingPolicyConfig policy) {
         var routingEngine = new GatewayRoutingEngine();
         routingEngine.providerStore = GatewayStoreTestSupport.providerStore(providers);
         routingEngine.modelStore = GatewayStoreTestSupport.modelStore(models);
+        if (policy != null) routingEngine.policyStore = GatewayStoreTestSupport.policyStore(policy);
         return new GatewayLLMProvider(new LLMProviderConfig(null, null, null), routingEngine, new GatewaySecretProtector("test-secret"), null);
     }
 

@@ -45,6 +45,45 @@ public class GatewayRoutingPolicyService {
 
     private static final Pattern POOL_PATTERN = Pattern.compile(GatewayRoutingConstants.POOL_PATTERN);
 
+    static GatewayRoutingPolicyConfig defaultPolicyConfig() {
+        var policy = new GatewayRoutingPolicyConfig();
+        policy.enabled = Boolean.FALSE;
+        policy.scopedEndpoints = List.copyOf(GatewayRoutingConstants.DEFAULT_SCOPED_ENDPOINTS);
+        policy.planes = List.of(defaultExternalRule(), defaultAgentRule());
+        policy.quotaErrorKeywords = List.copyOf(DEFAULT_QUOTA_ERROR_KEYWORDS);
+        policy.overflowCircuitBreaker = defaultCircuitBreaker();
+        return policy;
+    }
+
+    private static GatewayPlaneRule defaultExternalRule() {
+        var rule = new GatewayPlaneRule();
+        rule.plane = GatewayRoutingConstants.PLANE_EXTERNAL;
+        rule.primaryPools = List.of(GatewayRoutingConstants.POOL_CODING);
+        rule.overflowEnabled = Boolean.TRUE;
+        rule.overflowPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
+        rule.overflowTrigger = GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
+        rule.missingModelPolicy = GatewayRoutingConstants.MISSING_MODEL_ALLOW_OFFICIAL_DIRECT;
+        return rule;
+    }
+
+    private static GatewayPlaneRule defaultAgentRule() {
+        var rule = new GatewayPlaneRule();
+        rule.plane = GatewayRoutingConstants.PLANE_AGENT;
+        rule.primaryPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
+        rule.overflowEnabled = Boolean.FALSE;
+        rule.overflowPools = List.of();
+        rule.overflowTrigger = GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
+        rule.missingModelPolicy = GatewayRoutingConstants.MISSING_MODEL_STRICT;
+        return rule;
+    }
+
+    private static GatewayOverflowCircuitBreakerConfig defaultCircuitBreaker() {
+        var config = new GatewayOverflowCircuitBreakerConfig();
+        config.consecutiveQuotaFailures = GatewayRoutingConstants.DEFAULT_CONSECUTIVE_QUOTA_FAILURES;
+        config.openMinutes = GatewayRoutingConstants.DEFAULT_OPEN_MINUTES;
+        return config;
+    }
+
     @Inject
     GatewayRoutingPolicyStore policyStore;
 
@@ -94,13 +133,7 @@ public class GatewayRoutingPolicyService {
     }
 
     GatewayRoutingPolicyConfig defaultPolicy() {
-        var policy = new GatewayRoutingPolicyConfig();
-        policy.enabled = Boolean.FALSE;
-        policy.scopedEndpoints = List.copyOf(GatewayRoutingConstants.DEFAULT_SCOPED_ENDPOINTS);
-        policy.planes = List.of(defaultExternalRule(), defaultAgentRule());
-        policy.quotaErrorKeywords = List.copyOf(DEFAULT_QUOTA_ERROR_KEYWORDS);
-        policy.overflowCircuitBreaker = defaultCircuitBreaker();
-        return policy;
+        return defaultPolicyConfig();
     }
 
     private GatewayRoutingPolicyConfig normalizeAndValidate(GatewayRoutingPolicyConfig input) {
@@ -258,35 +291,6 @@ public class GatewayRoutingPolicyService {
                 .filter(provider -> !Boolean.FALSE.equals(provider.enabled) && isBlank(provider.pool))
                 .map(provider -> isBlank(provider.name) ? provider.id : provider.name)
                 .toList();
-    }
-
-    private GatewayPlaneRule defaultExternalRule() {
-        var rule = new GatewayPlaneRule();
-        rule.plane = GatewayRoutingConstants.PLANE_EXTERNAL;
-        rule.primaryPools = List.of(GatewayRoutingConstants.POOL_CODING);
-        rule.overflowEnabled = Boolean.TRUE;
-        rule.overflowPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
-        rule.overflowTrigger = GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
-        rule.missingModelPolicy = GatewayRoutingConstants.MISSING_MODEL_ALLOW_OFFICIAL_DIRECT;
-        return rule;
-    }
-
-    private GatewayPlaneRule defaultAgentRule() {
-        var rule = new GatewayPlaneRule();
-        rule.plane = GatewayRoutingConstants.PLANE_AGENT;
-        rule.primaryPools = List.of(GatewayRoutingConstants.POOL_OFFICIAL);
-        rule.overflowEnabled = Boolean.FALSE;
-        rule.overflowPools = List.of();
-        rule.overflowTrigger = GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
-        rule.missingModelPolicy = GatewayRoutingConstants.MISSING_MODEL_STRICT;
-        return rule;
-    }
-
-    private GatewayOverflowCircuitBreakerConfig defaultCircuitBreaker() {
-        var config = new GatewayOverflowCircuitBreakerConfig();
-        config.consecutiveQuotaFailures = GatewayRoutingConstants.DEFAULT_CONSECUTIVE_QUOTA_FAILURES;
-        config.openMinutes = GatewayRoutingConstants.DEFAULT_OPEN_MINUTES;
-        return config;
     }
 
     private GatewayRoutingPolicyConfig fromRequest(GatewayRoutingPolicyRequest request) {

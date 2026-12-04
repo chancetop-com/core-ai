@@ -22,6 +22,7 @@ import ai.core.llm.streaming.StreamingCallback;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.settings.SystemSettingsService;
 import org.junit.jupiter.api.Test;
 
@@ -203,7 +204,7 @@ class LLMCallExecutorTest {
         var executor = new LLMCallExecutor();
         var gateway = mock(GatewayRoutingEngine.class);
         var settings = mock(SystemSettingsService.class);
-        when(gateway.defaultChatModelId()).thenReturn(gatewayDefaultModel);
+        when(gateway.defaultChatModelId(GatewayTrafficPlane.AGENT)).thenReturn(gatewayDefaultModel);
         when(settings.configuredLlmModel()).thenReturn(settingsModel);
         when(settings.llmModel()).thenReturn(legacyModel);
         executor.gatewayRoutingEngine = gateway;

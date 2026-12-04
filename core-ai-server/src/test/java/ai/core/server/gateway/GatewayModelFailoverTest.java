@@ -8,6 +8,7 @@ import ai.core.llm.domain.ResponseFormat;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.providers.LLMStreamException;
 import ai.core.llm.streaming.DefaultStreamingCallback;
+import ai.core.server.domain.GatewayProviderConfig;
 import core.framework.http.HTTPClientException;
 import org.junit.jupiter.api.Test;
 
@@ -100,6 +101,54 @@ class GatewayModelFailoverTest {
         snapshot.restore(request);
         assertEquals("sys", request.messages.getFirst().getTextContent());
         assertNull(request.messages.getFirst().name);
+    }
+
+    @Test
+    void cooldownIsolatesProvidersServingSameModelId() {
+        var failover = new GatewayModelFailover();
+
+        failover.recordFailure("coding-provider", "claude-sonnet", true);
+
+        assertTrue(failover.isUnhealthy("coding-provider", "claude-sonnet"));
+        assertTrue(failover.isQuotaCooledDown("coding-provider", "claude-sonnet"));
+        assertFalse(failover.isUnhealthy("official-provider", "claude-sonnet"));
+        assertFalse(failover.isUnhealthy("coding-provider", "other-model"));
+
+        failover.recordSuccess("coding-provider", "claude-sonnet");
+        assertFalse(failover.isUnhealthy("coding-provider", "claude-sonnet"));
+
+        failover.recordFailure("coding-provider", "outage-model", false);
+        assertTrue(failover.isUnhealthy("coding-provider", "outage-model"));
+        assertFalse(failover.isQuotaCooledDown("coding-provider", "outage-model"));
+
+        failover.recordFailure(null, "claude-sonnet", true);
+        failover.recordFailure("coding-provider", " ", true);
+        assertFalse(failover.isUnhealthy(null, "claude-sonnet"));
+        assertFalse(failover.isUnhealthy("coding-provider", " "));
+
+        var namedOnly = new GatewayProviderConfig();
+        namedOnly.name = "fallback-name";
+        assertEquals("fallback-name", GatewayModelFailover.providerKey(namedOnly));
+    }
+
+    @Test
+    void quotaClassifiesHttp402Http429KeywordsAndExcludesCancellation() {
+        var keywords = GatewayRoutingPolicyService.DEFAULT_QUOTA_ERROR_KEYWORDS;
+
+        assertTrue(GatewayModelFailover.quota(statusError(402), List.of()));
+        assertTrue(GatewayModelFailover.quota(statusError(429), List.of()));
+        assertTrue(GatewayModelFailover.quota(new HTTPClientException(
+                "invalid sse response, statusCode=400, body={\"error\":\"Your Credit Balance is too low\"}", "HTTP_REQUEST_FAILED"), keywords));
+        assertTrue(GatewayModelFailover.quota(new LLMStreamException("账户余额不足，请充值"), keywords));
+        assertTrue(GatewayModelFailover.quota(new RuntimeException("custom-quota-limit hit"), List.of("custom-quota-limit")));
+
+        assertFalse(GatewayModelFailover.quota(statusError(503), keywords));
+        assertFalse(GatewayModelFailover.quota(statusError(401), keywords));
+        assertFalse(GatewayModelFailover.quota(statusError(400), keywords));
+        assertFalse(GatewayModelFailover.quota(new HTTPClientException("uri is invalid, statusCode=429", "INVALID_URL"), keywords));
+        assertFalse(GatewayModelFailover.quota(new CancellationException(), keywords));
+        assertFalse(GatewayModelFailover.quota(new RuntimeException("statusCode=429", new CancellationException()), keywords));
+        assertFalse(GatewayModelFailover.quota(new RuntimeException("insufficient_quota", new InterruptedException("stop")), keywords));
     }
 
     private HTTPClientException statusError(int statusCode) {

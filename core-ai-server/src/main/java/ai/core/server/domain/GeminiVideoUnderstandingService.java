@@ -73,7 +73,7 @@ public class GeminiVideoUnderstandingService implements UnderstandVideoTool.Vide
 
     private UnderstandVideoTool.VideoUnderstandingResult askModel(UnderstandVideoTool.AttachmentOwner owner, SessionAttachmentRef reference,
                                                                 String model, String question) {
-        var route = routingEngine.route(model, GatewayEndpointType.CHAT_COMPLETIONS);
+        var route = routingEngine.routeForAgent(model, GatewayEndpointType.CHAT_COMPLETIONS);
         if (!"gemini".equalsIgnoreCase(route.provider().type)) {
             throw new IllegalArgumentException("video understanding requires a Gemini provider; "
                     + "register a Gateway model with supportsVideo=true on a gemini provider");
