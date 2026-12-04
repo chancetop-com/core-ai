@@ -29,6 +29,15 @@ public class LLMProviderConfig {
         return copy;
     }
 
+    private static Object putReasoningEffort(Object value, String effort) {
+        var copy = new LinkedHashMap<String, Object>();
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((key, item) -> copy.put(String.valueOf(key), item));
+        }
+        copy.put("reasoning_effort", effort);
+        return copy;
+    }
+
     private String model;
     private String multiModalModel;
     private Double temperature;
@@ -170,6 +179,16 @@ public class LLMProviderConfig {
     public void mapReasoningEffort(UnaryOperator<String> mapper) {
         requestExtraBody = rewriteReasoningEffort(requestExtraBody, mapper);
         modelExtraBodies.replaceAll((model, body) -> rewriteReasoningEffort(body, mapper));
+    }
+
+    /** Injects or replaces {@code reasoning_effort} in the extra bodies; null/blank removes it. */
+    public void setReasoningEffort(String effort) {
+        if (effort == null || effort.isBlank()) {
+            removeReasoningEffort();
+            return;
+        }
+        requestExtraBody = putReasoningEffort(requestExtraBody, effort);
+        modelExtraBodies.replaceAll((model, body) -> body == null ? null : putReasoningEffort(body, effort));
     }
 
     public int getStreamBufferSize() {

@@ -142,6 +142,40 @@ class CliAppHelperTest {
         assertEquals(InlineImagePruner.DEFAULT_MAX_BYTES, openai.config.getMaxInlineImageBytes());
     }
 
+    @Test
+    void parseSubAgentConfigResolvesNamedConnectionsAndLegacyEnumTypes() {
+        var providers = new LLMProviders();
+        var minimax = new LiteLLMProvider(new LLMProviderConfig("MiniMax-M4", 0.7d, null), "https://api.minimax.cn/v1", "k1");
+        var deepseek = new LiteLLMProvider(new LLMProviderConfig("deepseek-chat", 0.7d, null), "https://api.deepseek.com/v1", "k2");
+        providers.addProvider("minimax", null, minimax);
+        providers.addProvider("deepseek", LLMProviderType.DEEPSEEK, deepseek);
+
+        var properties = new Properties();
+        properties.setProperty("agent.sub.coder.provider", "minimax");
+        properties.setProperty("agent.sub.coder.model", "MiniMax-M4");
+        properties.setProperty("agent.sub.reviewer.provider", "deepseek");
+
+        var configs = CliAppHelper.parseSubAgentConfig(new PropertiesFileSource(properties), providers);
+
+        assertEquals(minimax, configs.get("coder").llmProvider());
+        assertEquals("MiniMax-M4", configs.get("coder").model());
+        assertEquals(deepseek, configs.get("reviewer").llmProvider());
+    }
+
+    @Test
+    void inlineImageBudgetPropertiesApplyToNamedProvidersAsWell() {
+        var properties = new Properties();
+        properties.setProperty("agent.inline.image.max.count", "2");
+        var result = new BootstrapResult();
+        result.llmProviders = new LLMProviders();
+        var minimax = new LiteLLMProvider(new LLMProviderConfig(null, null, null), "https://api.minimax.cn/v1", "token");
+        result.llmProviders.addProvider("minimax", null, minimax);
+
+        CliAppHelper.applyInlineImageLimits(result, new PropertiesFileSource(properties));
+
+        assertEquals(2, minimax.config.getMaxInlineImages());
+    }
+
     private AuthConfig auth() {
         return new AuthConfig(SERVER + "/", "coreai-key", "user-1", "Stephen", "user", "2026-10-19T00:00:00Z", true, false);
     }

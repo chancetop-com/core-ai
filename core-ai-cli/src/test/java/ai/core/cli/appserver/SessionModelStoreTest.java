@@ -25,6 +25,25 @@ class SessionModelStoreTest {
         var entry = new SessionModelStore(tempDir).model("s1").orElseThrow();
         assertEquals("model-b", entry.model);
         assertEquals("litellm", entry.provider);
+        assertEquals("server", entry.connectionId);
+        assertEquals("server", entry.effectiveConnectionId());
+    }
+
+    @Test
+    void dualWritesDirectConnectionIdAndReadsLegacyV1Entries() throws Exception {
+        var store = new SessionModelStore(tempDir);
+        store.set("s-mm", "MiniMax-M4", "minimax");
+
+        var reloaded = new SessionModelStore(tempDir).model("s-mm").orElseThrow();
+        assertEquals("minimax", reloaded.connectionId);
+        assertEquals("minimax", reloaded.provider);
+        assertEquals("MiniMax-M4", reloaded.model);
+
+        Files.writeString(tempDir.resolve("models.json"),
+                "{\"legacy-ds\":{\"model\":\"MiniMax-M4\",\"provider\":\"deepseek\"},\"legacy-srv\":{\"model\":\"claude-sonnet-4\",\"provider\":\"litellm\"}}");
+        var legacy = new SessionModelStore(tempDir);
+        assertEquals("deepseek", legacy.model("legacy-ds").orElseThrow().effectiveConnectionId());
+        assertEquals("server", legacy.model("legacy-srv").orElseThrow().effectiveConnectionId());
     }
 
     @Test

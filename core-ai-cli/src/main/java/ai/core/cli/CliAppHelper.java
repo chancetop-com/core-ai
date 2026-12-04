@@ -85,8 +85,7 @@ public class CliAppHelper {
         }
         boolean hasNoLimits = maxImages == null && maxBytes == null;
         if (result.llmProviders == null || hasNoLimits) return;
-        for (var type : result.llmProviders.getProviderTypes()) {
-            var provider = result.llmProviders.getProvider(type);
+        for (var provider : result.llmProviders.getAllProviders()) {
             if (provider == null || provider.equals(result.liteLLMProvider)) continue;
             applyToProvider(provider, maxImages, maxBytes);
         }
@@ -324,6 +323,9 @@ public class CliAppHelper {
     }
 
     private static LLMProvider resolveProvider(String name, LLMProviders llmProviders) {
+        if (name == null || name.isBlank()) return null;
+        var byId = llmProviders.getProviderById(name);
+        if (byId != null) return byId;
         try {
             var type = LLMProviderType.fromName(name);
             return llmProviders.getProvider(type);

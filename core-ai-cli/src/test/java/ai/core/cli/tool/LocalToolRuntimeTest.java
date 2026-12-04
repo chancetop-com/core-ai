@@ -2,10 +2,12 @@ package ai.core.cli.tool;
 
 import ai.core.bootstrap.PropertiesFileSource;
 import ai.core.cli.auth.AuthConfig;
+import ai.core.cli.config.LlmProviderStore;
 import ai.core.cli.hub.HubCredentialResolver;
 import ai.core.llm.domain.Usage;
 import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.Properties;
@@ -24,7 +26,15 @@ class LocalToolRuntimeTest {
     private static final HubCredentialResolver.HubCredentials CREDENTIALS =
             new HubCredentialResolver.HubCredentials("http://127.0.0.1:9", "key", false);
 
-    private static LocalToolRuntime runtime() {
+    @TempDir
+    Path tempDir;
+
+    private LlmProviderStore isolatedStore() {
+        var dir = tempDir.resolve("providers");
+        return LlmProviderStore.load(dir.resolve("llm-providers.json"), dir.resolve("agent.properties"));
+    }
+
+    private LocalToolRuntime runtime() {
         var props = new Properties();
         props.setProperty("media.api.base", "http://127.0.0.1:9/v1");
         props.setProperty("media.api.key", "key");
@@ -37,7 +47,7 @@ class LocalToolRuntimeTest {
         props.setProperty("llm.model", "test-chat");
         props.setProperty("llm.model.multimodal", "test-vision");
         return LocalToolRuntime.load(Path.of("build/tmp/local-tool-runtime"), CREDENTIALS, AUTH,
-                new PropertiesFileSource(props));
+                new PropertiesFileSource(props), isolatedStore());
     }
 
     @Test
@@ -84,7 +94,7 @@ class LocalToolRuntimeTest {
     @Test
     void anEmptyConfigExposesNoTools() {
         var runtime = LocalToolRuntime.load(Path.of("build/tmp/local-tool-runtime"), null, null,
-                new PropertiesFileSource(new Properties()));
+                new PropertiesFileSource(new Properties()), isolatedStore());
         assertTrue(runtime.tools().isEmpty());
         assertNull(runtime.tool("generate_image").orElse(null));
         assertFalse(runtime.hasVideo());

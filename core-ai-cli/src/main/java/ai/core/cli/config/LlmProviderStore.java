@@ -1,7 +1,9 @@
 package ai.core.cli.config;
 
+import ai.core.cli.agent.AgentSessionRunnerHelper;
 import ai.core.cli.utils.PathUtils;
 import ai.core.llm.LLMProviderType;
+import ai.core.llm.domain.ReasoningEffort;
 import ai.core.utils.AtomicFiles;
 import ai.core.utils.JsonUtil;
 import core.framework.api.json.Property;
@@ -9,10 +11,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,30 +33,50 @@ import java.util.Set;
  * @author stephen
  */
 public final class LlmProviderStore {
+    public static final int VERSION = 2;
+    public static final String V1_BACKUP_NAME = "llm-providers.v1.bak";
     private static final Logger LOGGER = LoggerFactory.getLogger(LlmProviderStore.class);
-    private static final int VERSION = 1;
-    private static final Set<LLMProviderType> ALLOWED_TYPES = Set.of(
-            LLMProviderType.DEEPSEEK, LLMProviderType.OPENAI, LLMProviderType.OPENROUTER);
+    private static final Path DEFAULT_AGENT_PROPERTIES = Path.of(System.getProperty("user.home"), ".core-ai", "agent.properties");
 
     public static LlmProviderStore load() {
-        return load(PathUtils.LLM_PROVIDERS);
+        return load(PathUtils.LLM_PROVIDERS, DEFAULT_AGENT_PROPERTIES);
     }
 
     public static LlmProviderStore load(Path file) {
-        return new LlmProviderStore(file, read(file));
+        return load(file, DEFAULT_AGENT_PROPERTIES);
+    }
+
+    public static LlmProviderStore load(Path file, Path agentPropertiesFile) {
+        return new LlmProviderStore(file, agentPropertiesFile, read(file, agentPropertiesFile));
     }
 
     public static FileModel read(Path file) {
+        return read(file, DEFAULT_AGENT_PROPERTIES);
+    }
+
+    public static FileModel read(Path file, Path agentPropertiesFile) {
         if (!Files.exists(file)) return blank();
         try {
-            var parsed = JsonUtil.fromJson(FileModel.class, Files.readString(file));
+            var rawBytes = Files.readAllBytes(file);
+            var parsed = JsonUtil.fromJson(FileModel.class, new String(rawBytes, StandardCharsets.UTF_8));
             if (parsed == null) return blank();
-            normalize(parsed);
+            // Jackson keeps the field initializer (VERSION) when the file has no "version";
+            // restore null here so normalize() treats a version-less file as v1.
+            parsed.version = readVersionQuietly(rawBytes);
+            normalize(parsed, agentPropertiesFile);
             return parsed;
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("failed to read llm provider store {}, ignoring it: {}", file, e.getMessage());
             return blank();
         }
+    }
+
+    public static boolean isReservedId(String id) {
+        return LlmProviderValidator.isReservedId(id);
+    }
+
+    public static boolean isValidSlug(String id) {
+        return LlmProviderValidator.isValidSlug(id);
     }
 
     private static FileModel blank() {
@@ -60,15 +85,59 @@ public final class LlmProviderStore {
         return model;
     }
 
-    private static void normalize(FileModel model) {
+    private static void normalize(FileModel model, Path agentPropertiesFile) {
+        boolean isV1 = model.version == null || model.version < VERSION;
+        if (model.version == null) model.version = 1;
+        model.defaultConnection = blankToNull(model.defaultConnection);
+        model.serverModel = blankToNull(model.serverModel);
         if (model.profiles == null) model.profiles = new ArrayList<>();
-        model.profiles.removeIf(profile -> profile == null || profile.type == null || profile.type.isBlank());
+        model.profiles.removeIf(profile -> profile == null || isBlank(profile.id) && isBlank(profile.type));
+        var seenIds = new LinkedHashSet<String>();
+        var normalized = new ArrayList<LlmProviderProfile>();
         for (var profile : model.profiles) {
-            if (profile.models == null) profile.models = new ArrayList<>();
-            if (profile.reasoningLevels == null) profile.reasoningLevels = new ArrayList<>();
-            if (profile.reasoningEffortMap == null) profile.reasoningEffortMap = new java.util.LinkedHashMap<>();
-            if (profile.id == null || profile.id.isBlank()) profile.id = profile.type.toLowerCase(Locale.ROOT);
+            normalizeProfile(profile, isV1, agentPropertiesFile);
+            if (seenIds.add(profile.id)) {
+                normalized.add(profile);
+            }
         }
+        model.profiles = normalized;
+    }
+
+    private static void normalizeProfile(LlmProviderProfile profile, boolean isV1, Path agentPropertiesFile) {
+        profile.id = isBlank(profile.id)
+                ? profile.type.trim().toLowerCase(Locale.ROOT)
+                : profile.id.trim().toLowerCase(Locale.ROOT);
+        profile.protocol = isBlank(profile.protocol)
+                ? LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE
+                : profile.protocol.trim();
+        profile.preset = isV1 ? null : blankToNull(profile.preset);
+        if (profile.models == null) profile.models = new ArrayList<>();
+        if (profile.reasoningLevels == null) profile.reasoningLevels = new ArrayList<>();
+        if (profile.reasoningEffortMap == null) profile.reasoningEffortMap = new LinkedHashMap<>();
+        if (profile.legacyAliases == null) profile.legacyAliases = new ArrayList<>();
+        profile.defaultModel = blankToNull(profile.defaultModel);
+        profile.reasoningEffort = LlmProviderValidator.normalizeEffortValue(profile.reasoningEffort);
+        if (isV1 && profile.reasoningEffort == null && !isBlank(profile.type)) {
+            profile.reasoningEffort = migrateLegacyReasoningEffort(profile, agentPropertiesFile);
+        }
+    }
+
+    private static String migrateLegacyReasoningEffort(LlmProviderProfile profile, Path agentPropertiesFile) {
+        var rawWire = AgentSessionRunnerHelper.loadRawReasoningEffortFromExtraBody(
+                agentPropertiesFile, profile.type.trim().toLowerCase(Locale.ROOT), false);
+        if (rawWire == null) return null;
+        var internal = profile.internalLevel(rawWire);
+        if (internal == null || "off".equalsIgnoreCase(internal)) return null;
+        if (!profile.reasoningLevels.isEmpty()) {
+            var direct = LlmProviderValidator.findMatchingLevel(profile.reasoningLevels, internal);
+            if (direct != null) return direct;
+            var parsed = ReasoningEffort.fromString(rawWire);
+            return parsed == null
+                    ? null
+                    : LlmProviderValidator.findMatchingLevel(profile.reasoningLevels, parsed.name());
+        }
+        var parsed = ReasoningEffort.fromString(internal);
+        return parsed == null ? null : parsed.name().toLowerCase(Locale.ROOT);
     }
 
     private static void restrictPermissions(Path file) {
@@ -81,19 +150,41 @@ public final class LlmProviderStore {
     }
 
     private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
+        return isBlank(value) ? null : value.trim();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static Integer readVersionQuietly(byte[] rawBytes) {
+        try {
+            var node = JsonUtil.OBJECT_MAPPER.readTree(new String(rawBytes, StandardCharsets.UTF_8));
+            if (node != null && node.has("version") && node.get("version").isInt()) {
+                return node.get("version").asInt();
+            }
+            return null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     private final Path file;
+    private final Path agentPropertiesFile;
     private FileModel model;
 
-    private LlmProviderStore(Path file, FileModel model) {
+    private LlmProviderStore(Path file, Path agentPropertiesFile, FileModel model) {
         this.file = file;
+        this.agentPropertiesFile = agentPropertiesFile;
         this.model = model;
     }
 
     public Path file() {
         return file;
+    }
+
+    public int version() {
+        return model.version == null ? 1 : model.version;
     }
 
     public List<LlmProviderProfile> profiles() {
@@ -109,22 +200,51 @@ public final class LlmProviderStore {
     }
 
     public Optional<LlmProviderProfile> profile(LLMProviderType type) {
+        if (type == null) return Optional.empty();
+        var byId = profile(type.getName());
+        if (byId.isPresent()) return byId;
         return model.profiles.stream()
-                .filter(profile -> type.getName().equalsIgnoreCase(profile.type))
+                .filter(profile -> profile.type != null && type.getName().equalsIgnoreCase(profile.type))
                 .findFirst();
     }
 
     public Optional<LlmProviderProfile> profile(String id) {
+        if (isBlank(id)) return Optional.empty();
+        var target = id.trim();
         return model.profiles.stream()
-                .filter(profile -> profile.id.equalsIgnoreCase(id) || profile.type.equalsIgnoreCase(id))
+                .filter(profile -> profile.id != null && profile.id.equalsIgnoreCase(target))
                 .findFirst();
     }
 
+    public Optional<LlmProviderProfile> profileByAlias(String alias) {
+        if (isBlank(alias)) return Optional.empty();
+        var target = alias.trim();
+        return model.profiles.stream()
+                .filter(profile -> profile.hasLegacyAlias(target))
+                .findFirst();
+    }
+
+    public Optional<LlmProviderProfile> resolveProfile(String idOrAlias) {
+        var exact = profile(idOrAlias);
+        if (exact.isPresent()) return exact;
+        return profileByAlias(idOrAlias);
+    }
+
+    public void addProfile(LlmProviderProfile profile) {
+        var fresh = read(file, agentPropertiesFile);
+        LlmProviderValidator.validate(profile, fresh.profiles, true);
+        stripConflictingAliasOnOtherProfiles(fresh.profiles, profile.id);
+        fresh.profiles.add(profile);
+        write(fresh);
+        this.model = fresh;
+    }
+
     public void saveProfile(LlmProviderProfile profile) {
-        validate(profile);
-        var fresh = read(file);
+        var fresh = read(file, agentPropertiesFile);
+        LlmProviderValidator.validate(profile, fresh.profiles, false);
+        stripConflictingAliasOnOtherProfiles(fresh.profiles, profile.id);
         var existing = fresh.profiles.stream()
-                .filter(item -> item.type.equalsIgnoreCase(profile.type))
+                .filter(item -> item.id.equalsIgnoreCase(profile.id))
                 .findFirst();
         if (existing.isPresent()) {
             fresh.profiles.set(fresh.profiles.indexOf(existing.get()), profile);
@@ -136,10 +256,11 @@ public final class LlmProviderStore {
     }
 
     public void removeProfile(String id) {
-        var fresh = read(file);
-        fresh.profiles.removeIf(profile -> profile.id.equalsIgnoreCase(id) || profile.type.equalsIgnoreCase(id));
-        if (fresh.defaultConnection != null
-                && fresh.defaultConnection.equalsIgnoreCase(id)) {
+        if (isBlank(id)) return;
+        var target = id.trim();
+        var fresh = read(file, agentPropertiesFile);
+        fresh.profiles.removeIf(profile -> profile.id.equalsIgnoreCase(target));
+        if (fresh.defaultConnection != null && fresh.defaultConnection.equalsIgnoreCase(target)) {
             fresh.defaultConnection = null;
         }
         write(fresh);
@@ -147,23 +268,29 @@ public final class LlmProviderStore {
     }
 
     public void setDefaultConnection(String connection) {
-        var fresh = read(file);
+        var fresh = read(file, agentPropertiesFile);
         fresh.defaultConnection = blankToNull(connection);
         write(fresh);
         this.model = fresh;
     }
 
     public void setServerModel(String serverModel) {
-        var fresh = read(file);
+        var fresh = read(file, agentPropertiesFile);
         fresh.serverModel = blankToNull(serverModel);
         write(fresh);
         this.model = fresh;
     }
 
     public void setDefaultModel(LLMProviderType type, String model) {
-        var fresh = read(file);
+        if (type == null) return;
+        setDefaultModel(type.getName(), model);
+    }
+
+    public void setDefaultModel(String connectionId, String model) {
+        if (isBlank(connectionId)) return;
+        var fresh = read(file, agentPropertiesFile);
         for (var profile : fresh.profiles) {
-            if (type.getName().equalsIgnoreCase(profile.type)) {
+            if (profile.id.equalsIgnoreCase(connectionId.trim())) {
                 profile.defaultModel = blankToNull(model);
                 break;
             }
@@ -172,35 +299,43 @@ public final class LlmProviderStore {
         this.model = fresh;
     }
 
-    private void validate(LlmProviderProfile profile) {
-        if (profile == null || profile.type == null || profile.type.isBlank()) {
-            throw new IllegalArgumentException("provider type is required");
+    public void setReasoningEffort(String connectionId, String effort) {
+        updateReasoningEffort(connectionId, effort);
+    }
+
+    public String updateReasoningEffort(String connectionId, String effort) {
+        if (isBlank(connectionId)) {
+            throw new IllegalArgumentException("connectionId is required");
         }
-        LLMProviderType type;
-        try {
-            type = LLMProviderType.fromName(profile.type);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("unsupported provider type: " + profile.type, e);
+        var fresh = read(file, agentPropertiesFile);
+        var target = fresh.profiles.stream()
+                .filter(profile -> profile.id.equalsIgnoreCase(connectionId.trim()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("provider is not configured: " + connectionId));
+        var normalized = LlmProviderValidator.validateEffortValue(target, effort);
+        target.reasoningEffort = normalized;
+        write(fresh);
+        this.model = fresh;
+        return normalized;
+    }
+
+    private void stripConflictingAliasOnOtherProfiles(List<LlmProviderProfile> existingProfiles, String newId) {
+        for (var other : existingProfiles) {
+            if (other.id != null && !other.id.equalsIgnoreCase(newId) && other.legacyAliases != null) {
+                other.legacyAliases.removeIf(alias -> alias != null && alias.equalsIgnoreCase(newId));
+            }
         }
-        if (!ALLOWED_TYPES.contains(type)) {
-            throw new IllegalArgumentException("unsupported provider type: " + profile.type);
-        }
-        if (profile.id == null || profile.id.isBlank()) profile.id = type.getName();
-        if (!profile.id.equalsIgnoreCase(type.getName())) {
-            throw new IllegalArgumentException("profile id must match its provider type in v1: " + profile.id);
-        }
-        profile.id = type.getName();
-        profile.type = type.getName();
-        if (profile.baseUrl == null || profile.baseUrl.isBlank()) {
-            throw new IllegalArgumentException("baseUrl is required");
-        }
-        var base = profile.baseUrl.trim().toLowerCase(Locale.ROOT);
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
-            throw new IllegalArgumentException("baseUrl must start with http:// or https://");
-        }
-        if (profile.models == null) profile.models = new ArrayList<>();
-        if (profile.reasoningLevels == null) profile.reasoningLevels = new ArrayList<>();
-        if (profile.reasoningEffortMap == null) profile.reasoningEffortMap = new java.util.LinkedHashMap<>();
+    }
+
+    private void backupV1IfNeeded() throws IOException {
+        if (!Files.exists(file)) return;
+        var backup = file.resolveSibling(V1_BACKUP_NAME);
+        if (Files.exists(backup)) return;
+        var rawBytes = Files.readAllBytes(file);
+        var existingVersion = readVersionQuietly(rawBytes);
+        if (existingVersion != null && existingVersion >= VERSION) return;
+        AtomicFiles.write(backup, rawBytes);
+        restrictPermissions(backup);
     }
 
     private void write(FileModel fresh) {
@@ -208,6 +343,7 @@ public final class LlmProviderStore {
         try {
             var parent = file.toAbsolutePath().getParent();
             if (parent != null) Files.createDirectories(parent);
+            backupV1IfNeeded();
             AtomicFiles.writeString(file, JsonUtil.toJson(fresh));
             restrictPermissions(file);
         } catch (IOException | RuntimeException e) {
@@ -216,8 +352,8 @@ public final class LlmProviderStore {
     }
 
     /** Defensive copy for callers that need to build a profile from a map, e.g. tests. */
-    public Optional<Map<String, String>> reasoningEffortMap(String type) {
-        return profile(type).map(profile -> profile.reasoningEffortMap);
+    public Optional<Map<String, String>> reasoningEffortMap(String id) {
+        return resolveProfile(id).map(profile -> profile.reasoningEffortMap);
     }
 
     public static final class FileModel {

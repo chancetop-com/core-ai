@@ -35,9 +35,11 @@ class ModelPicker {
     void showModelPicker() {
         String currentModel = getCurrentModelName();
         var currentProviderType = llmProviders.getProviderType(agent.getLLMProvider());
+        var currentConnectionId = llmProviders.getProviderId(agent.getLLMProvider());
         ui.printStreamingChunk("\n  " + AnsiTheme.PROMPT + "Current model: " + AnsiTheme.RESET + currentModel + "\n\n");
         var remoteModels = serverModels.models();
-        var entries = ModelChoices.build(currentModel, currentProviderType, modelRegistry.getAllEntries(), remoteModels);
+        var entries = ModelChoices.build(currentModel, currentProviderType, currentConnectionId,
+                modelRegistry.getAllEntries(), remoteModels);
         printChoices(entries, remoteModels != null && !remoteModels.isEmpty());
         ui.printStreamingChunk(AnsiTheme.MUTED + "  Select (1-" + entries.size() + "), a/b/c, model name, or 'q' to cancel: " + AnsiTheme.RESET);
         var line = ui.readRawLine();
@@ -82,8 +84,10 @@ class ModelPicker {
                 var picked = entries.get(idx - 1);
                 if (picked.serverServed()) {
                     switchServerModel(currentModel, picked.model(), picked.providerLabel());
-                } else {
+                } else if (picked.providerType() != null) {
                     switchModel(currentModel, picked.model(), picked.providerType());
+                } else {
+                    switchModelByConnection(currentModel, picked.model(), picked.connectionId());
                 }
                 return;
             }
@@ -103,6 +107,11 @@ class ModelPicker {
         }
         var resolvedType = providerType != null ? providerType : modelRegistry.getProviderType(newModel);
         if (resolvedType == null) {
+            var resolvedConnId = modelRegistry.getConnectionId(newModel);
+            if (resolvedConnId != null && llmProviders.getProviderById(resolvedConnId) != null) {
+                switchModelByConnection(currentModel, newModel, resolvedConnId);
+                return;
+            }
             var remote = serverModels.find(newModel);
             if (remote != null) {
                 switchServerModel(currentModel, newModel, remote.providerName);
@@ -119,6 +128,27 @@ class ModelPicker {
             agent.setLlmProvider(provider);
             new ProviderConfigurator(ui, llmProviders, modelRegistry).saveActiveModel(resolvedType, newModel);
         }
+        agent.setModel(newModel);
+        updateCompressionModel();
+        ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Model switched: "
+                + currentModel + " → " + AnsiTheme.PROMPT + newModel + AnsiTheme.RESET + "\n");
+        ui.printStreamingChunk(AnsiTheme.MUTED + "  Restart CLI to persist across sessions.\n\n" + AnsiTheme.RESET);
+    }
+
+    private void switchModelByConnection(String currentModel, String newModel, String connectionId) {
+        var currentConnId = llmProviders.getProviderId(agent.getLLMProvider());
+        if (connectionId != null && connectionId.equalsIgnoreCase(currentConnId) && Objects.equals(currentModel, newModel)) {
+            ui.printStreamingChunk("\n  " + AnsiTheme.MUTED + "Already using " + newModel + AnsiTheme.RESET + "\n\n");
+            return;
+        }
+        var provider = connectionId == null ? null : llmProviders.getProviderById(connectionId);
+        if (provider == null) {
+            ui.printStreamingChunk("\n  " + AnsiTheme.WARNING + "!" + AnsiTheme.RESET
+                    + " Provider is not configured: " + connectionId + "\n\n");
+            return;
+        }
+        agent.setLlmProvider(provider);
+        new ProviderConfigurator(ui, llmProviders, modelRegistry).saveActiveModel(connectionId, newModel);
         agent.setModel(newModel);
         updateCompressionModel();
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Model switched: "

@@ -69,13 +69,30 @@ public class ProviderConfigurator {
     public void saveActiveModel(LLMProviderType type, String model) {
         try {
             if (type == LLMProviderType.LITELLM) {
-                store.setDefaultConnection("server");
+                store.setDefaultConnection(LLMProviders.SERVER_CONNECTION_ID);
                 store.setServerModel(model);
             } else {
                 store.setDefaultConnection(type.getName());
                 store.setDefaultModel(type, model);
             }
             llmProviders.setDefaultProvider(type);
+        } catch (RuntimeException e) {
+            ui.printStreamingChunk(AnsiTheme.WARNING + "  Failed to save model: " + e.getMessage() + AnsiTheme.RESET + "\n");
+        }
+    }
+
+    public void saveActiveModel(String connectionId, String model) {
+        try {
+            if (LLMProviders.SERVER_CONNECTION_ID.equalsIgnoreCase(connectionId)
+                    || LLMProviderType.LITELLM.getName().equalsIgnoreCase(connectionId)) {
+                store.setDefaultConnection(LLMProviders.SERVER_CONNECTION_ID);
+                store.setServerModel(model);
+                llmProviders.setDefaultProviderId(LLMProviders.SERVER_CONNECTION_ID);
+            } else {
+                store.setDefaultConnection(connectionId);
+                store.setDefaultModel(connectionId, model);
+                llmProviders.setDefaultProviderId(connectionId);
+            }
         } catch (RuntimeException e) {
             ui.printStreamingChunk(AnsiTheme.WARNING + "  Failed to save model: " + e.getMessage() + AnsiTheme.RESET + "\n");
         }
@@ -135,7 +152,7 @@ public class ProviderConfigurator {
         ui.printStreamingChunk("\n  " + AnsiTheme.PROMPT + "Remove Model" + AnsiTheme.RESET + "\n\n");
         for (int i = 0; i < allEntries.size(); i++) {
             var entry = allEntries.get(i);
-            String tag = AnsiTheme.MUTED + " [" + entry.providerType().getName() + "]" + AnsiTheme.RESET;
+            String tag = AnsiTheme.MUTED + " [" + entry.effectiveLabel() + "]" + AnsiTheme.RESET;
             ui.printStreamingChunk(String.format("  %s%d)%s %s%s%n", AnsiTheme.PROMPT, i + 1, AnsiTheme.RESET, entry.model(), tag));
         }
         ui.printStreamingChunk("\n" + AnsiTheme.MUTED + "  Select model to remove (1-" + allEntries.size() + "): " + AnsiTheme.RESET);
@@ -149,10 +166,15 @@ public class ProviderConfigurator {
             return;
         }
         var target = allEntries.get(idx - 1);
-        store.profile(target.providerType()).ifPresent(profile -> removeModel(profile, target.model()));
-        modelRegistry.removeModel(target.model(), target.providerType());
+        var targetConnId = target.effectiveConnectionId();
+        store.profile(targetConnId).ifPresent(profile -> removeModel(profile, target.model()));
+        if (targetConnId != null) {
+            modelRegistry.removeModel(target.model(), targetConnId);
+        } else if (target.providerType() != null) {
+            modelRegistry.removeModel(target.model(), target.providerType());
+        }
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Model "
-                + target.model() + " removed from " + target.providerType().getName() + ".\n\n");
+                + target.model() + " removed from " + target.effectiveLabel() + ".\n\n");
     }
 
     private void addModel(LlmProviderProfile profile, String model) {
@@ -209,8 +231,8 @@ public class ProviderConfigurator {
 
         var config = new LLMProviderConfig(model, 0.7d, null);
         var provider = new LiteLLMProvider(config, apiBase, apiKey);
-        llmProviders.addProvider(type, provider);
-        modelRegistry.addModel(model, type);
+        llmProviders.addProvider(profile.id, type, provider);
+        modelRegistry.addModel(model, type, profile.id, profile.labelOrType());
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Provider "
                 + type.getName() + " configured.\n\n");
         return model;

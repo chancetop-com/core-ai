@@ -316,7 +316,7 @@ public class CliAgent {
         var platform = SystemUtil.detectPlatform();
         var defaultProvider = config.providers().getDefaultProvider();
         var providerType = config.providers().getProviderType(defaultProvider);
-        var modelProvider = providerType != null ? providerType.name() : null;
+        var modelProvider = providerType != null ? providerType.name() : config.providers().getProviderId(defaultProvider);
         return FactoryContext.of(platform, modelProvider, config.todoV2Enabled(), config.disabledTools());
     }
 

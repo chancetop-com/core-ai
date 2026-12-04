@@ -33,8 +33,12 @@ public class AgentSessionRunnerHelper {
      * so a direct provider's thinking is independent from the gateway-wide value. A null value removes the key.
      */
     public static String persistReasoningEffortToExtraBody(String prefix, String wireLevel) {
+        return persistReasoningEffortToExtraBody(CONFIG_FILE, prefix, wireLevel);
+    }
+
+    public static String persistReasoningEffortToExtraBody(Path configFile, String prefix, String wireLevel) {
         try {
-            var props = loadAgentProperties();
+            var props = loadAgentProperties(configFile);
             String safePrefix = prefix == null || prefix.isBlank() ? "llm" : prefix.trim();
             String key = safePrefix + ".request.extra_body";
             String existingJson = props.getProperty(key, "{}").trim();
@@ -46,10 +50,10 @@ public class AgentSessionRunnerHelper {
             } else {
                 extraMap.put("reasoning_effort", wireLevel);
             }
-            Path parent = CONFIG_FILE.getParent();
+            Path parent = configFile.toAbsolutePath().getParent();
             if (parent == null) return "Invalid config file path";
             Files.createDirectories(parent);
-            writePropertyToFile(CONFIG_FILE, key, extraMap.isEmpty() ? null : JsonUtil.toJson(extraMap));
+            writePropertyToFile(configFile, key, extraMap.isEmpty() ? null : JsonUtil.toJson(extraMap));
             return null;
         } catch (IOException e) {
             LOGGER.warn("Failed to persist reasoning effort to extra_body", e);
@@ -154,8 +158,18 @@ public class AgentSessionRunnerHelper {
      * {@code reasoning_effort}); legacy/bootstrap providers keep falling back to {@code llm.*}.
      */
     public static ReasoningEffort loadReasoningEffortFromExtraBody(String prefix, boolean fallbackToLlm) {
+        return loadReasoningEffortFromExtraBody(CONFIG_FILE, prefix, fallbackToLlm);
+    }
+
+    public static ReasoningEffort loadReasoningEffortFromExtraBody(Path configFile, String prefix, boolean fallbackToLlm) {
+        var raw = loadRawReasoningEffortFromExtraBody(configFile, prefix, fallbackToLlm);
+        return raw == null ? null : parseLevel(raw.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    public static String loadRawReasoningEffortFromExtraBody(Path configFile, String prefix, boolean fallbackToLlm) {
+        if (configFile == null) return null;
         try {
-            var props = loadAgentProperties();
+            var props = loadAgentProperties(configFile);
             String safePrefix = prefix == null || prefix.isBlank() ? "llm" : prefix.trim();
             String json = props.getProperty(safePrefix + ".request.extra_body");
             if ((json == null || json.isBlank()) && fallbackToLlm && !"llm".equals(safePrefix)) {
@@ -165,10 +179,10 @@ public class AgentSessionRunnerHelper {
             @SuppressWarnings("unchecked")
             var extraMap = (java.util.Map<String, Object>) JsonUtil.fromJson(java.util.Map.class, json.trim());
             Object effort = extraMap.get("reasoning_effort");
-            if (effort instanceof String s) {
-                return parseLevel(s.toLowerCase(java.util.Locale.ROOT));
+            if (effort instanceof String s && !s.isBlank()) {
+                return s.trim();
             }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             LOGGER.warn("Failed to read reasoning effort from extra_body", e);
         }
         return null;
@@ -185,9 +199,13 @@ public class AgentSessionRunnerHelper {
     }
 
     private static Properties loadAgentProperties() throws IOException {
+        return loadAgentProperties(CONFIG_FILE);
+    }
+
+    private static Properties loadAgentProperties(Path configFile) throws IOException {
         var props = new Properties();
-        if (Files.exists(CONFIG_FILE)) {
-            try (InputStream is = Files.newInputStream(CONFIG_FILE)) {
+        if (configFile != null && Files.exists(configFile)) {
+            try (InputStream is = Files.newInputStream(configFile)) {
                 props.load(is);
             }
         }

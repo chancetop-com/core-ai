@@ -2,6 +2,8 @@ package ai.core.cli.agent;
 
 import ai.core.agent.subagent.SubagentModelUnavailableException;
 import ai.core.bootstrap.PropertiesFileSource;
+import ai.core.cli.config.LlmProviderProfile;
+import ai.core.cli.config.LlmProviderStore;
 import ai.core.cli.config.ModelRegistry;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderConfig;
@@ -17,7 +19,10 @@ import ai.core.llm.domain.RerankingRequest;
 import ai.core.llm.domain.RerankingResponse;
 import ai.core.llm.streaming.StreamingCallback;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,6 +37,9 @@ class CliSubagentModelResolverTest {
         }
         return providers;
     }
+
+    @TempDir
+    Path tempDir;
 
     @Test
     void resolvesALocalModelToItsProvider() {
@@ -79,6 +87,43 @@ class CliSubagentModelResolverTest {
         var error = assertThrows(SubagentModelUnavailableException.class, () -> resolver.resolve("missing"));
 
         assertEquals(SubagentModelUnavailableException.Reason.UNKNOWN_MODEL, error.reason());
+    }
+
+    @Test
+    void resolvesNamedDirectConnectionsAndDisambiguatesSameModelAcrossConnections() {
+        var store = LlmProviderStore.load(tempDir.resolve("llm-providers.json"), tempDir.resolve("agent.properties"));
+        var minimax = LlmProviderProfile.preset("minimax");
+        minimax.models = List.of("MiniMax-M4");
+        minimax.defaultModel = "MiniMax-M4";
+        store.saveProfile(minimax);
+
+        var deepseek = LlmProviderProfile.preset("deepseek");
+        deepseek.models = List.of("deepseek-chat");
+        deepseek.defaultModel = "deepseek-chat";
+        store.saveProfile(deepseek);
+
+        var providers = new LLMProviders();
+        var serverProvider = new TestProvider("litellm");
+        var minimaxProvider = new TestProvider("litellm");
+        var deepseekProvider = new TestProvider("litellm");
+        providers.addProvider("server", LLMProviderType.LITELLM, serverProvider);
+        providers.addProvider("minimax", null, minimaxProvider);
+        providers.addProvider("deepseek", LLMProviderType.DEEPSEEK, deepseekProvider);
+
+        var props = new PropertiesFileSource(new Properties());
+        var resolver = CliSubagentModelResolver.create(props, providers, store);
+
+        var mmResolved = resolver.resolve("MiniMax-M4", "minimax");
+        assertEquals("minimax", mmResolved.providerName());
+        assertSame(minimaxProvider, mmResolved.provider());
+
+        var dsDirect = resolver.resolve("deepseek-chat", "deepseek");
+        assertEquals("deepseek", dsDirect.providerName());
+        assertSame(deepseekProvider, dsDirect.provider());
+
+        var dsServer = resolver.resolve("deepseek-chat", "server");
+        assertEquals("server", dsServer.providerName());
+        assertSame(serverProvider, dsServer.provider());
     }
 
     private static final class TestProvider extends LLMProvider {

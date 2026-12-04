@@ -1,6 +1,7 @@
 package ai.core.cli.appserver;
 
 import ai.core.agent.Agent;
+import ai.core.cli.config.LlmProviderStore;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.LLMProviders;
@@ -8,7 +9,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Per-session model switches: applies a pick to the live agents and remembers it in the sidecar, so a
@@ -29,46 +32,170 @@ class EngineSessionModels {
     }
 
     private final LLMProviders providers;
+    private final LlmProviderStore providerStore;
     private final SessionModelStore store;
 
     EngineSessionModels(LLMProviders providers, Path sessionsDir) {
+        this(providers, null, sessionsDir);
+    }
+
+    EngineSessionModels(LLMProviders providers, LlmProviderStore providerStore, Path sessionsDir) {
         this.providers = providers;
+        this.providerStore = providerStore;
         this.store = new SessionModelStore(sessionsDir);
     }
 
-    /** Applies the pick to every target agent; a sessionId makes it that session's remembered model. */
+    /** Legacy overload delegating to the connectionId-based implementation. */
     List<String> applyModel(List<EngineSession> targets, String model, LLMProviderType type, String sessionId) {
-        var provider = providers.getProvider(type);
-        if (provider == null) {
-            throw RpcException.business("MODEL_UNAVAILABLE", "provider is not configured: " + type.getName());
-        }
-        for (var session : targets) {
-            applyTo(session.agent(), provider, model);
-        }
-        if (sessionId != null) {
-            store.set(sessionId, model, type.getName());
-            return List.of(sessionId);
-        }
-        return targets.stream().map(EngineSession::id).toList();
+        var connectionId = type == LLMProviderType.LITELLM ? LLMProviders.SERVER_CONNECTION_ID : type.getName();
+        return applyModel(targets, model, connectionId, sessionId);
     }
 
-    /** A session rebuilds with the model the user picked for it, when that pick's provider is configured. */
+    /** Applies the pick to target agents; a sessionId makes it that session's remembered model. */
+    List<String> applyModel(List<EngineSession> targets, String model, String connectionId, String sessionId) {
+        var normalizedId = SessionModelStore.normalizeConnectionId(connectionId);
+        var provider = normalizedId == null ? null : providers.getProviderById(normalizedId);
+        if (provider == null) {
+            throw RpcException.business("MODEL_UNAVAILABLE", "provider is not configured: " + connectionId);
+        }
+        if (sessionId != null) {
+            for (var session : targets) {
+                if (session.running()) {
+                    throw RpcException.business("SESSION_BUSY", "cannot switch model while a turn is running");
+                }
+            }
+            for (var session : targets) {
+                applyTo(session.agent(), provider, model);
+            }
+            store.set(sessionId, model, normalizedId);
+            return List.of(sessionId);
+        }
+        var applied = new ArrayList<String>();
+        for (var session : targets) {
+            if (session.running() || store.model(session.id()).isPresent()) {
+                continue;
+            }
+            applyTo(session.agent(), provider, model);
+            applied.add(session.id());
+        }
+        return List.copyOf(applied);
+    }
+
+    /** A session rebuilds with the model the user picked for it, when that pick's connection is configured. */
     void applyStored(String sessionId, Agent agent) {
         var stored = store.model(sessionId).orElse(null);
         if (stored == null) {
             return;
         }
-        var provider = providers.getProviderTypes().stream()
-                .filter(type -> type.getName().equalsIgnoreCase(stored.provider))
-                .findFirst()
-                .map(providers::getProvider)
-                .orElse(null);
-        if (provider == null) {
-            LOGGER.warn("session {} keeps the default model: stored provider {} is not configured",
-                    sessionId, stored.provider);
+        var resolved = resolveStoredConnection(stored);
+        if (resolved == null) {
+            LOGGER.warn("session {} keeps the default model: stored connection {} is not configured",
+                    sessionId, stored.effectiveConnectionId());
             return;
         }
-        applyTo(agent, provider, stored.model);
+        applyTo(agent, resolved.provider(), stored.model);
+    }
+
+    /**
+     * Resolves a stored sidecar entry following R3 precedence:
+     * exact connectionId -> exact provider -> legacyAliases -> legacy enum type (with litellm -> server).
+     */
+    ResolvedConnection resolveStoredConnection(SessionModelStore.Entry stored) {
+        if (stored == null) return null;
+        var candidates = new ArrayList<String>(2);
+        if (stored.connectionId != null && !stored.connectionId.isBlank()) {
+            candidates.add(stored.connectionId.trim());
+        }
+        if (stored.provider != null && !stored.provider.isBlank()) {
+            var trimmed = stored.provider.trim();
+            if (candidates.stream().noneMatch(c -> c.equalsIgnoreCase(trimmed))) {
+                candidates.add(trimmed);
+            }
+        }
+        for (var candidate : candidates) {
+            var exact = resolveExact(candidate);
+            if (exact != null) return exact;
+        }
+        if (providerStore != null) {
+            for (var candidate : candidates) {
+                var byAlias = resolveByAlias(candidate);
+                if (byAlias != null) return byAlias;
+            }
+        }
+        for (var candidate : candidates) {
+            var byEnum = resolveLegacyEnum(candidate);
+            if (byEnum != null) return byEnum;
+        }
+        return null;
+    }
+
+    void pinInitialModel(EngineSession session, String sessionId, String requestedConnection, String requestedModel) {
+        String targetConnectionId = resolveInitialConnectionId(session, requestedConnection);
+        var provider = targetConnectionId == null
+                ? session.agent().getLLMProvider()
+                : providers.getProviderById(targetConnectionId);
+        String model = requestedModel != null && !requestedModel.isBlank()
+                ? requestedModel.trim()
+                : initialModelFor(provider, session.agent());
+        if (targetConnectionId != null && model != null && !model.isBlank()) {
+            applyModel(List.of(session), model, targetConnectionId, sessionId);
+        }
+    }
+
+    private String resolveInitialConnectionId(EngineSession session, String requestedConnection) {
+        if (requestedConnection != null && !requestedConnection.isBlank()) {
+            var entry = new SessionModelStore.Entry();
+            entry.connectionId = requestedConnection;
+            var resolved = resolveStoredConnection(entry);
+            if (resolved == null) {
+                throw RpcException.business("MODEL_UNAVAILABLE", "provider is not configured: " + requestedConnection);
+            }
+            return resolved.connectionId();
+        }
+        var liveId = providers.getProviderId(session.agent().getLLMProvider());
+        return liveId == null ? null : SessionModelStore.normalizeConnectionId(liveId);
+    }
+
+    private String initialModelFor(LLMProvider provider, Agent agent) {
+        if (provider != null && provider.config.getModel() != null) {
+            return provider.config.getModel();
+        }
+        return agent.getModel();
+    }
+
+    private ResolvedConnection resolveByAlias(String candidate) {
+        var byAlias = providerStore.profileByAlias(candidate);
+        if (byAlias.isEmpty()) return null;
+        var provider = providers.getProviderById(byAlias.get().id);
+        return provider == null ? null : new ResolvedConnection(byAlias.get().id, provider);
+    }
+
+    private ResolvedConnection resolveExact(String candidate) {
+        var normalized = SessionModelStore.normalizeConnectionId(candidate);
+        if (normalized == null) return null;
+        var provider = providers.getProviderById(normalized);
+        if (provider == null) return null;
+        var canonicalId = LLMProviders.SERVER_CONNECTION_ID.equals(normalized)
+                ? LLMProviders.SERVER_CONNECTION_ID
+                : providers.getProviderId(provider);
+        return new ResolvedConnection(canonicalId != null ? canonicalId : normalized, provider);
+    }
+
+    private ResolvedConnection resolveLegacyEnum(String candidate) {
+        try {
+            var type = LLMProviderType.fromName(candidate);
+            if (type == LLMProviderType.LITELLM) {
+                var provider = providers.getProviderById(LLMProviders.SERVER_CONNECTION_ID);
+                if (provider == null) provider = providers.getProvider(LLMProviderType.LITELLM);
+                return provider == null ? null : new ResolvedConnection(LLMProviders.SERVER_CONNECTION_ID, provider);
+            }
+            var provider = providers.getProvider(type);
+            if (provider == null) return null;
+            var id = providers.getProviderId(provider);
+            return new ResolvedConnection(id != null ? id : type.getName(), provider);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     SessionModelStore.Entry stored(String sessionId) {
@@ -79,11 +206,14 @@ class EngineSessionModels {
         store.remove(sessionId);
     }
 
-    java.util.Set<String> ids() {
+    Set<String> ids() {
         return store.ids();
     }
 
-    void retainOnly(java.util.Set<String> liveIds) {
+    void retainOnly(Set<String> liveIds) {
         store.retainOnly(liveIds);
+    }
+
+    record ResolvedConnection(String connectionId, LLMProvider provider) {
     }
 }

@@ -94,6 +94,11 @@ public final class LocalToolRuntime {
 
     static LocalToolRuntime load(Path workspace, HubCredentialResolver.HubCredentials credentials, AuthConfig auth,
                                  PropertiesFileSource props) {
+        return load(workspace, credentials, auth, props, LlmProviderStore.load());
+    }
+
+    static LocalToolRuntime load(Path workspace, HubCredentialResolver.HubCredentials credentials, AuthConfig auth,
+                                 PropertiesFileSource props, LlmProviderStore providerStore) {
         CliAppHelper.injectLiteLLMFallback(props, auth);
         var imageProvider = CliAppHelper.imageMediaProvider(props);
         var videoProvider = CliAppHelper.videoMediaProvider(props);
@@ -101,11 +106,9 @@ public final class LocalToolRuntime {
         var mediaCatalog = CliAppHelper.mediaModelCatalog(imageProvider, videoProvider, auth);
         if (mediaCatalog != null) mediaCatalog.ensureLoaded(MEDIA_CATALOG_WAIT_MS);
         var llmProviders = LLMProviderFactory.create(props);
-        var providerStore = LlmProviderStore.load();
         ProviderWiring.applyProfiles(providerStore, llmProviders, props, null);
-        var defaultType = ProviderWiring.resolveDefaultType(providerStore, llmProviders, props, ProviderWiring.signedIn());
-        if (defaultType != null) llmProviders.setDefaultProvider(defaultType);
-        var llmProvider = llmProviders.getProviderTypes().isEmpty() ? null : llmProviders.getDefaultProvider();
+        ProviderWiring.applyDefault(providerStore, llmProviders, props);
+        var llmProvider = llmProviders.isEmpty() ? null : llmProviders.getDefaultProvider();
         return new LocalToolRuntime(workspace, credentials, auth, props,
                 new Providers(mediaProvider, imageProvider, videoProvider, mediaCatalog, llmProvider));
     }

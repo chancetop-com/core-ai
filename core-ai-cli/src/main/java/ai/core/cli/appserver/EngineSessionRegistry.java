@@ -83,7 +83,7 @@ public class EngineSessionRegistry {
         this.sinkSupplier = sinkSupplier;
         this.hostRequests = hostRequests;
         this.titles = new SessionTitleStore(bootstrap.sessionsDir);
-        this.models = new EngineSessionModels(bootstrap.result.llmProviders, bootstrap.sessionsDir);
+        this.models = new EngineSessionModels(bootstrap.result.llmProviders, bootstrap.providerStore, bootstrap.sessionsDir);
         this.titleResolver = new SessionTitleResolver(titles, bootstrap.sessionManager, sessions);
         var sidecars = new SessionSidecars(titles, models, titleResolver);
         this.lifecycle = new SessionLifecycle(bootstrap, sessions, sidecars, () -> scheduler, sinkSupplier);
@@ -123,16 +123,23 @@ public class EngineSessionRegistry {
     public ObjectNode create(ObjectNode params) {
         intake.requireIdle("creating a session");
         var title = Params.optionalText(params, "title");
+        var requestedConnection = Params.optionalText(params, "connectionId");
+        if (requestedConnection == null) requestedConnection = Params.optionalText(params, "provider");
+        var requestedModel = Params.optionalText(params, "model");
         for (int attempt = 0; attempt < 3; attempt++) {
             var id = CliAppHelper.defaultSessionId("cli-");
             var acquire = SessionLock.tryAcquire(bootstrap.sessionsDir, id, "engine");
             if (!(acquire instanceof SessionLock.AcquireResult.Acquired acquired)) continue;
             var lock = acquired.lock();
-            EngineSession session;
+            EngineSession session = null;
             try {
                 session = build(id, false, lock);
+                if (requestedConnection != null || requestedModel != null) {
+                    models.pinInitialModel(session, id, requestedConnection, requestedModel);
+                }
             } catch (RuntimeException e) {
-                lock.close();
+                if (session != null) session.close();
+                else lock.close();
                 throw e;
             }
             if (sessions.putIfAbsent(id, session) == null) {
@@ -313,10 +320,16 @@ public class EngineSessionRegistry {
         return sessions.values().stream().findFirst().orElse(null);
     }
 
-    /** Applies a model switch to one session (or all live sessions) and returns the affected ids. */
+    /** Applies a model switch to one session (or all unpinned live sessions) and returns the affected ids. */
     public List<String> applyModel(String model, LLMProviderType type, String sessionId) {
         var targets = resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
         return models.applyModel(targets, model, type, sessionId);
+    }
+
+    /** Applies a model switch by connection id to one session (or unpinned live sessions). */
+    public List<String> applyModel(String model, String connectionId, String sessionId) {
+        var targets = resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
+        return models.applyModel(targets, model, connectionId, sessionId);
     }
 
     /** The per-session model sidecar entry, if the user picked a model for this session. */
@@ -324,12 +337,16 @@ public class EngineSessionRegistry {
         return models.stored(sessionId);
     }
 
+    EngineSessionModels.ResolvedConnection resolveStoredConnection(SessionModelStore.Entry entry) {
+        return models.resolveStoredConnection(entry);
+    }
+
     public void closeAll() {
         lifecycle.closeAll();
     }
 
     private EngineSession build(String sessionId, boolean load, SessionLock lock) {
-        if (bootstrap.result.llmProviders.getProviderTypes().isEmpty()) {
+        if (bootstrap.result.llmProviders.isEmpty()) {
             throw RpcException.business("NO_PROVIDER_CONFIGURED",
                     "no LLM provider is configured; add a direct provider in Settings → Model providers "
                             + "(or sign in to core-ai-server) and retry");
