@@ -137,6 +137,33 @@ class LlmProviderStoreTest {
     }
 
     @Test
+    void versionLessFileMigratesGatewayWideReasoningEffortWhenProfileHasNoOverride() throws Exception {
+        Files.createDirectories(file().getParent());
+        Files.writeString(file(), """
+                {
+                  "default": "deepseek",
+                  "profiles": [
+                    {
+                      "id": "deepseek",
+                      "type": "deepseek",
+                      "label": "Minimax",
+                      "baseUrl": "https://api.minimax.cn/v1",
+                      "models": ["MiniMax-M4"],
+                      "reasoningLevels": ["low", "high", "max"],
+                      "reasoningEffortMap": {"low": "low", "high": "high", "max": "xhigh"}
+                    }
+                  ]
+                }
+                """);
+        Files.writeString(agentProps(), "llm.request.extra_body={\"reasoning_effort\":\"max\"}\n");
+
+        var store = LlmProviderStore.load(file(), agentProps());
+
+        assertEquals("max", store.profile("deepseek").orElseThrow().reasoningEffort);
+        assertEquals("xhigh", store.profile("deepseek").orElseThrow().wireEffort("max"));
+    }
+
+    @Test
     void twoDirectProfilesMinimaxAndDeepseekCoexistAcrossRoundTrips() {
         var store = LlmProviderStore.load(file(), agentProps());
         var minimax = LlmProviderProfile.preset("minimax");

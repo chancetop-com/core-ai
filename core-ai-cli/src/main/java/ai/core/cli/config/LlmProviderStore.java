@@ -123,8 +123,10 @@ public final class LlmProviderStore {
     }
 
     private static String migrateLegacyReasoningEffort(LlmProviderProfile profile, Path agentPropertiesFile) {
+        // Pre-v2 every direct provider inherited the gateway-wide llm.request.extra_body unless its own
+        // <type>.request.extra_body overrode it, so fall back to the shared value when migrating.
         var rawWire = AgentSessionRunnerHelper.loadRawReasoningEffortFromExtraBody(
-                agentPropertiesFile, profile.type.trim().toLowerCase(Locale.ROOT), false);
+                agentPropertiesFile, profile.type.trim().toLowerCase(Locale.ROOT), true);
         if (rawWire == null) return null;
         var internal = profile.internalLevel(rawWire);
         if (internal == null || "off".equalsIgnoreCase(internal)) return null;
