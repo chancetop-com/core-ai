@@ -775,27 +775,66 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 /* ---------- markdown (assistant output, CLI terminal palette) ---------- */
 
 .bubble.md { white-space: normal; }
+/* Markdown owns its own vertical rhythm; the 1.55 body leading is too tight for long replies. */
+.bubble.md .md-body { line-height: 1.7; overflow-wrap: break-word; }
 .bubble.md .md-body > :first-child { margin-top: 0; }
 .bubble.md .md-body > :last-child { margin-bottom: 0; }
-.bubble.md p { margin: 0 0 8px; }
-.bubble.md h1, .bubble.md h2, .bubble.md h3, .bubble.md h4 { margin: 10px 0 6px; line-height: 1.35; }
-.bubble.md h1 { font-size: 17px; color: #5fafd7; }
-.bubble.md h2 { font-size: 15.5px; color: #87d787; }
-.bubble.md h3 { font-size: 14px; color: #ffaf87; }
-.bubble.md h4 { font-size: 13px; }
-.bubble.md ul, .bubble.md ol { margin: 4px 0 8px; padding-left: 22px; }
-.bubble.md li { margin: 2px 0; }
-.bubble.md li::marker { color: #5f87af; }
+.bubble.md p { margin: 0.85em 0; }
+/* Collapsed sibling margins would halve the gap; a paragraph break should read as one blank line. */
+.bubble.md p + p { margin-top: 1.7em; }
+
+.bubble.md h1,
+.bubble.md h2,
+.bubble.md h3,
+.bubble.md h4,
+.bubble.md h5,
+.bubble.md h6 { letter-spacing: -0.01em; }
+.bubble.md h1 { font-size: 18px; line-height: 1.3; font-weight: 700; margin: 1.15em 0 0.5em; color: #5fafd7; }
+.bubble.md h2 { font-size: 16.5px; line-height: 1.35; font-weight: 700; margin: 1.15em 0 0.5em; color: #87d787; }
+.bubble.md h3 { font-size: 15px; line-height: 1.4; font-weight: 600; margin: 1.05em 0 0.45em; color: #ffaf87; }
+.bubble.md h4 { font-size: 14px; line-height: 1.45; font-weight: 600; margin: 1em 0 0.4em; }
+.bubble.md h5, .bubble.md h6 { font-size: 13.5px; line-height: 1.45; font-weight: 600; margin: 0.95em 0 0.35em; color: var(--muted); }
+.bubble.md strong { font-weight: 700; }
+.bubble.md em { font-style: italic; }
+.bubble.md del { text-decoration: line-through; opacity: 0.75; }
+.bubble.md ul, .bubble.md ol { margin: 0.7em 0; padding-left: 1.7em; }
+.bubble.md ul { list-style-type: disc; }
+.bubble.md ul ul { list-style-type: circle; }
+.bubble.md ul ul ul { list-style-type: square; }
+.bubble.md ol { list-style-type: decimal; }
+.bubble.md ol ol { list-style-type: lower-alpha; }
+.bubble.md ol ol ol { list-style-type: lower-roman; }
+.bubble.md li { margin: 0.3em 0; padding-left: 0.15em; }
+.bubble.md li::marker { color: var(--muted); }
+.bubble.md li > ul, .bubble.md li > ol { margin: 0.25em 0; }
+.bubble.md li > p { margin: 0.3em 0; }
+.bubble.md li > p:first-child { margin-top: 0; }
+.bubble.md li > p:last-child { margin-bottom: 0; }
+/* marked emits a bare checkbox (no contains-task-list class); :has() removes the duplicate bullet. */
+.bubble.md ul:has(> li > input[type='checkbox']),
+.bubble.md ul:has(> li > p > input[type='checkbox']) { padding-left: 0.4em; }
+.bubble.md li:has(> input[type='checkbox']),
+.bubble.md li:has(> p > input[type='checkbox']) { list-style: none; padding-left: 0; }
+.bubble.md li > input[type='checkbox'],
+.bubble.md li > p > input[type='checkbox'] { margin: 0 0.5em 0 0; vertical-align: middle; accent-color: var(--accent); }
 .bubble.md code { font-family: var(--mono); font-size: 12px; }
-.bubble.md :not(pre) > code { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: #ffaf87; }
-.bubble.md pre { background: var(--bg-input); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; margin: 6px 0 8px; overflow-x: auto; word-break: normal; }
-.bubble.md pre code { border: 0; background: transparent; padding: 0; white-space: pre; color: #c6c6c6; }
-.bubble.md blockquote { border-left: 3px solid var(--border-strong); margin: 6px 0; padding: 2px 10px; color: #8a8a8a; }
-.bubble.md a { color: var(--accent); }
-.bubble.md table { border-collapse: collapse; margin: 6px 0; font-size: 12.5px; }
-.bubble.md th, .bubble.md td { border: 1px solid var(--border); padding: 4px 8px; }
-.bubble.md hr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
-.bubble.md img { max-width: 100%; }
+.bubble.md :not(pre) > code { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; color: #ffaf87; }
+.bubble.md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.bubble.md a:hover { text-decoration-thickness: 2px; }
+.bubble.md a code { color: inherit; }
+.bubble.md pre { background: var(--bg-input); border: 1px solid var(--border); border-radius: 7px; padding: 9px 11px; margin: 0.85em 0; overflow-x: auto; word-break: normal; font-size: 12px; line-height: 1.55; tab-size: 2; }
+.bubble.md pre code { border: 0; background: transparent; padding: 0; white-space: pre; color: #c6c6c6; line-height: inherit; }
+.bubble.md blockquote { border-left: 3px solid var(--border-strong); margin: 0.9em 0; padding: 0.2em 0 0.2em 1em; color: var(--muted); }
+.bubble.md blockquote > :first-child { margin-top: 0; }
+.bubble.md blockquote > :last-child { margin-bottom: 0; }
+.bubble.md table { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; margin: 0.9em 0; font-size: 12.5px; line-height: 1.5; }
+.bubble.md th, .bubble.md td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
+.bubble.md th { background: var(--bg-elev); font-weight: 600; }
+.bubble.md hr { border: 0; border-top: 1px solid var(--border); margin: 1.25em 0; }
+.bubble.md img { max-width: 100%; height: auto; border-radius: 6px; }
+.bubble.md svg { display: block; max-width: 100%; height: auto; }
+/* The markdown body gets more air than a plain-text bubble; user messages stay compact. */
+.msg .bubble.md { padding: 11px 14px; }
 
 /* highlight.js tokens, mirroring the CLI ANSI palette */
 .hljs-keyword, .hljs-selector-tag, .hljs-literal { color: #d787ff; }
