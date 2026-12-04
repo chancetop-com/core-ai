@@ -16,10 +16,12 @@ import core.framework.util.StopWatch;
 import core.framework.web.Request;
 import core.framework.web.WebContext;
 import core.framework.web.exception.BadRequestException;
+import core.framework.web.exception.ConflictException;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
 import core.framework.web.exception.TooManyRequestsException;
 import core.framework.web.exception.UnauthorizedException;
+import core.framework.web.service.RemoteServiceException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -162,7 +164,9 @@ public class GatewayCallAuditService {
         if (error instanceof UnauthorizedException) return 401;
         if (error instanceof ForbiddenException) return 403;
         if (error instanceof NotFoundException) return 404;
+        if (error instanceof ConflictException) return 409;
         if (error instanceof TooManyRequestsException) return 429;
+        if (error instanceof RemoteServiceException remote) return remote.status.code;
         return 500;
     }
 

@@ -51,10 +51,10 @@ public class SpeechSynthesisController implements Controller {
         var owner = new MediaJobOwner(AuthContext.userId(webContext),
                 request.header("x-session-id").orElse(null), null);
         var auditId = gatewayCallAudit.begin(HubCallAuditService.KIND_MEDIA, "synthesize_speech", "audio",
-                hasText(speech.model) ? speech.model : "default", arguments(speech), owner);
+                target(speech), arguments(speech), owner);
         var watch = new StopWatch();
         try {
-            var result = synthesisService.synthesize(speech);
+            var result = synthesisService.synthesize(speech, owner.userId());
             gatewayCallAudit.finish(auditId, watch, GatewayCallAuditService.Result.completed(
                     result.audio().length, null, null, null));
             var response = Response.bytes(result.audio())
@@ -63,12 +63,18 @@ public class SpeechSynthesisController implements Controller {
             if (result.model() != null) response.header("x-speech-model", result.model());
             if (result.provider() != null) response.header("x-speech-provider", result.provider());
             if (result.voice() != null) response.header("x-speech-voice", result.voice());
+            if (result.voiceProfileId() != null) response.header("x-speech-voice-profile-id", result.voiceProfileId());
             return response;
         } catch (RuntimeException e) {
             gatewayCallAudit.finish(auditId, watch,
                     GatewayCallAuditService.Result.failure(gatewayCallAudit.failureStatus(e), e.getMessage()));
             throw e;
         }
+    }
+
+    private String target(SynthesizeSpeechRequest request) {
+        if (hasText(request.model)) return request.model;
+        return hasText(request.voiceProfileId) ? SpeechSynthesisService.AZURE_SPEECH_MODEL : "default";
     }
 
     private boolean hasText(String value) {
@@ -79,6 +85,7 @@ public class SpeechSynthesisController implements Controller {
         var args = new LinkedHashMap<String, Object>();
         args.put("model", request.model);
         args.put("voice", request.voice);
+        if (hasText(request.voiceProfileId)) args.put("voiceProfileId", request.voiceProfileId);
         args.put("language", request.language);
         args.put("format", request.format);
         args.put("characters", request.text == null ? 0 : request.text.length());

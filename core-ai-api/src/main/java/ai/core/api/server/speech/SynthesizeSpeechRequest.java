@@ -15,6 +15,10 @@ public class SynthesizeSpeechRequest {
     @Property(name = "voice")
     public String voice;
 
+    /** A server-issued cloned voice profile id; mutually exclusive with {@code voice}. */
+    @Property(name = "voiceProfileId")
+    public String voiceProfileId;
+
     @Property(name = "language")
     public String language;
 

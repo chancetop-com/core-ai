@@ -29,6 +29,10 @@ class SpeechSynthesizeCommand extends HubCommandBase {
     @Option(names = "--voice", description = "Provider voice id (e.g. alloy, zh-CN-XiaoxiaoNeural)")
     String voice;
 
+    @Option(names = "--voice-profile", paramLabel = "id", description = "Cloned voice profile id (see 'core-ai-cli speech voice list'); "
+            + "cannot be combined with --voice. Speed is not guaranteed to apply to cloned voices")
+    String voiceProfile;
+
     @Option(names = "--language", description = "Language hint (BCP-47)")
     String language;
 
@@ -46,9 +50,13 @@ class SpeechSynthesizeCommand extends HubCommandBase {
         if (text == null || text.isBlank()) {
             throw new HubCliError(HubExitCodes.USAGE, "text is required");
         }
+        var useProfile = voiceProfile != null && !voiceProfile.isBlank();
+        if (useProfile && voice != null && !voice.isBlank()) {
+            throw new HubCliError(HubExitCodes.USAGE, "specify either --voice or --voice-profile, not both");
+        }
         var credentials = credentials();
         var audio = new SpeechClient(credentials.serverUrl(), credentials.apiKey(), credentials.insecure())
-                .synthesize(text, model, voice, language, format, speed);
+                .synthesize(new SpeechClient.SynthesisRequest(text, model, voice, useProfile ? voiceProfile : null, language, format, speed));
         var target = output == null ? Path.of("speech." + effectiveFormat()) : output.toAbsolutePath().normalize();
         try {
             var parent = target.getParent();
@@ -65,6 +73,7 @@ class SpeechSynthesizeCommand extends HubCommandBase {
             result.put("model", audio.model());
             result.put("provider", audio.provider());
             result.put("voice", audio.voice());
+            if (useProfile) result.put("voiceProfileId", audio.voiceProfileId() != null ? audio.voiceProfileId() : voiceProfile.trim());
             HubRenderer.printJson(result);
         } else {
             metadata("speech: model=" + value(audio.model()) + ", provider=" + value(audio.provider())

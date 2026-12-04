@@ -15,12 +15,14 @@ import core.framework.http.HTTPMethod;
 import core.framework.http.HTTPRequest;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
+import core.framework.web.exception.ForbiddenException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Azure Speech over REST, reusing the existing SystemSettings credentials (design §5). REST TTS has
@@ -32,6 +34,10 @@ import java.util.Map;
  */
 public class AzureSpeechAudioProvider implements AudioProvider {
     private static final String TTS_OUTPUT_FORMAT = "audio-48khz-96kbitrate-mono-mp3";
+    private static final String DEFAULT_PERSONAL_BASE_MODEL = "MAI-Voice-2";
+    private static final Pattern LOCALE = Pattern.compile("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+    private static final Pattern VOICE_NAME = Pattern.compile("[A-Za-z0-9._:-]{1,100}");
+    private static final Pattern SPEAKER_PROFILE = Pattern.compile("[A-Za-z0-9-]{1,100}");
     private final HTTPClient httpClient = HTTPClient.builder()
         .connectTimeout(Duration.ofSeconds(10))
         .timeout(Duration.ofMinutes(3))
@@ -48,8 +54,10 @@ public class AzureSpeechAudioProvider implements AudioProvider {
         request.headers.put("X-Microsoft-OutputFormat", TTS_OUTPUT_FORMAT);
         request.body(ssml(spec).getBytes(StandardCharsets.UTF_8), ContentType.parse("application/ssml+xml"));
         var response = httpClient.execute(request);
-        if (response.statusCode < 200 || response.statusCode >= 300)
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+            if (hasVoiceProfile(spec)) throw voiceProfileError(response.statusCode);
             throw new BadRequestException("azure tts failed: HTTP " + response.statusCode + " " + new String(response.body, StandardCharsets.UTF_8));
+        }
         return new TtsResult(response.body, "audio/mpeg", List.of());
     }
 
@@ -71,6 +79,7 @@ public class AzureSpeechAudioProvider implements AudioProvider {
     /** Builds SSML honoring voiceId/style/speed/pitch unless caller supplied full SSML already. */
     String ssml(TtsSpec spec) {
         if (spec.ssml() != null && !spec.ssml().isBlank()) return spec.ssml();
+        if (hasVoiceProfile(spec)) return personalVoiceSsml(spec);
         var locale = spec.locale() == null ? "zh-CN" : spec.locale();
         var voice = spec.voiceId() == null ? "zh-CN-XiaoxiaoNeural" : spec.voiceId();
         var builder = new StringBuilder(512);
@@ -90,6 +99,51 @@ public class AzureSpeechAudioProvider implements AudioProvider {
         if (hasStyle) builder.append("</mstts:express-as>");
         builder.append("</voice></speak>");
         return builder.toString();
+    }
+
+    /**
+     * Personal Voice SSML: the voice is the base model and the cloned speaker is selected by the
+     * ttsembedding element. Prosody wraps the embedding rather than nesting inside it, since only the
+     * plain embedding form is documented. Identifiers are charset-checked before being embedded.
+     */
+    private String personalVoiceSsml(TtsSpec spec) {
+        var locale = spec.locale() == null || spec.locale().isBlank() ? "en-US" : spec.locale();
+        var baseModel = spec.voiceId() == null || spec.voiceId().isBlank() ? DEFAULT_PERSONAL_BASE_MODEL : spec.voiceId();
+        if (!LOCALE.matcher(locale).matches()) throw new BadRequestException("invalid locale: " + locale, "BAD_REQUEST");
+        if (!VOICE_NAME.matcher(baseModel).matches()) throw new BadRequestException("invalid base model: " + baseModel, "BAD_REQUEST");
+        if (!SPEAKER_PROFILE.matcher(spec.voiceProfileRef()).matches()) {
+            throw new BadRequestException("invalid voice profile reference", "BAD_REQUEST");
+        }
+        var builder = new StringBuilder(512);
+        builder.append("<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xmlns:mstts='http://www.w3.org/2001/mstts' xml:lang='")
+            .append(escapeXml(locale)).append("'><voice name='").append(escapeXml(baseModel)).append("'>");
+        var hasProsody = spec.speed() != null || spec.pitch() != null;
+        if (hasProsody) {
+            builder.append("<prosody");
+            if (spec.speed() != null) builder.append(" rate='").append(Math.round((spec.speed() - 1) * 100)).append("%'");
+            if (spec.pitch() != null) builder.append(" pitch='").append(Math.round((spec.pitch() - 1) * 100)).append("%'");
+            builder.append('>');
+        }
+        builder.append("<mstts:ttsembedding speakerProfileId='").append(escapeXml(spec.voiceProfileRef())).append("'>")
+            .append(escapeXml(spec.text())).append("</mstts:ttsembedding>");
+        if (hasProsody) builder.append("</prosody>");
+        builder.append("</voice></speak>");
+        return builder.toString();
+    }
+
+    private boolean hasVoiceProfile(TtsSpec spec) {
+        return spec.voiceProfileRef() != null && !spec.voiceProfileRef().isBlank();
+    }
+
+    private RuntimeException voiceProfileError(int status) {
+        if (status == 401) return VoiceCloningErrors.authFailed();
+        if (status == 403) {
+            return new ForbiddenException("Azure Speech resource is not approved for Personal Voice (Limited Access required, F0 tier"
+                + " unsupported)", "AZURE_VOICE_CLONING_NOT_APPROVED");
+        }
+        if (status == 429) return VoiceCloningErrors.rateLimited("AZURE_SPEECH_RATE_LIMITED", "Azure Speech rate limit exceeded; retry later");
+        if (status >= 500) return VoiceCloningErrors.upstream("Azure Speech upstream error (HTTP " + status + "), please retry later");
+        return new BadRequestException("azure tts failed for the voice profile: HTTP " + status, "AZURE_SPEECH_BAD_REQUEST");
     }
 
     @SuppressWarnings("unchecked")

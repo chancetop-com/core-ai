@@ -36,6 +36,8 @@ public class SpeechSynthesisService {
     SystemSettingsService settingsService;
     @Inject
     AudioProvider audioProvider;
+    @Inject
+    SpeechVoiceService voiceService;
 
     public ListSpeechSynthesisModelsResponse models() {
         var response = new ListSpeechSynthesisModelsResponse();
@@ -64,10 +66,16 @@ public class SpeechSynthesisService {
         return response;
     }
 
+    /** Preset-voice synthesis for callers without a user identity; a voice profile needs {@link #synthesize(SynthesizeSpeechRequest, String)}. */
     public SpeechSynthesis synthesize(SynthesizeSpeechRequest request) {
+        return synthesize(request, null);
+    }
+
+    public SpeechSynthesis synthesize(SynthesizeSpeechRequest request, String userId) {
         if (request == null || request.text == null || request.text.isBlank()) {
             throw new BadRequestException("text is required", "BAD_REQUEST");
         }
+        if (request.voiceProfileId != null && !request.voiceProfileId.isBlank()) return synthesizeWithProfile(request, userId);
         var model = resolveModel(request.model);
         if (AZURE_SPEECH_MODEL.equals(model)) {
             if (request.format != null && !request.format.isBlank() && !"mp3".equalsIgnoreCase(request.format.trim())) {
@@ -85,6 +93,28 @@ public class SpeechSynthesisService {
         } catch (SpeechSynthesisException e) {
             throw new BadRequestException(e.getMessage(), "SPEECH_UPSTREAM_FAILED", e);
         }
+    }
+
+    private SpeechSynthesis synthesizeWithProfile(SynthesizeSpeechRequest request, String userId) {
+        if (userId == null || userId.isBlank()) {
+            throw new BadRequestException("voiceProfileId is not supported on the OpenAI-compatible endpoint",
+                    "VOICE_PROFILE_REQUIRES_USER");
+        }
+        if (request.voice != null && !request.voice.isBlank()) {
+            throw new BadRequestException("specify either voice or voiceProfileId, not both", "CONFLICTING_VOICE_PARAMETERS");
+        }
+        if (request.model != null && !request.model.isBlank() && !AZURE_SPEECH_MODEL.equals(request.model.trim())) {
+            throw new BadRequestException("voiceProfileId is only supported with model 'azure-speech'", "VOICE_PROFILE_MODEL_MISMATCH");
+        }
+        if (!azureConfigured()) throw new BadRequestException("Azure Speech is not configured on this server", "SPEECH_NOT_CONFIGURED");
+        if (request.format != null && !request.format.isBlank() && !"mp3".equalsIgnoreCase(request.format.trim())) {
+            throw new BadRequestException("azure-speech returns mp3 only, response_format=" + request.format, "SPEECH_UNSUPPORTED_FORMAT");
+        }
+        var profile = voiceService.resolveReadyVoice(request.voiceProfileId.trim(), userId);
+        var result = audioProvider.synthesize(new TtsSpec(request.text, profile.baseModel, null, null, request.speed, null,
+                normalizedLanguage(request.language), profile.speakerProfileId));
+        return new SpeechSynthesis(result.audio(), result.contentType(), AZURE_SPEECH_MODEL, AZURE_SPEECH_PROVIDER, profile.displayName,
+                profile.id);
     }
 
     private String resolveModel(String requested) {
@@ -129,6 +159,9 @@ public class SpeechSynthesisService {
         return key != null && region != null && !key.isBlank() && !region.isBlank();
     }
 
-    public record SpeechSynthesis(byte[] audio, String contentType, String model, String provider, String voice) {
+    public record SpeechSynthesis(byte[] audio, String contentType, String model, String provider, String voice, String voiceProfileId) {
+        public SpeechSynthesis(byte[] audio, String contentType, String model, String provider, String voice) {
+            this(audio, contentType, model, provider, voice, null);
+        }
     }
 }

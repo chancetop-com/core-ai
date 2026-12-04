@@ -37,6 +37,10 @@ public final class HubInstructions {
               core-ai-cli model list --json
               core-ai-cli model call -m <model> --system "..." --user "..." [--attach-file img.png] [--response-schema schema.json] --json
               stateless: pass prior turns with --messages-file; with a schema read "output" (exit 1 = output was not valid JSON).
+            Speech: core-ai-cli speech models [--synthesis] --json
+                    core-ai-cli speech transcribe <audio-file> [--language zh-CN] --json
+                    core-ai-cli speech synthesize "<text>" [--voice <id> | --voice-profile <id>] [--output out.mp3] --json
+                    core-ai-cli speech voice list|show|create|delete|consent-text --json
             Exit code 0 = success; parse stdout as JSON. On 4 (permission) stop and tell the user.
             """;
 

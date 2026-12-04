@@ -3,6 +3,7 @@ package ai.core.server;
 import ai.core.server.web.CapabilitiesWebServiceImpl;
 import core.framework.module.APIConfig;
 import core.framework.module.HTTPConfig;
+import core.framework.module.SchedulerConfig;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -87,6 +88,16 @@ class PlatformApiModuleTest {
                 return instanceClass.cast(impl);
             }
             return mock(instanceClass);
+        }
+
+        @Override
+        public <T> T bind(Class<? super T> instanceClass, T instance) {
+            return instance;
+        }
+
+        @Override
+        public SchedulerConfig schedule() {
+            return mock(SchedulerConfig.class);
         }
 
         @Override

@@ -6,6 +6,7 @@ import ai.core.media.domain.ImageData;
 import ai.core.media.domain.ImageGenerationRequest;
 import ai.core.media.domain.ImageGenerationResponse;
 import ai.core.media.domain.Usage;
+import ai.core.server.audio.VoiceCloningErrors;
 import ai.core.server.domain.User;
 import ai.core.server.hub.HubCallAuditService;
 import ai.core.server.user.UserStore;
@@ -14,6 +15,8 @@ import core.framework.util.StopWatch;
 import core.framework.web.Request;
 import core.framework.web.WebContext;
 import core.framework.web.exception.BadRequestException;
+import core.framework.web.exception.ConflictException;
+import core.framework.web.exception.TooManyRequestsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -113,5 +116,14 @@ class GatewayCallAuditServiceTest {
     void failureStatusMapsTheGatewayExceptionFamilies() {
         assertThat(service.failureStatus(new BadRequestException("bad"))).isEqualTo(400);
         assertThat(service.failureStatus(new IllegalStateException("boom"))).isEqualTo(500);
+    }
+
+    @Test
+    void failureStatusMapsConflictAndRemoteServiceStatusesInsteadOfRecordingThem500() {
+        assertThat(service.failureStatus(new ConflictException("not ready", "VOICE_PROFILE_NOT_READY"))).isEqualTo(409);
+        assertThat(service.failureStatus(new TooManyRequestsException("slow down"))).isEqualTo(429);
+        assertThat(service.failureStatus(VoiceCloningErrors.upstream("azure down"))).isEqualTo(502);
+        assertThat(service.failureStatus(VoiceCloningErrors.busy("busy"))).isEqualTo(503);
+        assertThat(service.failureStatus(VoiceCloningErrors.rateLimited("VOICE_QUOTA_EXCEEDED", "quota"))).isEqualTo(429);
     }
 }

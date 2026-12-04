@@ -8,8 +8,8 @@ import java.util.concurrent.Callable;
 /**
  * @author stephen
  */
-@Command(name = "speech", description = "Transcribe or synthesize speech with the server's speech models",
-        subcommands = {SpeechTranscribeCommand.class, SpeechSynthesizeCommand.class, SpeechModelsCommand.class})
+@Command(name = "speech", description = "Transcribe or synthesize speech with the server's speech models, and manage cloned voices",
+        subcommands = {SpeechTranscribeCommand.class, SpeechSynthesizeCommand.class, SpeechModelsCommand.class, SpeechVoiceCommand.class})
 public class SpeechCommand implements Callable<Integer> {
     @Override
     public Integer call() {

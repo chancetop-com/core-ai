@@ -81,6 +81,10 @@ public final class PermissionCodes {
     public static final String USER_MANAGE = "user.manage";
     public static final String ANALYTICS_VIEW = "analytics.view";
     public static final String RBAC_MANAGE = "rbac.manage";
+    // Cloning a real person's voice is a high-risk, billed capability: creating/deleting voice profiles
+    // and reading the consent statement are not implied by chat.use. Listing, showing and synthesizing
+    // with an already created profile only need chat.use.
+    public static final String SPEECH_VOICE_MANAGE = "speech.voice.manage";
 
     /** Complete catalog, used for role config validation and admin UI checkboxes. */
     public static final List<String> ALL = List.of(
@@ -100,7 +104,7 @@ public final class PermissionCodes {
             EXPERIMENT_VIEW, EXPERIMENT_REPLAY, MEDIA_COMPARE, AGENT_COMPARE, NOTIFICATION_VIEW,
             EVALUATION_VIEW, EVALUATION_MANAGE, EVALUATION_RUN, EVALUATION_ORACLE_VIEW, EVALUATION_EXPORT,
             GATEWAY_VIEW, GATEWAY_MANAGE, SYSTEM_MANAGE, SANDBOX_SNAPSHOT_MANAGE, COSTALERT_MANAGE,
-            USER_MANAGE, ANALYTICS_VIEW, RBAC_MANAGE);
+            USER_MANAGE, ANALYTICS_VIEW, RBAC_MANAGE, SPEECH_VOICE_MANAGE);
 
     private PermissionCodes() {
     }

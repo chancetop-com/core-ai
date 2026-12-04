@@ -7,6 +7,8 @@ import ai.core.server.project.PgProjectRow;
 import ai.core.server.project.PgSubjectFileStatsRow;
 import ai.core.server.skill.PgSkillCountRow;
 import ai.core.server.share.PgSessionShareRow;
+import ai.core.server.speech.PgSpeechVoiceCountRow;
+import ai.core.server.speech.PgSpeechVoiceRow;
 import ai.core.server.user.PgUserIdRow;
 import ai.core.server.user.PgUserRow;
 import core.framework.module.Module;
@@ -57,8 +59,14 @@ public class PostgresModule extends Module {
         db().view(ai.core.server.skill.PgSkillNameRow.class);
         db().view(PgUserRow.class);
         db().view(PgUserIdRow.class);
+        registerSpeechViews();
         db().view(ai.core.server.runtime.PgRuntimeSampleRow.class);
         registerSkillTelemetryViews();
+    }
+
+    private void registerSpeechViews() {
+        db().view(PgSpeechVoiceRow.class);
+        db().view(PgSpeechVoiceCountRow.class);
     }
 
     private void registerSkillTelemetryViews() {

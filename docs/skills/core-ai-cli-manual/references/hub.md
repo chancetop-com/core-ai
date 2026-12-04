@@ -305,7 +305,7 @@ Models: for a one-shot LLM call where you write the prompt yourself (no agent ne
 Exit code 0 = success; parse stdout as JSON. On 4 (permission) stop and tell the user.
 ```
 
-## Speech transcription (`core-ai-cli speech`)
+## Speech (`core-ai-cli speech`)
 
 Speech-to-text is a server capability: the CLI uploads the audio clip to
 `POST /api/speech/transcriptions` and prints the transcript. The server picks a model that declares
@@ -331,6 +331,54 @@ for `[mm:ss] Speaker N:` lines) — the same model catalog and the same endpoint
 
 The desktop composer uses this path from its microphone button: it records 16 kHz mono WAV locally,
 the engine forwards it to the same endpoint, and the transcript is inserted into the draft.
+
+### Synthesis
+
+```bash
+core-ai-cli speech models --synthesis                       # TTS models and the default
+core-ai-cli speech synthesize "Hello" --voice alloy --output hello.mp3
+core-ai-cli speech synthesize "你好" --voice-profile vp_xxx --output hi.mp3 --json
+```
+
+`--json` prints `output`, `bytes`, `contentType`, `model`, `provider`, `voice`; with `--voice-profile` it also
+prints `voiceProfileId`. `--voice` and `--voice-profile` are mutually exclusive (exit 2, nothing is sent).
+`--voice-profile` always routes to Azure Speech. `--speed` is not guaranteed to take effect on cloned voices.
+
+### Voice cloning (`core-ai-cli speech voice`)
+
+Clone a voice from a spoken consent statement plus 1–5 samples of the same person. Requires the
+`speech.voice.manage` permission; reading (`list`, `show`) only needs normal chat access.
+
+```bash
+core-ai-cli speech voice consent-text --locale zh-CN --talent-name "Zhang San" --company "Acme"   # what to record
+core-ai-cli speech voice create --name demo --consent consent.wav --sample s1.wav --sample s2.wav \
+    --talent-name "Zhang San" --company "Acme" [--locale zh-CN] [--base-model MAI-Voice-2] [--description "..."]
+core-ai-cli speech voice list [--status READY] [--all] --json
+core-ai-cli speech voice show vp_xxx --json
+core-ai-cli speech voice delete vp_xxx --yes [--no-wait] --json
+```
+
+- **Audio rules** (checked locally before upload, exit 2): files exist, wav or mp3 only, consent + samples
+  total at most 9 MB, 1–5 `--sample` files. Samples run 5–90 seconds in total; consent and samples must be
+  recorded in the same language (`--locale`). To shrink a recording:
+  `ffmpeg -i input.wav -ac 1 -ar 16000 -c:a pcm_s16le sample_16k.wav` (or MP3 with `-b:a 64k`).
+- **`create` waits by default**: it uploads, prints `voice profile created (id=vp_..., status=CREATING_CONSENT)`
+  on stderr, then polls every 2 seconds through `CREATING_CONSENT → CREATING_VOICE → READY`.
+  `--timeout-seconds` (default 300) bounds the wait; `--no-wait` returns the `202` view straight away and you
+  poll with `voice show <id>`. `--json` prints the final `SpeechVoiceView` (also when it is `FAILED`).
+- **`delete` never prompts**: without `--yes` it exits 2 and sends nothing, with or without `--json`. If the
+  server answers `DELETING` the command polls until the voice is gone (404 counts as deleted) or the timeout
+  passes; `--no-wait` prints `DELETING` and exits 0. `--json` prints `{"id","status"}`.
+
+| Exit code | `speech voice` meaning |
+|-----------|------------------------|
+| 0 | `create`: READY (or accepted with `--no-wait`); `delete`: DELETED (or DELETING with `--no-wait`); reads succeeded |
+| 1 | `create`: profile FAILED (`failureCode`, `failureMessage`, and `consentFailureCode` when consent verification failed), or a server/upstream error |
+| 2 | Usage: missing `--yes`, bad file type, over 9 MB, wrong number of samples, `--voice` with `--voice-profile` |
+| 3 / 4 / 5 | Not authenticated / permission denied (including `speech.voice.manage`) / voice profile not found |
+| 6 | `--timeout-seconds` elapsed while the profile was still creating or deleting; check `speech voice show <id>` later |
+
+Failures in `--json` mode use the shared envelope `{"error":{"code","message","status"}}`.
 
 ## Inside a core-ai sandbox (`core-ai-sandbox`)
 
