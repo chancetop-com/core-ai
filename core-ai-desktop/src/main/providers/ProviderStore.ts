@@ -166,11 +166,32 @@ export function slugifyLabel(label: string | null | undefined, existingIds: Iter
   return `provider-${Date.now()}`;
 }
 
-export function loadProviderStore(file: string = providersFile()): { store: ProviderStoreFile; error?: string } {
+/**
+ * The CLI engine keeps llm-providers.json and agent.properties together under ~/.core-ai, so a store
+ * loaded from the default location also finds the legacy tuning file next to it.
+ */
+function agentPropertiesFileFor(file: string): string {
+  return path.join(path.dirname(path.resolve(file)), 'agent.properties');
+}
+
+function readAgentPropertiesText(file: string): string | null {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function loadProviderStore(
+  file: string = providersFile(),
+  agentPropertiesFile: string = agentPropertiesFileFor(file),
+): { store: ProviderStoreFile; error?: string } {
   if (!existsSync(file)) return { store: blankStore() };
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<ProviderStoreFile>;
-    return { store: normalizeStore(parsed) };
+    const parsedVersion = typeof parsed.version === 'number' && Number.isInteger(parsed.version) ? parsed.version : null;
+    const isV1 = parsedVersion === null || parsedVersion < STORE_VERSION;
+    return { store: normalizeStore(parsed, isV1 ? readAgentPropertiesText(agentPropertiesFile) : null) };
   } catch (error) {
     return {
       store: blankStore(),
@@ -238,7 +259,109 @@ export function validateEffortValue(
   return parsed;
 }
 
-export function normalizeStore(raw: Partial<ProviderStoreFile> | null | undefined): ProviderStoreFile {
+function hasOddTrailingBackslashes(line: string): boolean {
+  let count = 0;
+  for (let index = line.length - 1; index >= 0 && line[index] === '\\'; index--) count++;
+  return count % 2 === 1;
+}
+
+function unescapeProperty(value: string): string {
+  return value.replace(/\\(u[0-9a-fA-F]{4}|.)/g, (_match, escape: string) => {
+    if (escape.length === 5 && escape[0] === 'u') return String.fromCharCode(parseInt(escape.slice(1), 16));
+    switch (escape) {
+      case 't': return '\t';
+      case 'n': return '\n';
+      case 'r': return '\r';
+      case 'f': return '\f';
+      default: return escape;
+    }
+  });
+}
+
+function splitPropertyLine(line: string): { key: string; value: string } {
+  let index = 0;
+  while (index < line.length && /\s/.test(line[index])) index++;
+  const keyStart = index;
+  while (index < line.length) {
+    const char = line[index];
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
+    if (char === '=' || char === ':' || /\s/.test(char)) break;
+    index++;
+  }
+  const key = unescapeProperty(line.slice(keyStart, index));
+  while (index < line.length && /\s/.test(line[index])) index++;
+  if (line[index] === '=' || line[index] === ':') index++;
+  while (index < line.length && /\s/.test(line[index])) index++;
+  return { key, value: line.slice(index) };
+}
+
+/** Reads one key from a Java properties file, following `\` continuations and escapes. */
+function readAgentProperty(text: string, key: string): string | null {
+  const lines = text.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    if (/^\s*[#!]/.test(lines[index])) continue;
+    let logical = lines[index];
+    while (hasOddTrailingBackslashes(logical) && index + 1 < lines.length) {
+      logical = logical.slice(0, -1) + lines[++index].replace(/^\s+/, '');
+    }
+    const entry = splitPropertyLine(logical);
+    if (entry.key === key) return unescapeProperty(entry.value);
+  }
+  return null;
+}
+
+/**
+ * Pre-v2 direct providers inherited the gateway-wide llm.request.extra_body unless their own
+ * <type>.request.extra_body overrode it, so read the same legacy key the CLI engine used.
+ */
+function legacyWireEffort(profile: LlmProviderProfile, agentPropertiesText: string | null): string | null {
+  const prefix = profile.type?.trim().toLowerCase();
+  if (!prefix || !agentPropertiesText) return null;
+  let json = readAgentProperty(agentPropertiesText, `${prefix}.request.extra_body`);
+  if (!json?.trim() && prefix !== 'llm') json = readAgentProperty(agentPropertiesText, 'llm.request.extra_body');
+  const trimmed = json?.trim();
+  if (!trimmed || trimmed === '{}') return null;
+  try {
+    const parsed = JSON.parse(trimmed) as { reasoning_effort?: unknown };
+    const effort = parsed?.reasoning_effort;
+    return typeof effort === 'string' && effort.trim() ? effort.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+function internalEffortLevel(wire: string, effortMap: ReasoningEffortMap): string | null {
+  const normalized = wire.trim().toLowerCase();
+  if (!normalized) return null;
+  for (const [internal, mapped] of Object.entries(effortMap)) {
+    if (typeof mapped === 'string' && mapped.trim().toLowerCase() === normalized) return internal.trim().toLowerCase();
+  }
+  return normalized;
+}
+
+/** Mirrors LlmProviderStore.migrateLegacyReasoningEffort: reverse-map the wire value onto the profile level. */
+function migrateLegacyReasoningEffort(profile: LlmProviderProfile, agentPropertiesText: string | null): string | null {
+  const wire = legacyWireEffort(profile, agentPropertiesText);
+  if (wire === null) return null;
+  const internal = internalEffortLevel(wire, profile.reasoningEffortMap);
+  if (internal === null || internal === 'off') return null;
+  if (profile.reasoningLevels.length > 0) {
+    const direct = profile.reasoningLevels.find((level) => level.toLowerCase() === internal);
+    if (direct) return direct.trim().toLowerCase();
+    const parsed = REASONING_EFFORT_ALIASES[wire.trim().toLowerCase()];
+    const matched = parsed ? profile.reasoningLevels.find((level) => level.toLowerCase() === parsed) : undefined;
+    return matched ? matched.trim().toLowerCase() : null;
+  }
+  return REASONING_EFFORT_ALIASES[internal] ?? null;
+}
+
+export function normalizeStore(
+  raw: Partial<ProviderStoreFile> | null | undefined,
+  agentPropertiesText: string | null = null,
+): ProviderStoreFile {
   const store = blankStore();
   if (!raw || typeof raw !== 'object') return store;
   const parsedVersion = typeof raw.version === 'number' && Number.isInteger(raw.version) ? raw.version : null;
@@ -258,7 +381,7 @@ export function normalizeStore(raw: Partial<ProviderStoreFile> | null | undefine
     if (!baseUrl) continue;
     seen.add(id);
     const type = blankToNull(entry.type);
-    store.profiles.push({
+    const profile: LlmProviderProfile = {
       id,
       protocol: blankToNull(entry.protocol) ?? PROTOCOL_OPENAI_COMPATIBLE,
       preset: isV1 ? null : blankToNull(entry.preset),
@@ -272,7 +395,13 @@ export function normalizeStore(raw: Partial<ProviderStoreFile> | null | undefine
       reasoningEffortMap: normalizeEffortMap(entry.reasoningEffortMap),
       reasoningEffort: normalizeEffortValue(entry.reasoningEffort),
       legacyAliases: deduplicateStrings(entry.legacyAliases, false),
-    });
+    };
+    // The migration is gated by the file version, never by a missing value: once the file is v2 an
+    // absent reasoningEffort means "off", so a stale agent.properties entry cannot resurrect it.
+    if (isV1 && profile.reasoningEffort === null) {
+      profile.reasoningEffort = migrateLegacyReasoningEffort(profile, agentPropertiesText);
+    }
+    store.profiles.push(profile);
   }
   return store;
 }

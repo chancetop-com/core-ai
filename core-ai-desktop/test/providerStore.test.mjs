@@ -170,6 +170,122 @@ test('reads v1 disguised MiniMax without writing and backs up llm-providers.v1.b
   assert.equal(readFileSync(backup, 'utf8'), v1Json);
 });
 
+test('v1 migration carries the legacy agent.properties reasoning effort into the saved v2 profile', () => {
+  const file = tempFile();
+  writeFileSync(file, JSON.stringify({
+    version: 1,
+    default: 'deepseek',
+    profiles: [
+      {
+        id: 'deepseek',
+        type: 'deepseek',
+        label: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        models: ['deepseek-chat', 'deepseek-reasoner'],
+        defaultModel: 'deepseek-chat',
+        reasoningLevels: ['low', 'high', 'max'],
+        reasoningEffortMap: { low: 'low', high: 'high', max: 'xhigh' },
+      },
+      {
+        id: 'openai',
+        type: 'openai',
+        label: 'OpenAI-compatible',
+        baseUrl: 'https://api.openai.com/v1',
+        reasoningEffort: 'low',
+      },
+    ],
+  }, null, 2));
+  writeFileSync(
+    path.join(path.dirname(file), 'agent.properties'),
+    'deepseek.request.extra_body={"reasoning_effort":"xhigh"}\n',
+  );
+
+  const loaded = loadProviderStore(file);
+  assert.equal(loaded.error, undefined);
+  assert.equal(loaded.store.version, 1);
+  assert.equal(loaded.store.profiles.find((profile) => profile.id === 'deepseek')?.reasoningEffort, 'max');
+  // The profile's own field wins over the legacy file.
+  assert.equal(loaded.store.profiles.find((profile) => profile.id === 'openai')?.reasoningEffort, 'low');
+
+  // This is the desktop path that used to lose the level: load -> change default -> save.
+  setDefaultConnection(loaded.store, 'deepseek');
+  saveProviderStore(loaded.store, file);
+
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(saved.version, STORE_VERSION);
+  assert.equal(saved.profiles.find((profile) => profile.id === 'deepseek').reasoningEffort, 'max');
+  assert.equal(saved.profiles.find((profile) => profile.id === 'openai').reasoningEffort, 'low');
+});
+
+test('v1 migration falls back to the gateway-wide llm.request.extra_body like the CLI', () => {
+  const file = tempFile();
+  writeFileSync(file, JSON.stringify({
+    profiles: [{
+      id: 'deepseek',
+      type: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      reasoningLevels: ['low', 'high', 'max'],
+      reasoningEffortMap: { low: 'low', high: 'high', max: 'xhigh' },
+    }],
+  }, null, 2));
+  // The escaped colon is how a Java properties writer stores JSON.
+  writeFileSync(
+    path.join(path.dirname(file), 'agent.properties'),
+    'llm.request.extra_body={"reasoning_effort"\\:"max"}\n',
+  );
+
+  const loaded = loadProviderStore(file);
+  assert.equal(loaded.error, undefined);
+  assert.equal(loaded.store.profiles[0].reasoningEffort, 'max');
+});
+
+test('v1 migration leaves reasoningEffort absent when no legacy entry exists', () => {
+  const file = tempFile();
+  writeFileSync(file, JSON.stringify({
+    version: 1,
+    profiles: [{
+      id: 'deepseek',
+      type: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      reasoningLevels: ['low', 'high', 'max'],
+      reasoningEffortMap: { low: 'low', high: 'high', max: 'xhigh' },
+    }],
+  }, null, 2));
+  writeFileSync(path.join(path.dirname(file), 'agent.properties'), 'deepseek.request.extra_body={}\n');
+
+  const loaded = loadProviderStore(file);
+  assert.equal(loaded.error, undefined);
+  assert.equal(loaded.store.profiles[0].reasoningEffort, null);
+});
+
+test('an existing v2 profile keeps its own reasoningEffort and never re-reads agent.properties', () => {
+  const file = tempFile();
+  writeFileSync(file, JSON.stringify({
+    version: 2,
+    profiles: [{
+      id: 'deepseek',
+      type: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      reasoningLevels: ['low', 'high', 'max'],
+      reasoningEffortMap: { low: 'low', high: 'high', max: 'xhigh' },
+      reasoningEffort: 'low',
+    }],
+  }, null, 2));
+  writeFileSync(
+    path.join(path.dirname(file), 'agent.properties'),
+    'deepseek.request.extra_body={"reasoning_effort":"xhigh"}\n',
+  );
+
+  assert.equal(loadProviderStore(file).store.profiles[0].reasoningEffort, 'low');
+
+  // A v2 profile without an effort means "off"; a stale legacy entry must not resurrect it.
+  const unset = JSON.parse(readFileSync(file, 'utf8'));
+  delete unset.profiles[0].reasoningEffort;
+  writeFileSync(file, JSON.stringify(unset, null, 2));
+
+  assert.equal(loadProviderStore(file).store.profiles[0].reasoningEffort, null);
+});
+
 test('five D5-A preset templates keep max->xhigh exclusively on deepseek', () => {
   assert.deepEqual([...PRESET_KEYS], ['deepseek', 'minimax', 'openrouter', 'openai', 'custom']);
   const all = presets();
