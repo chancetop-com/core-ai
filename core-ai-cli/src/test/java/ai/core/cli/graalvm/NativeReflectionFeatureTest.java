@@ -6,6 +6,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NativeReflectionFeatureTest {
     @Test
@@ -23,6 +24,16 @@ class NativeReflectionFeatureTest {
     @Test
     void configuredHelperClassesExist() {
         for (var className : List.of("ai.core.cli.helper.HelperConfig", "ai.core.cli.helper.HelperEntry")) {
+            assertNotNull(loadClass(className), className);
+        }
+    }
+
+    @Test
+    void configuredProviderStoreClassesExist() {
+        for (var className : List.of(
+                "ai.core.cli.config.LlmProviderStore$FileModel",
+                "ai.core.cli.config.LlmProviderProfile")) {
+            assertTrue(NativeReflectionFeature.configuredReflectionClassNames().contains(className), className);
             assertNotNull(loadClass(className), className);
         }
     }

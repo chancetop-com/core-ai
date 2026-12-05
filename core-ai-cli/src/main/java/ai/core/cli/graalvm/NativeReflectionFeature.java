@@ -70,6 +70,10 @@ public class NativeReflectionFeature implements Feature {
         // Helper configuration for file-backed JSON persistence
         "ai.core.cli.helper.HelperConfig",
         "ai.core.cli.helper.HelperEntry",
+        // Direct-provider store for file-backed JSON persistence; Jackson cannot construct the
+        // nested FileModel without reflection, which the native image must register explicitly.
+        "ai.core.cli.config.LlmProviderStore$FileModel",
+        "ai.core.cli.config.LlmProviderProfile",
         // Vendor management classes for GraalVM reflection
         "ai.core.vender.Vendor",
         "ai.core.vender.VendorConfig",
