@@ -1540,7 +1540,6 @@ select.rich-card-input[multiple] { padding: 3px; }
 .chat:has(.right-dock:not([hidden])) .composer-controls .composer-icon-btn { display: inline-flex; }
 .composer-controls select { padding: 3px 8px; font-size: 12.5px; text-overflow: ellipsis; flex: 0 0 auto; }
 .composer-controls .workspace-select { width: 85px; }
-.composer-controls .connection-select { max-width: 155px; }
 .composer-controls .model-select { max-width: 150px; min-width: 80px; }
 .composer-controls .thinking-select { width: 80px; }
 .composer-controls .policy-select { width: 80px; }

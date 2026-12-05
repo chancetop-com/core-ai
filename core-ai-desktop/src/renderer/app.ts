@@ -48,13 +48,16 @@ import {
 } from './remoteChat';
 import type { RemoteMessage, RemoteEventRecord } from './remoteProtocol';
 import {
+  connectionsFromProviderStore,
   legacyProviderForConnection,
+  mergeConnectionsWithProviderStore,
   normalizeConnectionId,
   normalizeConnectionsFromModelList,
   pickModelForConnectionSwitch,
   resolveActiveBinding,
   resolveInitialSessionBinding,
   scopedModelsForConnection,
+  shouldClearPendingBindingOnDefaultChange,
   SessionSurfaces,
   type ConnectionOption,
   type PendingBinding,
@@ -1597,6 +1600,33 @@ function effectiveProviderConnection(): EffectiveDefaultConnection {
   return { connectionId: null, kind: null, label: null, endpointHost: null, defaultModel: null, reason: 'none' };
 }
 
+/** Connection options derived from the provider store alone (no engine round-trip). */
+function providerStoreConnections(providers: ProviderListResult | null = state.providers): ConnectionOption[] {
+  if (!providers) return [];
+  return connectionsFromProviderStore({
+    profiles: (providers.profiles ?? []).map((profile) => ({
+      id: profile.id,
+      label: profile.label || profile.id,
+      endpointHost: profile.endpointHost ?? hostOf(profile.baseUrl),
+      models: profile.models,
+      defaultModel: profile.defaultModel ?? null,
+      reasoningLevels: profile.reasoningLevels,
+    })),
+    signedIn: providers.signedIn,
+    serverHost: providers.activeServerHost || hostOf(state.auth?.serverUrl) || null,
+    serverModel: providers.serverModel,
+  });
+}
+
+function applyProviderStoreConnections(): void {
+  const effective = effectiveProviderConnection();
+  state.connections = mergeConnectionsWithProviderStore(state.connections, providerStoreConnections(), effective.connectionId);
+  state.models = state.connections.flatMap((connection) => connection.models);
+  if (state.workspace) {
+    state.defaultConnectionId = normalizeConnectionId(effective.connectionId) ?? state.defaultConnectionId;
+  }
+}
+
 function hasNoProvidersConfigured(): boolean {
   const effective = effectiveProviderConnection();
   if (effective.connectionId) return false;
@@ -1619,7 +1649,7 @@ function connectionDisplayName(connectionId: string | null | undefined): string 
   return `Direct · ${normalized}`;
 }
 
-async function refreshProviderState(): Promise<void> {
+async function refreshProviderState(previousDefault: string | null = null): Promise<void> {
   try {
     state.providers = await window.coreai.providers.list();
   } catch {
@@ -1629,9 +1659,30 @@ async function refreshProviderState(): Promise<void> {
     const effective = effectiveProviderConnection();
     state.defaultConnectionId = effective.connectionId;
   }
+  applyProviderStoreConnections();
+  followDefaultConnectionChange(previousDefault, normalizeConnectionId(effectiveProviderConnection().connectionId));
   renderSidebarFooter();
   renderComposerControls();
   updateChatHeader();
+}
+
+/**
+ * A global default change redirects only windows without a session. A blank window that had
+ * pinned a model on the previous connection follows the new default instead of keeping a
+ * now-stale pending binding.
+ */
+function followDefaultConnectionChange(previousDefault: string | null, nextDefault: string | null): boolean {
+  if (!shouldClearPendingBindingOnDefaultChange({
+    sessionId: state.sessionId,
+    pendingConnectionId: state.pendingBinding?.connectionId ?? null,
+    previousDefault,
+    nextDefault,
+  })) return false;
+  state.pendingBinding = null;
+  state.currentConnectionId = null;
+  state.currentModel = null;
+  state.currentProvider = null;
+  return true;
 }
 
 function openConnectionPopover(anchor: HTMLElement): void {
@@ -2219,7 +2270,11 @@ async function refreshThinkingForConnection(connectionId: string | null, session
   if (thinking?.level) state.thinkingLevel = String(thinking.level);
 }
 
+/** Guards overlapping refreshes: a slower `model/list` must not overwrite a newer answer. */
+let modelStateToken = 0;
+
 async function refreshModelState(): Promise<void> {
+  const token = ++modelStateToken;
   if (!state.workspace) {
     renderComposerControls();
     updateChatHeader();
@@ -2227,41 +2282,45 @@ async function refreshModelState(): Promise<void> {
   }
   const sessionId = state.sessionId;
   const listed = await call('model/list', {}) as RawModelListResponse | null;
-  if (listed) {
-    const serverHost = state.providers?.activeServerHost || hostOf(state.auth?.serverUrl) || null;
-    state.connections = normalizeConnectionsFromModelList(listed, serverHost);
-    state.defaultConnectionId = normalizeConnectionId(listed.defaultConnectionId)
-      ?? effectiveProviderConnection().connectionId
-      ?? state.connections[0]?.connectionId
-      ?? null;
-    if (Array.isArray(listed.models)) {
-      const seen = new Set<string>();
-      const models: typeof state.models = [];
-      for (const entry of listed.models) {
-        if (!entry?.model) continue;
-        const connId = normalizeConnectionId(entry.connectionId ?? entry.providerType ?? entry.provider) ?? '';
-        const key = `${connId}\u0000${entry.model}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        models.push({
-          model: entry.model,
-          connectionId: connId || undefined,
-          provider: entry.provider,
-          providerType: entry.providerType,
-          upstreamProvider: entry.upstreamProvider,
-          source: entry.source,
-          displayName: entry.displayName,
-          reasoningEfforts: entry.reasoningEfforts,
-        });
-      }
-      state.models = models;
-    } else {
-      state.models = state.connections.flatMap((conn) => conn.models);
+  if (token !== modelStateToken) return;
+  const serverHost = state.providers?.activeServerHost || hostOf(state.auth?.serverUrl) || null;
+  const effective = effectiveProviderConnection();
+  const engineConnections = listed ? normalizeConnectionsFromModelList(listed, serverHost) : [];
+  state.connections = mergeConnectionsWithProviderStore(engineConnections, providerStoreConnections(), effective.connectionId);
+  // The provider store is authoritative for the global default: the engine may still serve the
+  // previous connection while a reload is pending (or not run yet).
+  state.defaultConnectionId = normalizeConnectionId(effective.connectionId)
+    ?? normalizeConnectionId(listed?.defaultConnectionId)
+    ?? state.connections[0]?.connectionId
+    ?? null;
+  if (Array.isArray(listed?.models)) {
+    const seen = new Set<string>();
+    const models: typeof state.models = [];
+    for (const entry of listed.models) {
+      if (!entry?.model) continue;
+      const connId = normalizeConnectionId(entry.connectionId ?? entry.providerType ?? entry.provider) ?? '';
+      const key = `${connId}\u0000${entry.model}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      models.push({
+        model: entry.model,
+        connectionId: connId || undefined,
+        provider: entry.provider,
+        providerType: entry.providerType,
+        upstreamProvider: entry.upstreamProvider,
+        source: entry.source,
+        displayName: entry.displayName,
+        reasoningEfforts: entry.reasoningEfforts,
+      });
     }
-    state.modelSource = typeof listed.source === 'string' ? listed.source : null;
+    state.models = models;
+  } else {
+    state.models = state.connections.flatMap((conn) => conn.models);
   }
+  state.modelSource = typeof listed?.source === 'string' ? listed.source : (state.providers?.profiles?.length ? 'local' : null);
 
   const current = await call('model/get', sessionId ? { sessionId } : {});
+  if (token !== modelStateToken) return;
   const stillCurrent = state.sessionId === sessionId && (sessionId !== null || state.pendingBinding == null);
   if (current && stillCurrent) {
     const connId = normalizeConnectionId(current.connectionId ?? current.provider);
@@ -2285,6 +2344,20 @@ async function refreshModelState(): Promise<void> {
     state.modelGetMeta = null;
   }
 
+  // The header capsule compares the session's binding with the live global default, not with the
+  // engine's still-reloading copy of it.
+  if (state.modelGetMeta && sessionId && !state.modelGetMeta.stale) {
+    const globalDefault = normalizeConnectionId(effective.connectionId) ?? state.defaultConnectionId;
+    const sessionConnection = normalizeConnectionId(state.currentConnectionId);
+    if (globalDefault && sessionConnection) {
+      state.modelGetMeta = {
+        ...state.modelGetMeta,
+        isOverride: sessionConnection.toLowerCase() !== globalDefault.toLowerCase(),
+        defaultConnectionId: globalDefault,
+      };
+    }
+  }
+
   const resolved = resolveActiveBinding({
     sessionId: state.sessionId,
     pendingBinding: state.pendingBinding,
@@ -2295,6 +2368,7 @@ async function refreshModelState(): Promise<void> {
     providerEffectiveDefault: effectiveProviderConnection(),
   });
   await refreshThinkingForConnection(resolved.connectionId, state.sessionId);
+  if (token !== modelStateToken) return;
   renderComposerControls();
   updateChatHeader();
 }
@@ -2889,6 +2963,14 @@ function renderComposerControls(): void {
   let activeModel: string | null = null;
   let activeModelEfforts: string[] = [];
 
+  const appendModelOption = (parent: HTMLElement, entry: { model: string; displayName?: string; upstreamProvider?: string }): void => {
+    const label = entry.displayName && entry.displayName !== entry.model ? entry.displayName : entry.model;
+    const option = el('option', undefined, label);
+    option.value = entry.model;
+    option.title = entry.upstreamProvider ? `${entry.upstreamProvider} · ${entry.model}` : entry.model;
+    parent.append(option);
+  };
+
   if (zeroProviders) {
     const guide = el('span', 'composer-provider-guide');
     const addBtn = el('button', 'btn small primary', 'Add provider') as HTMLButtonElement;
@@ -2900,27 +2982,25 @@ function renderComposerControls(): void {
     guide.append(addBtn, signInBtn);
     composerControlsEl.append(guide);
   } else if (!state.workspace) {
-    const connPair = el('span', 'control-pair');
-    connPair.append(el('span', 'composer-label', 'Connection'));
-    const connSelect = el('select', 'connection-select') as HTMLSelectElement;
-    const label = effectiveDefault.kind === 'direct'
-      ? `Direct · ${effectiveDefault.label ?? effectiveDefault.connectionId}`
-      : `Server (${effectiveDefault.endpointHost || hostOf(state.auth?.serverUrl) || 'gateway'})`;
-    const opt = el('option', undefined, label);
-    opt.value = effectiveDefault.connectionId ?? '';
-    connSelect.append(opt);
-    connSelect.disabled = true;
-    connSelect.title = 'Default connection preview — send a message or choose a workspace to switch per session';
-    connPair.prepend(iconMenuButton('hub', connSelect, 'Connection'));
-    connPair.append(connSelect);
-    composerControlsEl.append(connPair);
-
+    // No engine yet: preview the models of the global default connection from the provider store.
+    const preview = scopedModelsForConnection(providerStoreConnections(), effectiveDefault.connectionId, effectiveDefault.defaultModel);
+    const previewModels = preview.models.length > 0
+      ? preview.models
+      : (effectiveDefault.defaultModel
+        ? [{ model: effectiveDefault.defaultModel, connectionId: effectiveDefault.connectionId ?? '', source: effectiveDefault.kind ?? '' }]
+        : []);
     const modelPair = el('span', 'control-pair');
     modelPair.append(el('span', 'composer-label', 'Model'));
     const modelSelect = el('select', 'model-select') as HTMLSelectElement;
-    const modelOpt = el('option', undefined, effectiveDefault.defaultModel ?? '(default model)');
-    modelOpt.value = effectiveDefault.defaultModel ?? '';
-    modelSelect.append(modelOpt);
+    for (const entry of previewModels) appendModelOption(modelSelect, entry);
+    if (previewModels.length === 0) {
+      const modelOpt = el('option', undefined, '(default model)');
+      modelOpt.value = '';
+      modelSelect.append(modelOpt);
+    }
+    modelSelect.value = effectiveDefault.defaultModel && previewModels.some((entry) => entry.model === effectiveDefault.defaultModel)
+      ? effectiveDefault.defaultModel
+      : previewModels[0]?.model ?? '';
     modelSelect.disabled = true;
     modelSelect.title = 'Default model preview — workspace is created on first message';
     modelPair.prepend(iconMenuButton('cpu', modelSelect, 'Model'));
@@ -2941,67 +3021,6 @@ function renderComposerControls(): void {
     activeConnectionId = active.connectionId;
     activeModel = active.model;
 
-    const connPair = el('span', 'control-pair');
-    connPair.append(el('span', 'composer-label', 'Connection'));
-    const connSelect = el('select', 'connection-select') as HTMLSelectElement;
-    for (const conn of state.connections) {
-      const connLabel = conn.kind === 'direct'
-        ? `Direct · ${conn.label}`
-        : `Server (${conn.endpointHost || hostOf(state.auth?.serverUrl) || 'gateway'})${conn.status === 'degraded' ? ' · degraded' : ''}`;
-      const option = el('option', undefined, connLabel);
-      option.value = conn.connectionId;
-      option.title = conn.endpointHost ? `${connLabel} — ${conn.endpointHost}` : connLabel;
-      connSelect.append(option);
-    }
-    if (activeConnectionId && !state.connections.some((c) => c.connectionId.toLowerCase() === activeConnectionId!.toLowerCase())) {
-      const fallbackOpt = el('option', undefined, connectionDisplayName(activeConnectionId));
-      fallbackOpt.value = activeConnectionId;
-      connSelect.append(fallbackOpt);
-    }
-    if (activeConnectionId) connSelect.value = activeConnectionId;
-    connSelect.disabled = running || state.connections.length === 0;
-    connSelect.title = running
-      ? 'Cannot switch connection while a turn is running'
-      : 'Connection for this conversation (does not change global default)';
-    connSelect.onchange = async () => {
-      const pickedConn = state.connections.find((c) => c.connectionId === connSelect.value);
-      if (!pickedConn) return;
-      const nextModel = pickModelForConnectionSwitch(pickedConn) ?? activeModel ?? '';
-      const legacyProvider = legacyProviderForConnection(pickedConn.connectionId);
-      if (!state.sessionId) {
-        state.pendingBinding = { connectionId: pickedConn.connectionId, model: nextModel };
-        state.currentConnectionId = pickedConn.connectionId;
-        state.currentModel = nextModel;
-        state.currentProvider = legacyProvider ?? null;
-        await refreshThinkingForConnection(pickedConn.connectionId, null);
-        toast(`Connection: ${connectionDisplayName(pickedConn.connectionId)}${nextModel ? ` · ${nextModel}` : ''} — applies to the new session`);
-        renderComposerControls();
-        return;
-      }
-      const target = state.sessionId;
-      const applied = await call('model/set', {
-        sessionId: target,
-        connectionId: pickedConn.connectionId,
-        provider: legacyProvider,
-        model: nextModel,
-        scope: 'session',
-      });
-      if (state.sessionId !== target) return;
-      if (!applied) {
-        renderComposerControls();
-        return;
-      }
-      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? pickedConn.connectionId;
-      state.currentModel = String(applied.model ?? nextModel);
-      state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
-      if (applied.warn) toast(String(applied.warn));
-      toast(`Connection: ${connectionDisplayName(state.currentConnectionId)} · ${state.currentModel} — this session`);
-      await refreshModelState();
-    };
-    connPair.prepend(iconMenuButton('hub', connSelect, 'Connection'));
-    connPair.append(connSelect);
-    composerControlsEl.append(connPair);
-
     const scoped = scopedModelsForConnection(state.connections, activeConnectionId, activeModel);
     const activeEntry = scoped.models.find((entry) => entry.model === activeModel);
     activeModelEfforts = activeEntry?.reasoningEfforts ?? [];
@@ -3009,14 +3028,6 @@ function renderComposerControls(): void {
     const modelPair = el('span', 'control-pair');
     modelPair.append(el('span', 'composer-label', 'Model'));
     const modelSelect = el('select', 'model-select') as HTMLSelectElement;
-
-    const appendModelOption = (parent: HTMLElement, entry: { model: string; displayName?: string; upstreamProvider?: string }): void => {
-      const label = entry.displayName && entry.displayName !== entry.model ? entry.displayName : entry.model;
-      const option = el('option', undefined, label);
-      option.value = entry.model;
-      option.title = entry.upstreamProvider ? `${entry.upstreamProvider} · ${entry.model}` : entry.model;
-      parent.append(option);
-    };
 
     if (scoped.connection?.kind === 'server' && scoped.models.some((entry) => Boolean(entry.upstreamProvider))) {
       const unlistedEntries = scoped.unlisted ? scoped.models.slice(0, 1) : [];
@@ -11559,14 +11570,15 @@ async function bootstrap(): Promise<void> {
       if (payload?.reason?.startsWith('auth:')) {
         await refreshAuth();
       }
-      await refreshProviderState();
+      const previousDefault = normalizeConnectionId(effectiveProviderConnection().connectionId);
+      await refreshProviderState(previousDefault);
       if (state.nav === 'settings') void renderContent();
       if (payload?.reason === 'reloaded') {
         toast('Provider changes applied — engine reloaded');
       }
-      if (state.workspace && (payload?.reloadState === 'no_engine' || payload?.reason?.startsWith('auth:'))) {
-        await refreshModelState();
-      }
+      // The provider store is already authoritative while the engine reloads; refreshing the
+      // engine model state keeps the composer and the session capsule on the same connection.
+      await refreshModelState();
     })();
   });
 

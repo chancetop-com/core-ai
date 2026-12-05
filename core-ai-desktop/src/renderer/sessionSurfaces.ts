@@ -274,6 +274,112 @@ export function normalizeConnectionsFromModelList(
   return orderConnectionsWithDefaultFirst([...byId.values()], defaultConnId);
 }
 
+/** The provider-store slice the renderer needs when no engine can answer `model/list`. */
+export interface ProviderStoreProfileSource {
+  id: string;
+  label?: string | null;
+  endpointHost?: string | null;
+  models?: string[] | null;
+  defaultModel?: string | null;
+  reasoningLevels?: string[] | null;
+}
+
+function modelRowsForProfile(profile: ProviderStoreProfileSource, connectionId: string): ConnectionModelOption[] {
+  const seen = new Set<string>();
+  const out: ConnectionModelOption[] = [];
+  const efforts = Array.isArray(profile.reasoningLevels)
+    ? profile.reasoningLevels.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    : undefined;
+  const add = (raw: string | null | undefined): void => {
+    const model = typeof raw === 'string' ? raw.trim() : '';
+    if (!model || seen.has(model)) return;
+    seen.add(model);
+    out.push({ model, connectionId, source: 'direct', reasoningEfforts: efforts });
+  };
+  for (const model of profile.models ?? []) add(model);
+  add(profile.defaultModel);
+  return out;
+}
+
+/**
+ * Builds connection options from the desktop provider store. This is the fallback when the
+ * engine cannot answer `model/list` (no live engine yet) and the live source of truth while a
+ * provider change still waits for its engine reload.
+ */
+export function connectionsFromProviderStore(input: {
+  profiles?: ProviderStoreProfileSource[] | null;
+  signedIn?: boolean;
+  serverHost?: string | null;
+  serverModel?: string | null;
+}): ConnectionOption[] {
+  const out: ConnectionOption[] = [];
+  const seen = new Set<string>();
+  for (const profile of input.profiles ?? []) {
+    const connectionId = normalizeConnectionId(profile?.id);
+    if (!connectionId || seen.has(connectionId.toLowerCase())) continue;
+    seen.add(connectionId.toLowerCase());
+    const models = modelRowsForProfile(profile, connectionId);
+    out.push({
+      connectionId,
+      kind: 'direct',
+      label: profile.label?.trim() || connectionId,
+      endpointHost: profile.endpointHost?.trim() || null,
+      status: 'ready',
+      defaultModel: profile.defaultModel?.trim() || models[0]?.model || null,
+      models,
+    });
+  }
+  if (input.signedIn === true && !seen.has('server')) {
+    const serverModel = input.serverModel?.trim() || null;
+    out.push({
+      connectionId: 'server',
+      kind: 'server',
+      label: 'core-ai server',
+      endpointHost: input.serverHost?.trim() || null,
+      status: 'ready',
+      defaultModel: serverModel,
+      models: serverModel ? [{ model: serverModel, connectionId: 'server', source: 'server' }] : [],
+    });
+  }
+  return out;
+}
+
+/**
+ * Combines the engine's model directory with the provider store. The store wins for direct
+ * connections because it is what the user just edited; engine-only entries (hub models, local
+ * registry models) are kept as-is.
+ */
+export function mergeConnectionsWithProviderStore(
+  engineConnections: ConnectionOption[],
+  storeConnections: ConnectionOption[],
+  defaultConnectionId: string | null = null,
+): ConnectionOption[] {
+  const merged = engineConnections.map((connection) => ({ ...connection, models: [...connection.models] }));
+  const byId = new Map<string, number>();
+  merged.forEach((connection, index) => byId.set(connection.connectionId.toLowerCase(), index));
+  for (const source of storeConnections) {
+    const key = source.connectionId.toLowerCase();
+    const index = byId.get(key);
+    if (index === undefined) {
+      byId.set(key, merged.length);
+      merged.push(source);
+      continue;
+    }
+    const existing = merged[index];
+    const preferStoreModels = source.kind === 'direct' && source.models.length > 0;
+    merged[index] = {
+      ...existing,
+      label: source.label || existing.label,
+      endpointHost: source.endpointHost ?? existing.endpointHost,
+      defaultModel: source.kind === 'direct'
+        ? source.defaultModel ?? existing.defaultModel
+        : existing.defaultModel ?? source.defaultModel,
+      models: preferStoreModels ? source.models : existing.models,
+    };
+  }
+  return orderConnectionsWithDefaultFirst(merged, defaultConnectionId);
+}
+
 export function pickModelForConnectionSwitch(connection: Pick<ConnectionOption, 'defaultModel' | 'models'> | null | undefined): string | null {
   if (!connection) return null;
   if (connection.defaultModel && connection.defaultModel.trim()) return connection.defaultModel.trim();
@@ -362,6 +468,24 @@ export function resolveActiveBinding(input: {
     connectionId: normalizeConnectionId(input.providerEffectiveDefault?.connectionId ?? input.currentConnectionId),
     model: input.providerEffectiveDefault?.defaultModel ?? input.currentModel ?? null,
   };
+}
+
+/**
+ * A global default change only redirects a blank window that pinned itself on the previous
+ * default. A conversation with its own session keeps its sidecar binding.
+ */
+export function shouldClearPendingBindingOnDefaultChange(input: {
+  sessionId: string | null;
+  pendingConnectionId: string | null;
+  previousDefault: string | null;
+  nextDefault: string | null;
+}): boolean {
+  if (input.sessionId || !input.pendingConnectionId) return false;
+  const next = normalizeConnectionId(input.nextDefault);
+  const pending = normalizeConnectionId(input.pendingConnectionId);
+  if (!next || !pending) return false;
+  if (normalizeConnectionId(input.previousDefault)?.toLowerCase() === next.toLowerCase()) return false;
+  return pending.toLowerCase() !== next.toLowerCase();
 }
 
 /**

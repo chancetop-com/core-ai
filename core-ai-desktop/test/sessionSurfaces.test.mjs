@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import sessionSurfaces from '../dist/test/sessionSurfaces.js';
 
 const {
+  connectionsFromProviderStore,
   createSurface,
+  mergeConnectionsWithProviderStore,
   SessionSurfaces,
   legacyProviderForConnection,
   normalizeConnectionId,
@@ -12,6 +14,7 @@ const {
   resolveActiveBinding,
   resolveInitialSessionBinding,
   scopedModelsForConnection,
+  shouldClearPendingBindingOnDefaultChange,
 } = sessionSurfaces;
 
 test('a surface starts blank, empty-docked and unflagged', () => {
@@ -254,4 +257,138 @@ test('pendingBinding and resolveInitialSessionBinding enforce blank-window and f
     providerEffectiveDefault: effectiveDefault,
   });
   assert.deepEqual(initialPending, { connectionId: 'server', model: 'claude-sonnet-4' });
+});
+
+const MINIMAX_MODELS = [
+  'MiniMax-M4',
+  'MiniMax-M3.1-Flash',
+  'MiniMax-M3',
+  'MiniMax-M2.7',
+  'MiniMax-M2.7-highspeed',
+  'MiniMax-M2.5',
+  'MiniMax-M2.5-highspeed',
+  'MiniMax-M2.1',
+  'MiniMax-M2.1-highspeed',
+  'MiniMax-M2',
+];
+
+test('a default change overrides stale engine connections with the provider store (part 1 regression)', () => {
+  // The engine answered before the reload: it still reports the server default and an outdated
+  // MiniMax model row. The provider store is the new truth after the user picked MiniMax.
+  const stale = normalizeConnectionsFromModelList({
+    source: 'mixed',
+    defaultConnectionId: 'server',
+    connections: [
+      {
+        connectionId: 'server',
+        kind: 'server',
+        label: 'core-ai server',
+        status: 'ready',
+        defaultModel: 'claude-sonnet-4',
+        models: [{ model: 'claude-sonnet-4', connectionId: 'server', source: 'server' }],
+      },
+      {
+        connectionId: 'deepseek',
+        kind: 'direct',
+        label: 'Minimax',
+        status: 'ready',
+        defaultModel: 'MiniMax-Old',
+        models: [{ model: 'MiniMax-Old', connectionId: 'deepseek', source: 'direct' }],
+      },
+    ],
+  });
+  const store = connectionsFromProviderStore({
+    profiles: [{
+      id: 'deepseek',
+      label: 'Minimax',
+      endpointHost: 'api.minimax.cn',
+      models: MINIMAX_MODELS,
+      defaultModel: 'MiniMax-M4',
+      reasoningLevels: ['low', 'high', 'max'],
+    }],
+    signedIn: true,
+    serverHost: 'uat.example.com',
+    serverModel: 'claude-sonnet-4',
+  });
+
+  const merged = mergeConnectionsWithProviderStore(stale, store, 'deepseek');
+  assert.equal(merged[0].connectionId, 'deepseek');
+  const scoped = scopedModelsForConnection(merged, 'deepseek', 'MiniMax-M4');
+  assert.deepEqual(scoped.models.map((entry) => entry.model), MINIMAX_MODELS);
+  assert.ok(scoped.models.every((entry) => entry.connectionId === 'deepseek'));
+
+  // A blank window follows the new default instead of the engine's stale server binding.
+  const binding = resolveActiveBinding({
+    sessionId: null,
+    pendingBinding: null,
+    currentConnectionId: 'server',
+    currentModel: 'claude-sonnet-4',
+    connections: merged,
+    defaultConnectionId: 'deepseek',
+    providerEffectiveDefault: {
+      connectionId: 'deepseek',
+      kind: 'direct',
+      label: 'Minimax',
+      endpointHost: 'api.minimax.cn',
+      defaultModel: 'MiniMax-M4',
+    },
+  });
+  assert.deepEqual(binding, { connectionId: 'deepseek', model: 'MiniMax-M4' });
+});
+
+test('without an engine the composer falls back to the provider store profiles', () => {
+  const store = connectionsFromProviderStore({
+    profiles: [{
+      id: 'deepseek',
+      label: 'Minimax',
+      endpointHost: 'api.minimax.cn',
+      models: ['MiniMax-M4', 'MiniMax-M3'],
+      defaultModel: 'MiniMax-M3',
+    }],
+    signedIn: false,
+  });
+  const merged = mergeConnectionsWithProviderStore([], store, 'deepseek');
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].connectionId, 'deepseek');
+  assert.equal(merged[0].label, 'Minimax');
+  assert.equal(merged[0].endpointHost, 'api.minimax.cn');
+  assert.equal(merged[0].defaultModel, 'MiniMax-M3');
+  assert.deepEqual(merged[0].models.map((entry) => entry.model), ['MiniMax-M4', 'MiniMax-M3']);
+});
+
+test('a blank window follows a default change while a conversation keeps its pinned binding', () => {
+  assert.equal(shouldClearPendingBindingOnDefaultChange({
+    sessionId: null,
+    pendingConnectionId: 'server',
+    previousDefault: 'server',
+    nextDefault: 'deepseek',
+  }), true);
+  // A model picked on the new default already is not stale.
+  assert.equal(shouldClearPendingBindingOnDefaultChange({
+    sessionId: null,
+    pendingConnectionId: 'deepseek',
+    previousDefault: 'server',
+    nextDefault: 'deepseek',
+  }), false);
+  // Nothing pending, nothing to clear.
+  assert.equal(shouldClearPendingBindingOnDefaultChange({
+    sessionId: null,
+    pendingConnectionId: null,
+    previousDefault: 'server',
+    nextDefault: 'deepseek',
+  }), false);
+  // An existing conversation keeps its own sidecar binding whatever the global default does.
+  assert.equal(shouldClearPendingBindingOnDefaultChange({
+    sessionId: 'session-1',
+    pendingConnectionId: 'server',
+    previousDefault: 'server',
+    nextDefault: 'deepseek',
+  }), false);
+  // The same default reported twice is not a change.
+  assert.equal(shouldClearPendingBindingOnDefaultChange({
+    sessionId: null,
+    pendingConnectionId: 'server',
+    previousDefault: 'deepseek',
+    nextDefault: 'deepseek',
+  }), false);
 });

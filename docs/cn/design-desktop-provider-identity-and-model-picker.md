@@ -771,3 +771,14 @@ P2 增量（后续单独立项，不阻塞本次交付）：
 | R7 | `LLMProviderProfile.preset(LLMProviderType)` 对 MiniMax 等非枚举类型返回 null，且 Add 弹窗默认 `type='deepseek'` | v2 预设改为独立的模板清单（id/label/baseUrl/models/defaultModel/reasoningLevels/effortMap），不再以 `LLMProviderType` 为模板键；非 DeepSeek 模板默认 `reasoningEffort: null`、`reasoningEffortMap: {}`，避免继承 `max -> xhigh` |
 | R8 | 版本号与引擎产物 | 本次合并交付只 bump 一次版本（`buildSrc/src/main/kotlin/Versions.kt` 的 `CORE_AI_VERSION` 与 CLI/desktop 各自版本源保持一致），并入功能提交；`core-ai-desktop/engine/engine.json` 为本地构建产物、不入库，发布打包时由 `scripts/stage-engine.mjs` 重新生成并校验 sha256 |
 | R9 | slug 校验的权威实现 | 批次 A 的 `core-ai-cli/.../config/LlmProviderValidator.java` 为权威实现：正则 `^[a-z0-9][a-z0-9_-]*$`（允许下划线，与 §6.1 一致），长度 1–64；保留字除 `server`/`litellm`/`llm` 外额外保留 `llmprovider`、`core-ai` 两个防撞词。批次 B 的 `ProviderStore.ts` 必须逐字复用该正则与保留字集合，不得只对齐到 §6.1 的最小集合 |
+
+---
+
+## 14. 实现修订（2026-12-05）
+
+**ADR-02 / D2-A 已被推翻**：「Composer 底部两段式 `Connection` + `Model`」不再成立，以下修订取代其交互契约：
+
+- 连接切换（全局默认，作用于新会话）只保留在**左下角 Sidebar Footer** 的 `connection-row` 快捷弹窗，以及 Settings → Model providers 的默认连接单选。切换成功后，Composer 的 Model 列表立即按新默认连接刷新（无 live engine 时以 provider store 的 profile 模型兜底）。
+- Composer 底部**只保留 Model 下拉**，其作用域仍是当前会话的有效连接。左下角已经常驻显示并可切换 provider/server，Composer 再放一个连接选择器只是机械重复。
+- 会话绑定语义不变：既有会话继续使用 `models.json` sidecar 的 pinned 连接与模型；全局默认变化不会静默重路由既有会话；会话连接与全局默认不一致时，Chat Header 继续显示 override 胶囊并提供「Use default」；原连接失效时继续走 stale 胶囊。
+- 空白窗口仍遵循「全局默认 + pendingBinding」：全局默认切换后，尚未 pin 到其他连接的空白窗口让 pendingBinding 跟随新默认，不滞留旧连接。
