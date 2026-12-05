@@ -418,9 +418,13 @@ class ModelSettingsApiTest {
 
         @Override
         public List<String> applyModel(String model, String connectionId, String sessionId) {
-            var targets = sessionId == null
-                    ? List.copyOf(liveSessions.values())
-                    : (liveSessions.containsKey(sessionId) ? List.of(liveSessions.get(sessionId)) : List.<EngineSession>of());
+            List<EngineSession> targets;
+            if (sessionId == null) {
+                targets = List.copyOf(liveSessions.values());
+            } else {
+                var session = liveSessions.get(sessionId);
+                targets = session == null ? List.of() : List.of(session);
+            }
             return sessionModels.applyModel(targets, model, connectionId, sessionId);
         }
     }
