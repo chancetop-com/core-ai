@@ -286,7 +286,7 @@ public class IngestService {
         if (rootSpan.input != null && (existing == null || !TraceBodyStore.sameContent(existing.input, rootSpan.input))) {
             update.input = bodyStore.offload(traceId, null, "in", rootSpan.input);
         }
-        if (rootSpan.durationMs > 0) update.durationMs = rootSpan.durationMs;
+        if (rootSpan.durationMs != null && rootSpan.durationMs > 0) update.durationMs = rootSpan.durationMs;
         var completedAt = IngestTraceHelper.toZonedDateTime(rootSpan.completedAtEpochMs);
         if (completedAt != null) update.completedAt = completedAt;
         var agentName = IngestTraceHelper.attr(rootSpan.attributes, IngestTraceHelper.GEN_AI_AGENT_NAME);

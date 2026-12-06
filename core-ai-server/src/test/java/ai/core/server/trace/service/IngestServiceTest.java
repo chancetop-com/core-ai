@@ -337,6 +337,33 @@ class IngestServiceTest {
     }
 
     @Test
+    void rootSpanAfterStartIsPersistedWhenDurationIsAbsent() {
+        // durationMs is optional on the wire. When /start already created the trace row, updateTrace runs
+        // before the span insert; a missing duration must not abort the batch and lose the span.
+        var harness = new Harness();
+        var existing = existingTrace(TRACE_ID, "user-1", TraceStatus.RUNNING, "cli turn", "prompt");
+        when(harness.traceStore.findByTraceId(TRACE_ID)).thenReturn(existing);
+        when(harness.spanStore.insertIfAbsent(any())).thenReturn(Boolean.TRUE);
+
+        var root = rootSpan(TRACE_ID, "root-1", "cli turn", "OK");
+        root.durationMs = null;
+        root.input = "prompt";
+        root.output = "done";
+
+        harness.service.ingest(ingestRequest(List.of(root)), "user-1", "cli");
+
+        var spanCaptor = ArgumentCaptor.forClass(Span.class);
+        verify(harness.spanStore).insertIfAbsent(spanCaptor.capture());
+        assertEquals("root-1", spanCaptor.getValue().spanId);
+        assertNull(spanCaptor.getValue().durationMs);
+
+        var terminal = captureUpdates(harness.traceStore).stream()
+            .filter(u -> u.status != null).findFirst().orElseThrow();
+        assertEquals(TraceStatus.COMPLETED, terminal.status);
+        assertNull(terminal.durationMs);
+    }
+
+    @Test
     void anonymousChildSpanRaceOnInsertIfAbsentStillUpdatesTrace() {
         var harness = new Harness();
         var existing = existingTrace(TRACE_ID, "legacy-user", TraceStatus.RUNNING, "legacy", "old");
