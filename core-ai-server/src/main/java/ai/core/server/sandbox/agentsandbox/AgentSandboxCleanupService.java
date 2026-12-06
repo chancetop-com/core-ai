@@ -83,6 +83,10 @@ class AgentSandboxCleanupService {
     private void cleanupExpiredDirectSandbox(AgentSandboxClient.SandboxCR cr, Instant now, int maxLifetimeSeconds) {
         try {
             if (cr.metadata == null || cr.metadata.creationTimestamp == null) return;
+            if (!isDirectSandboxCR(cr)) {
+                LOGGER.debug("skipping controller-managed sandbox CR in direct cleanup: name={}", cr.getName());
+                return;
+            }
             var deadline = sandboxDeadline(cr, maxLifetimeSeconds);
             if (now.isAfter(deadline)) {
                 LOGGER.info("deleting expired agent sandbox CR: name={}, deadline={}", cr.getName(), deadline);
@@ -92,6 +96,19 @@ class AgentSandboxCleanupService {
         } catch (Exception e) {
             LOGGER.warn("failed to cleanup agent sandbox CR: {}", cr.getName(), e);
         }
+    }
+
+    private boolean isDirectSandboxCR(AgentSandboxClient.SandboxCR cr) {
+        if (cr.metadata.ownerReferences != null && !cr.metadata.ownerReferences.isEmpty()) {
+            return false;
+        }
+        if (cr.metadata.labels != null) {
+            var mode = cr.metadata.labels.get("core-ai/sandbox-mode");
+            if (mode != null && !mode.isBlank() && !"direct".equals(mode)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Instant sandboxDeadline(AgentSandboxClient.SandboxCR cr, int maxLifetimeSeconds) {

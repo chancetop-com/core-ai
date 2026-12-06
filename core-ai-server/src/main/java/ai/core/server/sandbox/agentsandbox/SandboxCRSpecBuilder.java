@@ -69,6 +69,7 @@ public class SandboxCRSpecBuilder {
         var labels = new LinkedHashMap<String, String>();
         labels.put("app.kubernetes.io/managed-by", "core-ai");
         labels.put("core-ai/component", "sandbox");
+        labels.put("core-ai/sandbox-mode", "direct");
         labels.put("core-ai/session-id", sanitizeLabel(sessionId != null ? sessionId : "unknown"));
         labels.put("core-ai/user-id", sanitizeLabel(userId != null ? userId : "unknown"));
         return labels;

@@ -11,6 +11,7 @@ import ai.core.sandbox.SandboxStatus;
 import ai.core.telemetry.AgentTracer;
 import ai.core.telemetry.RecordingSpanProcessor;
 import ai.core.tool.tools.ReadFileTool;
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -60,6 +61,8 @@ class ToolExecutorSandboxBoundsTest {
             var span = spans.find("run_bash_command").orElseThrow();
             assertEquals(StatusCode.ERROR, span.getStatus().getStatusCode());
             assertTrue(span.getStatus().getDescription().contains("error=timeout"), span.getStatus().getDescription());
+            assertEquals("sandbox", span.getAttributes().get(AttributeKey.stringKey("tool.execution_mode")));
+            assertEquals("sandbox-1", span.getAttributes().get(AttributeKey.stringKey("sandbox.id")));
         } finally {
             tracerProvider.shutdown();
         }

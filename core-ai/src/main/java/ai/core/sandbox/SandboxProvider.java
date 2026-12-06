@@ -33,4 +33,8 @@ public interface SandboxProvider {
     default boolean workspaceWritable() {
         return true;
     }
+
+    default boolean preservesAcrossServerRestart() {
+        return false;
+    }
 }

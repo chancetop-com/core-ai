@@ -30,7 +30,7 @@ public class LazySandbox implements Sandbox {
 
     private final SandboxConfig config;
     private final SandboxManager manager;
-    private final Consumer<SandboxEvent> eventDispatcher;
+    private final LazySandboxObservability observability;
     private final SessionIdentity identity;
     private final Consumer<SandboxSnapshotService.RestoreResult> postAcquireHook;
     private final SandboxSnapshotService snapshotService;
@@ -54,7 +54,7 @@ public class LazySandbox implements Sandbox {
                        Consumer<SandboxSnapshotService.RestoreResult> postAcquireHook, SandboxSnapshotService snapshotService) {
         this.config = config;
         this.manager = manager;
-        this.eventDispatcher = eventDispatcher;
+        this.observability = new LazySandboxObservability(eventDispatcher, identity.sessionId());
         this.identity = identity;
         this.postAcquireHook = postAcquireHook;
         this.snapshotService = snapshotService;
@@ -64,7 +64,7 @@ public class LazySandbox implements Sandbox {
     public LazySandbox(Sandbox delegate, SandboxConfig config, SandboxManager manager, SandboxContext context) {
         this.config = config;
         this.manager = manager;
-        this.eventDispatcher = context.eventDispatcher;
+        this.observability = new LazySandboxObservability(context.eventDispatcher, context.identity.sessionId());
         this.identity = context.identity;
         this.postAcquireHook = context.postAcquireHook;
         this.snapshotService = context.snapshotService;
@@ -88,7 +88,7 @@ public class LazySandbox implements Sandbox {
     public ToolCallResult execute(String toolName, String arguments, ExecutionContext context) {
         ensureReady();
         snapshotDirty = true;
-        return delegate.execute(toolName, arguments, context);
+        return observability.attachPendingNotice(delegate.execute(toolName, arguments, context));
     }
 
     @Override
@@ -235,7 +235,20 @@ public class LazySandbox implements Sandbox {
                         // The delegate reference is still non-null, so we just discard it here.
                         LOGGER.debug("sandbox delegate already released, skipping manager.release: id={}", delegate.getId());
                     }
-                    dispatchEvent(SandboxEventType.TERMINATED);
+                    observability.dispatchEvent(delegate, SandboxEventType.TERMINATED);
+                } finally {
+                    delegate = null;
+                    status = SandboxStatus.TERMINATED;
+                }
+            }
+        }
+    }
+
+    void detach() {
+        synchronized (this) {
+            if (delegate != null) {
+                try {
+                    delegate.close();
                 } finally {
                     delegate = null;
                     status = SandboxStatus.TERMINATED;
@@ -282,17 +295,19 @@ public class LazySandbox implements Sandbox {
             }
 
             // Replace failed sandbox or create first one
-            if (current != null) {
-                dispatchEvent(SandboxEventType.REPLACING);
+            var previousId = current != null ? current.getId() : null;
+            var replaced = current != null;
+            if (replaced) {
+                observability.dispatchEvent(delegate, SandboxEventType.REPLACING);
                 manager.release(current);
             }
 
-            dispatchEvent(SandboxEventType.CREATING);
+            observability.dispatchEvent(delegate, SandboxEventType.CREATING);
 
             var startTime = System.currentTimeMillis();
             delegate = manager.acquire(config, identity.sessionId(), identity.userId());
             if (delegate == null) {
-                dispatchEvent(SandboxEventType.ERROR);
+                observability.dispatchEvent(null, SandboxEventType.ERROR);
                 throw new IllegalStateException("sandbox acquire returned null");
             }
             var acquireDuration = System.currentTimeMillis() - startTime;
@@ -302,7 +317,9 @@ public class LazySandbox implements Sandbox {
             runPostAcquireHook(snapshotRestore.result());
 
             var totalDuration = System.currentTimeMillis() - startTime;
-            dispatchEvent(SandboxEventType.READY, totalDuration, snapshotRestore.warning());
+            observability.recordAcquire(delegate, new LazySandboxObservability.AcquireOutcome(
+                    previousId, replaced, acquireDuration, totalDuration, snapshotRestore.result()));
+            observability.dispatchEvent(delegate, SandboxEventType.READY, totalDuration, snapshotRestore.warning());
             lastAccessNanos = System.nanoTime();
             LOGGER.info("sandbox ready: id={}, totalDuration={}ms (acquire={}ms)", delegate.getId(), totalDuration, acquireDuration);
         }
@@ -371,35 +388,6 @@ public class LazySandbox implements Sandbox {
             LOGGER.warn("snapshot restore hook failed, continuing with empty sandbox: session={}", identity.sessionId(), e);
             return new SnapshotRestore(new SandboxSnapshotService.RestoreResult(
                     SandboxSnapshotService.RestoreOutcome.NONE, null), null);
-        }
-    }
-
-    private void dispatchEvent(SandboxEventType type) {
-        dispatchEvent(type, null, null);
-    }
-
-    private void dispatchEvent(SandboxEventType type, Long durationMs, String readyMessage) {
-        if (eventDispatcher == null) return;
-
-        try {
-            var sandboxId = delegate != null ? delegate.getId() : "pending";
-            var hostname = delegate != null ? delegate.hostname() : null;
-            var ip = delegate != null ? delegate.ip() : null;
-            var image = delegate != null ? delegate.image() : null;
-            var event = switch (type) {
-                case CREATING -> SandboxEvent.creating(identity.sessionId(), sandboxId);
-                case READY -> {
-                    var readyEvent = SandboxEvent.ready(identity.sessionId(), sandboxId, durationMs != null ? durationMs : 0L, hostname, ip, image);
-                    if (readyMessage != null) readyEvent.message = readyMessage;
-                    yield readyEvent;
-                }
-                case ERROR -> SandboxEvent.error(identity.sessionId(), sandboxId, "Sandbox error");
-                case REPLACING -> SandboxEvent.replacing(identity.sessionId(), sandboxId);
-                case TERMINATED -> SandboxEvent.terminated(identity.sessionId(), sandboxId);
-            };
-            eventDispatcher.accept(event);
-        } catch (Exception e) {
-            LOGGER.warn("failed to dispatch sandbox event: type={}", type, e);
         }
     }
 

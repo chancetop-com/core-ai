@@ -254,8 +254,21 @@ public class AgentSandboxClient {
         public String uid;
         @Property(name = "labels")
         public Map<String, String> labels;
+        @Property(name = "ownerReferences")
+        public List<OwnerReference> ownerReferences;
         @Property(name = "creationTimestamp")
         public String creationTimestamp;
+    }
+
+    public static class OwnerReference {
+        @Property(name = "apiVersion")
+        public String apiVersion;
+        @Property(name = "kind")
+        public String kind;
+        @Property(name = "name")
+        public String name;
+        @Property(name = "uid")
+        public String uid;
     }
 
     public static class SandboxSpec {

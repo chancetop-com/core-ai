@@ -60,10 +60,16 @@ final class SandboxReleaseSupport {
         if (!service.enabled) return;
         LOGGER.info("shutting down sandbox service");
 
+        var preserveRemote = service.provider() != null && service.provider().preservesAcrossServerRestart();
         for (var entry : service.sessionSandboxes.entrySet()) {
             if (service.persistentSessionIds.contains(entry.getKey())) continue;
             try {
-                entry.getValue().close();
+                var sandbox = entry.getValue();
+                if (preserveRemote && sandbox instanceof LazySandbox lazy) {
+                    lazy.detach();
+                } else {
+                    sandbox.close();
+                }
             } catch (Exception e) {
                 LOGGER.warn("failed to close sandbox for session: {}", entry.getKey(), e);
             }

@@ -18,6 +18,7 @@ import ai.core.tool.wait.TaskAwaitCoordinator;
 import ai.core.utils.JsonUtil;
 import core.framework.json.JSON;
 import core.framework.util.Strings;
+import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.context.Context;
 import org.slf4j.Logger;
@@ -259,6 +260,18 @@ public class ToolExecutor {
             LOGGER.warn("sandbox execution failed, tool={}", tool.getName(), e);
             return ToolCallResult.hardFailed("SANDBOX_UNAVAILABLE: the sandbox could not run this tool (" + e.getMessage()
                     + "). Tell the user; do not retry sandbox tools until it is fixed.", e);
+        } finally {
+            recordSandboxSpanAttributes(sandbox);
+        }
+    }
+
+    private void recordSandboxSpanAttributes(Sandbox sandbox) {
+        var span = Span.current();
+        if (!span.getSpanContext().isValid()) return;
+        span.setAttribute("tool.execution_mode", "sandbox");
+        var sandboxId = sandbox.getId();
+        if (sandboxId != null && !sandboxId.isBlank()) {
+            span.setAttribute("sandbox.id", sandboxId);
         }
     }
 

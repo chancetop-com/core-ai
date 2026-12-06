@@ -398,6 +398,12 @@ public class AgentSandboxProvider implements SandboxProvider, SandboxFleetAware 
             LOGGER.warn("failed to renew agent sandbox lifetime: name={}", id, e);
         }
     }
+
+    @Override
+    public boolean preservesAcrossServerRestart() {
+        return true;
+    }
+
     @Override
     public SandboxStatus getStatus(Sandbox sandbox) {
         if (sandbox == null) return SandboxStatus.TERMINATED;

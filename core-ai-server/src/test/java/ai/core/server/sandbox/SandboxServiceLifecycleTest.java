@@ -230,6 +230,43 @@ class SandboxServiceLifecycleTest {
         verify(provider, never()).release(any());
     }
 
+    @Test
+    void shutdownDetachesWithoutDeletingRemoteSandboxWhenProviderPreservesAcrossRestart() {
+        var provider = mock(SandboxProvider.class);
+        when(provider.preservesAcrossServerRestart()).thenReturn(Boolean.TRUE);
+        var delegate = readySandbox("claim-1");
+        when(provider.acquire(any(), eq("session-1"), eq("user-1"))).thenReturn(delegate);
+        var scheduler = mock(ScheduledExecutorService.class);
+        when(scheduler.scheduleAtFixedRate(any(), anyLong(), anyLong(), any())).thenReturn(null);
+        var service = new SandboxService(provider, enabledConfig(), null, nullDependencies(), scheduler);
+
+        var lazy = (LazySandbox) service.createSessionSandbox(enabledConfig(), "session-1", "user-1", null);
+        lazy.ensureReady();
+
+        service.shutdown();
+
+        verify(provider, never()).release(any());
+        verify(delegate).close();
+    }
+
+    @Test
+    void shutdownReleasesSandboxWhenProviderDoesNotPreserveAcrossRestart() {
+        var provider = mock(SandboxProvider.class);
+        when(provider.preservesAcrossServerRestart()).thenReturn(Boolean.FALSE);
+        var delegate = readySandbox("docker-1");
+        when(provider.acquire(any(), eq("session-1"), eq("user-1"))).thenReturn(delegate);
+        var scheduler = mock(ScheduledExecutorService.class);
+        when(scheduler.scheduleAtFixedRate(any(), anyLong(), anyLong(), any())).thenReturn(null);
+        var service = new SandboxService(provider, enabledConfig(), null, nullDependencies(), scheduler);
+
+        var lazy = (LazySandbox) service.createSessionSandbox(enabledConfig(), "session-1", "user-1", null);
+        lazy.ensureReady();
+
+        service.shutdown();
+
+        verify(provider).release(same(delegate));
+    }
+
     private Sandbox readySandbox(String id) {
         var sandbox = mock(Sandbox.class);
         when(sandbox.getId()).thenReturn(id);

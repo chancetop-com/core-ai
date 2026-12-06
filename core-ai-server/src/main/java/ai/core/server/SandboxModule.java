@@ -61,10 +61,11 @@ class SandboxModule extends Module {
             return;
         }
 
+        var defaultConfig = resolveDefaultConfig();
         SandboxProvider provider;
         String serverUrlFromSandbox;
         if ("kubernetes".equalsIgnoreCase(providerName)) {
-            provider = createKubernetesSandboxProvider();
+            provider = createKubernetesSandboxProvider(defaultConfig);
             serverUrlFromSandbox = resolveServerUrlFromSandbox(KUBERNETES_SERVER_HOST);
         } else if ("agent-sandbox".equalsIgnoreCase(providerName)) {
             provider = createAgentSandboxProvider();
@@ -82,7 +83,7 @@ class SandboxModule extends Module {
                     bean(SessionAttachmentRefRepository.class), bindingStore()), sessionTokenService);
             return;
         }
-        bindSandboxService(new SandboxService(provider, resolveDefaultConfig(), serverUrlFromSandbox,
+        bindSandboxService(new SandboxService(provider, defaultConfig, serverUrlFromSandbox,
                 new SandboxServiceDependencies(bean(SandboxSnapshotService.class),
                         bean(ObjectStorageServiceResolver.class), bean(FileService.class),
                         bean(SessionAttachmentRefRepository.class), bindingStore())), sessionTokenService);
@@ -192,7 +193,7 @@ class SandboxModule extends Module {
         return url;
     }
 
-    private SandboxProvider createKubernetesSandboxProvider() {
+    private SandboxProvider createKubernetesSandboxProvider(SandboxConfig defaultConfig) {
         var namespace = resolveNamespace();
         var token = property("sys.sandbox.kubernetes.token").orElse(null);
         KubernetesClient kubernetesClient;
@@ -203,7 +204,7 @@ class SandboxModule extends Module {
             kubernetesClient = KubernetesClient.createInCluster(namespace, 60);
         }
         var useHostPort = "true".equalsIgnoreCase(property("sys.sandbox.kubernetes.hostPort").orElse("false"));
-        return new KubernetesSandboxProvider(kubernetesClient, null, useHostPort);
+        return new KubernetesSandboxProvider(kubernetesClient, defaultConfig, useHostPort);
     }
 
     private SandboxProvider createAgentSandboxProvider() {

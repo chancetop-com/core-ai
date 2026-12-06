@@ -208,6 +208,11 @@ public class KubernetesSandboxProvider implements SandboxProvider {
     }
 
     @Override
+    public boolean preservesAcrossServerRestart() {
+        return true;
+    }
+
+    @Override
     public SandboxStatus getStatus(Sandbox sandbox) {
         if (sandbox == null) return SandboxStatus.TERMINATED;
 

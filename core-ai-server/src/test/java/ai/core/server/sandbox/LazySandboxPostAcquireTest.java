@@ -6,6 +6,7 @@ import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxConfig;
 import ai.core.sandbox.SandboxStatus;
 import ai.core.server.sandbox.snapshot.SandboxSnapshotService;
+import ai.core.tool.ToolCallResult;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 
@@ -14,6 +15,8 @@ import java.time.ZonedDateTime;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -109,6 +112,88 @@ class LazySandboxPostAcquireTest {
 
         verify(manager, times(1)).getStatus(current);
         verify(current, times(2)).execute(any(), any(), any());
+    }
+
+    @Test
+    @SuppressFBWarnings("NAB_NEEDLESS_BOOLEAN_CONSTANT_CONVERSION")
+    void attachesOneShotAgentNoticeWhenSandboxIsReplacedAndRolledBackToSnapshot() {
+        var manager = mock(SandboxManager.class);
+        var expired = readySandbox("sandbox-old");
+        var replacement = readySandbox("sandbox-new");
+        when(manager.acquire(any(), any(), any())).thenReturn(replacement);
+        when(manager.getStatus(expired)).thenReturn(SandboxStatus.TERMINATED);
+        when(replacement.execute(any(), any(), any()))
+                .thenReturn(ToolCallResult.failed("error reading file: no such file"))
+                .thenReturn(ToolCallResult.completed("second-call"));
+
+        var snapshotService = mock(SandboxSnapshotService.class);
+        when(snapshotService.enabled()).thenReturn(true);
+        var snapshotTime = ZonedDateTime.parse("2026-12-03T10:00:00Z");
+        when(snapshotService.restoreLatestWithMetadata("session-1", "user-1", "10.0.0.1", 8080))
+                .thenReturn(new SandboxSnapshotService.RestoreResult(
+                        SandboxSnapshotService.RestoreOutcome.RESTORED, snapshotTime));
+
+        var lazy = new LazySandbox(expired, new SandboxConfig(), manager,
+                new LazySandbox.SandboxContext(null,
+                        new LazySandbox.SessionIdentity("session-1", "user-1"), null, snapshotService, 1L));
+
+        var first = lazy.execute("read_file", "{\"file_path\":\"/tmp/missing.html\"}", mock(ExecutionContext.class));
+        var second = lazy.execute("read_file", "{\"file_path\":\"/tmp/other.html\"}", mock(ExecutionContext.class));
+
+        assertTrue(first.isFailed());
+        assertTrue(first.getResult().contains("[Sandbox Notice]"));
+        assertTrue(first.getResult().contains("sandbox-old"));
+        assertTrue(first.getResult().contains("sandbox-new"));
+        assertTrue(first.getResult().contains("2026-12-03T10:00Z"));
+        assertEquals("second-call", second.getResult());
+        assertFalse(second.getResult().contains("[Sandbox Notice]"));
+    }
+
+    @Test
+    @SuppressFBWarnings("NAB_NEEDLESS_BOOLEAN_CONSTANT_CONVERSION")
+    void attachesOneShotNoticeWhenInitialSnapshotRestoreDegrades() {
+        var manager = mock(SandboxManager.class);
+        var sandbox = readySandbox("sandbox-1");
+        when(manager.acquire(any(), any(), any())).thenReturn(sandbox);
+        when(sandbox.execute(any(), any(), any()))
+                .thenReturn(ToolCallResult.completed("No files found"))
+                .thenReturn(ToolCallResult.completed("ok"));
+        var snapshotService = mock(SandboxSnapshotService.class);
+        when(snapshotService.enabled()).thenReturn(true);
+        when(snapshotService.restoreLatestWithMetadata("session-1", "user-1", "10.0.0.1", 8080))
+                .thenReturn(new SandboxSnapshotService.RestoreResult(
+                        SandboxSnapshotService.RestoreOutcome.DEGRADED, null));
+
+        var lazy = new LazySandbox(new SandboxConfig(), manager, null,
+                new LazySandbox.SessionIdentity("session-1", "user-1"), null, snapshotService);
+
+        var first = lazy.execute("glob_file", "{\"pattern\":\"*\"}", mock(ExecutionContext.class));
+        var second = lazy.execute("glob_file", "{\"pattern\":\"*\"}", mock(ExecutionContext.class));
+
+        assertTrue(first.getResult().contains("[Sandbox Notice]"));
+        assertTrue(first.getResult().contains("could not be restored"));
+        assertEquals("ok", second.getResult());
+    }
+
+    @Test
+    @SuppressFBWarnings("NAB_NEEDLESS_BOOLEAN_CONSTANT_CONVERSION")
+    void doesNotAlterToolResultOnNormalInitialAcquire() {
+        var manager = mock(SandboxManager.class);
+        var sandbox = readySandbox("sandbox-1");
+        when(manager.acquire(any(), any(), any())).thenReturn(sandbox);
+        when(sandbox.execute(any(), any(), any())).thenReturn(ToolCallResult.completed("clean-result"));
+        var snapshotService = mock(SandboxSnapshotService.class);
+        when(snapshotService.enabled()).thenReturn(true);
+        when(snapshotService.restoreLatestWithMetadata("session-1", "user-1", "10.0.0.1", 8080))
+                .thenReturn(new SandboxSnapshotService.RestoreResult(
+                        SandboxSnapshotService.RestoreOutcome.RESTORED, ZonedDateTime.now()));
+
+        var lazy = new LazySandbox(new SandboxConfig(), manager, null,
+                new LazySandbox.SessionIdentity("session-1", "user-1"), null, snapshotService);
+
+        var res = lazy.execute("glob_file", "{\"pattern\":\"*\"}", mock(ExecutionContext.class));
+
+        assertEquals("clean-result", res.getResult());
     }
 
     private LazySandbox attachedLazySandbox(Sandbox sandbox, SandboxManager manager) {
