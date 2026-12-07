@@ -179,10 +179,12 @@ public class SystemSettingsService {
      * Callers prefer this choice over gateway routing defaults, while {@link #llmModel()} keeps the
      * agent.properties fallback for deployments without a gateway. A disabled gateway model reads as
      * unset as well, so disabling a model degrades every run to the gateway default instead of failing.
+     * A model only a pool the agent runtime never uses reads as unset for the same reason.
      */
     public String configuredLlmModel() {
         var entity = entity();
-        return entity == null ? null : routableChatModel(normalizeModel(entity.llmModel));
+        var model = entity == null ? null : normalizeModel(entity.llmModel);
+        return isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT) ? model : null;
     }
 
     public String llmModel() {
@@ -226,13 +228,15 @@ public class SystemSettingsService {
     }
 
     /**
-     * Chat model id while the agent plane can still route it, null otherwise. A model that only exists in
-     * a pool the agent runtime never uses reads as unset here, so an agent run falls back to the gateway
-     * default instead of failing on every turn.
+     * The one criterion for a chat-model setting, shared by write validation and read resolution: an enabled
+     * chat model (chat.completions or responses) that the plane can route. The store answers "enabled and
+     * chat-capable", the routing engine answers "this plane can serve it" (enabled provider, plus pool
+     * membership once plane routing is on); neither half alone is the answer, and a setting that one side
+     * accepts while the other drops it is silently ignored at run time.
      */
-    private String routableChatModel(String model) {
-        if (model == null) return null;
-        return gatewayRoutingEngine.isRoutableInPlane(model, GatewayTrafficPlane.AGENT) ? model : null;
+    private boolean isRoutableChatModelInPlane(String model, GatewayTrafficPlane plane) {
+        if (model == null) return false;
+        return gatewayModelStore.existsEnabledChatModel(model) && gatewayRoutingEngine.isRoutableInPlane(model, plane);
     }
 
     public String videoUnderstandingModel() {
@@ -363,15 +367,15 @@ public class SystemSettingsService {
 
     private void validateMemoryExtractionModel(String model) {
         if (model == null) return;
-        if (!gatewayModelStore.existsEnabledChatModel(model)) {
-            throw new BadRequestException("memoryExtractionModel must be an enabled chat gateway model (chat.completions or responses): " + model);
+        if (!isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT)) {
+            throw new BadRequestException("memoryExtractionModel must be an enabled chat gateway model (chat.completions or responses) routable in the agent plane: " + model);
         }
     }
 
     private void validateChatModel(String model) {
         if (model == null) return;
-        if (!gatewayModelStore.existsEnabledChatModel(model)) {
-            throw new BadRequestException("llm model must be an enabled chat gateway model (chat.completions or responses): " + model);
+        if (!isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT)) {
+            throw new BadRequestException("llm model must be an enabled chat gateway model (chat.completions or responses) routable in the agent plane: " + model);
         }
     }
 

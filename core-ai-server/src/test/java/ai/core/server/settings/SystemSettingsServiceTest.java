@@ -107,6 +107,7 @@ class SystemSettingsServiceTest {
         existing.imageGenerationModel = "gemini-3.1-flash-image";
         existing.videoGenerationModel = "bytedance-seedance-2-5";
         when(settings.get("default")).thenReturn(Optional.of(existing));
+        when(models.existsEnabledChatModel("deepseek-v4-pro")).thenReturn(Boolean.TRUE);
         when(routingEngine.isRoutableInPlane("deepseek-v4-pro", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.TRUE);
         when(models.existsEnabledModel("gemini-3.1-flash-image")).thenReturn(Boolean.TRUE);
         when(models.existsEnabledModel("bytedance-seedance-2-5")).thenReturn(Boolean.TRUE);
@@ -360,6 +361,7 @@ class SystemSettingsServiceTest {
     void persistsLlmModelWhenEnabledChatModelExists() {
         when(settings.get("default")).thenReturn(Optional.empty());
         when(models.existsEnabledChatModel("kie-gpt-6.2-sol")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("kie-gpt-6.2-sol", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.TRUE);
         var request = new SystemSettingsRequest();
         request.llmModel = "kie-gpt-6.2-sol";
 
@@ -390,6 +392,7 @@ class SystemSettingsServiceTest {
     void persistsMemoryExtractionModelWhenEnabledChatModelExists() {
         when(settings.get("default")).thenReturn(Optional.empty());
         when(models.existsEnabledChatModel("kie-gpt-6.2-sol")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("kie-gpt-6.2-sol", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.TRUE);
         var request = new SystemSettingsRequest();
         request.memoryExtractionModel = "kie-gpt-6.2-sol";
 
@@ -414,6 +417,76 @@ class SystemSettingsServiceTest {
         verify(models).existsEnabledChatModel("image-only-model");
         assertTrue(error.getMessage().contains("chat.completions"));
         assertTrue(error.getMessage().contains("responses"));
+    }
+
+    @Test
+    void agentPlaneConfigurationSurvivesTheWriteAndReadRoundTrip() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("agent-pool-chat")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("agent-pool-chat", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.TRUE);
+        var request = new SystemSettingsRequest();
+        request.llmModel = "agent-pool-chat";
+
+        service.update(request, "admin");
+
+        var entity = ArgumentCaptor.forClass(SystemSettings.class);
+        verify(settings).insert(entity.capture());
+        when(settings.get("default")).thenReturn(Optional.of(entity.getValue()));
+        assertEquals("agent-pool-chat", service.configuredLlmModel());
+    }
+
+    @Test
+    void rejectsLlmModelTheAgentPlaneCannotRoute() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("external-only-chat")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("external-only-chat", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.FALSE);
+        var request = new SystemSettingsRequest();
+        request.llmModel = "external-only-chat";
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        assertTrue(error.getMessage().contains("agent plane"));
+        verify(settings, never()).insert(any());
+    }
+
+    @Test
+    void rejectsCaptionModelTheAgentPlaneCannotRoute() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("external-only-chat")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("external-only-chat", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.FALSE);
+        var request = new SystemSettingsRequest();
+        request.captionImageModel = "external-only-chat";
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        assertTrue(error.getMessage().contains("agent plane"));
+        verify(settings, never()).insert(any());
+    }
+
+    @Test
+    void rejectsMemoryExtractionModelTheAgentPlaneCannotRoute() {
+        when(settings.get("default")).thenReturn(Optional.empty());
+        when(models.existsEnabledChatModel("external-only-chat")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("external-only-chat", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.FALSE);
+        var request = new SystemSettingsRequest();
+        request.memoryExtractionModel = "external-only-chat";
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        assertTrue(error.getMessage().contains("agent plane"));
+        verify(settings, never()).insert(any());
+    }
+
+    @Test
+    void modelWithoutChatCapabilityReadsAsUnsetEvenWhenThePlaneCanRouteIt() {
+        var existing = new SystemSettings();
+        existing.id = "default";
+        existing.llmModel = "messages-only-model";
+        when(settings.get("default")).thenReturn(Optional.of(existing));
+        when(models.existsEnabledChatModel("messages-only-model")).thenReturn(Boolean.FALSE);
+        when(routingEngine.isRoutableInPlane("messages-only-model", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.TRUE);
+
+        assertNull(service.configuredLlmModel());
     }
 
     @Test
