@@ -86,7 +86,8 @@ public class GatewayModule extends Module {
 
     private void configureGateway() {
         var gatewaySecretProtector = bean(GatewaySecretProtector.class);
-        var gatewayRoutingEngine = bind(GatewayRoutingEngine.class);
+        // bound by GatewayStoreModule, which loads before SettingsModule injects it
+        var gatewayRoutingEngine = bean(GatewayRoutingEngine.class);
         registerModelContextWindowProvider(gatewayRoutingEngine);
         bind(GeminiFileService.class);
         var videoUnderstandingService = bind(GeminiVideoUnderstandingService.class);
