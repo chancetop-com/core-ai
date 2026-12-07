@@ -18,6 +18,16 @@ public class AgentSandboxFleetReader {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentSandboxFleetReader.class);
     private static final String DIRECT_CR_LABEL_SELECTOR = "core-ai/component=sandbox";
 
+    public static boolean isDirectSandboxCR(AgentSandboxClient.SandboxCR cr) {
+        if (cr == null || cr.metadata == null) return false;
+        if (cr.metadata.ownerReferences != null && !cr.metadata.ownerReferences.isEmpty()) return false;
+        if (cr.metadata.labels != null) {
+            var mode = cr.metadata.labels.get("core-ai/sandbox-mode");
+            if (mode != null && !mode.isBlank() && !"direct".equals(mode)) return false;
+        }
+        return true;
+    }
+
     private final AgentSandboxClient client;
     private final AgentSandboxExtensionsClient extensionsClient;
 
@@ -33,11 +43,51 @@ public class AgentSandboxFleetReader {
         return fleet;
     }
 
+    public List<AgentSandboxExtensionsClient.SandboxClaim> listClaims() {
+        if (extensionsClient == null) return List.of();
+        try {
+            return extensionsClient.listClaims("");
+        } catch (Exception e) {
+            LOGGER.warn("failed to list sandbox claims", e);
+            return List.of();
+        }
+    }
+
+    public List<AgentSandboxClient.SandboxCR> listAllSandboxCrs() {
+        if (client == null) return List.of();
+        try {
+            return client.listSandboxes("");
+        } catch (Exception e) {
+            LOGGER.warn("failed to list all sandbox CRs", e);
+            return List.of();
+        }
+    }
+
+    public List<AgentSandboxClient.SandboxCR> listDirectCrs() {
+        if (client == null) return List.of();
+        try {
+            return client.listSandboxes(DIRECT_CR_LABEL_SELECTOR).stream()
+                    .filter(AgentSandboxFleetReader::isDirectSandboxCR)
+                    .toList();
+        } catch (Exception e) {
+            LOGGER.warn("failed to list direct sandbox CRs", e);
+            return List.of();
+        }
+    }
+
+    public List<AgentSandboxExtensionsClient.SandboxWarmPool> listWarmPools() {
+        if (extensionsClient == null) return List.of();
+        try {
+            return extensionsClient.listWarmPools();
+        } catch (Exception e) {
+            LOGGER.warn("failed to list sandbox warm pools", e);
+            return List.of();
+        }
+    }
+
     private void readClaims(SandboxFleet fleet) {
         if (extensionsClient == null) return;
         try {
-            // empty (not null) selector: Kubernetes reads a literal "null" as "label null", which
-            // matches nothing — the namespace only holds our claims anyway
             var claims = extensionsClient.listClaims("");
             fleet.claims = claims.size();
             fleet.oldestClaimAgeSeconds = oldestAgeSeconds(claims.stream()
@@ -50,7 +100,9 @@ public class AgentSandboxFleetReader {
     private void readDirectCrs(SandboxFleet fleet) {
         if (client == null) return;
         try {
-            var crs = client.listSandboxes(DIRECT_CR_LABEL_SELECTOR);
+            var crs = client.listSandboxes(DIRECT_CR_LABEL_SELECTOR).stream()
+                    .filter(AgentSandboxFleetReader::isDirectSandboxCR)
+                    .toList();
             fleet.directCrs = crs.size();
             fleet.oldestCrAgeSeconds = oldestAgeSeconds(crs.stream()
                     .map(cr -> cr.metadata == null ? null : cr.metadata.creationTimestamp).toList());

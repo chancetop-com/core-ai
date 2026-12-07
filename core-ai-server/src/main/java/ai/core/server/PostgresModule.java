@@ -169,6 +169,10 @@ public class PostgresModule extends Module {
 
     private void registerMessagingViews() {
         db().view(ai.core.server.sandbox.PgSandboxBindingRow.class);
+        db().view(ai.core.server.sandbox.PgSandboxBindingDetailRow.class);
+        db().view(ai.core.server.sandbox.admin.PgSandboxEventRow.class);
+        db().view(ai.core.server.sandbox.admin.PgSandboxEventCountRow.class);
+        db().view(ai.core.server.sandbox.admin.PgSandboxEventGroupCountRow.class);
         db().view(ai.core.server.session.PgSessionActivityRow.class);
         db().view(ai.core.server.a2a.PgA2ATaskRow.class);
         db().view(ai.core.server.state.PgStateCheckRow.class);

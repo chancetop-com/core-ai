@@ -56,6 +56,12 @@ type HealthResponse struct {
 	MaxAsyncTasks         int   `json:"max_async_tasks,omitempty"`
 	RunningAsyncTasks     int   `json:"running_async_tasks"`
 	TokenExpiresAt        int64 `json:"token_expires_at,omitempty"`
+	MemoryUsageBytes      int64 `json:"memory_usage_bytes,omitempty"`
+	MemoryLimitBytes      int64 `json:"memory_limit_bytes,omitempty"`
+	OomKillCount          int64 `json:"oom_kill_count,omitempty"`
+	WorkspaceAvailBytes   int64 `json:"workspace_avail_bytes,omitempty"`
+	TmpAvailBytes         int64 `json:"tmp_avail_bytes,omitempty"`
+	UptimeSeconds         int64 `json:"uptime_seconds,omitempty"`
 }
 
 type ExecuteRequest struct {
@@ -84,6 +90,7 @@ type ExecuteResponse struct {
 	CheckpointExists   *bool           `json:"checkpoint_exists,omitempty"`
 	ExitCode           *int            `json:"exit_code,omitempty"`
 	GracefulExit       *bool           `json:"graceful_exit,omitempty"`
+	OomKilled          bool            `json:"oom_killed,omitempty"`
 }
 
 type FileUploadResponse struct {
@@ -115,6 +122,7 @@ type AsyncTask struct {
 	CheckpointPath     string
 	ExitCode           *int
 	GracefulExit       *bool
+	OomKilled          bool
 	PID                int
 	PGID               int
 	logWriter          *jobLogWriter
@@ -302,6 +310,7 @@ func (r *TaskRegistry) SubmitJob(spec jobSpec, execFn func(ctx context.Context, 
 			}
 			task.ExitCode = outcome.ExitCode
 			task.GracefulExit = outcome.GracefulExit
+			task.OomKilled = outcome.OomKilled
 			task.DurationMs = time.Since(start).Milliseconds()
 			task.DoneAt = time.Now()
 		}
@@ -589,6 +598,7 @@ func handleHealth(w http.ResponseWriter, _ *http.Request) {
 	if b := currentBinding.Load(); b != nil {
 		tokenExpiresAt = b.ExpiresAt
 	}
+	mem := readMemoryMetrics()
 	json.NewEncoder(w).Encode(HealthResponse{
 		Status:                "ok",
 		Version:               runtimeVersion,
@@ -603,6 +613,12 @@ func handleHealth(w http.ResponseWriter, _ *http.Request) {
 		MaxAsyncTasks:         taskRegistry.MaxConcurrent(),
 		RunningAsyncTasks:     taskRegistry.RunningCount(),
 		TokenExpiresAt:        tokenExpiresAt,
+		MemoryUsageBytes:      mem.UsageBytes,
+		MemoryLimitBytes:      mem.LimitBytes,
+		OomKillCount:          mem.OomKillCount,
+		WorkspaceAvailBytes:   readDiskAvailBytes(workspaceDir),
+		TmpAvailBytes:         readDiskAvailBytes(os.TempDir()),
+		UptimeSeconds:         int64(time.Since(runtimeStartedAt).Seconds()),
 	})
 }
 
@@ -716,11 +732,18 @@ func handleExecute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
-	result, status := executor(req.Arguments)
+	oomBefore := readOomKillCount()
+	result, status, exitCode := executeSyncTool(req.Tool, req.Arguments, executor)
+	oomKilled := isSubprocessOom(req.Tool, exitCode, oomBefore, readOomKillCount())
+	if oomKilled {
+		result = result + "\n[Sandbox OOM] Process was terminated by Linux OOM killer."
+	}
 	resp := ExecuteResponse{
 		Status:     status,
 		Result:     truncateOutput(result),
 		DurationMs: time.Since(start).Milliseconds(),
+		ExitCode:   exitCode,
+		OomKilled:  oomKilled,
 	}
 	if v2 && status == "timeout" {
 		if req.Tool == "run_bash_command" {
@@ -1014,21 +1037,49 @@ func runBounded(cmd *exec.Cmd) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+func executeSyncTool(tool string, args string, fallback func(string) (string, string)) (string, string, *int) {
+	switch tool {
+	case "run_bash_command":
+		return executeBashWithExit(context.Background(), args)
+	case "run_python_script":
+		return executePythonWithExit(context.Background(), args)
+	default:
+		res, status := fallback(args)
+		return res, status, nil
+	}
+}
+
+func isSubprocessOom(tool string, exitCode *int, oomBefore int64, oomAfter int64) bool {
+	if tool != "run_bash_command" && tool != "run_python_script" {
+		return false
+	}
+	if exitCode == nil || *exitCode != 137 {
+		return false
+	}
+	return oomAfter > oomBefore
+}
+
 func executeBash(args string) (string, string) {
-	return executeBashCtx(context.Background(), args)
+	res, status, _ := executeBashWithExit(context.Background(), args)
+	return res, status
 }
 
 func executeBashCtx(parentCtx context.Context, args string) (string, string) {
+	res, status, _ := executeBashWithExit(parentCtx, args)
+	return res, status
+}
+
+func executeBashWithExit(parentCtx context.Context, args string) (string, string, *int) {
 	var parsed struct {
 		Command      string `json:"command"`
 		WorkspaceDir string `json:"workspace"`
 		Timeout      int    `json:"timeout"`
 	}
 	if err := json.Unmarshal([]byte(args), &parsed); err != nil {
-		return "failed to parse arguments: " + err.Error(), "failed"
+		return "failed to parse arguments: " + err.Error(), "failed", nil
 	}
 	if parsed.Command == "" {
-		return "command is empty", "failed"
+		return "command is empty", "failed", nil
 	}
 
 	ctx, cancel := context.WithTimeout(parentCtx, bashTimeoutFor(parsed.Timeout, isAsync(args)))
@@ -1042,24 +1093,30 @@ func executeBashCtx(parentCtx context.Context, args string) (string, string) {
 	result := string(output)
 
 	if parentCtx.Err() != nil {
-		return result + "\n... command cancelled", "cancelled"
+		return result + "\n... command cancelled", "cancelled", intPtr(exitCodeFromErr(err))
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return result + "\n... command timed out", "timeout"
+		return result + "\n... command timed out", "timeout", intPtr(exitCodeFromErr(err))
 	}
 	if err != nil {
-		return fmt.Sprintf("%s\nexit status: %v", result, err), "completed"
+		return fmt.Sprintf("%s\nexit status: %v", result, err), "completed", intPtr(exitCodeFromErr(err))
 	}
-	return result, "completed"
+	return result, "completed", intPtr(0)
 }
 
 // executePython mirrors the run_python_script tool contract (PythonScriptTool):
 // inline "code" wins over "script_path"; "script" is a legacy alias for "code".
 func executePython(args string) (string, string) {
-	return executePythonCtx(context.Background(), args)
+	res, status, _ := executePythonWithExit(context.Background(), args)
+	return res, status
 }
 
 func executePythonCtx(parentCtx context.Context, args string) (string, string) {
+	res, status, _ := executePythonWithExit(parentCtx, args)
+	return res, status
+}
+
+func executePythonWithExit(parentCtx context.Context, args string) (string, string, *int) {
 	var parsed struct {
 		Code         string `json:"code"`
 		Script       string `json:"script"`
@@ -1069,7 +1126,7 @@ func executePythonCtx(parentCtx context.Context, args string) (string, string) {
 		Timeout      int    `json:"timeout"`
 	}
 	if err := json.Unmarshal([]byte(args), &parsed); err != nil {
-		return "failed to parse arguments: " + err.Error(), "failed"
+		return "failed to parse arguments: " + err.Error(), "failed", nil
 	}
 
 	code := parsed.Code
@@ -1084,11 +1141,11 @@ func executePythonCtx(parentCtx context.Context, args string) (string, string) {
 	case parsed.ScriptPath != "":
 		scriptPath := resolvePath(parsed.ScriptPath)
 		if _, err := os.Stat(scriptPath); err != nil {
-			return fmt.Sprintf("script file does not exist: %s", scriptPath), "failed"
+			return fmt.Sprintf("script file does not exist: %s", scriptPath), "failed", nil
 		}
 		pythonArgs = []string{"-u", scriptPath}
 	default:
-		return "either 'code' or 'script_path' is required", "failed"
+		return "either 'code' or 'script_path' is required", "failed", nil
 	}
 
 	timeout, _, _ := resolvePythonTimeout(parsed.TimeoutMs, parsed.Timeout, isAsync(args))
@@ -1104,15 +1161,15 @@ func executePythonCtx(parentCtx context.Context, args string) (string, string) {
 	result := string(output)
 
 	if parentCtx.Err() != nil {
-		return result + "\n... script cancelled", "cancelled"
+		return result + "\n... script cancelled", "cancelled", intPtr(exitCodeFromErr(err))
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return result + "\n... script timed out", "timeout"
+		return result + "\n... script timed out", "timeout", intPtr(exitCodeFromErr(err))
 	}
 	if err != nil {
-		return fmt.Sprintf("%s\nexit status: %v", result, err), "completed"
+		return fmt.Sprintf("%s\nexit status: %v", result, err), "completed", intPtr(exitCodeFromErr(err))
 	}
-	return result, "completed"
+	return result, "completed", intPtr(0)
 }
 
 // ---- File operation tools ----

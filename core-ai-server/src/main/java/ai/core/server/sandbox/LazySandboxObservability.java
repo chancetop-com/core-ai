@@ -3,6 +3,7 @@ package ai.core.server.sandbox;
 import ai.core.api.server.session.SandboxEvent;
 import ai.core.api.server.session.SandboxEventType;
 import ai.core.sandbox.Sandbox;
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
 import ai.core.server.sandbox.snapshot.SandboxSnapshotService;
 import ai.core.tool.ToolCallResult;
 import io.opentelemetry.api.trace.Span;
@@ -20,11 +21,13 @@ final class LazySandboxObservability {
 
     private final Consumer<SandboxEvent> eventDispatcher;
     private final String sessionId;
+    private final String userId;
     private final AtomicReference<String> pendingAgentNotice = new AtomicReference<>();
 
-    LazySandboxObservability(Consumer<SandboxEvent> eventDispatcher, String sessionId) {
+    LazySandboxObservability(Consumer<SandboxEvent> eventDispatcher, String sessionId, String userId) {
         this.eventDispatcher = eventDispatcher;
         this.sessionId = sessionId;
+        this.userId = userId;
     }
 
     void dispatchEvent(Sandbox delegate, SandboxEventType type) {
@@ -65,8 +68,28 @@ final class LazySandboxObservability {
         return result.withResult(combined).withStats("sandboxNotice", notice);
     }
 
-    void recordAcquire(Sandbox delegate, AcquireOutcome outcome) {
+    ToolCallResult onToolExecuted(SandboxDiagnosticAuditor auditor, Sandbox delegate, String toolName, ToolCallResult result) {
+        if (auditor != null) {
+            auditor.onToolResult(delegate, sessionId, userId, toolName, result);
+        }
+        return attachPendingNotice(result);
+    }
+
+    void onBeforeReplace(SandboxDiagnosticAuditor auditor, Sandbox current) {
+        dispatchEvent(current, SandboxEventType.REPLACING);
+        if (auditor != null) {
+            auditor.onBeforeReplace(current, sessionId, userId);
+        }
+    }
+
+    void recordAcquire(SandboxDiagnosticAuditor auditor, Sandbox delegate, AcquireOutcome outcome) {
         recordLifecycleSpan(delegate, outcome);
+        if (auditor != null) {
+            auditor.onAcquired(delegate, sessionId, userId, outcome.totalDurationMs());
+            if (outcome.restore().outcome() == SandboxSnapshotService.RestoreOutcome.DEGRADED) {
+                auditor.onRestoreDegraded(delegate, sessionId, userId);
+            }
+        }
         var notice = buildAgentNotice(delegate, outcome);
         if (notice != null) {
             pendingAgentNotice.set(notice);

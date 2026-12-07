@@ -6,6 +6,7 @@ import ai.core.sandbox.SandboxConstants;
 import ai.core.sandbox.SandboxProvider;
 import ai.core.sandbox.SandboxStatus;
 import ai.core.server.runtime.RuntimeLimits;
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,6 +46,7 @@ public class SandboxManager {
     public Supplier<RuntimeLimits> limitsSupplier;
     // set by SandboxService: decides which sandbox of the requesting user may be reclaimed and reclaims it
     public volatile EvictionPolicy evictionPolicy;
+    public volatile SandboxDiagnosticAuditor auditor;
 
     public SandboxManager(SandboxProvider provider) {
         this.provider = provider;
@@ -102,6 +104,9 @@ public class SandboxManager {
             LOGGER.debug("sandbox acquired: id={}, sessionId={}, activeCount={}", sandbox.getId(), sessionId, activeSandboxes.size());
 
             return sandbox;
+        } catch (SandboxQuotaExceededException e) {
+            if (auditor != null) auditor.onQuotaRejected(sessionId, userId, e.getMessage());
+            throw e;
         } finally {
             lock.unlock();
         }
@@ -116,6 +121,7 @@ public class SandboxManager {
             return provider.acquire(config, sessionId, userId);
         } catch (RuntimeException e) {
             createsFailedTotal.incrementAndGet();
+            if (auditor != null) auditor.onAcquireFailed(sessionId, userId, e);
             throw e;
         }
     }
@@ -207,6 +213,7 @@ public class SandboxManager {
                 continue;
             }
             evictedTotal.incrementAndGet();
+            if (auditor != null) auditor.onEvicted(candidate.sandbox, candidate.sessionId, userId);
             LOGGER.info("evicted sandbox to free quota: id={}, sessionId={}, userId={}, activeCount={}",
                     candidate.sandbox.getId(), candidate.sessionId, userId, activeSandboxes.size());
         }
@@ -238,6 +245,7 @@ public class SandboxManager {
                 var entry = new SandboxEntry(attached, sessionId, userId, config, Instant.now());
                 activeSandboxes.put(attached.getId(), entry);
                 acquireCount.incrementAndGet();
+                if (auditor != null) auditor.onAttached(attached, sessionId, userId);
                 LOGGER.info("sandbox attached: id={}, sessionId={}, activeCount={}", attached.getId(), sessionId, activeSandboxes.size());
             });
             return sandbox;
@@ -316,6 +324,7 @@ public class SandboxManager {
             LOGGER.info("cleaning up expired sandbox: id={}, sessionId={}, age={}s",
                     entry.sandbox.getId(), entry.sessionId,
                     Duration.between(entry.lastAccessAt, now).getSeconds());
+            if (auditor != null) auditor.onExpired(entry.sandbox, entry.sessionId, entry.userId);
             release(entry.sandbox);
         }
 

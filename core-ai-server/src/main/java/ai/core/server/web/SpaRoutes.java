@@ -43,7 +43,7 @@ public final class SpaRoutes {
         "/registry", "/gateway",
         "/quality", "/quality/agent/new", "/quality/agent/:ruleId", "/quality/skill/:ruleId",
         "/quality/agent-quality", "/quality/skill-quality",
-        "/admin", "/admin/dashboard", "/admin/users", "/admin/tasks", "/admin/system", "/admin/sandbox", "/admin/cost-alerts"
+        "/admin", "/admin/dashboard", "/admin/users", "/admin/tasks", "/admin/system", "/admin/sandbox", "/admin/sandboxes", "/admin/cost-alerts"
     );
 
     /**

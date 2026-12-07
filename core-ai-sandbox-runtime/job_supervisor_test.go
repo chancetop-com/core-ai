@@ -293,6 +293,17 @@ func TestProtocolV1StrictLegacyFieldsAndHealthCapabilities(t *testing.T) {
 	if health.SyncMaxTimeoutMs <= 0 || health.AsyncMaxTimeoutMs <= 0 || health.MaxAsyncTasks != 5 || health.TokenExpiresAt != 1790000000 {
 		t.Fatalf("health capabilities missing: %+v", health)
 	}
+
+	// Wait for the background task launched above to finish before t.TempDir() cleanup removes its job directory.
+	if taskID, ok := raw["task_id"].(string); ok && taskID != "" {
+		if task := taskRegistry.Get(taskID); task != nil && task.done != nil {
+			select {
+			case <-task.done:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("background task %s did not finish", taskID)
+			}
+		}
+	}
 }
 
 func TestHubProxyForwardsJobIDHeader(t *testing.T) {

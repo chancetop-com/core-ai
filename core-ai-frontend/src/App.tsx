@@ -20,6 +20,7 @@ const HubCalls = lazy(() => import('./pages/calls/HubCalls'));
 const PromptList = lazy(() => import('./pages/prompts/PromptList'));
 const PromptEditor = lazy(() => import('./pages/prompts/PromptEditor'));
 const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
+const AdminSandboxes = lazy(() => import('./pages/admin/sandboxes/AdminSandboxes'));
 const AgentList = lazy(() => import('./pages/agents/AgentList'));
 const AgentEditor = lazy(() => import('./pages/agents/AgentEditor'));
 const AgentQualityHistoryPage = lazy(() => import('./pages/agents/AgentQualityHistory'));
@@ -328,6 +329,7 @@ function AuthenticatedApp() {
                     <Route path="/admin" element={<AdminLayout />}>
                       <Route index element={<AdminHome />} />
                       <Route path="dashboard" element={user?.role === 'admin' ? <Dashboard /> : <Navigate to="/for-you" replace />} />
+                      <Route path="sandboxes" element={<RequirePermission permission="system.manage"><AdminSandboxes /></RequirePermission>} />
                       <Route path="users" element={<RequirePermission permission="user.manage"><UserManagement /></RequirePermission>} />
                       <Route path="tasks" element={<RequirePermission permission="task.view"><Tasks /></RequirePermission>} />
                       <Route path="system" element={canManageSystem || canManageSnapshots ? <SystemSettingsPage /> : <Navigate to="/for-you" replace />} />

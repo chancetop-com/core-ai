@@ -1,5 +1,6 @@
 package ai.core.server.sandbox.agentsandbox;
 
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
 import ai.core.server.sandbox.kubernetes.KubernetesClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.Map;
 
 /**
  * @author stephen
@@ -17,11 +19,16 @@ class AgentSandboxCleanupService {
     private final AgentSandboxClient client;
     private final AgentSandboxExtensionsClient extensionsClient;
     private final KubernetesClient kubernetesClient;
+    private volatile SandboxDiagnosticAuditor auditor;
 
     AgentSandboxCleanupService(AgentSandboxClient client, AgentSandboxExtensionsClient extensionsClient, KubernetesClient kubernetesClient) {
         this.client = client;
         this.extensionsClient = extensionsClient;
         this.kubernetesClient = kubernetesClient;
+    }
+
+    void auditor(SandboxDiagnosticAuditor auditor) {
+        this.auditor = auditor;
     }
 
     void cleanupExpiredSandboxes(int maxLifetimeSeconds) {
@@ -49,6 +56,7 @@ class AgentSandboxCleanupService {
             var deadline = claimDeadline(claim, maxLifetimeSeconds);
             if (now.isAfter(deadline)) {
                 LOGGER.info("deleting expired sandbox claim: name={}, deadline={}", claim.getName(), deadline);
+                auditExpired(claim.getName(), "claim", claim.metadata.labels, deadline);
                 deleteServiceSilently("svc-" + claim.getName());
                 extensionsClient.deleteClaim(claim.getName());
             }
@@ -90,6 +98,7 @@ class AgentSandboxCleanupService {
             var deadline = sandboxDeadline(cr, maxLifetimeSeconds);
             if (now.isAfter(deadline)) {
                 LOGGER.info("deleting expired agent sandbox CR: name={}, deadline={}", cr.getName(), deadline);
+                auditExpired(cr.getName(), "direct", cr.metadata.labels, deadline);
                 deleteServiceSilently("svc-" + cr.getName());
                 client.deleteSandbox(cr.getName());
             }
@@ -120,6 +129,14 @@ class AgentSandboxCleanupService {
             }
         }
         return ZonedDateTime.parse(cr.metadata.creationTimestamp).toInstant().plus(maxLifetimeSeconds, ChronoUnit.SECONDS);
+    }
+
+    private void auditExpired(String name, String kind, Map<String, String> labels, Instant deadline) {
+        var currentAuditor = auditor;
+        if (currentAuditor == null) return;
+        var sessionId = labels != null ? labels.get("core-ai/session-id") : null;
+        var userId = labels != null ? labels.get("core-ai/user-id") : null;
+        currentAuditor.onClusterExpired(name, kind, sessionId, userId, deadline.toString());
     }
 
     private void deleteServiceSilently(String serviceName) {

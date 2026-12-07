@@ -1,6 +1,7 @@
 package ai.core.server;
 
 import ai.core.api.server.runtime.RuntimeWebService;
+import ai.core.api.server.sandbox.AdminSandboxWebService;
 import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.run.AgentRunner;
 import ai.core.server.runtime.AdmissionInterceptor;
@@ -15,6 +16,10 @@ import ai.core.server.runtime.RuntimeStatsService;
 import ai.core.server.runtime.RuntimeWebServiceImpl;
 import ai.core.server.sandbox.SandboxManager;
 import ai.core.server.sandbox.SandboxService;
+import ai.core.server.sandbox.admin.AdminSandboxReconciler;
+import ai.core.server.sandbox.admin.AdminSandboxService;
+import ai.core.server.sandbox.admin.AdminSandboxWebServiceImpl;
+import ai.core.server.sandbox.admin.SandboxEventStore;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.SessionBudgetStore;
 import ai.core.server.session.UserSessionBudget;
@@ -24,6 +29,8 @@ import ai.core.session.SessionRuntimeLimits;
 import core.framework.module.Module;
 
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.util.function.Predicate;
 
 /**
  * Wires the runtime governance pieces: the hot-reloaded limits, the capacity guard, the entry
@@ -50,9 +57,12 @@ public class RuntimeGovernanceModule extends Module {
         var turnStates = bean(TurnStateRegistry.class);
         var asyncTasks = bean(ai.core.server.asynctask.AsyncToolTaskService.class);
         // K4: protect active Warm-Pool sandboxes with running async jobs from quota eviction, matching WorkspaceService
-        bean(SandboxService.class).sessionBusy = sessionId ->
+        Predicate<String> sessionBusy = sessionId ->
                 turnStates.liveness(sessionId) != TurnStateRegistry.TurnLiveness.NOT_RUNNING
                         || asyncTasks.hasOpenSandboxTask(sessionId);
+        bean(SandboxService.class).sessionBusy = sessionBusy;
+        bean(AdminSandboxService.class).sessionBusy = sessionBusy;
+        bean(AdminSandboxReconciler.class).sessionBusy = sessionBusy;
         // the workspace lease and the sleeper read the same global turn state: a lease whose session is
         // no longer running a turn is stealable, and an idle runtime is never slept mid-turn
         bean(ai.core.server.workspace.WorkspaceService.class).sessionBusy = sessionId ->
@@ -78,6 +88,11 @@ public class RuntimeGovernanceModule extends Module {
         // gauges into the action log (Kibana), so watermarks and refusals are visible without the UI
         schedule().fixedRate("runtime-stats", bind(RuntimeStatsJob.class), Duration.ofMinutes(1));
         api().service(RuntimeWebService.class, bind(RuntimeWebServiceImpl.class));
+        api().service(AdminSandboxWebService.class, bind(AdminSandboxWebServiceImpl.class));
+        var sandboxEventStore = bean(SandboxEventStore.class);
+        schedule().fixedRate("sandbox-events-retention",
+                ctx -> sandboxEventStore.deleteOlderThan(ZonedDateTime.now().minusDays(30)),
+                Duration.ofHours(6));
     }
 
     private void registerSampleStore() {

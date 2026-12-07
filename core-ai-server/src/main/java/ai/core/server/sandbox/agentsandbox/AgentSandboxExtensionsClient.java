@@ -9,6 +9,8 @@ import core.framework.http.HTTPRequest;
 import core.framework.http.HTTPResponse;
 import core.framework.json.JSON;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -83,12 +85,25 @@ public class AgentSandboxExtensionsClient {
     }
 
     public List<SandboxClaim> listClaims(String labelSelector) {
-        var url = baseUrl() + "/sandboxclaims?labelSelector=" + labelSelector;
+        var query = labelSelector == null || labelSelector.isBlank() ? ""
+                : "?labelSelector=" + URLEncoder.encode(labelSelector, StandardCharsets.UTF_8);
+        var url = baseUrl() + "/sandboxclaims" + query;
         var response = get(url);
         if (response.statusCode != 200) {
             throw new RuntimeException("Failed to list SandboxClaims: " + response.statusCode + " " + response.text());
         }
         var list = JSON.fromJSON(SandboxClaimList.class, response.text());
+        return list.items != null ? list.items : List.of();
+    }
+
+    public List<SandboxWarmPool> listWarmPools() {
+        var url = baseUrl() + "/sandboxwarmpools";
+        var response = get(url);
+        if (response.statusCode == 404) return List.of();
+        if (response.statusCode != 200) {
+            throw new RuntimeException("Failed to list SandboxWarmPools: " + response.statusCode + " " + response.text());
+        }
+        var list = JSON.fromJSON(SandboxWarmPoolList.class, response.text());
         return list.items != null ? list.items : List.of();
     }
 
@@ -230,7 +245,27 @@ public class AgentSandboxExtensionsClient {
     public static class Condition {
         @Property(name = "type") public String type;
         @Property(name = "status") public String status;
+        @Property(name = "reason") public String reason;
         @Property(name = "message") public String message;
+    }
+
+    public static class SandboxWarmPoolList {
+        @Property(name = "items") public List<SandboxWarmPool> items;
+    }
+
+    public static class SandboxWarmPool {
+        @Property(name = "metadata") public Metadata metadata;
+        @Property(name = "spec") public SandboxWarmPoolSpec spec;
+        @Property(name = "status") public SandboxWarmPoolStatus status;
+    }
+
+    public static class SandboxWarmPoolSpec {
+        @Property(name = "replicas") public Integer replicas;
+    }
+
+    public static class SandboxWarmPoolStatus {
+        @Property(name = "replicas") public Integer replicas;
+        @Property(name = "readyReplicas") public Integer readyReplicas;
     }
 }
 

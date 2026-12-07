@@ -125,8 +125,9 @@ public class KubernetesClient {
     }
 
     public List<PodInfo> listPods(String labelSelector) {
-        var url = apiServer + "/api/v1/namespaces/" + namespace + "/pods?labelSelector=" + labelSelector;
-        var response = get(url);
+        var query = labelSelector == null || labelSelector.isBlank() ? ""
+                : "?labelSelector=" + URLEncoder.encode(labelSelector, StandardCharsets.UTF_8);
+        var response = get(apiServer + "/api/v1/namespaces/" + namespace + "/pods" + query);
         if (response.statusCode != 200) {
             throw new RuntimeException("Failed to list pods: " + response.statusCode + " " + response.text());
         }
@@ -184,8 +185,9 @@ public class KubernetesClient {
     }
 
     public List<ServiceInfo> listServices(String labelSelector) {
-        var url = apiServer + "/api/v1/namespaces/" + namespace + "/services?labelSelector=" + labelSelector;
-        var response = get(url);
+        var query = labelSelector == null || labelSelector.isBlank() ? ""
+                : "?labelSelector=" + URLEncoder.encode(labelSelector, StandardCharsets.UTF_8);
+        var response = get(apiServer + "/api/v1/namespaces/" + namespace + "/services" + query);
         if (response.statusCode != 200) {
             throw new RuntimeException("Failed to list services: " + response.statusCode + " " + response.text());
         }
@@ -241,12 +243,27 @@ public class KubernetesClient {
     }
 
     public String getPodLogs(String podName, int tailLines) {
-        var url = apiServer + "/api/v1/namespaces/" + namespace + "/pods/" + podName + "/log?tailLines=" + tailLines;
+        return getPodLogs(podName, tailLines, false);
+    }
+
+    public String getPodLogs(String podName, int tailLines, boolean previous) {
+        var url = apiServer + "/api/v1/namespaces/" + namespace + "/pods/" + podName
+                + "/log?tailLines=" + tailLines + (previous ? "&previous=true" : "");
         var response = get(url);
         if (response.statusCode != 200) {
-            return "Failed to get logs: " + response.statusCode;
+            return "Failed to get logs: " + response.statusCode + (previous ? " (no previous container logs)" : "");
         }
         return response.text();
+    }
+
+    public List<KubernetesPodDetails.K8sEvent> listEventsForObject(String objectName) {
+        if (objectName == null || objectName.isBlank()) return List.of();
+        var selector = URLEncoder.encode("involvedObject.name=" + objectName, StandardCharsets.UTF_8);
+        var url = apiServer + "/api/v1/namespaces/" + namespace + "/events?fieldSelector=" + selector;
+        var response = get(url);
+        if (response.statusCode != 200) return List.of();
+        var list = JSON.fromJSON(KubernetesPodDetails.K8sEventList.class, response.text());
+        return list.items != null ? list.items : List.of();
     }
 
     private HTTPResponse get(String url) {
@@ -306,6 +323,8 @@ public class KubernetesClient {
     public static class PodInfo {
         @Property(name = "metadata")
         public PodMetadata metadata;
+        @Property(name = "spec")
+        public KubernetesPodDetails.PodSpec spec;
         @Property(name = "status")
         public PodStatus status;
 
@@ -345,10 +364,22 @@ public class KubernetesClient {
         public static class PodStatus {
             @Property(name = "phase")
             public String phase;
+            @Property(name = "reason")
+            public String reason;
+            @Property(name = "message")
+            public String message;
             @Property(name = "podIP")
             public String podIP;
+            @Property(name = "hostIP")
+            public String hostIP;
+            @Property(name = "startTime")
+            public String startTime;
             @Property(name = "conditions")
             public Condition[] conditions;
+            @Property(name = "containerStatuses")
+            public List<KubernetesPodDetails.ContainerStatus> containerStatuses;
+            @Property(name = "initContainerStatuses")
+            public List<KubernetesPodDetails.ContainerStatus> initContainerStatuses;
         }
 
         public static class Condition {
@@ -356,6 +387,10 @@ public class KubernetesClient {
             public String type;
             @Property(name = "status")
             public String status;
+            @Property(name = "reason")
+            public String reason;
+            @Property(name = "message")
+            public String message;
         }
     }
 

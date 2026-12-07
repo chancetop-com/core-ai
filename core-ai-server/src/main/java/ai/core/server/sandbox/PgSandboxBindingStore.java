@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 
 /**
  * @author stephen
@@ -53,5 +54,19 @@ public class PgSandboxBindingStore implements SandboxBindingStore {
     @Override
     public void deleteBindingStrict(String sessionId) {
         database.execute("DELETE FROM " + TABLE + " WHERE session_id = ?", sessionId);
+    }
+
+    @Override
+    public List<SandboxBindingEntry> listAllBindings() {
+        try {
+            return database.select("SELECT session_id, sandbox_id, updated_at FROM " + TABLE + " ORDER BY updated_at DESC",
+                            PgSandboxBindingDetailRow.class)
+                    .stream()
+                    .map(row -> new SandboxBindingEntry(row.sessionId, row.sandboxId, row.updatedAt))
+                    .toList();
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to list sandbox bindings from PostgreSQL", e);
+            return List.of();
+        }
     }
 }

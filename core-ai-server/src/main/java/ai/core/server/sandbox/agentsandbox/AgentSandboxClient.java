@@ -9,6 +9,8 @@ import core.framework.http.HTTPRequest;
 import core.framework.http.HTTPResponse;
 import core.framework.json.JSON;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -84,7 +86,9 @@ public class AgentSandboxClient {
     }
 
     public List<SandboxCR> listSandboxes(String labelSelector) {
-        var url = baseUrl() + "/sandboxes?labelSelector=" + labelSelector;
+        var query = labelSelector == null || labelSelector.isBlank() ? ""
+                : "?labelSelector=" + URLEncoder.encode(labelSelector, StandardCharsets.UTF_8);
+        var url = baseUrl() + "/sandboxes" + query;
         var response = get(url);
         if (response.statusCode != 200) {
             throw new RuntimeException("Failed to list Sandbox CRs: " + response.statusCode + " " + response.text());
@@ -309,7 +313,11 @@ public class AgentSandboxClient {
         public String type;
         @Property(name = "status")
         public String status;
+        @Property(name = "reason")
+        public String reason;
         @Property(name = "message")
         public String message;
+        @Property(name = "lastTransitionTime")
+        public String lastTransitionTime;
     }
 }

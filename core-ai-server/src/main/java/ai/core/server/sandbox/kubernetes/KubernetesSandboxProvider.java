@@ -44,6 +44,10 @@ public class KubernetesSandboxProvider implements SandboxProvider {
         this.useHostPort = useHostPort;
     }
 
+    public KubernetesClient kubernetesClient() {
+        return kubernetesClient;
+    }
+
     @Override
     public void renew(Sandbox sandbox, SandboxConfig config) {
         if (sandbox == null) return;

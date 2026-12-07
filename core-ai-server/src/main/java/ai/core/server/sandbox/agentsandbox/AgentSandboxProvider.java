@@ -7,6 +7,7 @@ import ai.core.sandbox.SandboxProvider;
 import ai.core.sandbox.SandboxStatus;
 import ai.core.server.sandbox.SandboxFleet;
 import ai.core.server.sandbox.SandboxFleetAware;
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
 import ai.core.server.sandbox.kubernetes.KubernetesClient;
 import core.framework.json.JSON;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -86,6 +87,18 @@ public class AgentSandboxProvider implements SandboxProvider, SandboxFleetAware 
     // them would duplicate namespace/token resolution and could point at a different API server
     public AgentSandboxClient client() {
         return client;
+    }
+
+    public AgentSandboxExtensionsClient extensionsClient() {
+        return extensionsClient;
+    }
+
+    public AgentSandboxFleetReader fleetReader() {
+        return fleetReader;
+    }
+
+    public void auditor(SandboxDiagnosticAuditor auditor) {
+        cleanupService.auditor(auditor);
     }
 
     public KubernetesClient kubernetesClient() {

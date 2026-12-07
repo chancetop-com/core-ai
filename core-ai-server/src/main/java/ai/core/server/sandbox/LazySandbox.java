@@ -54,7 +54,7 @@ public class LazySandbox implements Sandbox {
                        Consumer<SandboxSnapshotService.RestoreResult> postAcquireHook, SandboxSnapshotService snapshotService) {
         this.config = config;
         this.manager = manager;
-        this.observability = new LazySandboxObservability(eventDispatcher, identity.sessionId());
+        this.observability = new LazySandboxObservability(eventDispatcher, identity.sessionId(), identity.userId());
         this.identity = identity;
         this.postAcquireHook = postAcquireHook;
         this.snapshotService = snapshotService;
@@ -64,7 +64,7 @@ public class LazySandbox implements Sandbox {
     public LazySandbox(Sandbox delegate, SandboxConfig config, SandboxManager manager, SandboxContext context) {
         this.config = config;
         this.manager = manager;
-        this.observability = new LazySandboxObservability(context.eventDispatcher, context.identity.sessionId());
+        this.observability = new LazySandboxObservability(context.eventDispatcher, context.identity.sessionId(), context.identity.userId());
         this.identity = context.identity;
         this.postAcquireHook = context.postAcquireHook;
         this.snapshotService = context.snapshotService;
@@ -88,7 +88,8 @@ public class LazySandbox implements Sandbox {
     public ToolCallResult execute(String toolName, String arguments, ExecutionContext context) {
         ensureReady();
         snapshotDirty = true;
-        return observability.attachPendingNotice(delegate.execute(toolName, arguments, context));
+        return observability.onToolExecuted(manager.auditor, delegate, toolName,
+                delegate.execute(toolName, arguments, context));
     }
 
     @Override
@@ -298,7 +299,7 @@ public class LazySandbox implements Sandbox {
             var previousId = current != null ? current.getId() : null;
             var replaced = current != null;
             if (replaced) {
-                observability.dispatchEvent(delegate, SandboxEventType.REPLACING);
+                observability.onBeforeReplace(manager.auditor, current);
                 manager.release(current);
             }
 
@@ -317,7 +318,7 @@ public class LazySandbox implements Sandbox {
             runPostAcquireHook(snapshotRestore.result());
 
             var totalDuration = System.currentTimeMillis() - startTime;
-            observability.recordAcquire(delegate, new LazySandboxObservability.AcquireOutcome(
+            observability.recordAcquire(manager.auditor, delegate, new LazySandboxObservability.AcquireOutcome(
                     previousId, replaced, acquireDuration, totalDuration, snapshotRestore.result()));
             observability.dispatchEvent(delegate, SandboxEventType.READY, totalDuration, snapshotRestore.warning());
             lastAccessNanos = System.nanoTime();

@@ -1,5 +1,6 @@
 package ai.core.server.sandbox;
 
+import ai.core.server.sandbox.admin.SandboxFailureCode;
 import ai.core.tool.ToolCallResult;
 import ai.core.utils.JsonUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -258,6 +259,10 @@ final class SandboxResponseParser {
         putIfPresent(result, "deadlineAtMs", longField(root, "deadline_at_ms"));
         putIfPresent(result, "startedAtMs", longField(root, "started_at_ms"));
         putIfPresent(result, "logPath", textField(root, "log_path"));
+        if (Boolean.TRUE.equals(boolField(root, "oom_killed"))) {
+            result.withStats("oomKilled", Boolean.TRUE);
+            result.withStats("errorCode", SandboxFailureCode.SUBPROCESS_OOM_KILLED);
+        }
         putIfPresent(result, "logBytes", longField(root, "log_bytes"));
         putIfPresent(result, "lastOutputAtMs", longField(root, "last_output_at_ms"));
         putIfPresent(result, "tailExcerpt", textField(root, "tail_excerpt"));

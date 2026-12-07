@@ -387,6 +387,7 @@ type jobOutcome struct {
 	JobState     string // completed, failed, budget_exhausted, cancelled
 	ExitCode     *int
 	GracefulExit *bool
+	OomKilled    bool
 }
 
 func intPtr(v int) *int    { return &v }
@@ -405,6 +406,7 @@ func runJobProcess(parentCtx context.Context, cmd *exec.Cmd, jc *jobContext, kin
 	cmd.Stdout = outWriter
 	cmd.Stderr = outWriter
 
+	oomBefore := readOomKillCount()
 	if err := cmd.Start(); err != nil {
 		return jobOutcome{
 			Result:   fmt.Sprintf("failed to start %s: %v", kindLabel, err),
@@ -445,12 +447,18 @@ func runJobProcess(parentCtx context.Context, cmd *exec.Cmd, jc *jobContext, kin
 		out := readOutput()
 		if err != nil {
 			code := exitCodeFromErr(err)
+			oomKilled := code == 137 && readOomKillCount() > oomBefore
+			res := fmt.Sprintf("%s\nexit status: %v", out, err)
+			if oomKilled {
+				res += "\n[Sandbox OOM] Process was terminated by Linux OOM killer."
+			}
 			return jobOutcome{
-				Result:       fmt.Sprintf("%s\nexit status: %v", out, err),
+				Result:       res,
 				Status:       "failed",
 				JobState:     "failed",
 				ExitCode:     intPtr(code),
 				GracefulExit: boolPtr(true),
+				OomKilled:    oomKilled,
 			}
 		}
 		return jobOutcome{
@@ -613,6 +621,7 @@ func buildExecuteResponse(task *AsyncTask, protocolV2 bool) ExecuteResponse {
 		Result:     task.Result,
 		TaskID:     task.ID,
 		DurationMs: task.DurationMs,
+		OomKilled:  task.OomKilled,
 	}
 	if !protocolV2 {
 		return resp

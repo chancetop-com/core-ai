@@ -11,6 +11,13 @@ import ai.core.server.sandbox.SandboxManager;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.SandboxServiceDependencies;
 import ai.core.server.sandbox.TokenResolver;
+import ai.core.server.sandbox.admin.AdminSandboxReconciler;
+import ai.core.server.sandbox.admin.AdminSandboxService;
+import ai.core.server.sandbox.admin.PgSandboxEventStore;
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
+import ai.core.server.sandbox.admin.SandboxEventRecorder;
+import ai.core.server.sandbox.admin.SandboxEventStore;
+import ai.core.server.sandbox.admin.SandboxHealthProbe;
 import ai.core.server.sandbox.agentsandbox.AgentSandboxApiVersion;
 import ai.core.server.sandbox.agentsandbox.AgentSandboxClient;
 import ai.core.server.sandbox.agentsandbox.AgentSandboxExtensionsClient;
@@ -54,10 +61,11 @@ class SandboxModule extends Module {
         property("sys.sandbox.attachments.maxBytes");
         property("sys.sandbox.agentSandbox.apiVersion");
         property("sys.sandbox.timeout");
+        var bindings = bindingStore();
         if (providerName == null || providerName.isBlank()) {
             bindSandboxService(new SandboxService(bean(SandboxSnapshotService.class),
                     bean(ObjectStorageServiceResolver.class), bean(FileService.class),
-                    bean(SessionAttachmentRefRepository.class), bindingStore()), sessionTokenService);
+                    bean(SessionAttachmentRefRepository.class), bindings), sessionTokenService, bindings, "disabled");
             return;
         }
 
@@ -80,24 +88,41 @@ class SandboxModule extends Module {
         } else {
             bindSandboxService(new SandboxService(bean(SandboxSnapshotService.class),
                     bean(ObjectStorageServiceResolver.class), bean(FileService.class),
-                    bean(SessionAttachmentRefRepository.class), bindingStore()), sessionTokenService);
+                    bean(SessionAttachmentRefRepository.class), bindings), sessionTokenService, bindings, "disabled");
             return;
         }
         bindSandboxService(new SandboxService(provider, defaultConfig, serverUrlFromSandbox,
                 new SandboxServiceDependencies(bean(SandboxSnapshotService.class),
                         bean(ObjectStorageServiceResolver.class), bean(FileService.class),
-                        bean(SessionAttachmentRefRepository.class), bindingStore())), sessionTokenService);
+                        bean(SessionAttachmentRefRepository.class), bindings)), sessionTokenService, bindings, providerName);
 
         onShutdown(sandboxService::shutdown);
     }
 
-    private void bindSandboxService(SandboxService service, SessionTokenService sessionTokenService) {
+    private void bindSandboxService(SandboxService service, SessionTokenService sessionTokenService,
+                                    SandboxBindingStore bindings, String providerType) {
         sandboxService = service;
         configureAttachmentLimit(service);
         configureBackgroundTasks(service);
         bind(service);
-        bindSandboxManager(service);
+        var manager = bindSandboxManager(service);
         service.sessionTokens(sessionTokenService);
+        bindAdminObservability(manager, bindings, providerType);
+    }
+
+    private void bindAdminObservability(SandboxManager manager, SandboxBindingStore bindings, String providerType) {
+        var eventStore = bind(SandboxEventStore.class, bind(PgSandboxEventStore.class));
+        var recorder = bind(new SandboxEventRecorder(eventStore, providerType));
+        var auditor = bind(new SandboxDiagnosticAuditor(recorder, manager.provider()));
+        manager.auditor = auditor;
+        if (manager.provider() instanceof AgentSandboxProvider agentProvider) {
+            agentProvider.auditor(auditor);
+        }
+        var snapshotService = bean(SandboxSnapshotService.class);
+        snapshotService.auditor = auditor;
+        var healthProbe = bind(new SandboxHealthProbe());
+        var reconciler = bind(new AdminSandboxReconciler(manager, bindings, snapshotService, eventStore, healthProbe));
+        bind(new AdminSandboxService(manager, bindings, snapshotService, eventStore, auditor, reconciler));
     }
 
     private void configureBackgroundTasks(SandboxService service) {
@@ -123,9 +148,9 @@ class SandboxModule extends Module {
      * a deployment without a sandbox provider gets an empty manager, which keeps those dependencies
      * satisfiable and reports zero sandboxes (which is the truth there).
      */
-    private void bindSandboxManager(SandboxService service) {
+    private SandboxManager bindSandboxManager(SandboxService service) {
         var manager = service.sandboxManager();
-        bind(manager != null ? manager : new SandboxManager(null));
+        return bind(manager != null ? manager : new SandboxManager(null));
     }
 
     private SandboxBindingStore bindingStore() {

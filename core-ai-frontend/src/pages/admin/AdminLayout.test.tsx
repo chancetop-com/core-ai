@@ -28,6 +28,7 @@ describe('Admin sub navigation', () => {
     renderAdmin({ apiKey: 'k', userId: 'a', name: 'Admin', role: 'admin', permissions: ['*'] });
 
     expect(screen.getByRole('link', { name: 'Dashboard' }).getAttribute('href')).toBe('/admin/dashboard');
+    expect(screen.getByRole('link', { name: 'Sandboxes' }).getAttribute('href')).toBe('/admin/sandboxes');
     expect(screen.getByRole('link', { name: 'User Management' }).getAttribute('href')).toBe('/admin/users');
     expect(screen.getByRole('link', { name: 'System Tasks' }).getAttribute('href')).toBe('/admin/tasks');
     expect(screen.getByRole('link', { name: 'System Configuration' }).getAttribute('href')).toBe('/admin/system');
@@ -39,6 +40,7 @@ describe('Admin sub navigation', () => {
 
     expect(screen.getByRole('link', { name: 'System Configuration' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Sandboxes' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'User Management' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'System Tasks' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Cost Alerts' })).toBeNull();

@@ -2,6 +2,7 @@ package ai.core.server.sandbox.snapshot;
 
 import ai.core.server.blob.MinioObjectStorageService;
 import ai.core.server.blob.ObjectStorageService;
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
 import ai.core.server.settings.SandboxSnapshotSettingsService;
 import core.framework.inject.Inject;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -13,6 +14,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.ZonedDateTime;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -47,6 +51,7 @@ public class SandboxSnapshotService {
     SandboxSnapshotSettingsService settings;
 
     SandboxSnapshotClient client = new SandboxSnapshotClient();
+    public volatile SandboxDiagnosticAuditor auditor;
 
     private String snapshotContainer = "sandbox-snapshots";
     private String minioSnapshotBucket = "sandbox-snapshots";
@@ -181,6 +186,7 @@ public class SandboxSnapshotService {
             return true;
         } catch (Exception e) {
             LOGGER.warn("snapshot capture failed, releasing sandbox without snapshot: session={}", sessionId, e);
+            if (auditor != null) auditor.onSnapshotFailed(null, sessionId, userId, e.getMessage());
             return false;
         } finally {
             deleteQuietly(tmp);
@@ -244,6 +250,42 @@ public class SandboxSnapshotService {
             }
         } catch (Exception e) {
             LOGGER.warn("failed to delete snapshots for session={}", sessionId, e);
+        }
+    }
+
+    public boolean captureManualSnapshot(String sessionId, String userId, String ip, int port, String image) {
+        Optional<SandboxEpochDoc> existing = epochStore != null ? epochStore.get(sessionId) : Optional.empty();
+        long epoch = existing.map(d -> d.epoch).orElseGet(() -> beginEpoch(sessionId));
+        return captureBeforeRelease(sessionId, userId, epoch, ip, port, image);
+    }
+
+    public List<SandboxSnapshotDoc> listBySession(String sessionId) {
+        if (snapshotStore == null || sessionId == null || sessionId.isBlank()) return List.of();
+        try {
+            return snapshotStore.listBySession(sessionId);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to list snapshots for session={}", sessionId, e);
+            return List.of();
+        }
+    }
+
+    public SandboxSnapshotDoc latestAvailable(String sessionId) {
+        if (snapshotStore == null || sessionId == null || sessionId.isBlank()) return null;
+        try {
+            return snapshotStore.findLatestAvailable(sessionId);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to load latest snapshot for session={}", sessionId, e);
+            return null;
+        }
+    }
+
+    public Map<String, SandboxSnapshotDoc> latestAvailableBySessions(List<String> sessionIds) {
+        if (snapshotStore == null || sessionIds == null || sessionIds.isEmpty()) return Map.of();
+        try {
+            return snapshotStore.findLatestAvailableBySessions(sessionIds);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to batch load latest snapshots", e);
+            return Map.of();
         }
     }
 

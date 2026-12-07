@@ -2065,6 +2065,186 @@ export interface RuntimeStats {
   span_ingest?: { queue_depth?: number; capacity?: number; dropped_total?: number };
 }
 
+export interface AdminSandboxOverview {
+  enabled?: boolean;
+  providerType?: string;
+  claimsLive?: number;
+  directCrsLive?: number;
+  podsLive?: number;
+  bindingsTotal?: number;
+  orphansTotal?: number;
+  danglingBindingsTotal?: number;
+  warmPoolReady?: number;
+  warmPoolDesired?: number;
+  createsTotal?: number;
+  createsFailedTotal?: number;
+  evictedTotal?: number;
+  rejectedTotal?: number;
+  oomCount24h?: number;
+  replacedCount24h?: number;
+  evictedOrScheduledFailed24h?: number;
+  snapshotFailed24h?: number;
+  failuresByCode24h?: Record<string, number>;
+}
+
+export interface AdminSandboxItem {
+  sandboxId: string;
+  kind?: string;
+  status?: string;
+  reconciliationState?: string;
+  userId?: string | null;
+  sessionId?: string | null;
+  podName?: string | null;
+  podPhase?: string | null;
+  podIp?: string | null;
+  nodeName?: string | null;
+  restartCount?: number;
+  exitCode?: number | null;
+  k8sReason?: string | null;
+  failureCode?: string | null;
+  failureSummary?: string | null;
+  memoryUsageBytes?: number | null;
+  memoryLimitBytes?: number | null;
+  oomKillCount?: number | null;
+  runningAsyncTasks?: number | null;
+  createdAt?: string | null;
+  shutdownTime?: string | null;
+  bindingUpdatedAt?: string | null;
+  latestSnapshotAt?: string | null;
+  latestSnapshotBytes?: number | null;
+  latestSnapshotFileCount?: number | null;
+  trackedLocally?: boolean;
+  turnActive?: boolean;
+}
+
+export interface AdminSandboxList {
+  enabled?: boolean;
+  providerType?: string;
+  total?: number;
+  items: AdminSandboxItem[];
+}
+
+export interface AdminSandboxContainer {
+  name?: string;
+  ready?: boolean;
+  restartCount?: number;
+  image?: string;
+  waitingReason?: string | null;
+  waitingMessage?: string | null;
+  terminatedReason?: string | null;
+  lastTerminatedReason?: string | null;
+  exitCode?: number | null;
+  finishedAt?: string | null;
+  terminatedMessage?: string | null;
+}
+
+export interface AdminSandboxK8sEvent {
+  type?: string;
+  reason?: string;
+  message?: string;
+  count?: number;
+  lastTimestamp?: string | null;
+}
+
+export interface AdminSandboxSnapshot {
+  id: string;
+  epoch?: number;
+  status?: string;
+  sizeBytes?: number;
+  fileCount?: number;
+  runtimeVersion?: string | null;
+  createdAt?: string | null;
+  expiresAt?: string | null;
+}
+
+export interface AdminSandboxEvent {
+  id: string;
+  sandboxId: string;
+  sessionId?: string | null;
+  userId?: string | null;
+  providerType?: string;
+  sandboxKind?: string | null;
+  eventType?: string;
+  severity?: string;
+  failureCode?: string | null;
+  summary?: string;
+  podName?: string | null;
+  podPhase?: string | null;
+  exitCode?: number | null;
+  restartCount?: number | null;
+  k8sReason?: string | null;
+  serverPod?: string | null;
+  actorUserId?: string | null;
+  detailJson?: string | null;
+  createdAt?: string | null;
+}
+
+export interface AdminSandboxEventList {
+  total?: number;
+  items: AdminSandboxEvent[];
+}
+
+export interface AdminSandboxDetail {
+  sandbox: AdminSandboxItem;
+  runtimeVersion?: string | null;
+  runtimeBound?: boolean | null;
+  maxAsyncTasks?: number | null;
+  workspaceAvailBytes?: number | null;
+  tmpAvailBytes?: number | null;
+  uptimeSeconds?: number | null;
+  containers: AdminSandboxContainer[];
+  k8sEvents: AdminSandboxK8sEvent[];
+  snapshots: AdminSandboxSnapshot[];
+  events: AdminSandboxEvent[];
+}
+
+export interface AdminSandboxLogs {
+  sandboxId: string;
+  podName?: string | null;
+  previous?: boolean;
+  logs?: string;
+}
+
+export interface AdminSandboxActionResult {
+  success?: boolean;
+  message?: string;
+  sandboxId?: string;
+  snapshotId?: string | null;
+  shutdownTime?: string | null;
+}
+
+export interface AdminSandboxPruneResult {
+  dryRun?: boolean;
+  orphanResources: string[];
+  danglingBindingSessions: string[];
+  deletedCount?: number;
+}
+
+export interface AdminSandboxListParams {
+  q?: string;
+  kind?: string;
+  status?: string;
+  userId?: string;
+  sessionId?: string;
+  onlyAbnormal?: boolean;
+  onlyOrphan?: boolean;
+  onlyOom?: boolean;
+}
+
+export interface AdminSandboxEventsParams {
+  q?: string;
+  sandboxId?: string;
+  sessionId?: string;
+  userId?: string;
+  severity?: string;
+  failureCode?: string;
+  eventType?: string;
+  onlyFailures?: boolean;
+  hours?: number;
+  limit?: number;
+  offset?: number;
+}
+
 export interface RuntimePodWatermark {
   pod?: string;
   collected_at?: string;
@@ -2505,6 +2685,69 @@ export const api = {
       request<RuntimePods>('/api/admin/runtime/pods'),
     series: (hours: number, bucketMinutes: number) =>
       request<RuntimeSeries>(`/api/admin/runtime/series/${hours}/${bucketMinutes}`),
+  },
+  adminSandboxes: {
+    overview: () =>
+      request<AdminSandboxOverview>('/api/admin/sandboxes/overview'),
+    list: (params: AdminSandboxListParams = {}) => {
+      const qs = new URLSearchParams();
+      if (params.q) qs.set('q', params.q);
+      if (params.kind) qs.set('kind', params.kind);
+      if (params.status) qs.set('status', params.status);
+      if (params.userId) qs.set('userId', params.userId);
+      if (params.sessionId) qs.set('sessionId', params.sessionId);
+      if (params.onlyAbnormal) qs.set('onlyAbnormal', 'true');
+      if (params.onlyOrphan) qs.set('onlyOrphan', 'true');
+      if (params.onlyOom) qs.set('onlyOom', 'true');
+      const query = qs.toString();
+      return request<AdminSandboxList>(`/api/admin/sandboxes${query ? `?${query}` : ''}`);
+    },
+    detail: (id: string) =>
+      request<AdminSandboxDetail>(`/api/admin/sandboxes/${encodeURIComponent(id)}`),
+    logs: (id: string, opts: { tailLines?: number; previous?: boolean } = {}) => {
+      const qs = new URLSearchParams();
+      if (opts.tailLines) qs.set('tailLines', String(opts.tailLines));
+      if (opts.previous) qs.set('previous', 'true');
+      const query = qs.toString();
+      return request<AdminSandboxLogs>(`/api/admin/sandboxes/${encodeURIComponent(id)}/logs${query ? `?${query}` : ''}`);
+    },
+    events: (params: AdminSandboxEventsParams = {}) => {
+      const qs = new URLSearchParams();
+      if (params.q) qs.set('q', params.q);
+      if (params.sandboxId) qs.set('sandboxId', params.sandboxId);
+      if (params.sessionId) qs.set('sessionId', params.sessionId);
+      if (params.userId) qs.set('userId', params.userId);
+      if (params.severity) qs.set('severity', params.severity);
+      if (params.failureCode) qs.set('failureCode', params.failureCode);
+      if (params.eventType) qs.set('eventType', params.eventType);
+      if (params.onlyFailures) qs.set('onlyFailures', 'true');
+      if (params.hours) qs.set('hours', String(params.hours));
+      if (params.limit) qs.set('limit', String(params.limit));
+      if (params.offset) qs.set('offset', String(params.offset));
+      const query = qs.toString();
+      return request<AdminSandboxEventList>(`/api/admin/sandboxes/events${query ? `?${query}` : ''}`);
+    },
+    captureSnapshot: (id: string) =>
+      request<AdminSandboxActionResult>(`/api/admin/sandboxes/${encodeURIComponent(id)}/snapshot`, { method: 'POST' }),
+    renew: (id: string, extendSeconds = 3600) =>
+      request<AdminSandboxActionResult>(`/api/admin/sandboxes/${encodeURIComponent(id)}/renew`, {
+        method: 'POST',
+        body: JSON.stringify({ extendSeconds }),
+      }),
+    delete: (id: string, opts: { snapshotBeforeDelete?: boolean; force?: boolean } = {}) => {
+      const qs = new URLSearchParams();
+      if (opts.snapshotBeforeDelete) qs.set('snapshotBeforeDelete', 'true');
+      if (opts.force) qs.set('force', 'true');
+      const query = qs.toString();
+      return request<AdminSandboxActionResult>(`/api/admin/sandboxes/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, {
+        method: 'DELETE',
+      });
+    },
+    pruneOrphans: (dryRun: boolean) =>
+      request<AdminSandboxPruneResult>('/api/admin/sandboxes/prune-orphans', {
+        method: 'POST',
+        body: JSON.stringify({ dryRun }),
+      }),
   },
   gateway: {
     listProviders: () =>

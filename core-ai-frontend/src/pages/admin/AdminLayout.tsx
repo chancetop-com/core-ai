@@ -1,4 +1,4 @@
-import { Activity, Bell, ListChecks, Settings, User } from 'lucide-react';
+import { Activity, Bell, Box, ListChecks, Settings, User } from 'lucide-react';
 import { Navigate } from 'react-router-dom';
 import SectionLayout, { type SectionNavItem } from '../../components/SectionLayout';
 import { useAuth } from '../../api/auth';
@@ -22,6 +22,7 @@ export default function AdminLayout() {
 
   const items: SectionNavItem[] = [
     { to: '/admin/dashboard', end: true, icon: Activity, label: 'Dashboard', show: user?.role === 'admin' },
+    { to: '/admin/sandboxes', icon: Box, label: 'Sandboxes', show: canManageSystem },
     { to: '/admin/users', icon: User, label: 'User Management', show: hasPermission(user?.permissions, 'user.manage') },
     { to: '/admin/tasks', icon: ListChecks, label: 'System Tasks', show: hasPermission(user?.permissions, 'task.view') },
     { to: '/admin/system', icon: Settings, label: 'System Configuration', show: canManageSystem || canManageSnapshots },

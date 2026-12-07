@@ -6,7 +6,10 @@ import core.framework.db.Database;
 import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * @author stephen
@@ -49,6 +52,30 @@ public class PgSandboxSnapshotStore implements SandboxSnapshotStore {
         return database.select(SELECT + " WHERE session_id = ? AND status = ? ORDER BY created_at DESC, id DESC LIMIT 1",
                 PgSandboxSnapshotRow.class, sessionId, SandboxSnapshotDoc.STATUS_AVAILABLE)
             .stream().map(PgSandboxSnapshotStore::toDoc).findFirst().orElse(null);
+    }
+
+    @Override
+    public Map<String, SandboxSnapshotDoc> findLatestAvailableBySessions(List<String> sessionIds) {
+        if (sessionIds == null || sessionIds.isEmpty()) return Map.of();
+        var unique = sessionIds.stream().filter(s -> s != null && !s.isBlank()).distinct().toList();
+        if (unique.isEmpty()) return Map.of();
+        var placeholders = new StringBuilder(unique.size() * 3);
+        var params = new ArrayList<Object>(unique.size() + 1);
+        for (int i = 0; i < unique.size(); i++) {
+            if (i > 0) placeholders.append(", ");
+            placeholders.append('?');
+            params.add(unique.get(i));
+        }
+        params.add(SandboxSnapshotDoc.STATUS_AVAILABLE);
+        var sql = "SELECT DISTINCT ON (session_id) id, session_id, user_id, epoch, status, blob_key, sha256, "
+                + "size_bytes, file_count, image, runtime_version, created_at, expires_at, data::text AS data "
+                + "FROM " + TABLE + " WHERE session_id IN (" + placeholders + ") AND status = ? "
+                + "ORDER BY session_id, created_at DESC, id DESC";
+        var map = new LinkedHashMap<String, SandboxSnapshotDoc>();
+        for (var row : database.select(sql, PgSandboxSnapshotRow.class, params.toArray())) {
+            map.put(row.sessionId, toDoc(row));
+        }
+        return map;
     }
 
     @Override
