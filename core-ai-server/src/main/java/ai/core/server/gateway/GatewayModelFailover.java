@@ -1,28 +1,20 @@
 package ai.core.server.gateway;
 
-import ai.core.agent.CancellationException;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.Content;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.ReasoningEffort;
 import ai.core.llm.domain.ResponseFormat;
-import ai.core.llm.providers.LLMStreamException;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
-import core.framework.http.HTTPClientException;
 
-import java.io.IOException;
-import java.io.InterruptedIOException;
-import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 import static ai.core.server.gateway.GatewaySupport.hasText;
 
@@ -34,50 +26,15 @@ import static ai.core.server.gateway.GatewaySupport.hasText;
  * retrying after a chunk reached the caller would duplicate output. A failing model is also kept
  * out of the way for a short cooldown, so an outage does not pay the upstream timeout on every call.
  */
-final class GatewayModelFailover {
+public final class GatewayModelFailover {
     private static final Duration FAILURE_COOLDOWN = Duration.ofSeconds(60);
-    private static final Pattern STATUS_CODE = Pattern.compile("statusCode=(\\d{3})");
-    private static final Pattern TRANSIENT_MESSAGE = Pattern.compile(
-            "connection reset|connection refused|connect timed out|read timed out|timed out|timeout|"
-                    + "unexpected end of stream|stream was reset|broken pipe|"
-                    + "bad gateway|gateway timeout|service unavailable|temporarily unavailable|"
-                    + "overloaded|rate limit|too many requests|insufficient balance|insufficient quota|"
-                    + "billing hard limit|exceeded.*quota|quota.*exceeded|余额不足|额度不足|超时|服务不可用|限流",
-            Pattern.CASE_INSENSITIVE);
 
     static boolean retryable(Throwable error) {
-        for (var cause = error; cause != null; cause = cause.getCause()) {
-            // a cancelled run is user intent, never a provider failure
-            if (cause instanceof CancellationException || cause instanceof InterruptedException) return false;
-            if (cause instanceof LLMStreamException) return transientMessage(cause.getMessage());
-            if (cause instanceof HTTPClientException httpClientException) {
-                if ("INVALID_URL".equals(httpClientException.errorCode())) return false;
-                var statusCode = statusCode(httpClientException.getMessage());
-                if (statusCode != null) return failoverStatus(statusCode);
-                // no status means the request never completed: connect/read failure or a broken stream
-                return true;
-            }
-            if (cause instanceof SocketTimeoutException || cause instanceof InterruptedIOException) return true;
-            if (cause instanceof IOException) return true;
-        }
-        return transientMessage(error.getMessage());
+        return GatewayUpstreamErrorClassifier.retryableLegacy(error);
     }
 
     static boolean quota(Throwable error, List<String> keywords) {
-        if (error == null) return false;
-        for (var cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof CancellationException || cause instanceof InterruptedException) return false;
-        }
-        var normalizedKeywords = normalizedKeywords(keywords);
-        for (var cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof HTTPClientException httpClientException && "INVALID_URL".equals(httpClientException.errorCode())) {
-                return false;
-            }
-            var statusCode = statusCode(cause.getMessage());
-            if (statusCode != null && (statusCode == 402 || statusCode == 429)) return true;
-            if (matchesQuotaKeyword(cause.getMessage(), normalizedKeywords)) return true;
-        }
-        return false;
+        return GatewayUpstreamErrorClassifier.classify(error, keywords).isQuota();
     }
 
     static String providerKey(GatewayProviderConfig provider) {
@@ -86,47 +43,12 @@ final class GatewayModelFailover {
         return hasText(provider.name) ? provider.name : null;
     }
 
-    private static List<String> normalizedKeywords(List<String> keywords) {
-        if (keywords == null || keywords.isEmpty()) return List.of();
-        var normalized = new ArrayList<String>(keywords.size());
-        for (var keyword : keywords) {
-            if (hasText(keyword)) normalized.add(keyword.trim().toLowerCase(Locale.ROOT));
-        }
-        return normalized;
-    }
-
-    private static boolean matchesQuotaKeyword(String message, List<String> normalizedKeywords) {
-        if (!hasText(message) || normalizedKeywords.isEmpty()) return false;
-        var lower = message.toLowerCase(Locale.ROOT);
-        for (var keyword : normalizedKeywords) {
-            if (lower.contains(keyword)) return true;
-        }
-        return false;
-    }
-
     // a fallback must accept everything the request carries, otherwise the retry fails for a second reason
     static boolean supportsRequest(GatewayModelConfig model, CompletionRequest request) {
         if (model == null) return true;
         if (Boolean.FALSE.equals(model.supportsVision) && hasVisualContent(request.messages)) return false;
         if (request.tools == null || request.tools.isEmpty()) return true;
         return !Boolean.FALSE.equals(model.supportsTools);
-    }
-
-    private static boolean failoverStatus(int statusCode) {
-        // 401/403 = this provider's credentials are broken; 402 = provider balance/quota is exhausted.
-        // 400/404/413/422 are request/model specific, so switching models would waste a call.
-        return statusCode == 401 || statusCode == 402 || statusCode == 403 || statusCode == 408 || statusCode == 425
-                || statusCode == 429 || statusCode >= 500;
-    }
-
-    private static Integer statusCode(String message) {
-        if (message == null) return null;
-        var matcher = STATUS_CODE.matcher(message);
-        return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
-    }
-
-    private static boolean transientMessage(String message) {
-        return message != null && TRANSIENT_MESSAGE.matcher(message).find();
     }
 
     private static boolean hasVisualContent(List<Message> messages) {

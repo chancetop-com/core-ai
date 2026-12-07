@@ -51,17 +51,26 @@ public class GatewayLLMProvider extends LLMProvider {
     private final GatewayRoutingEngine routingEngine;
     private final GatewaySecretProtector secretProtector;
     private final LLMProvider fallback;
-    private final GatewayModelFailover failover = new GatewayModelFailover();
+    private final GatewayModelFailover failover;
     private final GatewayPolicyAttemptExecutor policyExecutor;
     private final Map<String, LiteLLMProvider> upstreamProviders = new ConcurrentHashMap<>();
     private final Map<String, ai.core.media.GoogleAccessTokenProvider> vertexTokenProviders = new ConcurrentHashMap<>();
 
-    public GatewayLLMProvider(LLMProviderConfig config, GatewayRoutingEngine routingEngine, GatewaySecretProtector secretProtector, LLMProvider fallback) {
+    public GatewayLLMProvider(LLMProviderConfig config, GatewayRoutingEngine routingEngine,
+                              GatewaySecretProtector secretProtector, LLMProvider fallback) {
+        this(config, routingEngine, secretProtector, fallback, new GatewayModelFailover(), new GatewayOverflowCircuitBreaker());
+    }
+
+    public GatewayLLMProvider(LLMProviderConfig config, GatewayRoutingEngine routingEngine,
+                              GatewaySecretProtector secretProtector, LLMProvider fallback,
+                              GatewayModelFailover failover, GatewayOverflowCircuitBreaker overflowCircuitBreaker) {
         super(config);
         this.routingEngine = routingEngine;
         this.secretProtector = secretProtector;
         this.fallback = fallback;
-        this.policyExecutor = new GatewayPolicyAttemptExecutor(routingEngine, failover);
+        this.failover = failover != null ? failover : new GatewayModelFailover();
+        var breaker = overflowCircuitBreaker != null ? overflowCircuitBreaker : new GatewayOverflowCircuitBreaker();
+        this.policyExecutor = new GatewayPolicyAttemptExecutor(routingEngine, this.failover, breaker);
     }
 
     public CompletionResponse completionStream(CompletionRequest request, StreamingCallback callback, GatewayTrafficPlane plane) {

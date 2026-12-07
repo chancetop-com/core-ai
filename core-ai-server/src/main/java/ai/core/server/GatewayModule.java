@@ -26,8 +26,10 @@ import ai.core.server.gateway.GatewayMessagesChannelListener;
 import ai.core.server.gateway.GatewayMessagesSseEvent;
 import ai.core.server.gateway.GatewayModalityRegistry;
 import ai.core.server.gateway.GatewayModelDiscoveryService;
+import ai.core.server.gateway.GatewayModelFailover;
 import ai.core.server.gateway.GatewayModelService;
 import ai.core.server.gateway.GatewayModelWebServiceImpl;
+import ai.core.server.gateway.GatewayOverflowCircuitBreaker;
 import ai.core.server.gateway.GatewayProviderService;
 import ai.core.server.gateway.GatewayProviderWebServiceImpl;
 import ai.core.server.gateway.GatewayProxyController;
@@ -106,6 +108,8 @@ public class GatewayModule extends Module {
         bind(MediaJobArtifactStore.class);
         bind(MediaPosterService.class);
         var mediaJobService = bind(MediaJobService.class);
+        var gatewayModelFailover = bind(GatewayModelFailover.class);
+        var overflowCircuitBreaker = bind(GatewayOverflowCircuitBreaker.class);
         var upstreamHttp1Only = !"false".equalsIgnoreCase(property("sys.gateway.upstream.http1").orElse("true"));
         LOGGER.info("gateway upstream http1Only={}", upstreamHttp1Only);
         var gatewayProxyService = bind(GatewayProxyService.class);
@@ -117,18 +121,21 @@ public class GatewayModule extends Module {
         registerGatewayProviderRoutes();
         registerGatewayModelRoutes();
         registerGatewayProxyRoutes();
-        bindGatewayLLMProvider(gatewayRoutingEngine, gatewaySecretProtector, upstreamHttp1Only);
+        bindGatewayLLMProvider(gatewayRoutingEngine, gatewaySecretProtector, gatewayModelFailover, overflowCircuitBreaker, upstreamHttp1Only);
         bind(ImageModelCompareService.class);
         api().service(MediaJobWebService.class, bind(MediaJobWebServiceImpl.class));
         http().route(HTTPMethod.GET, "/api/media-jobs/:id/content", bind(MediaJobContentController.class)::content);
     }
 
-    private void bindGatewayLLMProvider(GatewayRoutingEngine gatewayRoutingEngine, GatewaySecretProtector gatewaySecretProtector, boolean upstreamHttp1Only) {
+    private void bindGatewayLLMProvider(GatewayRoutingEngine gatewayRoutingEngine, GatewaySecretProtector gatewaySecretProtector,
+                                        GatewayModelFailover gatewayModelFailover, GatewayOverflowCircuitBreaker overflowCircuitBreaker,
+                                        boolean upstreamHttp1Only) {
         var llmProviders = bean(LLMProviders.class);
         var fallbackLLMProvider = llmProviders.getProviderTypes().isEmpty() ? null : llmProviders.getProvider();
         var gatewayLLMConfig = fallbackLLMProvider == null ? new LLMProviderConfig(null, null, null) : new LLMProviderConfig(fallbackLLMProvider.config);
         gatewayLLMConfig.setHttp1Only(upstreamHttp1Only);
-        var gatewayLLMProvider = new GatewayLLMProvider(gatewayLLMConfig, gatewayRoutingEngine, gatewaySecretProtector, fallbackLLMProvider);
+        var gatewayLLMProvider = new GatewayLLMProvider(gatewayLLMConfig, gatewayRoutingEngine, gatewaySecretProtector,
+                fallbackLLMProvider, gatewayModelFailover, overflowCircuitBreaker);
         gatewayLLMProvider.setModalityRegistry(new GatewayModalityRegistry(gatewayRoutingEngine));
         if (fallbackLLMProvider != null) {
             gatewayLLMProvider.setTracer(fallbackLLMProvider.getTracer());

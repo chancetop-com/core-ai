@@ -16,7 +16,6 @@ import core.framework.http.HTTPResponse;
 import core.framework.inject.Inject;
 import core.framework.web.Response;
 import core.framework.web.exception.BadRequestException;
-import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.StatusCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,7 +33,6 @@ import static ai.core.server.gateway.GatewaySupport.valueOrDefault;
 
 public class GatewayProxyService {
     private static final Logger LOGGER = LoggerFactory.getLogger(GatewayProxyService.class);
-    private static final ContentType EVENT_STREAM = ContentType.create("text/event-stream", StandardCharsets.UTF_8);
     private static final HTTPClient HTTP1_CLIENT = new PatchedHTTPClientBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .timeout(Duration.ofMinutes(10))
@@ -46,6 +44,7 @@ public class GatewayProxyService {
             .http1Only(false)
             .build();
 
+    private final GatewayProxyPolicyExecutor policyExecutor = new GatewayProxyPolicyExecutor();
     private volatile boolean upstreamHttp1Only = true;
 
     @Inject
@@ -56,6 +55,10 @@ public class GatewayProxyService {
     MediaJobService mediaJobService;
     @Inject
     TelemetryConfig telemetryConfig;
+    @Inject
+    GatewayModelFailover modelFailover;
+    @Inject
+    GatewayOverflowCircuitBreaker overflowCircuitBreaker;
 
     public Response proxyChatCompletions(byte[] body, String userId, String sessionId, String agentName) {
         return proxy(body, GatewayEndpointType.CHAT_COMPLETIONS, MediaJobOwner.UNKNOWN, userId, sessionId, agentName);
@@ -75,7 +78,10 @@ public class GatewayProxyService {
      */
     public Response countMessageTokens(byte[] body) {
         var requestBody = parseBody(body);
-        var selection = routingEngine.route(string(requestBody.get("model")), GatewayEndpointType.MESSAGES);
+        var requestedModel = string(requestBody.get("model"));
+        var selection = routingEngine.isPolicyActiveFor(GatewayEndpointType.MESSAGES)
+                ? policyExecutor.resolveFirstRoute(this, requestedModel, GatewayEndpointType.MESSAGES)
+                : routingEngine.route(requestedModel, GatewayEndpointType.MESSAGES);
         var provider = selection.provider();
         if (!AnthropicMessagesBridge.isProvider(provider)) {
             return jsonResponse(Map.of("input_tokens", AnthropicTokenEstimator.estimate(requestBody)));
@@ -138,6 +144,10 @@ public class GatewayProxyService {
     }
 
     void streamToChannel(byte[] body, GatewayEndpointType endpoint, RawSseChannel<?> channel, String userId, String sessionId, String agentName) {
+        if (isPolicyActiveForProxy(endpoint)) {
+            policyExecutor.streamToChannel(this, new GatewayProxyPolicyExecutor.ProxyInvocation(body, endpoint, userId, sessionId, agentName), channel);
+            return;
+        }
         var call = prepare(body, endpoint);
         var traceRequest = new GatewayAgentTrace.TraceRequest(endpoint, userId, body, sessionId, agentName);
         var spans = GatewayAgentTrace.startSpans(telemetryConfig, call, traceRequest);
@@ -162,9 +172,9 @@ public class GatewayProxyService {
                 return;
             }
             if (bridge) {
-                streamAnthropicEvents(call, channel, span);
+                GatewayProxyAttemptSupport.streamAnthropicEvents(this, call, channel, span, null);
             } else {
-                streamEvents(call, channel, span);
+                GatewayProxyAttemptSupport.streamEvents(this, call, channel, span, null);
             }
             span.setStatus(StatusCode.OK);
         } catch (RuntimeException e) {
@@ -178,41 +188,10 @@ public class GatewayProxyService {
         }
     }
 
-    private void streamAnthropicEvents(GatewayUpstreamCall call, RawSseChannel<?> channel, Span span) {
-        var translator = new AnthropicMessagesStream(call.requestedModel());
-        var output = new StringBuilder();
-        var ttft = new GatewayProxyTrace.TimeToFirstToken();
-        try (var source = sse(call.request(), call.provider())) {
-            for (var event : source) {
-                GatewayProxyTrace.recordStreamUsage(span, event.data());
-                GatewayProxyTrace.recordStreamText(ttft, span, output, event.data());
-                for (var translated : translator.onEvent(event.type(), event.data())) {
-                    channel.sendRawEvent(translated.event(), translated.data());
-                }
-                if ("[DONE]".equals(event.data())) break;
-            }
-        }
-        for (var translated : translator.finish()) {
-            channel.sendRawEvent(translated.event(), translated.data());
-        }
-        GatewayProxyTrace.output(span, output.toString());
-    }
-
-    private void streamEvents(GatewayUpstreamCall call, RawSseChannel<?> channel, Span span) {
-        var output = new StringBuilder();
-        var ttft = new GatewayProxyTrace.TimeToFirstToken();
-        try (var source = sse(call.request(), call.provider())) {
-            for (var event : source) {
-                channel.sendRawEvent(event.type(), event.data());
-                GatewayProxyTrace.recordStreamUsage(span, event.data());
-                GatewayProxyTrace.recordStreamText(ttft, span, output, event.data());
-                if ("[DONE]".equals(event.data())) break;
-            }
-        }
-        GatewayProxyTrace.output(span, output.toString());
-    }
-
     private Response proxy(byte[] body, GatewayEndpointType endpoint, MediaJobOwner owner, String userId, String sessionId, String agentName) {
+        if (isPolicyActiveForProxy(endpoint)) {
+            return policyExecutor.proxy(this, new GatewayProxyPolicyExecutor.ProxyInvocation(body, endpoint, userId, sessionId, agentName));
+        }
         var call = prepare(body, endpoint);
         if (endpoint == GatewayEndpointType.VIDEO_GENERATION && call.stream()) {
             throw new BadRequestException("streaming video generation is not supported by the gateway");
@@ -224,7 +203,7 @@ public class GatewayProxyService {
         GatewayAgentTrace.synthesizeToolSpans(telemetryConfig, traceRequest, span);
         try {
             if (call.stream()) {
-                var response = bufferedStream(call, span, endpoint);
+                var response = GatewayProxyAttemptSupport.bufferedStream(this, call, span, endpoint, null);
                 span.setStatus(StatusCode.OK);
                 return response;
             }
@@ -236,7 +215,7 @@ public class GatewayProxyService {
             if (endpoint == GatewayEndpointType.VIDEO_GENERATION && upstream.statusCode >= 200 && upstream.statusCode < 300) {
                 return gatewayVideoResponse(upstream, call, owner, videoSeconds(body), videoPrompt(body));
             }
-            if (bridge) return jsonResponse(outbound, upstream.statusCode);
+            if (bridge) return jsonResponse(outbound, upstream.statusCode, upstream);
             return response(upstream);
         } catch (RuntimeException e) {
             span.setStatus(StatusCode.ERROR, e.getMessage());
@@ -252,6 +231,11 @@ public class GatewayProxyService {
         var requestBody = parseBody(body);
         var requestedModel = string(requestBody.get("model"));
         var selection = routingEngine.route(requestedModel, endpoint);
+        return buildUpstreamCall(requestBody, endpoint, requestedModel, selection);
+    }
+
+    GatewayUpstreamCall buildUpstreamCall(Map<String, Object> requestBody, GatewayEndpointType endpoint,
+                                          String requestedModel, GatewayRoute selection) {
         var provider = selection.provider();
         var upstreamEndpoint = AnthropicMessagesBridge.upstreamEndpoint(provider, endpoint);
         var outgoingBody = AnthropicMessagesBridge.requestBody(requestBody, endpoint, provider, upstreamEndpoint,
@@ -267,6 +251,20 @@ public class GatewayProxyService {
         upstreamRequest.body(writeJson(outgoingBody), ContentType.APPLICATION_JSON);
         return new GatewayUpstreamCall(upstreamRequest, provider, requestedModel != null ? requestedModel : selection.upstreamModel(),
                 selection.upstreamModel(), Boolean.TRUE.equals(requestBody.get("stream")));
+    }
+
+    private boolean isPolicyActiveForProxy(GatewayEndpointType endpoint) {
+        return endpoint != GatewayEndpointType.VIDEO_GENERATION && routingEngine.isPolicyActiveFor(endpoint);
+    }
+
+    GatewayModelFailover modelFailover() {
+        if (modelFailover == null) modelFailover = new GatewayModelFailover();
+        return modelFailover;
+    }
+
+    GatewayOverflowCircuitBreaker overflowCircuitBreaker() {
+        if (overflowCircuitBreaker == null) overflowCircuitBreaker = new GatewayOverflowCircuitBreaker();
+        return overflowCircuitBreaker;
     }
 
     private String endpointUrl(GatewayProviderConfig provider, GatewayEndpointType endpoint, String model) {
@@ -300,46 +298,6 @@ public class GatewayProxyService {
     private void applyTimeouts(GatewayProviderConfig provider, HTTPRequest request) {
         request.connectTimeout = Duration.ofSeconds(valueOrDefault(provider.connectTimeoutSeconds, 10));
         request.timeout = Duration.ofSeconds(valueOrDefault(provider.timeoutSeconds, DEFAULT_TIMEOUT_SECONDS));
-    }
-
-    private Response bufferedStream(GatewayUpstreamCall call, Span span, GatewayEndpointType endpoint) {
-        var builder = new StringBuilder();
-        var output = new StringBuilder();
-        var ttft = new GatewayProxyTrace.TimeToFirstToken();
-        var translator = AnthropicMessagesBridge.active(endpoint, call.provider())
-                ? new AnthropicMessagesStream(call.requestedModel()) : null;
-        try (var source = sse(call.request(), call.provider())) {
-            for (var event : source) {
-                GatewayProxyTrace.recordStreamUsage(span, event.data());
-                GatewayProxyTrace.recordStreamText(ttft, span, output, event.data());
-                if (translator == null) {
-                    appendEvent(builder, event.id(), event.type(), event.data());
-                } else {
-                    for (var translated : translator.onEvent(event.type(), event.data())) {
-                        appendEvent(builder, null, translated.event(), translated.data());
-                    }
-                }
-                if ("[DONE]".equals(event.data())) break;
-            }
-        }
-        if (translator != null) {
-            for (var translated : translator.finish()) {
-                appendEvent(builder, null, translated.event(), translated.data());
-            }
-        }
-        GatewayProxyTrace.output(span, output.toString());
-        return Response.bytes(builder.toString().getBytes(StandardCharsets.UTF_8)).contentType(EVENT_STREAM);
-    }
-
-    private void appendEvent(StringBuilder builder, String id, String type, String data) {
-        if (hasText(id)) builder.append("id: ").append(id).append('\n');
-        if (hasText(type)) builder.append("event: ").append(type).append('\n');
-        if (data != null) {
-            for (var line : data.split("\\R", -1)) {
-                builder.append("data: ").append(line).append('\n');
-            }
-        }
-        builder.append('\n');
     }
 
     public void configureUpstreamHttp1Only(boolean upstreamHttp1Only) {
@@ -397,11 +355,12 @@ public class GatewayProxyService {
         }
     }
 
-    private Response response(HTTPResponse upstream) {
+    Response response(HTTPResponse upstream) {
         var body = upstream.body == null ? new byte[0] : upstream.body;
         var response = body.length == 0 ? Response.empty() : Response.bytes(body);
         response.status(status(upstream.statusCode));
         response.contentType(upstream.contentType != null ? upstream.contentType : ContentType.APPLICATION_JSON);
+        GatewayProxyAttemptSupport.forwardRateLimitHeaders(response, upstream);
         return response;
     }
 
@@ -412,7 +371,7 @@ public class GatewayProxyService {
         return code >= 200 && code < 300 ? HTTPStatus.OK : HTTPStatus.BAD_GATEWAY;
     }
 
-    private Map<String, Object> parseBody(byte[] body) {
+    Map<String, Object> parseBody(byte[] body) {
         try {
             return GatewayJson.MAPPER.readValue(body, GatewaySupport.MAP_TYPE);
         } catch (Exception e) {
@@ -424,14 +383,15 @@ public class GatewayProxyService {
         return Response.bytes(writeJson(data)).contentType(ContentType.APPLICATION_JSON);
     }
 
-    private Response jsonResponse(byte[] body, int statusCode) {
+    Response jsonResponse(byte[] body, int statusCode, HTTPResponse upstream) {
         var response = body == null || body.length == 0 ? Response.empty() : Response.bytes(body);
         response.status(status(statusCode));
         response.contentType(ContentType.APPLICATION_JSON);
+        GatewayProxyAttemptSupport.forwardRateLimitHeaders(response, upstream);
         return response;
     }
 
-    private byte[] writeJson(Object data) {
+    byte[] writeJson(Object data) {
         try {
             return GatewayJson.MAPPER.writeValueAsBytes(data);
         } catch (Exception e) {
@@ -443,7 +403,7 @@ public class GatewayProxyService {
         return value instanceof Number number ? number.intValue() : null;
     }
 
-    private String string(Object value) {
+    String string(Object value) {
         return value instanceof String string ? string : null;
     }
 }

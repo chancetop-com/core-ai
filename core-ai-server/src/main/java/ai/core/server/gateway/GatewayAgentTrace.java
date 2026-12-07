@@ -69,6 +69,13 @@ final class GatewayAgentTrace {
         return new GatewaySpanRoot(root != null ? root : llm, llm);
     }
 
+    static void updateAttempt(Span llmSpan, GatewayUpstreamCall call) {
+        if (llmSpan == null || !llmSpan.getSpanContext().isValid() || call == null) return;
+        llmSpan.setAttribute(GEN_AI_SYSTEM, call.provider().type);
+        llmSpan.setAttribute(GEN_AI_REQUEST_MODEL, call.upstreamModel());
+        if (GatewaySupport.hasText(call.provider().id)) llmSpan.setAttribute(GATEWAY_PROVIDER_ID, call.provider().id);
+    }
+
     static void synthesizeToolSpans(TelemetryConfig telemetry, TraceRequest request, Span llmSpan) {
         if (!llmSpan.getSpanContext().isValid()) return;
         Map<String, Object> bodyMap;

@@ -4,6 +4,7 @@ import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.streaming.StreamingCallback;
+import ai.core.server.domain.GatewayRoutingPolicyConfig;
 import core.framework.web.exception.BadRequestException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,20 +25,36 @@ final class GatewayPolicyAttemptExecutor {
 
     private final GatewayRoutingEngine routingEngine;
     private final GatewayModelFailover failover;
+    private final GatewayOverflowCircuitBreaker overflowCircuitBreaker;
 
-    GatewayPolicyAttemptExecutor(GatewayRoutingEngine routingEngine, GatewayModelFailover failover) {
+    GatewayPolicyAttemptExecutor(GatewayRoutingEngine routingEngine, GatewayModelFailover failover,
+                                 GatewayOverflowCircuitBreaker overflowCircuitBreaker) {
         this.routingEngine = routingEngine;
         this.failover = failover;
+        this.overflowCircuitBreaker = overflowCircuitBreaker;
     }
 
     CompletionResponse execute(GatewayLLMProvider provider, CompletionRequest request, StreamingCallback callback,
                                String endpoint, GatewayTrafficPlane plane) {
-        var resolved = resolvePolicyPlan(request.model, endpoint, plane);
+        var lease = plane == GatewayTrafficPlane.EXTERNAL ? overflowCircuitBreaker.acquireLease() : null;
+        try {
+            return executeWithLease(provider, request, callback, endpoint, plane, lease);
+        } finally {
+            overflowCircuitBreaker.releaseLease(lease);
+        }
+    }
+
+    private CompletionResponse executeWithLease(GatewayLLMProvider provider, CompletionRequest request,
+                                                StreamingCallback callback, String endpoint,
+                                                GatewayTrafficPlane plane,
+                                                GatewayOverflowCircuitBreaker.OverflowLease lease) {
+        var overflowAllowed = lease != null && lease.allowed();
+        var resolved = resolvePolicyPlan(request.model, endpoint, plane, overflowAllowed);
         var plan = resolved.plan();
         var candidates = filterSupportedCandidates(plan.orderedAttempts(), request);
         var settings = policySettings(plane);
         var attemptEndpoint = resolved.responses() ? GatewayModelService.ENDPOINT_RESPONSES : endpoint;
-        var state = new ExecutionState(provider, candidates, settings, plane, plan.overflowReason(), attemptEndpoint);
+        var state = new ExecutionState(provider, candidates, settings, plane, plan.overflowReason(), attemptEndpoint, lease);
         var snapshot = candidates.size() > 1 ? GatewayModelFailover.RequestSnapshot.capture(request) : null;
         var originalModel = request.model;
         var originalEndpoint = request.getEndpoint();
@@ -71,7 +88,8 @@ final class GatewayPolicyAttemptExecutor {
                 attempt.modelConfig(), attempt.modelId(), state.attemptEndpoint());
         var response = state.provider().executeAttempt(request, attemptCallback, target);
         failover.recordSuccess(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId());
-        if (attempt.crossPoolOverflow()) {
+        if (state.plane() == GatewayTrafficPlane.EXTERNAL && attempt.crossPoolOverflow()) {
+            overflowCircuitBreaker.recordOverflowSuccess(state.lease());
             LOGGER.info("gateway cross-pool attempt succeeded, plane={}, pool={}, provider={}, model={}, stage={}, crossPoolOverflow=true, overflowReason={}",
                     state.plane().wireName(), attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(), state.overflowReason());
         }
@@ -81,13 +99,16 @@ final class GatewayPolicyAttemptExecutor {
     private int handleFailure(ExecutionState state, int index, RuntimeException error,
                               StreamingCallback callback, GatewayModelFailover.OutputTrackingCallback tracking) {
         var attempt = state.candidates().get(index);
-        var isQuota = GatewayModelFailover.quota(error, state.settings().quotaKeywords());
-        var isRetryable = GatewayModelFailover.retryable(error);
-        if (isRetryable || isQuota) {
-            failover.recordFailure(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId(), isQuota);
+        var classification = GatewayUpstreamErrorClassifier.classify(error, state.settings().quotaKeywords());
+        if (classification.shouldRecordCooldown()) {
+            failover.recordFailure(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId(), classification.isQuota());
+        }
+        if (state.plane() == GatewayTrafficPlane.EXTERNAL && attempt.crossPoolOverflow() && classification.isQuota()) {
+            overflowCircuitBreaker.recordOverflowQuotaFailure(state.lease(), state.settings().policy());
         }
         if (tracking != null && tracking.outputEmitted() || callback.isCancelled()) return -1;
-        var nextIndex = nextEligibleAttemptIndex(state, index, isRetryable, isQuota);
+        var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(
+                state.candidates(), index, classification, state.settings().overflowTrigger(), state.plane());
         if (nextIndex >= 0) {
             var next = state.candidates().get(nextIndex);
             LOGGER.warn("gateway attempt failed before producing output, switching candidate, plane={}, fromPool={}, toPool={}, "
@@ -108,30 +129,30 @@ final class GatewayPolicyAttemptExecutor {
         var overflowTrigger = rule != null && hasText(rule.overflowTrigger)
                 ? rule.overflowTrigger
                 : GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
-        return new PolicySettings(quotaKeywords, overflowTrigger);
+        return new PolicySettings(policy, quotaKeywords, overflowTrigger);
     }
 
-    private ResolvedPolicyPlan resolvePolicyPlan(String model, String endpoint, GatewayTrafficPlane plane) {
+    private ResolvedPolicyPlan resolvePolicyPlan(String model, String endpoint, GatewayTrafficPlane plane, boolean overflowAllowed) {
         if (GatewayModelService.ENDPOINT_RESPONSES.equals(endpoint)) {
             var plan = routingEngine.planAttempts(model, GatewayEndpointType.RESPONSES, plane,
-                    failover::isUnhealthy, failover::isQuotaCooledDown, true);
+                    failover::isUnhealthy, failover::isQuotaCooledDown, overflowAllowed);
             return new ResolvedPolicyPlan(plan, true);
         }
         try {
             var plan = routingEngine.planAttempts(model, GatewayEndpointType.CHAT_COMPLETIONS, plane,
-                    failover::isUnhealthy, failover::isQuotaCooledDown, true);
+                    failover::isUnhealthy, failover::isQuotaCooledDown, overflowAllowed);
             return new ResolvedPolicyPlan(plan, false);
         } catch (BadRequestException e) {
-            var responsesPlan = planResponsesOrNull(model, plane);
+            var responsesPlan = planResponsesOrNull(model, plane, overflowAllowed);
             if (responsesPlan != null) return new ResolvedPolicyPlan(responsesPlan, true);
             throw e;
         }
     }
 
-    private GatewayAttemptPlan planResponsesOrNull(String model, GatewayTrafficPlane plane) {
+    private GatewayAttemptPlan planResponsesOrNull(String model, GatewayTrafficPlane plane, boolean overflowAllowed) {
         try {
             return routingEngine.planAttempts(model, GatewayEndpointType.RESPONSES, plane,
-                    failover::isUnhealthy, failover::isQuotaCooledDown, true);
+                    failover::isUnhealthy, failover::isQuotaCooledDown, overflowAllowed);
         } catch (BadRequestException e) {
             LOGGER.debug("responses endpoint fallback plan unavailable, model={}, plane={}, reason={}",
                     model, plane.wireName(), e.getMessage());
@@ -151,35 +172,14 @@ final class GatewayPolicyAttemptExecutor {
         return filtered.isEmpty() ? ordered : filtered;
     }
 
-    private int nextEligibleAttemptIndex(ExecutionState state, int currentIndex, boolean isRetryable, boolean isQuota) {
-        var current = state.candidates().get(currentIndex);
-        for (var nextIndex = currentIndex + 1; nextIndex < state.candidates().size(); nextIndex++) {
-            if (canAdvanceTo(current, state.candidates().get(nextIndex), isRetryable, isQuota,
-                    state.settings().overflowTrigger(), state.plane())) {
-                return nextIndex;
-            }
-        }
-        return -1;
-    }
-
-    private boolean canAdvanceTo(PlannedAttempt current, PlannedAttempt next, boolean isRetryable, boolean isQuota,
-                                 String overflowTrigger, GatewayTrafficPlane plane) {
-        if (!next.crossPoolOverflow()) return isRetryable || isQuota;
-        if (plane != GatewayTrafficPlane.EXTERNAL) return false;
-        if (current.crossPoolOverflow()) return isRetryable || isQuota;
-        if (GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_AND_OUTAGE.equals(overflowTrigger)) {
-            return isRetryable || isQuota;
-        }
-        return isQuota;
-    }
-
     private record ExecutionState(GatewayLLMProvider provider, List<PlannedAttempt> candidates, PolicySettings settings,
-                                  GatewayTrafficPlane plane, String overflowReason, String attemptEndpoint) {
+                                  GatewayTrafficPlane plane, String overflowReason, String attemptEndpoint,
+                                  GatewayOverflowCircuitBreaker.OverflowLease lease) {
     }
 
     private record ResolvedPolicyPlan(GatewayAttemptPlan plan, boolean responses) {
     }
 
-    private record PolicySettings(List<String> quotaKeywords, String overflowTrigger) {
+    private record PolicySettings(GatewayRoutingPolicyConfig policy, List<String> quotaKeywords, String overflowTrigger) {
     }
 }
