@@ -1856,6 +1856,12 @@ export interface GatewayProvider {
   timeoutSeconds?: number;
   connectTimeoutSeconds?: number;
   creditUsdRate?: number;
+  pool?: string | null;
+  poolPriority?: number | null;
+  billingMode?: 'PAY_PER_TOKEN' | 'SUBSCRIPTION' | 'CREDIT' | string | null;
+  monthlyFixedCostUsd?: number | null;
+  modelManagementMode?: 'EXPLICIT_ROWS' | 'BINDINGS' | string | null;
+  modelBindings?: Record<string, string> | null;
   createdBy?: string;
   updatedBy?: string;
   createdAt?: string;
@@ -1891,6 +1897,79 @@ export interface GatewayProviderRequest {
   timeoutSeconds?: number;
   connectTimeoutSeconds?: number;
   creditUsdRate?: number;
+  pool?: string | null;
+  poolPriority?: number | null;
+  billingMode?: 'PAY_PER_TOKEN' | 'SUBSCRIPTION' | 'CREDIT' | string | null;
+  monthlyFixedCostUsd?: number | null;
+  modelManagementMode?: 'EXPLICIT_ROWS' | 'BINDINGS' | string | null;
+  modelBindings?: Record<string, string> | null;
+}
+
+export interface GatewayOverflowCircuitBreaker {
+  consecutiveQuotaFailures: number;
+  openMinutes: number;
+}
+
+export interface GatewayPlaneRule {
+  plane: 'external' | 'agent';
+  primaryPools: string[];
+  overflowEnabled: boolean;
+  overflowPools: string[];
+  overflowTrigger: 'QUOTA_ONLY' | 'QUOTA_AND_OUTAGE';
+  missingModelPolicy: 'allow-official-direct' | 'strict';
+  messagesFallbackModelId?: string | null;
+  defaultChatModelId?: string | null;
+}
+
+export interface GatewayRoutingPolicy {
+  enabled: boolean;
+  scopedEndpoints: string[];
+  planes: GatewayPlaneRule[];
+  quotaErrorKeywords: string[];
+  overflowCircuitBreaker: GatewayOverflowCircuitBreaker;
+}
+
+export interface GatewayOverflowReasonCount {
+  reason: string;
+  count: number;
+}
+
+export interface GatewayOverflowBreakerState {
+  state: 'CLOSED' | 'OPEN' | 'HALF_OPEN';
+  consecutiveQuotaFailures: number;
+  threshold: number;
+  openMinutes: number;
+}
+
+export interface GatewayOverflowStats {
+  windowMinutes: number;
+  overflowCount: number;
+  byReason: GatewayOverflowReasonCount[];
+  lastOverflowAt: string | null;
+  overflowEnabled: boolean;
+  circuitBreaker: GatewayOverflowBreakerState | null;
+}
+
+export interface GatewayRoutePreviewAttempt {
+  order: number;
+  pool: string;
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  upstreamModel: string;
+  stage: 'LEGACY' | 'PRIMARY_POOL' | 'IN_POOL_FALLBACK_MODEL' | 'CROSS_POOL_OVERFLOW' | 'MISSING_MODEL_DIRECT';
+  crossPoolOverflow: boolean;
+}
+
+export interface GatewayRoutePreview {
+  plane: 'external' | 'agent';
+  model: string;
+  endpoint: 'chat.completions' | 'responses' | 'messages';
+  policyActive: boolean;
+  primaryPools: string[];
+  attempts: GatewayRoutePreviewAttempt[];
+  overflowReason: string | null;
+  overflowSuppressed: boolean;
 }
 
 export interface ListGatewayProvidersResponse {
@@ -2783,6 +2862,20 @@ export const api = {
       request<ListGatewayDiscoveredModelsResponse>(`/api/gateway/providers/${providerId}/models/discover`, { method: 'POST' }),
     importModels: (providerId: string, data: ImportGatewayModelsRequest) =>
       request<ListGatewayModelsResponse>(`/api/gateway/providers/${providerId}/models/import`, { method: 'POST', body: JSON.stringify(data) }),
+    getRoutingPolicy: () =>
+      request<GatewayRoutingPolicy>('/api/gateway/routing-policy'),
+    updateRoutingPolicy: (data: GatewayRoutingPolicy) =>
+      request<GatewayRoutingPolicy>('/api/gateway/routing-policy', { method: 'PUT', body: JSON.stringify(data) }),
+    overflowStats: (windowMinutes = 60) =>
+      request<GatewayOverflowStats>(`/api/gateway/routing-policy/overflow/stats?windowMinutes=${windowMinutes}`),
+    disableOverflow: () =>
+      request<GatewayRoutingPolicy>('/api/gateway/routing-policy/overflow/disable', { method: 'POST' }),
+    previewRoute: (p: { plane: string; model: string; endpoint?: string; overflowAllowed?: boolean }) => {
+      const params = new URLSearchParams({ plane: p.plane, model: p.model });
+      if (p.endpoint) params.set('endpoint', p.endpoint);
+      if (p.overflowAllowed !== undefined) params.set('overflowAllowed', String(p.overflowAllowed));
+      return request<GatewayRoutePreview>(`/api/gateway/routing-policy/preview?${params}`);
+    },
   },
   agents: {
     list: (my?: boolean, query?: string, limit?: number, page?: number, sort?: string, includeSystemDefault?: boolean, type?: string, summary?: boolean, view?: string) => {

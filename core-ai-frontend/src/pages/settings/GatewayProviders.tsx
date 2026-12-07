@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowUpDown, Ban, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, KeyRound, Pencil, PlugZap, Plus, Power, RefreshCw, Save, Star, Trash2, X } from 'lucide-react';
-import { api, type GatewayDiscoveredModel, type GatewayModel, type GatewayModelRequest, type GatewayProvider, type GatewayProviderRequest } from '../../api/client';
+import { api, type GatewayDiscoveredModel, type GatewayModel, type GatewayModelRequest, type GatewayOverflowStats, type GatewayProvider, type GatewayProviderRequest, type GatewayRoutingPolicy } from '../../api/client';
 import { useListState } from '../../hooks/useListState';
+import { GatewayOverflowBanner, GatewayTrafficRouting } from './GatewayTrafficRouting';
 
 const PROVIDER_TYPES = [
   { value: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', prefix: 'openai/' },
@@ -55,7 +56,26 @@ const ENDPOINT_TYPES = [
   { value: 'decision', label: 'Decision (System One)' },
 ];
 
-type Tab = 'providers' | 'models';
+const BILLING_MODES = [
+  { value: '', label: 'Not specified' },
+  { value: 'PAY_PER_TOKEN', label: 'Pay per token (PAY_PER_TOKEN)' },
+  { value: 'SUBSCRIPTION', label: 'Subscription (SUBSCRIPTION)' },
+  { value: 'CREDIT', label: 'Credit (CREDIT)' },
+];
+
+const MODEL_MANAGEMENT_MODES = [
+  { value: 'EXPLICIT_ROWS', label: 'Explicit model rows (EXPLICIT_ROWS)' },
+  { value: 'BINDINGS', label: 'Bindings map (BINDINGS)' },
+];
+
+const POOL_NAME_REGEX = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+type Tab = 'providers' | 'models' | 'routing';
+
+type ModelBindingRow = {
+  modelId: string;
+  upstreamModel: string;
+};
 
 type ModelSortField = 'alias' | 'provider' | 'official';
 type ModelSort = 'default' | `${ModelSortField}_asc` | `${ModelSortField}_desc`;
@@ -87,6 +107,12 @@ type ProviderFormState = {
   creditUsdRate: string;
   timeoutSeconds: string;
   connectTimeoutSeconds: string;
+  pool: string;
+  poolPriority: string;
+  billingMode: string;
+  monthlyFixedCostUsd: string;
+  modelManagementMode: string;
+  modelBindings: ModelBindingRow[];
 };
 
 type ModelFormState = {
@@ -154,6 +180,12 @@ const emptyProviderForm: ProviderFormState = {
   creditUsdRate: '',
   timeoutSeconds: '120',
   connectTimeoutSeconds: '10',
+  pool: '',
+  poolPriority: '',
+  billingMode: '',
+  monthlyFixedCostUsd: '',
+  modelManagementMode: 'EXPLICIT_ROWS',
+  modelBindings: [],
 };
 
 const emptyModelForm: ModelFormState = {
@@ -213,6 +245,14 @@ export default function GatewayProviders() {
   const [modelForm, setModelForm] = useState<ModelFormState>(emptyModelForm);
   const [modalityBaseline, setModalityBaseline] = useState<{ supportsVision: string; supportsFile: string; supportsReasoningEffort: string } | null>(null);
   const [modelSort, setModelSort] = useListState<ModelSort>('gateway.modelSort', 'default');
+  const [routingPolicy, setRoutingPolicy] = useState<GatewayRoutingPolicy | null>(null);
+  const [routingLoading, setRoutingLoading] = useState(false);
+  const [routingSaving, setRoutingSaving] = useState(false);
+  const [routingSavedNotice, setRoutingSavedNotice] = useState('');
+  const [overflowStats, setOverflowStats] = useState<GatewayOverflowStats | null>(null);
+  const [overflowWindowMinutes, setOverflowWindowMinutes] = useState(60);
+  const [overflowLoading, setOverflowLoading] = useState(false);
+  const [overflowDisabling, setOverflowDisabling] = useState(false);
 
   const selectedType = useMemo(
     () => PROVIDER_TYPES.find(type => type.value === providerForm.type) || PROVIDER_TYPES[0],
@@ -253,8 +293,101 @@ export default function GatewayProviders() {
     }
   };
 
+  const loadOverflowStats = async (windowMinutes = overflowWindowMinutes, surfaceError = false) => {
+    setOverflowLoading(true);
+    try {
+      const stats = await api.gateway.overflowStats(windowMinutes);
+      setOverflowStats(stats);
+    } catch (err) {
+      if (surfaceError) {
+        setError(err instanceof Error ? err.message : 'Failed to load overflow stats');
+      }
+    } finally {
+      setOverflowLoading(false);
+    }
+  };
+
+  const loadRoutingPolicy = async () => {
+    setRoutingLoading(true);
+    setError('');
+    try {
+      const policy = await api.gateway.getRoutingPolicy();
+      setRoutingPolicy(policy);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load routing policy');
+    } finally {
+      setRoutingLoading(false);
+    }
+  };
+
+  const selectTab = (tab: Tab) => {
+    setActiveTab(tab);
+    setError('');
+    setRoutingSavedNotice('');
+    if (tab === 'routing' && !routingPolicy && !routingLoading) {
+      void loadRoutingPolicy();
+    }
+  };
+
+  const saveRoutingPolicy = async () => {
+    if (!routingPolicy) return;
+    setRoutingSaving(true);
+    setError('');
+    setRoutingSavedNotice('');
+    try {
+      const payload: GatewayRoutingPolicy = {
+        ...routingPolicy,
+        planes: routingPolicy.planes.map(plane => (
+          plane.plane === 'agent'
+            ? {
+                ...plane,
+                overflowEnabled: false,
+                overflowPools: [],
+                messagesFallbackModelId: plane.messagesFallbackModelId?.trim() || null,
+                defaultChatModelId: plane.defaultChatModelId?.trim() || null,
+              }
+            : {
+                ...plane,
+                messagesFallbackModelId: plane.messagesFallbackModelId?.trim() || null,
+                defaultChatModelId: plane.defaultChatModelId?.trim() || null,
+              }
+        )),
+      };
+      await api.gateway.updateRoutingPolicy(payload);
+      const reloaded = await api.gateway.getRoutingPolicy();
+      setRoutingPolicy(reloaded);
+      setRoutingSavedNotice('Routing policy saved.');
+      void loadOverflowStats(overflowWindowMinutes, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save routing policy');
+    } finally {
+      setRoutingSaving(false);
+    }
+  };
+
+  const handleDisableOverflow = async () => {
+    setOverflowDisabling(true);
+    setError('');
+    try {
+      const updatedPolicy = await api.gateway.disableOverflow();
+      setRoutingPolicy(updatedPolicy);
+      await loadOverflowStats(overflowWindowMinutes, true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to disable overflow');
+    } finally {
+      setOverflowDisabling(false);
+    }
+  };
+
+  const handleOverflowWindowChange = (minutes: number) => {
+    setOverflowWindowMinutes(minutes);
+    void loadOverflowStats(minutes, true);
+  };
+
   useEffect(() => {
-    load();
+    void load();
+    void loadOverflowStats(60, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const openCreateProvider = () => {
@@ -290,6 +423,12 @@ export default function GatewayProviders() {
       creditUsdRate: provider.creditUsdRate == null ? '' : String(provider.creditUsdRate),
       timeoutSeconds: String(provider.timeoutSeconds || 120),
       connectTimeoutSeconds: String(provider.connectTimeoutSeconds || 10),
+      pool: provider.pool || '',
+      poolPriority: provider.poolPriority == null ? '' : String(provider.poolPriority),
+      billingMode: provider.billingMode || '',
+      monthlyFixedCostUsd: provider.monthlyFixedCostUsd == null ? '' : String(provider.monthlyFixedCostUsd),
+      modelManagementMode: provider.modelManagementMode || 'EXPLICIT_ROWS',
+      modelBindings: Object.entries(provider.modelBindings || {}).map(([modelId, upstreamModel]) => ({ modelId, upstreamModel })),
     });
     setProviderPanelOpen(true);
   };
@@ -332,6 +471,20 @@ export default function GatewayProviders() {
         requestExtraBody: providerForm.requestExtraBody,
         timeoutSeconds: Number(providerForm.timeoutSeconds || 120),
         connectTimeoutSeconds: Number(providerForm.connectTimeoutSeconds || 10),
+        pool: providerForm.pool.trim() || null,
+        poolPriority: optionalNumber(providerForm.poolPriority, 'Pool priority'),
+        billingMode: providerForm.billingMode || null,
+        monthlyFixedCostUsd: providerForm.billingMode === 'SUBSCRIPTION'
+          ? optionalNumber(providerForm.monthlyFixedCostUsd, 'Monthly fixed cost')
+          : null,
+        modelManagementMode: providerForm.modelManagementMode || null,
+        modelBindings: providerForm.modelManagementMode === 'BINDINGS'
+          ? Object.fromEntries(
+              providerForm.modelBindings
+                .map(row => [row.modelId.trim(), row.upstreamModel.trim()] as const)
+                .filter(([modelId]) => Boolean(modelId)),
+            )
+          : null,
       };
       if (providerForm.creditUsdRate !== '') payload.creditUsdRate = Number(providerForm.creditUsdRate);
       if (providerForm.id) {
@@ -626,8 +779,9 @@ export default function GatewayProviders() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <SegmentedButton active={activeTab === 'providers'} onClick={() => setActiveTab('providers')}>Providers</SegmentedButton>
-            <SegmentedButton active={activeTab === 'models'} onClick={() => setActiveTab('models')}>Models</SegmentedButton>
+            <SegmentedButton active={activeTab === 'providers'} onClick={() => selectTab('providers')}>Providers</SegmentedButton>
+            <SegmentedButton active={activeTab === 'models'} onClick={() => selectTab('models')}>Models</SegmentedButton>
+            <SegmentedButton active={activeTab === 'routing'} onClick={() => selectTab('routing')}>Traffic Routing</SegmentedButton>
             {activeTab === 'providers' ? (
               <button
                 onClick={openCreateProvider}
@@ -636,7 +790,7 @@ export default function GatewayProviders() {
                 <Plus size={16} />
                 Provider
               </button>
-            ) : (
+            ) : activeTab === 'models' ? (
               <>
                 <button
                   onClick={openCreateModel}
@@ -654,7 +808,7 @@ export default function GatewayProviders() {
                   Sync
                 </button>
               </>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -666,14 +820,27 @@ export default function GatewayProviders() {
           </div>
         )}
 
-        {activeTab === 'providers' ? renderProvidersTable({
-          providers,
-          loading,
-          testingId,
-          testProvider,
-          openEditProvider,
-          removeProvider,
-        }) : renderModelsTable({
+        {activeTab === 'providers' ? (
+          <>
+            <GatewayOverflowBanner
+              stats={overflowStats}
+              windowMinutes={overflowWindowMinutes}
+              loading={overflowLoading}
+              disabling={overflowDisabling}
+              onWindowChange={handleOverflowWindowChange}
+              onRefresh={() => void loadOverflowStats(overflowWindowMinutes, true)}
+              onDisableOverflow={() => void handleDisableOverflow()}
+            />
+            {renderProvidersTable({
+              providers,
+              loading,
+              testingId,
+              testProvider,
+              openEditProvider,
+              removeProvider,
+            })}
+          </>
+        ) : activeTab === 'models' ? renderModelsTable({
           models: sortedModels,
           loading,
           sort: modelSort,
@@ -683,7 +850,29 @@ export default function GatewayProviders() {
           removeModel,
           setDefaultModel,
           toggleModel,
-        })}
+        }) : (
+          <GatewayTrafficRouting
+            policy={routingPolicy}
+            loading={routingLoading}
+            saving={routingSaving}
+            savedNotice={routingSavedNotice}
+            providers={providers}
+            models={models}
+            overflowStats={overflowStats}
+            overflowWindowMinutes={overflowWindowMinutes}
+            overflowLoading={overflowLoading}
+            overflowDisabling={overflowDisabling}
+            onPolicyChange={next => {
+              setRoutingPolicy(next);
+              if (routingSavedNotice) setRoutingSavedNotice('');
+            }}
+            onSavePolicy={() => void saveRoutingPolicy()}
+            onOverflowWindowChange={handleOverflowWindowChange}
+            onRefreshOverflow={() => void loadOverflowStats(overflowWindowMinutes, true)}
+            onDisableOverflow={() => void handleDisableOverflow()}
+            onPreviewRoute={params => api.gateway.previewRoute(params)}
+          />
+        )}
       </div>
 
       {providerPanelOpen && renderProviderPanel({
@@ -740,6 +929,7 @@ function renderProvidersTable(props: {
         <thead style={{ background: 'var(--color-bg-secondary)' }}>
           <tr className="text-left" style={{ color: 'var(--color-text-secondary)' }}>
             <th className="px-3 py-3 font-medium">Provider</th>
+            <th className="px-3 py-3 font-medium">Pool</th>
             <th className="px-3 py-3 font-medium">Route Prefix</th>
             <th className="px-3 py-3 font-medium">Base URL</th>
             <th className="px-3 py-3 font-medium">Key</th>
@@ -750,9 +940,9 @@ function renderProvidersTable(props: {
         </thead>
         <tbody>
           {loading ? (
-            <EmptyRow colSpan={7}>Loading...</EmptyRow>
+            <EmptyRow colSpan={8}>Loading...</EmptyRow>
           ) : providers.length === 0 ? (
-            <EmptyRow colSpan={7}>No providers configured</EmptyRow>
+            <EmptyRow colSpan={8}>No providers configured</EmptyRow>
           ) : providers.map(provider => (
             <tr key={provider.id} className="border-t" style={{ borderColor: 'var(--color-border)' }}>
               <td className="px-3 py-3">
@@ -761,6 +951,25 @@ function renderProvidersTable(props: {
                   {provider.type}
                   {provider.enabled === false && ' · disabled'}
                 </div>
+              </td>
+              <td className="px-3 py-3 text-xs">
+                {provider.pool ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>
+                      {provider.pool}
+                    </span>
+                    {provider.poolPriority != null && (
+                      <span style={{ color: 'var(--color-text-secondary)' }}>#{provider.poolPriority}</span>
+                    )}
+                  </div>
+                ) : (
+                  <span style={{ color: 'var(--color-text-secondary)' }}>-</span>
+                )}
+                {provider.modelManagementMode === 'BINDINGS' && (
+                  <div className="text-[11px] mt-0.5 font-mono" style={{ color: 'var(--color-primary)' }}>
+                    BINDINGS ({Object.keys(provider.modelBindings || {}).length})
+                  </div>
+                )}
               </td>
               <td className="px-3 py-3 font-mono text-xs">{provider.modelPrefix || '-'}</td>
               <td className="px-3 py-3 max-w-[200px] 2xl:max-w-sm truncate" title={provider.baseUrl}>{provider.baseUrl}</td>
@@ -827,6 +1036,7 @@ function renderModelsTable(props: {
             <SortableHeader label="Alias" field="alias" sort={sort} onSort={onSort} />
             <th className="px-3 py-3 font-medium hidden min-[1536px]:table-cell">Display Name</th>
             <SortableHeader label="Provider" field="provider" sort={sort} onSort={onSort} />
+            <th className="px-3 py-3 font-medium">Pools &amp; Bindings</th>
             <SortableHeader label="Official Model" field="official" sort={sort} onSort={onSort} />
             <th className="px-3 py-3 font-medium">Endpoints</th>
             <th className="px-3 py-3 font-medium hidden min-[1650px]:table-cell">Priority</th>
@@ -836,11 +1046,17 @@ function renderModelsTable(props: {
         </thead>
         <tbody>
           {loading ? (
-            <EmptyRow colSpan={8}>Loading...</EmptyRow>
+            <EmptyRow colSpan={9}>Loading...</EmptyRow>
           ) : models.length === 0 ? (
-            <EmptyRow colSpan={8}>No models configured</EmptyRow>
+            <EmptyRow colSpan={9}>No models configured</EmptyRow>
           ) : models.map(model => {
             const provider = providerById.get(model.providerId);
+            const isBindingsProvider = provider?.modelManagementMode === 'BINDINGS';
+            const fromBinding = Boolean(
+              isBindingsProvider
+              && provider?.modelBindings
+              && Object.prototype.hasOwnProperty.call(provider.modelBindings, model.modelId),
+            );
             return (
               <tr key={model.id} className="border-t" style={{ borderColor: 'var(--color-border)', opacity: model.enabled === false ? 0.55 : 1 }}>
                 <td className="px-3 py-3 max-w-[130px] 2xl:max-w-[160px]">
@@ -856,6 +1072,29 @@ function renderModelsTable(props: {
                 <td className="px-3 py-3">
                   <div>{model.providerName || provider?.name || model.providerId}</div>
                   {provider?.enabled === false && <div className="text-xs" style={{ color: 'var(--color-warning)' }}>provider disabled</div>}
+                </td>
+                <td className="px-3 py-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {provider?.pool ? (
+                      <span className="font-mono px-1.5 py-0.5 rounded" style={{ background: 'var(--color-bg-tertiary)' }}>
+                        {provider.pool}
+                      </span>
+                    ) : (
+                      <span style={{ color: 'var(--color-text-secondary)' }}>-</span>
+                    )}
+                    {isBindingsProvider && (
+                      <span
+                        className="px-1.5 py-0.5 rounded font-medium"
+                        style={fromBinding
+                          ? { background: 'var(--color-primary-bg)', color: 'var(--color-primary)' }
+                          : { background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}
+                        title={fromBinding
+                          ? `Bound via provider modelBindings (${model.modelId} → ${provider?.modelBindings?.[model.modelId]})`
+                          : 'Explicit model row on a BINDINGS provider'}>
+                        {fromBinding ? 'binding' : 'explicit row'}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className="px-3 py-3 font-mono text-xs max-w-[180px] 2xl:max-w-[220px] truncate" title={model.upstreamModel}>{model.upstreamModel}</td>
                 <td className="px-3 py-3">{(model.endpointTypes || []).map(labelEndpoint).join(', ') || '-'}</td>
@@ -953,6 +1192,139 @@ function renderProviderPanel(props: {
             onChange={e => setForm({ ...form, apiKey: e.target.value })}
           />
         </Field>
+
+        <div className="rounded-lg border p-4 space-y-3" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)' }}>
+          <div className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-secondary)' }}>
+            Traffic Routing &amp; Billing
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Routing Pool" hint="Lowercase letters, digits, hyphens (e.g. coding, official)">
+              <input
+                className={inputClass}
+                style={inputStyle}
+                value={form.pool}
+                placeholder="e.g. coding"
+                onChange={e => setForm({ ...form, pool: e.target.value })}
+              />
+              {form.pool.trim() && !POOL_NAME_REGEX.test(form.pool.trim()) && (
+                <span className="block text-xs mt-1" style={{ color: 'var(--color-error)' }}>
+                  Must match ^[a-z0-9][a-z0-9-]&#123;0,31&#125;$
+                </span>
+              )}
+            </Field>
+            <Field label="Pool Priority" hint="Lower number is tried first inside the pool">
+              <input
+                className={inputClass}
+                style={inputStyle}
+                type="number"
+                min={0}
+                value={form.poolPriority}
+                placeholder="e.g. 10"
+                onChange={e => setForm({ ...form, poolPriority: e.target.value })}
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Billing Mode">
+              <select
+                className={inputClass}
+                style={inputStyle}
+                value={form.billingMode}
+                onChange={e => setForm({ ...form, billingMode: e.target.value })}>
+                {BILLING_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
+                {form.billingMode && !BILLING_MODES.some(mode => mode.value === form.billingMode) && (
+                  <option value={form.billingMode}>{form.billingMode}</option>
+                )}
+              </select>
+            </Field>
+            {form.billingMode === 'SUBSCRIPTION' && (
+              <Field label="Monthly Fixed Cost (USD)">
+                <input
+                  className={inputClass}
+                  style={inputStyle}
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.monthlyFixedCostUsd}
+                  placeholder="e.g. 200"
+                  onChange={e => setForm({ ...form, monthlyFixedCostUsd: e.target.value })}
+                />
+              </Field>
+            )}
+          </div>
+
+          <Field label="Model Management Mode">
+            <select
+              className={inputClass}
+              style={inputStyle}
+              value={form.modelManagementMode}
+              onChange={e => setForm({ ...form, modelManagementMode: e.target.value })}>
+              {MODEL_MANAGEMENT_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
+              {form.modelManagementMode && !MODEL_MANAGEMENT_MODES.some(mode => mode.value === form.modelManagementMode) && (
+                <option value={form.modelManagementMode}>{form.modelManagementMode}</option>
+              )}
+            </select>
+          </Field>
+
+          {form.modelManagementMode === 'BINDINGS' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+                  Model Bindings (modelId → upstreamModel)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, modelBindings: [...form.modelBindings, { modelId: '', upstreamModel: '' }] })}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium cursor-pointer"
+                  style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+                  <Plus size={13} />
+                  Add binding
+                </button>
+              </div>
+              {form.modelBindings.length === 0 ? (
+                <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                  No model bindings configured. Add a row to map a gateway model ID to an upstream model name.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {form.modelBindings.map((row, index) => (
+                    <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                      <input
+                        aria-label={`Binding model ID ${index + 1}`}
+                        className={inputClass}
+                        style={inputStyle}
+                        placeholder="modelId (e.g. gpt-4o)"
+                        value={row.modelId}
+                        onChange={e => {
+                          const next = form.modelBindings.map((item, idx) => (idx === index ? { ...item, modelId: e.target.value } : item));
+                          setForm({ ...form, modelBindings: next });
+                        }}
+                      />
+                      <input
+                        aria-label={`Binding upstream model ${index + 1}`}
+                        className={inputClass}
+                        style={inputStyle}
+                        placeholder="upstreamModel (e.g. openai/gpt-4o)"
+                        value={row.upstreamModel}
+                        onChange={e => {
+                          const next = form.modelBindings.map((item, idx) => (idx === index ? { ...item, upstreamModel: e.target.value } : item));
+                          setForm({ ...form, modelBindings: next });
+                        }}
+                      />
+                      <IconButton
+                        title="Remove binding"
+                        onClick={() => setForm({ ...form, modelBindings: form.modelBindings.filter((_, idx) => idx !== index) })}>
+                        <Trash2 size={14} />
+                      </IconButton>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="grid grid-cols-2 gap-4">
           <Field label="Model Prefix">
