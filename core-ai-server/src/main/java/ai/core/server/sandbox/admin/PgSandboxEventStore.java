@@ -61,14 +61,15 @@ public class PgSandboxEventStore implements SandboxEventStore {
     public Map<String, PgSandboxEventRow> latestFailureBySandboxIds(List<String> sandboxIds) {
         if (sandboxIds == null || sandboxIds.isEmpty()) return Map.of();
         var placeholders = new StringBuilder(sandboxIds.size() * 3);
-        var params = new ArrayList<Object>(sandboxIds.size());
+        var params = new ArrayList<Object>(sandboxIds.size() + 1);
         for (int i = 0; i < sandboxIds.size(); i++) {
             if (i > 0) placeholders.append(", ");
             placeholders.append('?');
             params.add(sandboxIds.get(i));
         }
+        params.add("ERROR");
         var sql = "SELECT DISTINCT ON (sandbox_id) " + COLUMNS + " FROM " + TABLE
-                + " WHERE sandbox_id IN (" + placeholders + ") AND (failure_code IS NOT NULL OR severity = 'ERROR')"
+                + " WHERE sandbox_id IN (" + placeholders + ") AND (failure_code IS NOT NULL OR severity = ?)"
                 + " ORDER BY sandbox_id, created_at DESC";
         try {
             var rows = database.select(sql, PgSandboxEventRow.class, params.toArray());
@@ -130,7 +131,9 @@ public class PgSandboxEventStore implements SandboxEventStore {
         addFailureCodes(clauses, params, query.failureCode());
         addEquals(clauses, params, "event_type", query.eventType());
         if (query.onlyFailures()) {
-            clauses.add("(severity IN ('WARN', 'ERROR') OR failure_code IS NOT NULL)");
+            clauses.add("(severity IN (?, ?) OR failure_code IS NOT NULL)");
+            params.add("WARN");
+            params.add("ERROR");
         }
         if (query.since() != null) {
             clauses.add("created_at >= ?");
