@@ -19,7 +19,7 @@ import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.admin.AdminSandboxReconciler;
 import ai.core.server.sandbox.admin.AdminSandboxService;
 import ai.core.server.sandbox.admin.AdminSandboxWebServiceImpl;
-import ai.core.server.sandbox.admin.SandboxEventStore;
+import ai.core.server.sandbox.admin.SandboxEventsRetentionJob;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.SessionBudgetStore;
 import ai.core.server.session.UserSessionBudget;
@@ -29,7 +29,6 @@ import ai.core.session.SessionRuntimeLimits;
 import core.framework.module.Module;
 
 import java.time.Duration;
-import java.time.ZonedDateTime;
 import java.util.function.Predicate;
 
 /**
@@ -89,10 +88,7 @@ public class RuntimeGovernanceModule extends Module {
         schedule().fixedRate("runtime-stats", bind(RuntimeStatsJob.class), Duration.ofMinutes(1));
         api().service(RuntimeWebService.class, bind(RuntimeWebServiceImpl.class));
         api().service(AdminSandboxWebService.class, bind(AdminSandboxWebServiceImpl.class));
-        var sandboxEventStore = bean(SandboxEventStore.class);
-        schedule().fixedRate("sandbox-events-retention",
-                ctx -> sandboxEventStore.deleteOlderThan(ZonedDateTime.now().minusDays(30)),
-                Duration.ofHours(6));
+        schedule().fixedRate("sandbox-events-retention", bind(SandboxEventsRetentionJob.class), Duration.ofHours(6));
     }
 
     private void registerSampleStore() {
