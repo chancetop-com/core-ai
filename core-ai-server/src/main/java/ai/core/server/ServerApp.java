@@ -211,7 +211,7 @@ public class ServerApp extends App {
         load(new SelfHarnessModule());
         load(new A2AModule());
         loadNotificationModules();
-        load(new CostAlertModule());
+        loadGatewayAlertModules();
         load(new ForYouModule());
         load(new AgentRunnerModule());
         loadEvaluationAndGovernance();
@@ -234,6 +234,12 @@ public class ServerApp extends App {
     private void loadNotificationModules() {
         load(new NotificationModule());
         load(new ai.core.server.agenthealth.AgentHealthModule());
+    }
+
+    /** gateway overflow guardrails and alerts need the trace store, the user store and the notification pipeline */
+    private void loadGatewayAlertModules() {
+        load(new ai.core.server.gateway.GatewayTrafficAlertModule());
+        load(new CostAlertModule());
     }
 
     private void loadEvaluationAndGovernance() {

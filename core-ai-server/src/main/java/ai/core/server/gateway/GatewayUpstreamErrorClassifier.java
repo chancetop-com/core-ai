@@ -276,6 +276,10 @@ final class GatewayUpstreamErrorClassifier {
             return category == Category.OUTAGE;
         }
 
+        boolean isAuthError() {
+            return category == Category.AUTH_ERROR;
+        }
+
         boolean shouldRecordCooldown() {
             return category == Category.QUOTA_OR_RATE_LIMIT || category == Category.OUTAGE;
         }

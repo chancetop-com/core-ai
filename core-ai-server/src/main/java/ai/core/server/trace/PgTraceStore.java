@@ -36,6 +36,8 @@ public class PgTraceStore implements TraceStore {
     private static final String INSERT = "INSERT INTO " + TABLE + INSERT_COLUMNS + INSERT_VALUES;
     private static final String INSERT_IF_ABSENT = INSERT + " ON CONFLICT DO NOTHING";
     private static final int DELETE_BATCH_SIZE = 500;
+    // core-ng's SQL inspector bans string literals, so the "reason not recorded" bucket is a bound parameter
+    private static final String UNKNOWN_REASON = "unknown";
 
     private static Trace toTrace(PgTraceRow row) {
         var trace = new Trace();
@@ -289,6 +291,23 @@ public class PgTraceStore implements TraceStore {
         var row = database.selectOne("SELECT count(*) AS count FROM " + TABLE + " WHERE started_at < ?",
             PgTraceCountRow.class, cutoff).orElse(null);
         return row == null || row.count == null ? 0 : row.count;
+    }
+
+    @Override
+    public CrossPoolOverflowStats crossPoolOverflowStats(ZonedDateTime from, ZonedDateTime to) {
+        // traces_cross_pool_started_idx is a partial index on (started_at DESC) WHERE cross_pool_fallback = true,
+        // so this stays cheap however large the table grows
+        var rows = database.select("SELECT COALESCE(fallback_reason, ?) AS fallback_reason, count(*) AS overflow_count"
+                + " FROM " + TABLE + " WHERE cross_pool_fallback = true AND started_at >= ? AND started_at < ?"
+                + " GROUP BY 1 ORDER BY 2 DESC", PgCrossPoolOverflowRow.class, UNKNOWN_REASON, from, to);
+        var byReason = rows.stream()
+            .map(row -> new CrossPoolOverflowStats.ReasonCount(row.fallbackReason, row.overflowCount == null ? 0L : row.overflowCount))
+            .toList();
+        var total = byReason.stream().mapToLong(CrossPoolOverflowStats.ReasonCount::count).sum();
+        var last = total == 0 ? null : database.selectOne("SELECT max(started_at) AS last_overflow_at FROM " + TABLE
+                + " WHERE cross_pool_fallback = true AND started_at >= ? AND started_at < ?",
+            PgLastOverflowRow.class, from, to).map(row -> row.lastOverflowAt).orElse(null);
+        return new CrossPoolOverflowStats(total, last, byReason);
     }
 
     @Override

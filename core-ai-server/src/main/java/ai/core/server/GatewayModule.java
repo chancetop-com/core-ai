@@ -2,7 +2,6 @@ package ai.core.server;
 
 import ai.core.api.server.gateway.GatewayModelWebService;
 import ai.core.api.server.gateway.GatewayProviderWebService;
-import ai.core.api.server.gateway.GatewayRoutingPolicyWebService;
 import ai.core.api.server.hubmedia.HubMediaUnderstandingWebService;
 import ai.core.api.server.hubmodels.HubDecisionModelWebService;
 import ai.core.api.server.hubmodels.HubMediaModelWebService;
@@ -38,7 +37,6 @@ import ai.core.server.gateway.GatewayResponsesChannelListener;
 import ai.core.server.gateway.GatewayResponsesSseEvent;
 import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.gateway.GatewayRoutingPolicyService;
-import ai.core.server.gateway.GatewayRoutingPolicyWebServiceImpl;
 import ai.core.server.gateway.HubMediaUnderstandingWebServiceImpl;
 import ai.core.server.gateway.HubDecisionModelService;
 import ai.core.server.gateway.HubDecisionModelWebServiceImpl;
@@ -177,7 +175,8 @@ public class GatewayModule extends Module {
 
     private void registerGatewayProviderRoutes() {
         api().service(GatewayProviderWebService.class, bind(GatewayProviderWebServiceImpl.class));
-        api().service(GatewayRoutingPolicyWebService.class, bind(GatewayRoutingPolicyWebServiceImpl.class));
+        // the routing policy API is registered by GatewayTrafficAlertModule: its overflow guard reads
+        // persisted traces and alerts through the notification pipeline, both of which load later
     }
 
     private void registerGatewayModelRoutes() {

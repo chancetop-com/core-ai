@@ -43,6 +43,8 @@ public class GatewayProxyService {
             .timeout(Duration.ofMinutes(10))
             .http1Only(false)
             .build();
+    // unwired instance: alerts no-op, used by unit tests and module sets without GatewayTrafficAlertModule
+    private static final GatewayTrafficAlertService UNWIRED_ALERTS = new GatewayTrafficAlertService();
 
     private final GatewayProxyPolicyExecutor policyExecutor = new GatewayProxyPolicyExecutor();
     private volatile boolean upstreamHttp1Only = true;
@@ -59,6 +61,8 @@ public class GatewayProxyService {
     GatewayModelFailover modelFailover;
     @Inject
     GatewayOverflowCircuitBreaker overflowCircuitBreaker;
+    // wired by GatewayTrafficAlertModule: the notification pipeline this needs loads after GatewayModule
+    private volatile GatewayTrafficAlertService trafficAlertService;
 
     public Response proxyChatCompletions(byte[] body, String userId, String sessionId, String agentName) {
         return proxy(body, GatewayEndpointType.CHAT_COMPLETIONS, MediaJobOwner.UNKNOWN, userId, sessionId, agentName);
@@ -271,6 +275,15 @@ public class GatewayProxyService {
     GatewayOverflowCircuitBreaker overflowCircuitBreaker() {
         if (overflowCircuitBreaker == null) overflowCircuitBreaker = new GatewayOverflowCircuitBreaker();
         return overflowCircuitBreaker;
+    }
+
+    GatewayTrafficAlertService trafficAlertService() {
+        var service = trafficAlertService;
+        return service == null ? UNWIRED_ALERTS : service;
+    }
+
+    public void configureTrafficAlerts(GatewayTrafficAlertService alerts) {
+        if (alerts != null) trafficAlertService = alerts;
     }
 
     private String endpointUrl(GatewayProviderConfig provider, GatewayEndpointType endpoint, String model) {

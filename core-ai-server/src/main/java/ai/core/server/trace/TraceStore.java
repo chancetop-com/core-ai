@@ -81,6 +81,12 @@ public interface TraceStore {
 
     List<String> traceIds(TraceQuery query, int limit);
 
+    /**
+     * Calls served by an overflow pool inside the window, grouped by fallback reason. Reads the traces
+     * table so the answer survives pod restarts and reflects every replica, unlike the in-memory breaker.
+     */
+    CrossPoolOverflowStats crossPoolOverflowStats(ZonedDateTime from, ZonedDateTime to);
+
     long countStartedBefore(ZonedDateTime cutoff);
 
     long deleteByIds(List<String> ids);

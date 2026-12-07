@@ -26,12 +26,20 @@ final class GatewayPolicyAttemptExecutor {
     private final GatewayRoutingEngine routingEngine;
     private final GatewayModelFailover failover;
     private final GatewayOverflowCircuitBreaker overflowCircuitBreaker;
+    private volatile GatewayTrafficAlertService alertService;
 
     GatewayPolicyAttemptExecutor(GatewayRoutingEngine routingEngine, GatewayModelFailover failover,
-                                 GatewayOverflowCircuitBreaker overflowCircuitBreaker) {
+                                 GatewayOverflowCircuitBreaker overflowCircuitBreaker,
+                                 GatewayTrafficAlertService alertService) {
         this.routingEngine = routingEngine;
         this.failover = failover;
         this.overflowCircuitBreaker = overflowCircuitBreaker;
+        this.alertService = alertService;
+    }
+
+    /** Replaces the alert collaborator once the notification pipeline is bound. */
+    void configureAlerts(GatewayTrafficAlertService alerts) {
+        if (alerts != null) this.alertService = alerts;
     }
 
     CompletionResponse execute(GatewayLLMProvider provider, CompletionRequest request, StreamingCallback callback,
@@ -96,6 +104,7 @@ final class GatewayPolicyAttemptExecutor {
             overflowCircuitBreaker.recordOverflowSuccess(state.lease());
             LOGGER.info("gateway cross-pool attempt succeeded, plane={}, pool={}, provider={}, model={}, stage={}, crossPoolOverflow=true, overflowReason={}",
                     state.plane().wireName(), attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(), routing.fallbackReason());
+            alertService.onOverflowServed(state.plane(), attempt, routing.fallbackReason());
         }
         return response;
     }
@@ -107,8 +116,15 @@ final class GatewayPolicyAttemptExecutor {
         if (classification.shouldRecordCooldown()) {
             failover.recordFailure(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId(), classification.isQuota());
         }
-        if (state.plane() == GatewayTrafficPlane.EXTERNAL && attempt.crossPoolOverflow() && classification.isQuota()) {
-            overflowCircuitBreaker.recordOverflowQuotaFailure(state.lease(), state.settings().policy());
+        if (state.plane() == GatewayTrafficPlane.EXTERNAL && attempt.crossPoolOverflow() && classification.isQuota()
+                && overflowCircuitBreaker.recordOverflowQuotaFailure(state.lease(), state.settings().policy())) {
+            var snapshot = overflowCircuitBreaker.snapshot(state.settings().policy());
+            alertService.onBreakerOpened(snapshot.consecutiveQuotaFailures(), snapshot.openMinutes());
+        }
+        if (classification.isAuthError()) {
+            // a rejected credential is not a capacity problem, so no candidate switch follows; the operator
+            // still has to know which provider to repair
+            alertService.onAuthError(state.plane(), attempt, classification.statusCode(), state.attemptEndpoint());
         }
         if (tracking != null && tracking.outputEmitted() || callback.isCancelled()) return new FailureOutcome(-1, null);
         var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(

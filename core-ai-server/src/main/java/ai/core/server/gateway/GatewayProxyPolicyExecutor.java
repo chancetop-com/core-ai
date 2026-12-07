@@ -169,8 +169,6 @@ final class GatewayProxyPolicyExecutor {
     private NonStreamingResult runNonStreamingLoop(GatewayProxyService service, PlanContext context,
                                                    Span span, AtomicReference<GatewayUpstreamCall> activeCall) {
         var candidates = context.candidates();
-        var failover = service.modelFailover();
-        var breaker = service.overflowCircuitBreaker();
         boolean overflowAttempted = false;
         int index = 0;
         String failureReason = null;
@@ -185,10 +183,10 @@ final class GatewayProxyPolicyExecutor {
                 var upstream = service.execute(call.request(), call.provider());
                 var classification = GatewayUpstreamErrorClassifier.classify(upstream, context.quotaKeywords());
                 if (classification.category() == GatewayUpstreamErrorClassifier.Category.SUCCESS) {
-                    recordSuccess(failover, breaker, context, attempt, failureReason);
+                    recordSuccess(service, context, attempt, failureReason);
                     return new NonStreamingResult(call, upstream, classification, overflowAttempted);
                 }
-                recordFailure(failover, breaker, context, attempt, classification);
+                recordFailure(service, context, attempt, classification);
                 var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) {
@@ -200,7 +198,7 @@ final class GatewayProxyPolicyExecutor {
                 index = nextIndex;
             } catch (RuntimeException e) {
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
-                recordFailure(failover, breaker, context, attempt, classification);
+                recordFailure(service, context, attempt, classification);
                 var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
@@ -216,8 +214,6 @@ final class GatewayProxyPolicyExecutor {
                                            RawSseChannel<?> channel, Span span,
                                            AtomicReference<GatewayUpstreamCall> activeCall) {
         var candidates = context.candidates();
-        var failover = service.modelFailover();
-        var breaker = service.overflowCircuitBreaker();
         int index = 0;
         String failureReason = null;
 
@@ -234,14 +230,14 @@ final class GatewayProxyPolicyExecutor {
                 } else {
                     GatewayProxyAttemptSupport.streamEvents(service, call, channel, span, emitted);
                 }
-                recordSuccess(failover, breaker, context, attempt, failureReason);
+                recordSuccess(service, context, attempt, failureReason);
                 return;
             } catch (RuntimeException e) {
                 // core-ng HTTPClientImpl.sse() discards the error body and only surfaces statusCode=<code>
                 // in HTTPClientException's message, so streaming classification relies on the status code
                 // and transport error type without issuing a second HTTP call.
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
-                recordFailure(failover, breaker, context, attempt, classification);
+                recordFailure(service, context, attempt, classification);
                 if (emitted.isEmitted()) throw e;
                 var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
@@ -257,8 +253,6 @@ final class GatewayProxyPolicyExecutor {
     private Response executeBufferedStream(GatewayProxyService service, PlanContext context,
                                            Span span, AtomicReference<GatewayUpstreamCall> activeCall) {
         var candidates = context.candidates();
-        var failover = service.modelFailover();
-        var breaker = service.overflowCircuitBreaker();
         int index = 0;
         String failureReason = null;
 
@@ -270,12 +264,12 @@ final class GatewayProxyPolicyExecutor {
             var emitted = new GatewayProxyAttemptSupport.FirstEventGuard();
             try {
                 var response = GatewayProxyAttemptSupport.bufferedStream(service, call, span, context.endpoint(), emitted);
-                recordSuccess(failover, breaker, context, attempt, failureReason);
+                recordSuccess(service, context, attempt, failureReason);
                 return response;
             } catch (RuntimeException e) {
                 // core-ng HTTPClientImpl.sse() discards the error body; classify using parsed statusCode / exception type
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
-                recordFailure(failover, breaker, context, attempt, classification);
+                recordFailure(service, context, attempt, classification);
                 if (emitted.isEmitted()) throw e;
                 var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
@@ -321,25 +315,34 @@ final class GatewayProxyPolicyExecutor {
         return service.buildUpstreamCall(context.requestBody(), context.endpoint(), context.requestedModel(), route);
     }
 
-    private void recordSuccess(GatewayModelFailover failover, GatewayOverflowCircuitBreaker breaker,
-                               PlanContext context, PlannedAttempt attempt, String failureReason) {
-        failover.recordSuccess(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId());
+    private void recordSuccess(GatewayProxyService service, PlanContext context, PlannedAttempt attempt, String failureReason) {
+        service.modelFailover().recordSuccess(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId());
         if (attempt.crossPoolOverflow()) {
-            breaker.recordOverflowSuccess(context.lease());
+            service.overflowCircuitBreaker().recordOverflowSuccess(context.lease());
+            var fallbackReason = routing(context, attempt, failureReason).fallbackReason();
             LOGGER.info("gateway proxy cross-pool attempt succeeded, pool={}, provider={}, model={}, stage={}, crossPoolOverflow=true, overflowReason={}",
-                    attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(),
-                    routing(context, attempt, failureReason).fallbackReason());
+                    attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(), fallbackReason);
+            service.trafficAlertService().onOverflowServed(GatewayTrafficPlane.EXTERNAL, attempt, fallbackReason);
         }
     }
 
-    private void recordFailure(GatewayModelFailover failover, GatewayOverflowCircuitBreaker breaker,
-                               PlanContext context, PlannedAttempt attempt,
+    private void recordFailure(GatewayProxyService service, PlanContext context, PlannedAttempt attempt,
                                GatewayUpstreamErrorClassifier.Classification classification) {
         if (classification.shouldRecordCooldown()) {
-            failover.recordFailure(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId(), classification.isQuota());
+            service.modelFailover().recordFailure(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId(), classification.isQuota());
         }
         if (attempt.crossPoolOverflow() && classification.isQuota()) {
-            breaker.recordOverflowQuotaFailure(context.lease(), context.policy());
+            var breaker = service.overflowCircuitBreaker();
+            if (breaker.recordOverflowQuotaFailure(context.lease(), context.policy())) {
+                var snapshot = breaker.snapshot(context.policy());
+                service.trafficAlertService().onBreakerOpened(snapshot.consecutiveQuotaFailures(), snapshot.openMinutes());
+            }
+        }
+        if (classification.isAuthError()) {
+            // a rejected credential is a configuration problem: no candidate switch follows, but the operator
+            // has to learn which provider to repair
+            service.trafficAlertService().onAuthError(GatewayTrafficPlane.EXTERNAL, attempt,
+                    classification.statusCode(), context.endpoint().id);
         }
     }
 

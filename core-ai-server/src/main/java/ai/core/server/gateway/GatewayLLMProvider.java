@@ -70,7 +70,15 @@ public class GatewayLLMProvider extends LLMProvider {
         this.fallback = fallback;
         this.failover = failover != null ? failover : new GatewayModelFailover();
         var breaker = overflowCircuitBreaker != null ? overflowCircuitBreaker : new GatewayOverflowCircuitBreaker();
-        this.policyExecutor = new GatewayPolicyAttemptExecutor(routingEngine, this.failover, breaker);
+        this.policyExecutor = new GatewayPolicyAttemptExecutor(routingEngine, this.failover, breaker, new GatewayTrafficAlertService());
+    }
+
+    /**
+     * Wires the alert collaborator installed by GatewayTrafficAlertModule, which loads after the
+     * notification pipeline this provider's alert calls need.
+     */
+    public void configureTrafficAlerts(GatewayTrafficAlertService alerts) {
+        policyExecutor.configureAlerts(alerts);
     }
 
     public CompletionResponse completionStream(CompletionRequest request, StreamingCallback callback, GatewayTrafficPlane plane) {

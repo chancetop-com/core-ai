@@ -76,7 +76,13 @@ public class GatewayOverflowCircuitBreaker {
         recordOverflowSuccess(null);
     }
 
-    void recordOverflowQuotaFailure(OverflowLease lease, GatewayRoutingPolicyConfig policy) {
+    /**
+     * Records a quota-class failure on an overflow attempt.
+     *
+     * @return true when this failure is the one that opened the breaker, so the caller can alert once
+     * instead of on every subsequent failure
+     */
+    boolean recordOverflowQuotaFailure(OverflowLease lease, GatewayRoutingPolicyConfig policy) {
         synchronized (lock) {
             var threshold = threshold(policy);
             var openMinutes = openMinutes(policy);
@@ -88,7 +94,7 @@ public class GatewayOverflowCircuitBreaker {
                 probeInFlight = false;
                 openUntilNanos = now + Duration.ofMinutes(openMinutes).toNanos();
                 LOGGER.warn("gateway overflow circuit breaker re-opened after half-open probe quota failure, openMinutes={}", openMinutes);
-                return;
+                return true;
             }
 
             consecutiveQuotaFailures++;
@@ -100,13 +106,15 @@ public class GatewayOverflowCircuitBreaker {
                 if (!alreadyOpen) {
                     LOGGER.warn("gateway overflow circuit breaker opened, consecutiveQuotaFailures={}, threshold={}, openMinutes={}",
                             consecutiveQuotaFailures, threshold, openMinutes);
+                    return true;
                 }
             }
+            return false;
         }
     }
 
-    void recordOverflowQuotaFailure(GatewayRoutingPolicyConfig policy) {
-        recordOverflowQuotaFailure(null, policy);
+    boolean recordOverflowQuotaFailure(GatewayRoutingPolicyConfig policy) {
+        return recordOverflowQuotaFailure(null, policy);
     }
 
     void releaseLease(OverflowLease lease) {
@@ -125,6 +133,15 @@ public class GatewayOverflowCircuitBreaker {
                 return now - openUntilNanos < 0;
             }
             return state == State.HALF_OPEN && probeInFlight;
+        }
+    }
+
+    /** Snapshot for the admin API: current state plus the thresholds that produced it. */
+    Snapshot snapshot(GatewayRoutingPolicyConfig policy) {
+        synchronized (lock) {
+            // an OPEN state whose window already elapsed reads as HALF_OPEN: the next lease will probe
+            var effective = state == State.OPEN && nanoTime.getAsLong() - openUntilNanos >= 0 ? State.HALF_OPEN : state;
+            return new Snapshot(effective.name(), consecutiveQuotaFailures, threshold(policy), openMinutes(policy));
         }
     }
 
@@ -162,6 +179,9 @@ public class GatewayOverflowCircuitBreaker {
         CLOSED,
         OPEN,
         HALF_OPEN
+    }
+
+    record Snapshot(String state, int consecutiveQuotaFailures, int threshold, int openMinutes) {
     }
 
     static final class OverflowLease {

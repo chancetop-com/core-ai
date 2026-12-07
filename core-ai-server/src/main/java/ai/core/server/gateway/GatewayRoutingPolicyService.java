@@ -132,6 +132,18 @@ public class GatewayRoutingPolicyService {
         return normalized;
     }
 
+    /**
+     * Persists a policy that came out of an earlier {@link #normalizeAndValidate} pass, skipping validation.
+     * Reserved for emergency guardrails that must not be blocked by an unrelated consistency check — the
+     * overflow kill switch has to work even when a provider was left without a pool after the policy was enabled.
+     */
+    GatewayRoutingPolicyConfig saveNormalized(GatewayRoutingPolicyConfig normalized) {
+        if (normalized == null) throw new BadRequestException("routing policy is required");
+        policyStore.save(normalized);
+        if (gatewayRoutingEngine != null) gatewayRoutingEngine.invalidate();
+        return normalized;
+    }
+
     GatewayRoutingPolicyConfig defaultPolicy() {
         return defaultPolicyConfig();
     }
