@@ -15,6 +15,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GatewayUpstreamErrorClassifierTest {
@@ -137,6 +138,29 @@ class GatewayUpstreamErrorClassifierTest {
                 GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_AND_OUTAGE, GatewayTrafficPlane.EXTERNAL));
         assertFalse(GatewayUpstreamErrorClassifier.canAdvanceTo(primary, overflow, client,
                 GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_AND_OUTAGE, GatewayTrafficPlane.EXTERNAL));
+    }
+
+    @Test
+    void crossPoolReasonNamesWhyAFailureJustifiesOverflow() {
+        var quota429 = GatewayUpstreamErrorClassifier.classify(statusError(429), DEFAULT_KEYWORDS);
+        assertEquals(GatewayRoutingConstants.FALLBACK_REASON_QUOTA_429,
+                GatewayUpstreamErrorClassifier.crossPoolReason(quota429));
+
+        var quotaBody = GatewayUpstreamErrorClassifier.classify(
+                httpResponse(403, Map.of(), "{\"error\":\"insufficient balance\"}"), DEFAULT_KEYWORDS);
+        assertEquals(GatewayRoutingConstants.FALLBACK_REASON_QUOTA_BODY,
+                GatewayUpstreamErrorClassifier.crossPoolReason(quotaBody));
+
+        var outage = GatewayUpstreamErrorClassifier.classify(statusError(503), DEFAULT_KEYWORDS);
+        assertEquals(GatewayRoutingConstants.FALLBACK_REASON_OUTAGE,
+                GatewayUpstreamErrorClassifier.crossPoolReason(outage));
+
+        // a failure that can never lead to an overflow attempt carries no reason
+        assertNull(GatewayUpstreamErrorClassifier.crossPoolReason(
+                GatewayUpstreamErrorClassifier.classify(statusError(401), DEFAULT_KEYWORDS)));
+        assertNull(GatewayUpstreamErrorClassifier.crossPoolReason(
+                GatewayUpstreamErrorClassifier.classify(statusError(400), DEFAULT_KEYWORDS)));
+        assertNull(GatewayUpstreamErrorClassifier.crossPoolReason(null));
     }
 
     private HTTPResponse httpResponse(int statusCode, Map<String, String> headers, String body) {

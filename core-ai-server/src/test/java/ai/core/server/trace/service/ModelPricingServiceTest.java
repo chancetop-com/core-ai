@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -90,6 +91,20 @@ class ModelPricingServiceTest {
 
         assertEquals(6D, price.costUsd(), 1e-9);
         assertEquals("deepseek-flash-3p-promax", price.modelId());
+    }
+
+    @Test
+    void legacyPrefixedSpanEstimatesFromTheUpstreamNameWhenTheAliasIsUnknown() {
+        var store = mock(GatewayModelStore.class);
+        when(store.listByModelId(anyString())).thenReturn(List.of());
+        when(store.listByProviderId(anyString())).thenReturn(List.of());
+        var service = new ModelPricingService();
+        service.gatewayModelStore = store;
+
+        var price = service.resolve("neolink/gpt-6-luna", "gpt-6-luna", "provider-1", 1000L, 200L, 400L, null, null);
+
+        assertEquals("model_catalog", price.source());
+        assertEquals("gpt-6-luna", price.modelId());
     }
 
     private GatewayModelStore aliasStore() {

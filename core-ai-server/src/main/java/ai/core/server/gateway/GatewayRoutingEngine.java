@@ -19,9 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
 
-import static ai.core.server.gateway.GatewayRouteSupport.addLegacyAvailableModel;
-import static ai.core.server.gateway.GatewayRouteSupport.addLegacyModel;
-import static ai.core.server.gateway.GatewayRouteSupport.availableModel;
 import static ai.core.server.gateway.GatewayRouteSupport.defaultModel;
 import static ai.core.server.gateway.GatewayRouteSupport.hints;
 import static ai.core.server.gateway.GatewayRouteSupport.resolveUpstreamModel;
@@ -48,45 +45,23 @@ public class GatewayRoutingEngine {
     private final GatewayAttemptPlanner attemptPlanner = new GatewayAttemptPlanner();
     private volatile Snapshot cache;
 
+    /** Models published on the developer proxy surface, i.e. what an EXTERNAL caller can actually reach. */
     public List<GatewayPublishedModel> models() {
-        var data = new ArrayList<GatewayPublishedModel>();
-        var snapshot = snapshot();
-        var models = registeredModels(snapshot, null);
-        if (!models.isEmpty()) {
-            var seen = new HashSet<String>();
-            // duplicate modelIds across providers are failover routes; publish the highest priority one
-            for (var route : models) {
-                if (seen.add(route.model.modelId)) {
-                    data.add(new GatewayPublishedModel(route.model.modelId, route.provider.name, route.model.contextWindow));
-                }
-            }
-        } else {
-            var seen = new HashSet<String>();
-            for (var provider : snapshot.providers) {
-                addLegacyModel(data, seen, provider, provider.defaultChatModel);
-                addLegacyModel(data, seen, provider, provider.defaultResponsesModel);
-            }
-        }
-        return data;
+        return models(GatewayTrafficPlane.EXTERNAL);
     }
 
+    public List<GatewayPublishedModel> models(GatewayTrafficPlane plane) {
+        return GatewayPlaneCatalog.published(this, snapshot(), plane);
+    }
+
+    /** Every enabled registered model regardless of plane, for surfaces that are not plane-scoped. */
     public List<GatewayAvailableModelView> availableModels() {
-        var data = new ArrayList<GatewayAvailableModelView>();
-        var snapshot = snapshot();
-        var models = registeredModels(snapshot, null);
-        if (!models.isEmpty()) {
-            var seen = new HashSet<String>();
-            for (var route : models) {
-                if (seen.add(route.model.modelId)) data.add(availableModel(route));
-            }
-            return data;
-        }
-        var seen = new HashSet<String>();
-        for (var provider : snapshot.providers) {
-            addLegacyAvailableModel(data, seen, provider, provider.defaultChatModel, GatewayModelService.ENDPOINT_CHAT_COMPLETIONS);
-            addLegacyAvailableModel(data, seen, provider, provider.defaultResponsesModel, GatewayModelService.ENDPOINT_RESPONSES);
-        }
-        return data;
+        return availableModels(null);
+    }
+
+    /** Models a plane can route; null plane keeps the unfiltered legacy catalog. */
+    public List<GatewayAvailableModelView> availableModels(GatewayTrafficPlane plane) {
+        return GatewayPlaneCatalog.available(this, snapshot(), plane);
     }
 
     public GatewayAttemptPlan planAttempts(String requestedModel, GatewayEndpointType endpoint, GatewayTrafficPlane plane) {
@@ -178,6 +153,19 @@ public class GatewayRoutingEngine {
 
     public GatewayRoute registeredRoute(String requestedModel) {
         return GatewayRouteSupport.uniqueRoute(requestedModel, registeredModels(snapshot(), null));
+    }
+
+    /**
+     * The single route a plane would serve this model with, or null when the plane can serve it in more
+     * than one way. See {@link GatewayPlaneResolution#uniqueRouteForPlane}.
+     */
+    public PlaneRoute uniqueRouteForPlane(String requestedModel, GatewayTrafficPlane plane) {
+        return GatewayPlaneResolution.uniqueRouteForPlane(this, snapshot(), requestedModel, plane);
+    }
+
+    /** Whether this modelId can be served at all in the plane, regardless of which provider answers. */
+    public boolean isRoutableInPlane(String modelId, GatewayTrafficPlane plane) {
+        return GatewayPlaneResolution.isRoutableInPlane(this, snapshot(), modelId, plane);
     }
 
     public void invalidate() {
@@ -369,7 +357,7 @@ public class GatewayRoutingEngine {
                 .orElse(List.of());
     }
 
-    private List<RegisteredGatewayModel> registeredModels(Snapshot snapshot, GatewayEndpointType endpoint) {
+    List<RegisteredGatewayModel> registeredModels(Snapshot snapshot, GatewayEndpointType endpoint) {
         var providersById = providersById(snapshot.providers);
         return snapshot.models.stream()
                 .filter(model -> !Boolean.FALSE.equals(model.enabled) && hasText(model.modelId) && hasText(model.upstreamModel)
@@ -443,6 +431,9 @@ public class GatewayRoutingEngine {
     }
 
     record RegisteredGatewayModel(GatewayModelConfig model, GatewayProviderConfig provider) { }
+
+    /** Plane resolution of a model: routable in the plane at all, and the route when it is unambiguous. */
+    public record PlaneRoute(boolean routable, GatewayRoute route) { }
 
     record Snapshot(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models,
                     GatewayRoutingPolicyConfig policy, long createdAt) { }

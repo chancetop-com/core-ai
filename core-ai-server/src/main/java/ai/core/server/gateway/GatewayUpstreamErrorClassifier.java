@@ -159,6 +159,20 @@ final class GatewayUpstreamErrorClassifier {
         return -1;
     }
 
+    /**
+     * Why a failure justifies crossing pools, as a trace reason code. Null when the failure cannot lead to
+     * an overflow attempt at all (auth, client, cancelled), so the attribute is never written speculatively.
+     */
+    static String crossPoolReason(Classification classification) {
+        if (classification == null) return null;
+        if (classification.isQuota()) {
+            return Integer.valueOf(429).equals(classification.statusCode())
+                    ? GatewayRoutingConstants.FALLBACK_REASON_QUOTA_429
+                    : GatewayRoutingConstants.FALLBACK_REASON_QUOTA_BODY;
+        }
+        return classification.isOutage() ? GatewayRoutingConstants.FALLBACK_REASON_OUTAGE : null;
+    }
+
     static String headerIgnoreCase(Map<String, String> headers, String name) {
         if (headers == null || headers.isEmpty() || !hasText(name)) return null;
         var direct = headers.get(name);

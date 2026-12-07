@@ -29,6 +29,21 @@ public class Span {
 
     public String providerId;
 
+    // gateway traffic plane ("external" | "agent") and pool that served this call; null for calls that
+    // never went through the gateway
+    public String trafficPlane;
+
+    public String routingPool;
+
+    // pool the request started in, set only when the call crossed pools
+    public String requestedPool;
+
+    // true when the serving attempt came from an overflow pool; null when the producer did not report it
+    public Boolean crossPoolFallback;
+
+    // quota_429 | quota_body | outage | missing_model_direct
+    public String fallbackReason;
+
     public String input;
 
     public String output;

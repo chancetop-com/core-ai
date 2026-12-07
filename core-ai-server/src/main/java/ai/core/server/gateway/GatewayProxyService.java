@@ -150,7 +150,7 @@ public class GatewayProxyService {
         }
         var call = prepare(body, endpoint);
         var traceRequest = new GatewayAgentTrace.TraceRequest(endpoint, userId, body, sessionId, agentName);
-        var spans = GatewayAgentTrace.startSpans(telemetryConfig, call, traceRequest);
+        var spans = GatewayAgentTrace.startSpans(telemetryConfig, call, traceRequest, legacyRouting(call));
         var span = spans.llm();
         GatewayAgentTrace.synthesizeToolSpans(telemetryConfig, traceRequest, span);
         var bridge = AnthropicMessagesBridge.active(endpoint, call.provider());
@@ -198,7 +198,7 @@ public class GatewayProxyService {
         }
         var bridge = AnthropicMessagesBridge.active(endpoint, call.provider());
         var traceRequest = new GatewayAgentTrace.TraceRequest(endpoint, userId, body, sessionId, agentName);
-        var spans = GatewayAgentTrace.startSpans(telemetryConfig, call, traceRequest);
+        var spans = GatewayAgentTrace.startSpans(telemetryConfig, call, traceRequest, legacyRouting(call));
         var span = spans.llm();
         GatewayAgentTrace.synthesizeToolSpans(telemetryConfig, traceRequest, span);
         try {
@@ -232,6 +232,12 @@ public class GatewayProxyService {
         var requestedModel = string(requestBody.get("model"));
         var selection = routingEngine.route(requestedModel, endpoint);
         return buildUpstreamCall(requestBody, endpoint, requestedModel, selection);
+    }
+
+    // the legacy path resolves a single route without pool planning: report the plane the proxy surface
+    // belongs to and the pool of the provider that answered, with no overflow metadata
+    private GatewayRoutingTrace legacyRouting(GatewayUpstreamCall call) {
+        return GatewayRoutingTrace.legacy(GatewayTrafficPlane.EXTERNAL, call.provider().pool);
     }
 
     GatewayUpstreamCall buildUpstreamCall(Map<String, Object> requestBody, GatewayEndpointType endpoint,

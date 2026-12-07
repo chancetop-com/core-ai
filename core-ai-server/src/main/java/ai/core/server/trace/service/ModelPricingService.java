@@ -51,7 +51,12 @@ public class ModelPricingService {
             var resolvedPrice = resolveGatewayModel(resolvedModel, providerId, inputTokens, outputTokens, cachedTokens, startedAt);
             if (resolvedPrice != null) return resolvedPrice;
         }
-        return resolve(model, providerId, inputTokens, outputTokens, cachedTokens, startedAt, upstreamCost);
+        var price = resolve(model, providerId, inputTokens, outputTokens, cachedTokens, startedAt, upstreamCost);
+        if (price.costUsd() != null) return price;
+        // the requested name may be a routing alias no catalog knows (provider-prefixed legacy requests),
+        // while the upstream name the call actually used is a catalog key
+        if (resolvedModel == null || resolvedModel.isBlank() || resolvedModel.equals(model)) return price;
+        return resolveCatalog(resolvedModel, inputTokens, outputTokens, cachedTokens, startedAt);
     }
 
     @SuppressWarnings("checkstyle:ParameterNumber")

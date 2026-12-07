@@ -13,7 +13,15 @@ public final class GatewayRoutingConstants {
 
     public static final String POOL_OFFICIAL = "official";
     public static final String POOL_CODING = "coding";
+    // a provider without a configured pool still has to be reported somewhere: trace attributes use this
+    // value instead of null, so plane/pool analytics never mix "unknown" with a real pool name
+    public static final String POOL_DEFAULT = "default";
     public static final String POOL_PATTERN = "^[a-z0-9][a-z0-9-]{0,31}$";
+
+    public static final String FALLBACK_REASON_QUOTA_429 = "quota_429";
+    public static final String FALLBACK_REASON_QUOTA_BODY = "quota_body";
+    public static final String FALLBACK_REASON_OUTAGE = "outage";
+    public static final String FALLBACK_REASON_MISSING_MODEL_DIRECT = "missing_model_direct";
 
     public static final long DEFAULT_POOL_PRIORITY = 100L;
 

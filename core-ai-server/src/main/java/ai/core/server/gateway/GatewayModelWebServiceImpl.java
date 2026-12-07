@@ -4,6 +4,7 @@ import ai.core.api.server.gateway.GatewayModelRequest;
 import ai.core.api.server.gateway.GatewayModelView;
 import ai.core.api.server.gateway.GatewayModelWebService;
 import ai.core.api.server.gateway.ImportGatewayModelsRequest;
+import ai.core.api.server.gateway.ListGatewayAvailableModelsRequest;
 import ai.core.api.server.gateway.ListGatewayAvailableModelsResponse;
 import ai.core.api.server.gateway.ListGatewayDiscoveredModelsResponse;
 import ai.core.api.server.gateway.ListGatewayModelsResponse;
@@ -37,8 +38,21 @@ public class GatewayModelWebServiceImpl implements GatewayModelWebService {
 
     @Override
     @PermissionsRequired(PermissionCodes.GATEWAY_VIEW)
-    public ListGatewayAvailableModelsResponse listAvailable() {
-        return gatewayModelService.listAvailable();
+    public ListGatewayAvailableModelsResponse listAvailable(ListGatewayAvailableModelsRequest request) {
+        return gatewayModelService.listAvailable(plane(request));
+    }
+
+    // the agent runtime is what this catalog feeds, so it is the default; "all" is the administrative
+    // escape hatch that lists every registered model regardless of plane
+    private GatewayTrafficPlane plane(ListGatewayAvailableModelsRequest request) {
+        var value = request == null ? null : request.plane;
+        if (value == null || value.isBlank()) return GatewayTrafficPlane.AGENT;
+        var normalized = value.trim();
+        if ("all".equalsIgnoreCase(normalized)) return null;
+        for (var plane : GatewayTrafficPlane.values()) {
+            if (plane.wireName().equalsIgnoreCase(normalized)) return plane;
+        }
+        throw new BadRequestException("unsupported plane: " + normalized + ", expected external, agent or all");
     }
 
     @Override

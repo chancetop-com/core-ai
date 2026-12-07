@@ -66,7 +66,8 @@ final class GatewayProxyPolicyExecutor {
         var firstCall = buildCall(service, context, context.candidates().getFirst());
         var traceRequest = new GatewayAgentTrace.TraceRequest(invocation.endpoint(), invocation.userId(),
                 invocation.body(), invocation.sessionId(), invocation.agentName());
-        var spans = GatewayAgentTrace.startSpans(service.telemetryConfig, firstCall, traceRequest);
+        var spans = GatewayAgentTrace.startSpans(service.telemetryConfig, firstCall, traceRequest,
+                routing(context, context.candidates().getFirst(), null));
         var span = spans.llm();
         GatewayAgentTrace.synthesizeToolSpans(service.telemetryConfig, traceRequest, span);
         var activeCall = new AtomicReference<>(firstCall);
@@ -98,7 +99,8 @@ final class GatewayProxyPolicyExecutor {
         var firstCall = buildCall(service, context, context.candidates().getFirst());
         var traceRequest = new GatewayAgentTrace.TraceRequest(invocation.endpoint(), invocation.userId(),
                 invocation.body(), invocation.sessionId(), invocation.agentName());
-        var spans = GatewayAgentTrace.startSpans(service.telemetryConfig, firstCall, traceRequest);
+        var spans = GatewayAgentTrace.startSpans(service.telemetryConfig, firstCall, traceRequest,
+                routing(context, context.candidates().getFirst(), null));
         var span = spans.llm();
         GatewayAgentTrace.synthesizeToolSpans(service.telemetryConfig, traceRequest, span);
         var activeCall = new AtomicReference<>(firstCall);
@@ -171,18 +173,19 @@ final class GatewayProxyPolicyExecutor {
         var breaker = service.overflowCircuitBreaker();
         boolean overflowAttempted = false;
         int index = 0;
+        String failureReason = null;
 
         while (index < candidates.size()) {
             var attempt = candidates.get(index);
             var call = index == 0 ? activeCall.get() : buildCall(service, context, attempt);
             activeCall.set(call);
-            if (index > 0) GatewayAgentTrace.updateAttempt(span, call);
+            if (index > 0) GatewayAgentTrace.updateAttempt(span, call, routing(context, attempt, failureReason));
             if (attempt.crossPoolOverflow()) overflowAttempted = true;
             try {
                 var upstream = service.execute(call.request(), call.provider());
                 var classification = GatewayUpstreamErrorClassifier.classify(upstream, context.quotaKeywords());
                 if (classification.category() == GatewayUpstreamErrorClassifier.Category.SUCCESS) {
-                    recordSuccess(failover, breaker, context, attempt);
+                    recordSuccess(failover, breaker, context, attempt, failureReason);
                     return new NonStreamingResult(call, upstream, classification, overflowAttempted);
                 }
                 recordFailure(failover, breaker, context, attempt, classification);
@@ -193,6 +196,7 @@ final class GatewayProxyPolicyExecutor {
                 }
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(),
                         "statusCode=" + upstream.statusCode);
+                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
                 index = nextIndex;
             } catch (RuntimeException e) {
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
@@ -201,6 +205,7 @@ final class GatewayProxyPolicyExecutor {
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(), e.getMessage());
+                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
                 index = nextIndex;
             }
         }
@@ -214,12 +219,13 @@ final class GatewayProxyPolicyExecutor {
         var failover = service.modelFailover();
         var breaker = service.overflowCircuitBreaker();
         int index = 0;
+        String failureReason = null;
 
         while (index < candidates.size()) {
             var attempt = candidates.get(index);
             var call = index == 0 ? activeCall.get() : buildCall(service, context, attempt);
             activeCall.set(call);
-            if (index > 0) GatewayAgentTrace.updateAttempt(span, call);
+            if (index > 0) GatewayAgentTrace.updateAttempt(span, call, routing(context, attempt, failureReason));
             var bridge = AnthropicMessagesBridge.active(context.endpoint(), call.provider());
             var emitted = new GatewayProxyAttemptSupport.FirstEventGuard();
             try {
@@ -228,7 +234,7 @@ final class GatewayProxyPolicyExecutor {
                 } else {
                     GatewayProxyAttemptSupport.streamEvents(service, call, channel, span, emitted);
                 }
-                recordSuccess(failover, breaker, context, attempt);
+                recordSuccess(failover, breaker, context, attempt, failureReason);
                 return;
             } catch (RuntimeException e) {
                 // core-ng HTTPClientImpl.sse() discards the error body and only surfaces statusCode=<code>
@@ -241,6 +247,7 @@ final class GatewayProxyPolicyExecutor {
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(), e.getMessage());
+                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
                 index = nextIndex;
             }
         }
@@ -253,16 +260,17 @@ final class GatewayProxyPolicyExecutor {
         var failover = service.modelFailover();
         var breaker = service.overflowCircuitBreaker();
         int index = 0;
+        String failureReason = null;
 
         while (index < candidates.size()) {
             var attempt = candidates.get(index);
             var call = index == 0 ? activeCall.get() : buildCall(service, context, attempt);
             activeCall.set(call);
-            if (index > 0) GatewayAgentTrace.updateAttempt(span, call);
+            if (index > 0) GatewayAgentTrace.updateAttempt(span, call, routing(context, attempt, failureReason));
             var emitted = new GatewayProxyAttemptSupport.FirstEventGuard();
             try {
                 var response = GatewayProxyAttemptSupport.bufferedStream(service, call, span, context.endpoint(), emitted);
-                recordSuccess(failover, breaker, context, attempt);
+                recordSuccess(failover, breaker, context, attempt, failureReason);
                 return response;
             } catch (RuntimeException e) {
                 // core-ng HTTPClientImpl.sse() discards the error body; classify using parsed statusCode / exception type
@@ -273,6 +281,7 @@ final class GatewayProxyPolicyExecutor {
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(), e.getMessage());
+                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
                 index = nextIndex;
             }
         }
@@ -295,7 +304,16 @@ final class GatewayProxyPolicyExecutor {
                 ? rule.overflowTrigger
                 : GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY;
         return new PlanContext(requestBody, requestedModel, endpoint, candidates, policy,
-                quotaKeywords, overflowTrigger, plan.overflowReason(), lease);
+                quotaKeywords, overflowTrigger, plan.overflowReason(), plan.primaryPools(), lease);
+    }
+
+    private GatewayRoutingTrace routing(PlanContext context, PlannedAttempt attempt, String failureReason) {
+        return GatewayRoutingTrace.of(GatewayTrafficPlane.EXTERNAL, attempt, context.primaryPools(),
+                context.overflowReason(), failureReason);
+    }
+
+    private String crossPoolReason(PlannedAttempt next, GatewayUpstreamErrorClassifier.Classification classification) {
+        return next.crossPoolOverflow() ? GatewayUpstreamErrorClassifier.crossPoolReason(classification) : null;
     }
 
     private GatewayUpstreamCall buildCall(GatewayProxyService service, PlanContext context, PlannedAttempt attempt) {
@@ -304,12 +322,13 @@ final class GatewayProxyPolicyExecutor {
     }
 
     private void recordSuccess(GatewayModelFailover failover, GatewayOverflowCircuitBreaker breaker,
-                               PlanContext context, PlannedAttempt attempt) {
+                               PlanContext context, PlannedAttempt attempt, String failureReason) {
         failover.recordSuccess(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId());
         if (attempt.crossPoolOverflow()) {
             breaker.recordOverflowSuccess(context.lease());
             LOGGER.info("gateway proxy cross-pool attempt succeeded, pool={}, provider={}, model={}, stage={}, crossPoolOverflow=true, overflowReason={}",
-                    attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(), context.overflowReason());
+                    attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(),
+                    routing(context, attempt, failureReason).fallbackReason());
         }
     }
 
@@ -338,7 +357,7 @@ final class GatewayProxyPolicyExecutor {
     private record PlanContext(Map<String, Object> requestBody, String requestedModel, GatewayEndpointType endpoint,
                                List<PlannedAttempt> candidates, GatewayRoutingPolicyConfig policy,
                                List<String> quotaKeywords, String overflowTrigger, String overflowReason,
-                               GatewayOverflowCircuitBreaker.OverflowLease lease) {
+                               List<String> primaryPools, GatewayOverflowCircuitBreaker.OverflowLease lease) {
     }
 
     private record NonStreamingResult(GatewayUpstreamCall call, HTTPResponse upstream,

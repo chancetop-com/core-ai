@@ -151,7 +151,8 @@ public class GatewayLLMProvider extends LLMProvider {
                 attemptEndpoint = attempt.responses() ? GatewayModelService.ENDPOINT_RESPONSES : endpoint;
                 var provider = attempt.route().provider();
                 var modelId = modelId(attempt);
-                var target = new AttemptTarget(provider, attempt.route().upstreamModel(), attempt.route().model(), modelId, attemptEndpoint);
+                var target = new AttemptTarget(provider, attempt.route().upstreamModel(), attempt.route().model(), modelId, attemptEndpoint,
+                        GatewayRoutingTrace.legacy(currentPlane(), provider.pool));
                 var response = executeAttempt(request, attemptCallback, target);
                 failover.recordSuccess(GatewayModelFailover.providerKey(provider), modelId);
                 return response;
@@ -175,6 +176,7 @@ public class GatewayLLMProvider extends LLMProvider {
         var provider = target.provider();
         if (hasText(provider.id)) Span.current().setAttribute(GATEWAY_PROVIDER_ID, provider.id);
         if (hasText(target.servedModel())) Span.current().setAttribute(GEN_AI_RESOLVED_MODEL, target.servedModel());
+        if (target.routing() != null) target.routing().apply(Span.current());
         var upstream = upstreamProvider(provider, target.upstreamModel(), target.endpoint());
         request.setEndpoint(target.endpoint());
         if ("gemini".equals(provider.type) && GatewaySupport.isVertexGeminiBaseUrl(provider.baseUrl)) {
@@ -435,6 +437,6 @@ public class GatewayLLMProvider extends LLMProvider {
     }
 
     record AttemptTarget(GatewayProviderConfig provider, String upstreamModel, GatewayModelConfig modelConfig,
-                         String servedModel, String endpoint) {
+                         String servedModel, String endpoint, GatewayRoutingTrace routing) {
     }
 }

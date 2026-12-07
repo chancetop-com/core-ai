@@ -6,7 +6,9 @@ import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.domain.User;
 import ai.core.server.gateway.GatewayModelStore;
+import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.gateway.GatewaySecretProtector;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.user.UserStore;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,7 @@ class SystemSettingsServiceTest {
     private SystemSettingsService service;
     private SystemSettingsStore settings;
     private GatewayModelStore models;
+    private GatewayRoutingEngine routingEngine;
 
     @BeforeEach
     void setUp() {
@@ -39,6 +42,7 @@ class SystemSettingsServiceTest {
         settings = mock(SystemSettingsStore.class);
         var users = mock(UserStore.class);
         models = mock(GatewayModelStore.class);
+        routingEngine = mock(GatewayRoutingEngine.class);
 
         var admin = new User();
         admin.role = "admin";
@@ -47,6 +51,7 @@ class SystemSettingsServiceTest {
         service.systemSettingsStore = settings;
         service.userStore = users;
         service.gatewayModelStore = models;
+        service.gatewayRoutingEngine = routingEngine;
         service.secretProtector = mock(GatewaySecretProtector.class);
     }
 
@@ -102,7 +107,7 @@ class SystemSettingsServiceTest {
         existing.imageGenerationModel = "gemini-3.1-flash-image";
         existing.videoGenerationModel = "bytedance-seedance-2-5";
         when(settings.get("default")).thenReturn(Optional.of(existing));
-        when(models.existsEnabledModel("deepseek-v4-pro")).thenReturn(Boolean.TRUE);
+        when(routingEngine.isRoutableInPlane("deepseek-v4-pro", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.TRUE);
         when(models.existsEnabledModel("gemini-3.1-flash-image")).thenReturn(Boolean.TRUE);
         when(models.existsEnabledModel("bytedance-seedance-2-5")).thenReturn(Boolean.TRUE);
 
@@ -112,12 +117,24 @@ class SystemSettingsServiceTest {
     }
 
     @Test
+    void chatModelOutsideTheAgentPlaneReadsAsUnset() {
+        var existing = new SystemSettings();
+        existing.id = "default";
+        existing.llmModel = "deepseek-v4-pro";
+        when(settings.get("default")).thenReturn(Optional.of(existing));
+        when(routingEngine.isRoutableInPlane("deepseek-v4-pro", GatewayTrafficPlane.AGENT)).thenReturn(Boolean.FALSE);
+
+        assertNull(service.configuredLlmModel());
+    }
+
+    @Test
     void disabledGatewayModelReadsAsUnsetSoAgentsNeverSeeIt() {
         var existing = new SystemSettings();
         existing.id = "default";
         existing.llmModel = "deepseek-v4-pro";
         existing.imageGenerationModel = "gemini-3.1-flash-image";
         when(settings.get("default")).thenReturn(Optional.of(existing));
+        when(routingEngine.isRoutableInPlane(any(), any())).thenReturn(Boolean.FALSE);
         when(models.existsEnabledModel(any())).thenReturn(Boolean.FALSE);
 
         assertNull(service.configuredLlmModel());

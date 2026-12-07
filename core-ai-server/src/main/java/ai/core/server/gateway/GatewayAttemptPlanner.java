@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 
 import static ai.core.server.gateway.GatewaySupport.hasText;
 
@@ -20,7 +21,7 @@ import static ai.core.server.gateway.GatewaySupport.hasText;
  * @author stephen
  */
 final class GatewayAttemptPlanner {
-    static final String OVERFLOW_REASON_MISSING_MODEL_DIRECT = "missing_model_direct";
+    static final String OVERFLOW_REASON_MISSING_MODEL_DIRECT = GatewayRoutingConstants.FALLBACK_REASON_MISSING_MODEL_DIRECT;
 
     static boolean isPolicyActiveFor(GatewayRoutingPolicyConfig policy, GatewayEndpointType endpoint) {
         if (policy == null || !Boolean.TRUE.equals(policy.enabled) || endpoint == null) return false;
@@ -84,6 +85,28 @@ final class GatewayAttemptPlanner {
             }
         }
         return buildPrimaryHitPlan(context, primary);
+    }
+
+    /**
+     * Chat-capable candidates a plane can route, resolved the same way a request is: the primary pools, plus
+     * the overflow pools when the plane lets a model missing from them go straight there. Model catalogs are
+     * built from this, so a listed model is never rejected at call time.
+     */
+    List<PlannedAttempt> chatCandidates(GatewayRoutingEngine.Snapshot snapshot, GatewayTrafficPlane plane) {
+        var rule = findRule(snapshot.policy(), plane);
+        if (rule == null || rule.primaryPools == null || rule.primaryPools.isEmpty()) return List.of();
+        var officialCanonical = GatewayPoolCatalog.officialCanonicalModels(snapshot);
+        Predicate<GatewayModelConfig> chat = model -> GatewayRouteSupport.supportsEndpoint(model, GatewayEndpointType.CHAT_COMPLETIONS)
+                || GatewayRouteSupport.supportsEndpoint(model, GatewayEndpointType.RESPONSES);
+        var candidates = new ArrayList<>(GatewayPoolCatalog.allPoolCandidates(snapshot, officialCanonical,
+                List.copyOf(rule.primaryPools), chat, AttemptStage.PRIMARY_POOL));
+        var overflowPools = rule.overflowPools == null ? List.<String>of() : List.copyOf(rule.overflowPools);
+        if (plane == GatewayTrafficPlane.EXTERNAL && !overflowPools.isEmpty()
+                && GatewayRoutingConstants.MISSING_MODEL_ALLOW_OFFICIAL_DIRECT.equals(rule.missingModelPolicy)) {
+            candidates.addAll(GatewayPoolCatalog.allPoolCandidates(snapshot, officialCanonical, overflowPools, chat,
+                    AttemptStage.CROSS_POOL_OVERFLOW));
+        }
+        return GatewayPoolCatalog.deduplicate(candidates);
     }
 
     String defaultChatModelId(GatewayRoutingEngine.Snapshot snapshot, GatewayTrafficPlane plane) {

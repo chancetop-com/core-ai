@@ -81,6 +81,7 @@ final class IngestTraceHelper {
         trace.model = representative.model;
         trace.resolvedModel = resolveResolvedModel(representative);
         trace.providerId = attr(representative.attributes, TraceAttribute.GATEWAY_PROVIDER_ID);
+        TraceRoutingFields.applyToTrace(trace, representative.attributes);
         trace.sessionId = representative.attributes != null ? representative.attributes.get("session.id") : null;
         trace.userId = IngestService.resolveUserId(authUserId, representative.attributes);
         trace.source = source;

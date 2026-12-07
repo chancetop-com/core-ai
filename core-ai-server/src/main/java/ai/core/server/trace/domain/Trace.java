@@ -23,6 +23,18 @@ public class Trace {
     // null when the request was served by the alias itself or the producer did not report it
     public String resolvedModel;
 
+    // gateway traffic plane and pool that served this trace's LLM calls, plus cross-pool overflow
+    // metadata; null for traces that never went through the gateway
+    public String trafficPlane;
+
+    public String routingPool;
+
+    public String requestedPool;
+
+    public Boolean crossPoolFallback;
+
+    public String fallbackReason;
+
     public String type;       // agent | llm_call | external
 
     public String source;     // chat | test | api | a2a | scheduled | workflow | llm_test | llm_api | gateway | external | cli | desktop

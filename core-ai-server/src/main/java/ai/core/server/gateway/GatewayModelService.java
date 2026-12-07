@@ -120,9 +120,13 @@ public class GatewayModelService {
         return response;
     }
 
-    public ListGatewayAvailableModelsResponse listAvailable() {
+    /**
+     * Models the server-side agent runtime can route. A null plane keeps the unfiltered catalog for
+     * administrative views that need to see every registered model.
+     */
+    public ListGatewayAvailableModelsResponse listAvailable(GatewayTrafficPlane plane) {
         var response = new ListGatewayAvailableModelsResponse();
-        response.models = gatewayRoutingEngine.availableModels();
+        response.models = gatewayRoutingEngine.availableModels(plane);
         return response;
     }
 

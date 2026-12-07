@@ -26,6 +26,21 @@ public class PgTraceRow {
     @Column(name = "provider_id")
     public String providerId;
 
+    @Column(name = "traffic_plane")
+    public String trafficPlane;
+
+    @Column(name = "routing_pool")
+    public String routingPool;
+
+    @Column(name = "requested_pool")
+    public String requestedPool;
+
+    @Column(name = "cross_pool_fallback")
+    public Boolean crossPoolFallback;
+
+    @Column(name = "fallback_reason")
+    public String fallbackReason;
+
     @Column(name = "type")
     public String type;
 

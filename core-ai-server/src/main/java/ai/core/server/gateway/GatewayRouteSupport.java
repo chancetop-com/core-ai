@@ -36,6 +36,14 @@ final class GatewayRouteSupport {
         return new GatewayRoute(route.provider(), route.model().upstreamModel, route.model());
     }
 
+    /** Whether any registered route answers this requested model (bare modelId or provider-prefixed form). */
+    static boolean matchesAny(String requestedModel, List<GatewayRoutingEngine.RegisteredGatewayModel> routes) {
+        if (!hasText(requestedModel)) return false;
+        return routes.stream().anyMatch(route -> requestedModel.equals(route.model().modelId)
+                || hasText(route.provider().modelPrefix)
+                && requestedModel.equals(route.provider().modelPrefix + route.model().modelId));
+    }
+
     static boolean supportsEndpoint(GatewayModelConfig model, GatewayEndpointType endpoint) {
         if (endpoint == GatewayEndpointType.DECISION) return model.endpointTypes != null && model.endpointTypes.contains(endpoint.id);
         if (model.endpointTypes == null || model.endpointTypes.isEmpty()) return true;

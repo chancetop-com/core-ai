@@ -23,6 +23,7 @@ final class GatewayAgentTrace {
     private static final AttributeKey<String> GEN_AI_OPERATION_NAME = AttributeKey.stringKey("gen_ai.operation.name");
     private static final AttributeKey<String> GEN_AI_SYSTEM = AttributeKey.stringKey("gen_ai.system");
     private static final AttributeKey<String> GEN_AI_REQUEST_MODEL = AttributeKey.stringKey("gen_ai.request.model");
+    private static final AttributeKey<String> GEN_AI_RESOLVED_MODEL = AttributeKey.stringKey("gen_ai.resolved_model");
     private static final AttributeKey<String> USER_ID = AttributeKey.stringKey("user.id");
     private static final AttributeKey<String> SESSION_ID = AttributeKey.stringKey("session.id");
     private static final AttributeKey<String> CLIENT_TYPE = AttributeKey.stringKey("client.type");
@@ -34,7 +35,8 @@ final class GatewayAgentTrace {
     private static final int MAX_TOOL_ARGUMENTS_LENGTH = 4000;
     private static final int MAX_TOOL_RESULT_LENGTH = 8000;
 
-    static GatewaySpanRoot startSpans(TelemetryConfig telemetry, GatewayUpstreamCall call, TraceRequest request) {
+    static GatewaySpanRoot startSpans(TelemetryConfig telemetry, GatewayUpstreamCall call, TraceRequest request,
+                                      GatewayRoutingTrace routing) {
         if (telemetry == null || !telemetry.isEnabled()) {
             var noop = OpenTelemetry.noop().getTracer("core-ai-server").spanBuilder("gateway").startSpan();
             return new GatewaySpanRoot(noop, noop);
@@ -56,9 +58,11 @@ final class GatewayAgentTrace {
                 .setAttribute(CLIENT_TYPE, "gateway")
                 .setAttribute(LANGFUSE_OBSERVATION_TYPE, "generation")
                 .setAttribute(GEN_AI_SYSTEM, call.provider().type)
-                .setAttribute(GEN_AI_REQUEST_MODEL, call.upstreamModel())
+                .setAttribute(GEN_AI_REQUEST_MODEL, requestedModel(call))
+                .setAttribute(GEN_AI_RESOLVED_MODEL, call.upstreamModel())
                 .setAttribute(LANGFUSE_INPUT, new String(request.body(), StandardCharsets.UTF_8));
         if (GatewaySupport.hasText(call.provider().id)) spanBuilder.setAttribute(GATEWAY_PROVIDER_ID, call.provider().id);
+        if (routing != null) routing.apply(spanBuilder);
         if (request.endpoint() == GatewayEndpointType.CHAT_COMPLETIONS || request.endpoint() == GatewayEndpointType.RESPONSES
                 || request.endpoint() == GatewayEndpointType.MESSAGES) {
             spanBuilder.setAttribute(GEN_AI_OPERATION_NAME, "chat");
@@ -69,11 +73,18 @@ final class GatewayAgentTrace {
         return new GatewaySpanRoot(root != null ? root : llm, llm);
     }
 
-    static void updateAttempt(Span llmSpan, GatewayUpstreamCall call) {
+    static void updateAttempt(Span llmSpan, GatewayUpstreamCall call, GatewayRoutingTrace routing) {
         if (llmSpan == null || !llmSpan.getSpanContext().isValid() || call == null) return;
         llmSpan.setAttribute(GEN_AI_SYSTEM, call.provider().type);
-        llmSpan.setAttribute(GEN_AI_REQUEST_MODEL, call.upstreamModel());
+        llmSpan.setAttribute(GEN_AI_REQUEST_MODEL, requestedModel(call));
+        llmSpan.setAttribute(GEN_AI_RESOLVED_MODEL, call.upstreamModel());
         if (GatewaySupport.hasText(call.provider().id)) llmSpan.setAttribute(GATEWAY_PROVIDER_ID, call.provider().id);
+        if (routing != null) routing.apply(llmSpan);
+    }
+
+    /** The alias the caller asked for, which stays stable while failover moves the call between routes. */
+    private static String requestedModel(GatewayUpstreamCall call) {
+        return GatewaySupport.hasText(call.requestedModel()) ? call.requestedModel() : call.upstreamModel();
     }
 
     static void synthesizeToolSpans(TelemetryConfig telemetry, TraceRequest request, Span llmSpan) {

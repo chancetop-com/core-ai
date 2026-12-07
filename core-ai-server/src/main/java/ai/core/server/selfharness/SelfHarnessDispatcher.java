@@ -305,7 +305,7 @@ public class SelfHarnessDispatcher {
         var params = (Map<String, Object>) JSON.fromJSON(Map.class, args);
         var endpointType = stringParam(params, "endpoint_type");
         var keyword = stringParam(params, "keyword");
-        var models = gatewayRoutingEngine.availableModels().stream()
+        var models = gatewayRoutingEngine.availableModels(GatewayTrafficPlane.AGENT).stream()
                 .filter(model -> matchesEndpoint(model, endpointType) && matchesKeyword(model, keyword))
                 .map(this::modelRow)
                 .toList();

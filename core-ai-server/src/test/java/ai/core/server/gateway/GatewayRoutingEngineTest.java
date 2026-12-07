@@ -8,6 +8,7 @@ import ai.core.tool.tools.MediaModelHint;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -420,10 +421,159 @@ class GatewayRoutingEngineTest {
         assertNull(engine.registeredRoute("shared-alias"));
     }
 
+    @Test
+    void planeCatalogsOnlyListModelsThePlaneCanRoute() {
+        var engine = pooledEngine();
+
+        assertEquals(List.of("official-chat"),
+                engine.availableModels(GatewayTrafficPlane.AGENT).stream().map(view -> view.modelId).toList());
+        // EXTERNAL reaches the coding pool, plus the official pool for models missing from it
+        assertEquals(List.of("coding-chat", "official-chat"),
+                engine.availableModels(GatewayTrafficPlane.EXTERNAL).stream().map(view -> view.modelId).toList());
+        assertEquals(List.of("coding-chat", "official-chat"),
+                engine.availableModels(null).stream().map(view -> view.modelId).toList());
+    }
+
+    @Test
+    void planeCatalogsKeepEveryModelWhileThePolicyIsDisabled() {
+        var engine = pooledEngine();
+        var disabled = GatewayRoutingPolicyService.defaultPolicyConfig();
+        disabled.enabled = Boolean.FALSE;
+        engine.policyStore.save(disabled);
+        engine.invalidate();
+
+        assertEquals(List.of("coding-chat", "official-chat"),
+                engine.availableModels(GatewayTrafficPlane.AGENT).stream().map(view -> view.modelId).toList());
+    }
+
+    @Test
+    void uniqueRouteForPlaneResolvesASingleProviderRoute() {
+        var engine = pooledEngine();
+
+        var resolution = engine.uniqueRouteForPlane("coding-chat", GatewayTrafficPlane.EXTERNAL);
+
+        assertTrue(resolution.routable());
+        assertEquals("coding-1", resolution.route().provider().id);
+        assertEquals("coding-chat", resolution.route().upstreamModel());
+    }
+
+    @Test
+    void uniqueRouteForPlaneIsAmbiguousWhenThePlaneCanOverflow() {
+        // coding-chat also exists in the official pool, so EXTERNAL can serve it two ways
+        var engine = pooledEngine(List.of(pooledModel("coding-chat", "coding-1", 100),
+                pooledModel("coding-chat", "official-1", 200)));
+
+        var resolution = engine.uniqueRouteForPlane("coding-chat", GatewayTrafficPlane.EXTERNAL);
+
+        assertTrue(resolution.routable());
+        assertNull(resolution.route());
+    }
+
+    @Test
+    void uniqueRouteForPlaneIsAmbiguousWhenChatAndResponsesDisagree() {
+        // absent from the coding pool, so both endpoints fall through to the official pool, where chat and
+        // responses are served by different providers; a client-reported span does not name the endpoint
+        var coding = provider(null);
+        coding.id = "coding-1";
+        coding.name = "neolink";
+        coding.pool = GatewayRoutingConstants.POOL_CODING;
+        coding.poolPriority = 10L;
+
+        var officialChat = provider(null);
+        officialChat.id = "official-1";
+        officialChat.name = "official";
+        officialChat.pool = GatewayRoutingConstants.POOL_OFFICIAL;
+        officialChat.poolPriority = 100L;
+
+        var officialResponses = provider(null);
+        officialResponses.id = "official-2";
+        officialResponses.name = "official-2";
+        officialResponses.pool = GatewayRoutingConstants.POOL_OFFICIAL;
+        officialResponses.poolPriority = 110L;
+
+        var responsesModel = pooledModel("split-chat", "official-2", 300);
+        responsesModel.endpointTypes = List.of("responses");
+
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.TRUE;
+
+        var engine = new GatewayRoutingEngine();
+        engine.providerStore = GatewayStoreTestSupport.providerStore(List.of(coding, officialChat, officialResponses));
+        engine.modelStore = GatewayStoreTestSupport.modelStore(List.of(pooledModel("split-chat", "official-1", 200), responsesModel));
+        engine.policyStore = GatewayStoreTestSupport.policyStore(policy);
+
+        var resolution = engine.uniqueRouteForPlane("split-chat", GatewayTrafficPlane.EXTERNAL);
+
+        assertTrue(resolution.routable());
+        assertNull(resolution.route());
+    }
+
+    @Test
+    void uniqueRouteForPlaneReportsModelsThePlaneCannotServe() {
+        var engine = pooledEngine();
+
+        var agent = engine.uniqueRouteForPlane("coding-chat", GatewayTrafficPlane.AGENT);
+        assertFalse(agent.routable());
+        assertNull(agent.route());
+
+        var unknown = engine.uniqueRouteForPlane("never-registered", GatewayTrafficPlane.EXTERNAL);
+        assertFalse(unknown.routable());
+        assertNull(unknown.route());
+    }
+
+    @Test
+    void isRoutableInPlaneFollowsThePlanePools() {
+        var engine = pooledEngine();
+
+        assertTrue(engine.isRoutableInPlane("official-chat", GatewayTrafficPlane.AGENT));
+        assertFalse(engine.isRoutableInPlane("coding-chat", GatewayTrafficPlane.AGENT));
+        assertTrue(engine.isRoutableInPlane("coding-chat", GatewayTrafficPlane.EXTERNAL));
+        assertFalse(engine.isRoutableInPlane("never-registered", GatewayTrafficPlane.EXTERNAL));
+    }
+
+    private GatewayRoutingEngine pooledEngine() {
+        return pooledEngine(List.of());
+    }
+
+    /** coding pool primary for EXTERNAL, official pool for AGENT, with the policy enabled. */
+    private GatewayRoutingEngine pooledEngine(List<GatewayModelConfig> extraModels) {
+        var coding = provider(null);
+        coding.id = "coding-1";
+        coding.name = "neolink";
+        coding.pool = GatewayRoutingConstants.POOL_CODING;
+        coding.poolPriority = 10L;
+
+        var official = provider(null);
+        official.id = "official-1";
+        official.name = "official";
+        official.pool = GatewayRoutingConstants.POOL_OFFICIAL;
+        official.poolPriority = 100L;
+
+        var models = new ArrayList<GatewayModelConfig>();
+        models.add(pooledModel("coding-chat", coding.id, 100));
+        models.add(pooledModel("official-chat", official.id, 200));
+        models.addAll(extraModels);
+
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.TRUE;
+
+        var engine = new GatewayRoutingEngine();
+        engine.providerStore = GatewayStoreTestSupport.providerStore(List.of(coding, official));
+        engine.modelStore = GatewayStoreTestSupport.modelStore(models);
+        engine.policyStore = GatewayStoreTestSupport.policyStore(policy);
+        return engine;
+    }
+
+    private GatewayModelConfig pooledModel(String modelId, String providerId, long priority) {
+        var model = model(modelId, false, priority);
+        model.id = modelId + "-" + providerId;
+        model.providerId = providerId;
+        return model;
+    }
+
     private GatewayRoutingEngine engine(List<GatewayModelConfig> models) {
         return engine(models, null);
     }
-
     @SuppressWarnings("unchecked")
     private GatewayRoutingEngine engine(List<GatewayModelConfig> models, String modelPrefix) {
         var engine = new GatewayRoutingEngine();

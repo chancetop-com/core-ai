@@ -37,6 +37,9 @@ public class TraceUpdate {
     public String model;
     // provider that actually served the call; set only when known (gateway-routed traces)
     public String providerId;
+    // true once any span of the trace crossed pools; never cleared, so a later non-overflow span
+    // cannot hide that the trace needed an overflow attempt
+    public Boolean crossPoolFallback;
     public Map<String, String> metadata;
     // write the identity columns even when null, used when the root span replaces a provisional trace
     public boolean writeIdentityNulls;

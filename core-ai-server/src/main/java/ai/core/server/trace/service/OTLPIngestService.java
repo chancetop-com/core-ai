@@ -126,6 +126,7 @@ public class OTLPIngestService {
         trace.model = attrs.get("gen_ai.request.model");
         trace.resolvedModel = attrs.get(TraceAttribute.GEN_AI_RESOLVED_MODEL);
         trace.providerId = attrs.get(TraceAttribute.GATEWAY_PROVIDER_ID);
+        TraceRoutingFields.applyToTrace(trace, attrs);
         trace.source = resolveSource(attrs, trace.sessionId);
         trace.type = resolveType(trace.source, attrs, resourceAttrs);
         trace.status = TraceStatus.RUNNING;
@@ -163,6 +164,7 @@ public class OTLPIngestService {
         span.model = attrs.get("gen_ai.request.model");
         span.resolvedModel = attrs.get(TraceAttribute.GEN_AI_RESOLVED_MODEL);
         span.providerId = attrs.get(TraceAttribute.GATEWAY_PROVIDER_ID);
+        TraceRoutingFields.applyToSpan(span, attrs);
         span.input = OTLPParseHelper.resolveInput(attrs);
         span.output = OTLPParseHelper.resolveOutput(attrs);
         span.durationMs = endMs - startMs;
@@ -194,8 +196,7 @@ public class OTLPIngestService {
         if (span.model != null && !span.model.isEmpty()) {
             backfillTraceModel(traceId, span.model);
         }
-        TraceIdentity.backfillProvider(traceStore, traceId, span.providerId);
-        TraceIdentity.backfillResolvedModel(traceStore, traceId, span.resolvedModel);
+        TraceIdentity.backfillSpanGateway(traceStore, traceId, span.providerId, span.resolvedModel, attrs);
         // Increment trace token/cost totals atomically instead of reloading all spans
         incrementTraceTokens(traceId, span);
         // NOTE: quota accounting no longer happens here. Span-level user attribution is unreliable
@@ -309,6 +310,7 @@ public class OTLPIngestService {
         trace.model = attrs.get("gen_ai.request.model");
         trace.resolvedModel = attrs.get(TraceAttribute.GEN_AI_RESOLVED_MODEL);
         trace.providerId = attrs.get(TraceAttribute.GATEWAY_PROVIDER_ID);
+        TraceRoutingFields.applyToTrace(trace, attrs);
         trace.source = resolveSource(attrs, trace.sessionId);
         trace.type = resolveType(trace.source, attrs, resourceAttrs);
         trace.status = OTLPParseHelper.mapTraceStatus(protoSpan.getStatus().getCode(), attrs);

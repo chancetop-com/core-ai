@@ -23,15 +23,16 @@ import java.util.Map;
  */
 public class PgTraceStore implements TraceStore {
     private static final String TABLE = "app.traces";
-    private static final String COLUMNS = "id, trace_id, name, model, resolved_model, provider_id, type, source, agent_name, agent_id, session_id, "
+    private static final String COLUMNS = "id, trace_id, name, model, resolved_model, provider_id, traffic_plane, routing_pool, "
+        + "requested_pool, cross_pool_fallback, fallback_reason, type, source, agent_name, agent_id, session_id, "
         + "user_id, status, error_message, input, output, metadata::text AS metadata, input_tokens, output_tokens, "
         + "total_tokens, cached_tokens, cost_usd, duration_ms, started_at, completed_at, created_at, updated_at";
     private static final String SELECT = "SELECT " + COLUMNS + " FROM " + TABLE;
-    private static final String INSERT_COLUMNS = " (id, trace_id, name, model, resolved_model, provider_id, type, source, agent_name, agent_id, "
+    private static final String INSERT_COLUMNS = " (id, trace_id, name, model, resolved_model, provider_id, traffic_plane, routing_pool, "
+        + "requested_pool, cross_pool_fallback, fallback_reason, type, source, agent_name, agent_id, "
         + "session_id, user_id, status, error_message, input, output, metadata, input_tokens, output_tokens, "
         + "total_tokens, cached_tokens, cost_usd, duration_ms, started_at, completed_at, created_at, updated_at) ";
-    private static final String INSERT_VALUES = " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, "
-        + "?, ?, ?, ?, ?, ?)";
+    private static final String INSERT_VALUES = " VALUES (" + placeholders(21) + ", ?::jsonb, " + placeholders(10) + ")";
     private static final String INSERT = "INSERT INTO " + TABLE + INSERT_COLUMNS + INSERT_VALUES;
     private static final String INSERT_IF_ABSENT = INSERT + " ON CONFLICT DO NOTHING";
     private static final int DELETE_BATCH_SIZE = 500;
@@ -44,6 +45,11 @@ public class PgTraceStore implements TraceStore {
         trace.model = row.model;
         trace.resolvedModel = row.resolvedModel;
         trace.providerId = row.providerId;
+        trace.trafficPlane = row.trafficPlane;
+        trace.routingPool = row.routingPool;
+        trace.requestedPool = row.requestedPool;
+        trace.crossPoolFallback = row.crossPoolFallback;
+        trace.fallbackReason = row.fallbackReason;
         trace.type = row.type;
         trace.source = row.source;
         trace.agentName = row.agentName;
@@ -78,7 +84,9 @@ public class PgTraceStore implements TraceStore {
 
     private static Object[] params(Trace trace) {
         return new Object[]{
-            trace.id, trace.traceId, trace.name, trace.model, trace.resolvedModel, trace.providerId, trace.type, trace.source, trace.agentName, trace.agentId,
+            trace.id, trace.traceId, trace.name, trace.model, trace.resolvedModel, trace.providerId,
+            trace.trafficPlane, trace.routingPool, trace.requestedPool, trace.crossPoolFallback, trace.fallbackReason,
+            trace.type, trace.source, trace.agentName, trace.agentId,
             trace.sessionId, trace.userId, status(trace.status), JsonSanitizer.text(trace.errorMessage),
             JsonSanitizer.text(trace.input), JsonSanitizer.text(trace.output),
             trace.metadata != null ? JsonUtil.toJson(trace.metadata) : null,
@@ -142,6 +150,7 @@ public class PgTraceStore implements TraceStore {
         if (update.agentId != null || update.writeIdentityNulls) set(sets, params, "agent_id", update.agentId);
         if (update.model != null) set(sets, params, "model", update.model);
         if (update.providerId != null) set(sets, params, "provider_id", update.providerId);
+        if (Boolean.TRUE.equals(update.crossPoolFallback)) set(sets, params, "cross_pool_fallback", Boolean.TRUE);
         if (update.metadata != null) {
             sets.add("metadata = ?::jsonb");
             params.add(JsonUtil.toJson(update.metadata));
@@ -341,6 +350,10 @@ public class PgTraceStore implements TraceStore {
             case AGENT_NAME -> "agent_name";
             case PROVIDER_ID -> "provider_id";
             case RESOLVED_MODEL -> "resolved_model";
+            case TRAFFIC_PLANE -> "traffic_plane";
+            case ROUTING_POOL -> "routing_pool";
+            case REQUESTED_POOL -> "requested_pool";
+            case FALLBACK_REASON -> "fallback_reason";
         };
     }
 

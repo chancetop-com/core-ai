@@ -54,22 +54,25 @@ final class GatewayPolicyAttemptExecutor {
         var candidates = filterSupportedCandidates(plan.orderedAttempts(), request);
         var settings = policySettings(plane);
         var attemptEndpoint = resolved.responses() ? GatewayModelService.ENDPOINT_RESPONSES : endpoint;
-        var state = new ExecutionState(provider, candidates, settings, plane, plan.overflowReason(), attemptEndpoint, lease);
+        var state = new ExecutionState(provider, candidates, settings, plane, plan.overflowReason(), plan.primaryPools(),
+                attemptEndpoint, lease);
         var snapshot = candidates.size() > 1 ? GatewayModelFailover.RequestSnapshot.capture(request) : null;
         var originalModel = request.model;
         var originalEndpoint = request.getEndpoint();
 
         int index = 0;
+        String failureReason = null;
         while (index < candidates.size()) {
             var tracking = snapshot == null ? null : new GatewayModelFailover.OutputTrackingCallback(callback, request.isPassthrough());
             var attemptCallback = tracking == null ? callback : tracking;
             try {
                 if (snapshot != null) snapshot.restore(request);
-                return invokeCandidate(request, attemptCallback, state, index);
+                return invokeCandidate(request, attemptCallback, state, index, failureReason);
             } catch (RuntimeException e) {
-                var nextIndex = handleFailure(state, index, e, callback, tracking);
-                if (nextIndex < 0) throw e;
-                index = nextIndex;
+                var outcome = handleFailure(state, index, e, callback, tracking);
+                if (outcome.nextIndex() < 0) throw e;
+                index = outcome.nextIndex();
+                failureReason = outcome.crossPoolReason();
             } finally {
                 request.model = originalModel;
                 request.setEndpoint(originalEndpoint);
@@ -79,25 +82,26 @@ final class GatewayPolicyAttemptExecutor {
     }
 
     private CompletionResponse invokeCandidate(CompletionRequest request, StreamingCallback attemptCallback,
-                                               ExecutionState state, int index) {
+                                               ExecutionState state, int index, String failureReason) {
         var attempt = state.candidates().get(index);
         LOGGER.debug("gateway attempt executing, plane={}, pool={}, provider={}, model={}, upstream={}, stage={}, crossPoolOverflow={}, attempt={}/{}",
                 state.plane().wireName(), attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.upstreamModel(),
                 attempt.stage(), attempt.crossPoolOverflow(), index + 1, state.candidates().size());
+        var routing = GatewayRoutingTrace.of(state.plane(), attempt, state.primaryPools(), state.overflowReason(), failureReason);
         var target = new GatewayLLMProvider.AttemptTarget(attempt.provider(), attempt.upstreamModel(),
-                attempt.modelConfig(), attempt.modelId(), state.attemptEndpoint());
+                attempt.modelConfig(), attempt.modelId(), state.attemptEndpoint(), routing);
         var response = state.provider().executeAttempt(request, attemptCallback, target);
         failover.recordSuccess(GatewayModelFailover.providerKey(attempt.provider()), attempt.modelId());
         if (state.plane() == GatewayTrafficPlane.EXTERNAL && attempt.crossPoolOverflow()) {
             overflowCircuitBreaker.recordOverflowSuccess(state.lease());
             LOGGER.info("gateway cross-pool attempt succeeded, plane={}, pool={}, provider={}, model={}, stage={}, crossPoolOverflow=true, overflowReason={}",
-                    state.plane().wireName(), attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(), state.overflowReason());
+                    state.plane().wireName(), attempt.pool(), attempt.provider().name, attempt.modelId(), attempt.stage(), routing.fallbackReason());
         }
         return response;
     }
 
-    private int handleFailure(ExecutionState state, int index, RuntimeException error,
-                              StreamingCallback callback, GatewayModelFailover.OutputTrackingCallback tracking) {
+    private FailureOutcome handleFailure(ExecutionState state, int index, RuntimeException error,
+                                         StreamingCallback callback, GatewayModelFailover.OutputTrackingCallback tracking) {
         var attempt = state.candidates().get(index);
         var classification = GatewayUpstreamErrorClassifier.classify(error, state.settings().quotaKeywords());
         if (classification.shouldRecordCooldown()) {
@@ -106,18 +110,18 @@ final class GatewayPolicyAttemptExecutor {
         if (state.plane() == GatewayTrafficPlane.EXTERNAL && attempt.crossPoolOverflow() && classification.isQuota()) {
             overflowCircuitBreaker.recordOverflowQuotaFailure(state.lease(), state.settings().policy());
         }
-        if (tracking != null && tracking.outputEmitted() || callback.isCancelled()) return -1;
+        if (tracking != null && tracking.outputEmitted() || callback.isCancelled()) return new FailureOutcome(-1, null);
         var nextIndex = GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(
                 state.candidates(), index, classification, state.settings().overflowTrigger(), state.plane());
-        if (nextIndex >= 0) {
-            var next = state.candidates().get(nextIndex);
-            LOGGER.warn("gateway attempt failed before producing output, switching candidate, plane={}, fromPool={}, toPool={}, "
-                            + "model={}, toModel={}, fromStage={}, toStage={}, crossPoolOverflow={}, attempt={}/{}, endpoint={}, error={}",
-                    state.plane().wireName(), attempt.pool(), next.pool(), attempt.modelId(), next.modelId(),
-                    attempt.stage(), next.stage(), next.crossPoolOverflow(), index + 1, state.candidates().size(),
-                    state.attemptEndpoint(), error.getMessage());
-        }
-        return nextIndex;
+        if (nextIndex < 0) return new FailureOutcome(-1, null);
+        var next = state.candidates().get(nextIndex);
+        var crossPoolReason = next.crossPoolOverflow() ? GatewayUpstreamErrorClassifier.crossPoolReason(classification) : null;
+        LOGGER.warn("gateway attempt failed before producing output, switching candidate, plane={}, fromPool={}, toPool={}, "
+                        + "model={}, toModel={}, fromStage={}, toStage={}, crossPoolOverflow={}, attempt={}/{}, endpoint={}, reason={}, error={}",
+                state.plane().wireName(), attempt.pool(), next.pool(), attempt.modelId(), next.modelId(),
+                attempt.stage(), next.stage(), next.crossPoolOverflow(), index + 1, state.candidates().size(),
+                state.attemptEndpoint(), crossPoolReason, error.getMessage());
+        return new FailureOutcome(nextIndex, crossPoolReason);
     }
 
     private PolicySettings policySettings(GatewayTrafficPlane plane) {
@@ -173,8 +177,11 @@ final class GatewayPolicyAttemptExecutor {
     }
 
     private record ExecutionState(GatewayLLMProvider provider, List<PlannedAttempt> candidates, PolicySettings settings,
-                                  GatewayTrafficPlane plane, String overflowReason, String attemptEndpoint,
-                                  GatewayOverflowCircuitBreaker.OverflowLease lease) {
+                                  GatewayTrafficPlane plane, String overflowReason, List<String> primaryPools,
+                                  String attemptEndpoint, GatewayOverflowCircuitBreaker.OverflowLease lease) {
+    }
+
+    private record FailureOutcome(int nextIndex, String crossPoolReason) {
     }
 
     private record ResolvedPolicyPlan(GatewayAttemptPlan plan, boolean responses) {

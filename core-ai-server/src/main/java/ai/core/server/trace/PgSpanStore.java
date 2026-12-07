@@ -24,17 +24,19 @@ import java.util.Set;
  */
 public class PgSpanStore implements SpanStore {
     private static final String TABLE = "app.spans";
-    private static final String COLUMNS = "id, trace_id, user_id, span_id, parent_span_id, name, type, model, resolved_model, provider_id, status, "
+    private static final String COLUMNS = "id, trace_id, user_id, span_id, parent_span_id, name, type, model, resolved_model, provider_id, "
+        + "traffic_plane, routing_pool, requested_pool, cross_pool_fallback, fallback_reason, status, "
         + "tool_call_id, input_tokens, output_tokens, cached_tokens, reasoning_tokens, cost_usd, cost_source, pricing_model_id, "
         + "input_price_per_1m_tokens, output_price_per_1m_tokens, duration_ms, ttft_ms, first_content_ms, error_message, "
         + "attributes::text AS attributes, started_at, completed_at, created_at";
     private static final String SELECT = "SELECT " + COLUMNS + " FROM " + TABLE;
     private static final String SELECT_WITH_PAYLOAD = "SELECT " + COLUMNS + ", input, output FROM " + TABLE;
     private static final String INSERT = "INSERT INTO " + TABLE + " (id, trace_id, user_id, span_id, parent_span_id, name, "
-        + "type, model, resolved_model, provider_id, status, tool_call_id, input, output, input_tokens, output_tokens, cached_tokens, "
+        + "type, model, resolved_model, provider_id, traffic_plane, routing_pool, requested_pool, cross_pool_fallback, fallback_reason, "
+        + "status, tool_call_id, input, output, input_tokens, output_tokens, cached_tokens, "
         + "reasoning_tokens, cost_usd, cost_source, pricing_model_id, input_price_per_1m_tokens, output_price_per_1m_tokens, "
         + "duration_ms, ttft_ms, first_content_ms, error_message, attributes, started_at, completed_at, created_at) ";
-    private static final String INSERT_VALUES = "VALUES (" + placeholders(27) + ", ?::jsonb, " + placeholders(3) + ")";
+    private static final String INSERT_VALUES = "VALUES (" + placeholders(32) + ", ?::jsonb, " + placeholders(3) + ")";
     private static final int DELETE_BATCH_SIZE = 500;
     private static final int BULK_SIZE = 200;
     private static final long BULK_PAYLOAD_BYTES = 8L * 1024 * 1024;
@@ -61,6 +63,11 @@ public class PgSpanStore implements SpanStore {
         span.model = row.model;
         span.resolvedModel = row.resolvedModel;
         span.providerId = row.providerId;
+        span.trafficPlane = row.trafficPlane;
+        span.routingPool = row.routingPool;
+        span.requestedPool = row.requestedPool;
+        span.crossPoolFallback = row.crossPoolFallback;
+        span.fallbackReason = row.fallbackReason;
         span.status = row.status != null ? SpanStatus.valueOf(row.status) : null;
         span.toolCallId = row.toolCallId;
         span.input = row.input;
@@ -96,6 +103,7 @@ public class PgSpanStore implements SpanStore {
     private static Object[] params(Span span) {
         return new Object[]{
             span.id, span.traceId, span.userId, span.spanId, span.parentSpanId, span.name, type(span.type), span.model, span.resolvedModel, span.providerId,
+            span.trafficPlane, span.routingPool, span.requestedPool, span.crossPoolFallback, span.fallbackReason,
             span.status != null ? span.status.name() : null, span.toolCallId, JsonSanitizer.text(span.input),
             JsonSanitizer.text(span.output), span.inputTokens, span.outputTokens, span.cachedTokens,
             span.reasoningTokens, span.costUsd,

@@ -1,5 +1,6 @@
 package ai.core.server.gateway;
 
+import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.trace.service.OTLPIngestService;
@@ -599,7 +600,12 @@ class GatewayProxyServiceTest {
             var recorded = spanAttributes(protoSpan);
             assertEquals("gateway.chat.completions", protoSpan.getName());
             assertEquals("gateway", recorded.get("client.type"));
-            assertEquals("deepseek-chat", recorded.get("gen_ai.request.model"));
+            // the alias the caller asked for stays on the span; the upstream name is the resolved model
+            assertEquals("deepseek/deepseek-chat", recorded.get("gen_ai.request.model"));
+            assertEquals("deepseek-chat", recorded.get("gen_ai.resolved_model"));
+            assertEquals("external", recorded.get("gateway.traffic.plane"));
+            assertEquals(GatewayRoutingConstants.POOL_DEFAULT, recorded.get("gateway.routing.pool"));
+            assertNull(recorded.get("gateway.cross_pool_fallback"));
             assertEquals("deepseek", recorded.get("gen_ai.system"));
             assertEquals("user-1", recorded.get("user.id"));
             assertEquals("12", recorded.get("gen_ai.usage.input_tokens"));

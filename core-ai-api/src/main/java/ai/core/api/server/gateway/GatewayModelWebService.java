@@ -19,7 +19,7 @@ public interface GatewayModelWebService {
 
     @GET
     @Path("/api/gateway/models/available")
-    ListGatewayAvailableModelsResponse listAvailable();
+    ListGatewayAvailableModelsResponse listAvailable(ListGatewayAvailableModelsRequest request);
 
     @POST
     @Path("/api/gateway/models")

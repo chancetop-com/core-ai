@@ -26,7 +26,9 @@ public class HubModelService {
 
     public ListHubModelsResponse models(String userId) {
         var response = new ListHubModelsResponse();
-        response.models = gatewayRoutingEngine.availableModels().stream()
+        // hub clients are developer traffic: only models the EXTERNAL plane can route may be offered,
+        // otherwise a picker shows a model the gateway would reject at call time
+        response.models = gatewayRoutingEngine.availableModels(GatewayTrafficPlane.EXTERNAL).stream()
                 .filter(HubModelService::supportsChat)
                 .toList();
         return response;

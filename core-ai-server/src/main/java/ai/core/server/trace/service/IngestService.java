@@ -19,7 +19,6 @@ import ai.core.server.trace.web.ingest.IngestSpanRequest;
 import ai.core.server.trace.web.ingest.IngestStartRequest;
 
 import java.time.ZonedDateTime;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -117,7 +116,7 @@ public class IngestService {
         var newSpans = filterExistingSpans(acceptedSpans);
         storePayloads(request, rejectedTraces);
         compactSpans(newSpans);
-        attributeGatewayProviders(newSpans);
+        GatewaySpanAttribution.attribute(gatewayRoutingEngine, newSpans, source);
 
         var ensuredTraces = ensureTraces(newSpans, acceptedSpans, existingByTrace, request, authUserId, source);
         for (var spanReq : newSpans) {
@@ -184,30 +183,6 @@ public class IngestService {
             TraceServiceHelper.stripDuplicatedPayloadAttributes(spanReq.attributes, spanReq.input, spanReq.output);
             spanReq.input = compactor.compact(spanReq.traceId, spanReq.input);
             spanReq.output = compactor.compact(spanReq.traceId, spanReq.output);
-        }
-    }
-
-    // CLI/desktop LLM spans go through the proxy without a server span, so they never carry the serving
-    // provider; resolve it from the gateway registry. Trace is a side channel: never fail ingestion here.
-    private void attributeGatewayProviders(List<IngestSpanRequest> spans) {
-        for (var spanReq : spans) {
-            if (!"LLM".equals(spanReq.type) || IngestTraceHelper.nonBlank(spanReq.model) == null) continue;
-            if (IngestTraceHelper.attr(spanReq.attributes, TraceAttribute.GATEWAY_PROVIDER_ID) != null) continue;
-            try {
-                var route = gatewayRoutingEngine.registeredRoute(spanReq.model);
-                if (route == null || route.provider() == null) continue;
-                var providerId = IngestTraceHelper.nonBlank(route.provider().id);
-                if (providerId == null) continue;
-                var attributes = spanReq.attributes == null ? new HashMap<String, String>() : new HashMap<>(spanReq.attributes);
-                attributes.put(TraceAttribute.GATEWAY_PROVIDER_ID, providerId);
-                var upstreamModel = IngestTraceHelper.nonBlank(route.upstreamModel());
-                if (upstreamModel != null && IngestTraceHelper.resolveResolvedModel(spanReq) == null) {
-                    attributes.put(TraceAttribute.GEN_AI_RESOLVED_MODEL, upstreamModel);
-                }
-                spanReq.attributes = attributes;
-            } catch (RuntimeException e) {
-                LOGGER.warn("failed to attribute gateway provider, model={}", spanReq.model, e);
-            }
         }
     }
 
@@ -313,6 +288,7 @@ public class IngestService {
         span.model = spanReq.model;
         span.resolvedModel = IngestTraceHelper.resolveResolvedModel(spanReq);
         span.providerId = IngestTraceHelper.attr(spanReq.attributes, TraceAttribute.GATEWAY_PROVIDER_ID);
+        TraceRoutingFields.applyToSpan(span, spanReq.attributes);
         span.input = spanReq.input;
         span.output = spanReq.output;
         span.inputTokens = spanReq.inputTokens;
@@ -342,8 +318,7 @@ public class IngestService {
 
     private void backfillAfterSpanInsert(IngestSpanRequest spanReq, Span span) {
         if (spanReq.model != null && !spanReq.model.isEmpty()) backfillTraceModel(spanReq.traceId, spanReq.model);
-        TraceIdentity.backfillProvider(traceStore, spanReq.traceId, span.providerId);
-        TraceIdentity.backfillResolvedModel(traceStore, spanReq.traceId, span.resolvedModel);
+        TraceIdentity.backfillSpanGateway(traceStore, spanReq.traceId, span.providerId, span.resolvedModel, spanReq.attributes);
         backfillTraceIdentity(spanReq.traceId, spanReq.name, spanReq.attributes);
     }
 

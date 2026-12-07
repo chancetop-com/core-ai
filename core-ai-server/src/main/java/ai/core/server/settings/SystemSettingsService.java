@@ -8,6 +8,8 @@ import ai.core.server.gateway.GatewaySecretProtector;
 import ai.core.server.memory.AgentMemoryConsolidationJob;
 import ai.core.server.skill.SkillRepoSyncJob;
 import ai.core.server.gateway.GatewayModelStore;
+import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.user.UserStore;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
@@ -33,6 +35,8 @@ public class SystemSettingsService {
     SystemSettingsStore systemSettingsStore;
     @Inject
     GatewayModelStore gatewayModelStore;
+    @Inject
+    GatewayRoutingEngine gatewayRoutingEngine;
     @Inject
     UserStore userStore;
     @Inject
@@ -178,7 +182,7 @@ public class SystemSettingsService {
      */
     public String configuredLlmModel() {
         var entity = entity();
-        return entity == null ? null : enabledModel(normalizeModel(entity.llmModel));
+        return entity == null ? null : routableChatModel(normalizeModel(entity.llmModel));
     }
 
     public String llmModel() {
@@ -219,6 +223,16 @@ public class SystemSettingsService {
     private String enabledModel(String model) {
         if (model == null) return null;
         return gatewayModelStore.existsEnabledModel(model) ? model : null;
+    }
+
+    /**
+     * Chat model id while the agent plane can still route it, null otherwise. A model that only exists in
+     * a pool the agent runtime never uses reads as unset here, so an agent run falls back to the gateway
+     * default instead of failing on every turn.
+     */
+    private String routableChatModel(String model) {
+        if (model == null) return null;
+        return gatewayRoutingEngine.isRoutableInPlane(model, GatewayTrafficPlane.AGENT) ? model : null;
     }
 
     public String videoUnderstandingModel() {

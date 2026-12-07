@@ -7,13 +7,14 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class HubModelServiceTest {
     @Test
     void listsResponsesOnlyModelsAsChatModels() {
         var engine = mock(GatewayRoutingEngine.class);
-        when(engine.availableModels()).thenReturn(List.of(
+        when(engine.availableModels(GatewayTrafficPlane.EXTERNAL)).thenReturn(List.of(
                 view("gpt-6.1-sol", List.of("responses")),
                 view("image-model", List.of("image.generations")),
                 view("chat-model", List.of("chat.completions"))));
@@ -24,6 +25,7 @@ class HubModelServiceTest {
 
         assertEquals(List.of("gpt-6.1-sol", "chat-model"),
                 response.models.stream().map(model -> model.modelId).toList());
+        verify(engine).availableModels(GatewayTrafficPlane.EXTERNAL);
     }
 
     private GatewayAvailableModelView view(String modelId, List<String> endpointTypes) {

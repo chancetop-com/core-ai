@@ -1,11 +1,13 @@
 package ai.core.server.trace.service;
 
+import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.gateway.GatewayRoute;
 import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.trace.SpanStore;
 import ai.core.server.trace.TraceAttribute;
 import ai.core.server.trace.TraceStore;
@@ -633,8 +635,8 @@ class IngestServiceTest {
     void cliLlmSpanIsAttributedToTheGatewayProviderServingItsAlias() {
         var harness = new Harness();
         harness.stubInserts();
-        when(harness.gatewayRoutingEngine.registeredRoute("deepseek-flash-3p-promax"))
-            .thenReturn(route("provider-promax", "deepseek-3p-promax", "deepseek-flash"));
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane("deepseek-flash-3p-promax", GatewayTrafficPlane.EXTERNAL))
+            .thenReturn(new GatewayRoutingEngine.PlaneRoute(true, route("provider-promax", "deepseek-3p-promax", "deepseek-flash")));
         var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
 
         harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
@@ -649,11 +651,54 @@ class IngestServiceTest {
     }
 
     @Test
+    void cliLlmSpanIsStampedWithThePlaneAndPoolThatServedIt() {
+        var harness = new Harness();
+        harness.stubInserts();
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane("deepseek-flash-3p-promax", GatewayTrafficPlane.EXTERNAL))
+            .thenReturn(new GatewayRoutingEngine.PlaneRoute(true, route("provider-promax", "deepseek-3p-promax", "deepseek-flash")));
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertEquals("external", span.trafficPlane);
+        assertEquals("coding", span.routingPool);
+        assertNull(span.requestedPool);
+        assertNull(span.crossPoolFallback);
+        assertNull(span.fallbackReason);
+    }
+
+    @Test
+    void clientSpanReportingACrossPoolFallbackKeepsItsRoutingAttributes() {
+        var harness = new Harness();
+        harness.stubInserts();
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane("deepseek-flash-3p-promax", GatewayTrafficPlane.EXTERNAL))
+            .thenReturn(new GatewayRoutingEngine.PlaneRoute(true, route("provider-promax", "deepseek-3p-promax", "deepseek-flash")));
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+        llm.attributes.put(TraceAttribute.GATEWAY_PROVIDER_ID, "provider-official");
+        llm.attributes.put(TraceAttribute.GATEWAY_TRAFFIC_PLANE, "external");
+        llm.attributes.put(TraceAttribute.GATEWAY_ROUTING_POOL, "official");
+        llm.attributes.put(TraceAttribute.GATEWAY_REQUESTED_POOL, "coding");
+        llm.attributes.put(TraceAttribute.GATEWAY_CROSS_POOL_FALLBACK, "true");
+        llm.attributes.put(TraceAttribute.GATEWAY_FALLBACK_REASON, GatewayRoutingConstants.FALLBACK_REASON_QUOTA_429);
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertEquals("provider-official", span.providerId);
+        assertEquals("external", span.trafficPlane);
+        assertEquals("official", span.routingPool);
+        assertEquals("coding", span.requestedPool);
+        assertEquals(Boolean.TRUE, span.crossPoolFallback);
+        assertEquals(GatewayRoutingConstants.FALLBACK_REASON_QUOTA_429, span.fallbackReason);
+    }
+
+    @Test
     void cliLlmSpanWithoutServedModelGetsTheRouteUpstreamModel() {
         var harness = new Harness();
         harness.stubInserts();
-        when(harness.gatewayRoutingEngine.registeredRoute("deepseek-flash-3p-promax"))
-            .thenReturn(route("provider-promax", "deepseek-3p-promax", "deepseek-flash"));
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane("deepseek-flash-3p-promax", GatewayTrafficPlane.EXTERNAL))
+            .thenReturn(new GatewayRoutingEngine.PlaneRoute(true, route("provider-promax", "deepseek-3p-promax", "deepseek-flash")));
         var llm = llmSpan("deepseek-flash-3p-promax", null);
 
         harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
@@ -673,13 +718,15 @@ class IngestServiceTest {
         harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
 
         assertEquals("provider-from-client", savedSpan(harness).providerId);
-        verify(harness.gatewayRoutingEngine, never()).registeredRoute(any());
+        verify(harness.gatewayRoutingEngine, never()).uniqueRouteForPlane(any(), any());
     }
 
     @Test
     void unknownAliasLeavesTheSpanUnattributed() {
         var harness = new Harness();
         harness.stubInserts();
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane("not-a-gateway-model", GatewayTrafficPlane.EXTERNAL))
+            .thenReturn(new GatewayRoutingEngine.PlaneRoute(false, null));
         var llm = llmSpan("not-a-gateway-model", null);
 
         harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
@@ -691,6 +738,34 @@ class IngestServiceTest {
     }
 
     @Test
+    void ambiguousRouteLeavesTheProviderUnsetRatherThanGuessing() {
+        var harness = new Harness();
+        harness.stubInserts();
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane("deepseek-flash-3p-promax", GatewayTrafficPlane.EXTERNAL))
+            .thenReturn(new GatewayRoutingEngine.PlaneRoute(true, null));
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
+
+        var span = savedSpan(harness);
+        assertNull(span.providerId);
+        assertEquals("deepseek-flash", span.resolvedModel);
+        assertFalse(span.attributes.containsKey(TraceAttribute.GATEWAY_TRAFFIC_PLANE));
+    }
+
+    @Test
+    void serverSideSpansAreNotAttributedFromTheRegistry() {
+        var harness = new Harness();
+        harness.stubInserts();
+        var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
+
+        harness.service.ingest(ingestRequest(List.of(llm)), "user-1", null);
+
+        assertNull(savedSpan(harness).providerId);
+        verify(harness.gatewayRoutingEngine, never()).uniqueRouteForPlane(any(), any());
+    }
+
+    @Test
     void nonLlmSpansAreNotAttributed() {
         var harness = new Harness();
         harness.stubInserts();
@@ -699,7 +774,7 @@ class IngestServiceTest {
 
         harness.service.ingest(ingestRequest(List.of(tool)), "user-1", "cli");
 
-        verify(harness.gatewayRoutingEngine, never()).registeredRoute(any());
+        verify(harness.gatewayRoutingEngine, never()).uniqueRouteForPlane(any(), any());
         assertNull(savedSpan(harness).providerId);
     }
 
@@ -707,7 +782,8 @@ class IngestServiceTest {
     void attributionFailureNeverFailsIngestion() {
         var harness = new Harness();
         harness.stubInserts();
-        when(harness.gatewayRoutingEngine.registeredRoute(anyString())).thenThrow(new IllegalStateException("registry unavailable"));
+        when(harness.gatewayRoutingEngine.uniqueRouteForPlane(anyString(), any()))
+            .thenThrow(new IllegalStateException("registry unavailable"));
         var llm = llmSpan("deepseek-flash-3p-promax", "deepseek-flash");
 
         harness.service.ingest(ingestRequest(List.of(llm)), "user-1", "cli");
@@ -727,6 +803,7 @@ class IngestServiceTest {
         var provider = new GatewayProviderConfig();
         provider.id = providerId;
         provider.name = providerName;
+        provider.pool = "coding";
         return new GatewayRoute(provider, upstreamModel, new GatewayModelConfig());
     }
 
