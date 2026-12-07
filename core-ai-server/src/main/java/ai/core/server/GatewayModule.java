@@ -109,7 +109,7 @@ public class GatewayModule extends Module {
         bind(MediaPosterService.class);
         var mediaJobService = bind(MediaJobService.class);
         var gatewayModelFailover = bind(GatewayModelFailover.class);
-        var overflowCircuitBreaker = bind(GatewayOverflowCircuitBreaker.class);
+        var overflowCircuitBreaker = bind(new GatewayOverflowCircuitBreaker());
         var upstreamHttp1Only = !"false".equalsIgnoreCase(property("sys.gateway.upstream.http1").orElse("true"));
         LOGGER.info("gateway upstream http1Only={}", upstreamHttp1Only);
         var gatewayProxyService = bind(GatewayProxyService.class);

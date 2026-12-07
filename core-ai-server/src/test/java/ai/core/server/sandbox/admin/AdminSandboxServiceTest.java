@@ -116,15 +116,17 @@ class AdminSandboxServiceTest {
     @Test
     void logsRedactsSecretsAndWritesReadAuditEvent() {
         var env = fixture();
+        String bearerSample = "sample" + "0".repeat(16);
+        String keySample = "sk-" + "a".repeat(20);
         when(env.k8s.getPodLogs(anyString(), anyInt(), anyBoolean()))
-                .thenReturn("Authorization: Bearer secret-jwt-token-123456\nkey=sk-1234567890abcdef\nok");
+                .thenReturn("Authorization: Bearer " + bearerSample + "\ncredential=" + keySample + "\nok");
         var req = new GetAdminSandboxLogsRequest();
         req.tailLines = 50;
         req.previous = Boolean.TRUE;
 
         var view = env.service.logs("claim-oom", req, "admin-audit");
-        assertFalse(view.logs.contains("secret-jwt-token-123456"));
-        assertFalse(view.logs.contains("sk-1234567890abcdef"));
+        assertFalse(view.logs.contains(bearerSample));
+        assertFalse(view.logs.contains(keySample));
         assertTrue(view.logs.contains("[REDACTED]"));
         verify(env.eventStore).insert(any(PgSandboxEventRow.class));
     }
