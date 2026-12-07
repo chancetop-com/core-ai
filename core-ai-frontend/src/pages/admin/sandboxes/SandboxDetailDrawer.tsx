@@ -92,6 +92,7 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
   if (!sandboxId) return null;
 
   const sb = detail?.sandbox;
+  const isDangling = sb?.reconciliationState === 'DANGLING_BINDING';
   const failMeta = getFailureMeta(sb?.failureCode);
   const ttl = formatRemainingTtl(sb?.shutdownTime);
   const memPercent =
@@ -174,7 +175,14 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
                 </span>
               )}
               {sb?.reconciliationState && sb.reconciliationState !== 'BOUND' && (
-                <span className="text-xs px-2 py-0.5 rounded-full" style={badgeStyle(sb.reconciliationState === 'WORKSPACE' ? 'info' : 'warn')}>
+                <span
+                  className="text-xs px-2 py-0.5 rounded-full"
+                  style={badgeStyle(
+                    sb.reconciliationState === 'WORKSPACE' || sb.reconciliationState === 'SYSTEM'
+                      ? 'info'
+                      : 'warn',
+                  )}
+                >
                   {sb.reconciliationState}
                 </span>
               )}
@@ -249,24 +257,28 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
 
         {sb && sb.reconciliationState !== 'HISTORICAL' && (
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              disabled={busyAction !== ''}
-              onClick={() => void handleSnapshot()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
-              style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
-            >
-              <Camera size={13} /> {busyAction === 'snapshot' ? 'Capturing…' : 'Capture Snapshot'}
-            </button>
-            <button
-              type="button"
-              disabled={busyAction !== ''}
-              onClick={() => void handleRenew()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
-              style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
-            >
-              <Clock size={13} /> {busyAction === 'renew' ? 'Renewing…' : 'Renew +1h'}
-            </button>
+            {!isDangling && (
+              <>
+                <button
+                  type="button"
+                  disabled={busyAction !== ''}
+                  onClick={() => void handleSnapshot()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+                  style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
+                >
+                  <Camera size={13} /> {busyAction === 'snapshot' ? 'Capturing…' : 'Capture Snapshot'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== ''}
+                  onClick={() => void handleRenew()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+                  style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
+                >
+                  <Clock size={13} /> {busyAction === 'renew' ? 'Renewing…' : 'Renew +1h'}
+                </button>
+              </>
+            )}
             {!confirmDelete ? (
               <button
                 type="button"
@@ -275,18 +287,20 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ml-auto"
                 style={badgeStyle('danger')}
               >
-                <Trash2 size={13} /> Delete Sandbox
+                <Trash2 size={13} /> {isDangling ? 'Remove Stale Binding' : 'Delete Sandbox'}
               </button>
             ) : (
               <div className="flex items-center gap-2 ml-auto flex-wrap p-2 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                <label className="inline-flex items-center gap-1.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={snapBeforeDelete}
-                    onChange={e => setSnapBeforeDelete(e.target.checked)}
-                  />
-                  Snapshot first
-                </label>
+                {!isDangling && (
+                  <label className="inline-flex items-center gap-1.5 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={snapBeforeDelete}
+                      onChange={e => setSnapBeforeDelete(e.target.checked)}
+                    />
+                    Snapshot first
+                  </label>
+                )}
                 <label className="inline-flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"
@@ -302,7 +316,7 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
                   className="px-2.5 py-1 rounded text-xs font-medium"
                   style={{ background: '#dc2626', color: '#fff' }}
                 >
-                  {busyAction === 'delete' ? 'Deleting…' : 'Confirm Delete'}
+                  {busyAction === 'delete' ? 'Deleting…' : isDangling ? 'Confirm Remove' : 'Confirm Delete'}
                 </button>
                 <button
                   type="button"
@@ -345,8 +359,10 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
                 )}
               </div>
               <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                <div style={{ color: 'var(--color-text-secondary)' }}>Disk Free & Tasks</div>
-                <div className="font-mono mt-1">/tmp: {formatBytes(detail.tmpAvailBytes)}</div>
+                <div style={{ color: 'var(--color-text-secondary)' }}>Disk Free &amp; Tasks</div>
+                <div className="font-mono mt-1">
+                  /ws: {formatBytes(detail.workspaceAvailBytes)} · /tmp: {formatBytes(detail.tmpAvailBytes)}
+                </div>
                 <div className="mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
                   Jobs: {sb?.runningAsyncTasks ?? 0}/{detail.maxAsyncTasks ?? '-'} · Up {formatDuration(detail.uptimeSeconds)}
                 </div>

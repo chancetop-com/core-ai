@@ -45,19 +45,30 @@ import static org.mockito.Mockito.when;
  */
 class AdminSandboxServiceTest {
     @Test
-    void reconcilesBoundOrphanDanglingAndExposesOomDiagnostics() {
+    void reconcilesBoundSystemOrphanDanglingInPriorityOrder() {
         var env = fixture();
 
         var overview = env.service.overview();
-        assertEquals(1, overview.claimsLive);
+        assertEquals(2, overview.claimsLive);
         assertEquals(2, overview.directCrsLive);
         assertEquals(1, overview.orphansTotal);
-        assertEquals(1, overview.danglingBindingsTotal);
+        assertEquals(2, overview.danglingBindingsTotal);
         assertEquals(3, overview.warmPoolReady);
         assertEquals(4, overview.warmPoolDesired);
         assertEquals(3L, overview.oomCount24h);
         assertEquals(4L, overview.replacedCount24h);
 
+        var all = env.service.list(new ListAdminSandboxesRequest());
+        assertEquals("claim-oom", all.items.getFirst().sandboxId);
+        assertEquals("DANGLING_BINDING", all.items.getLast().reconciliationState);
+        assertFalse(all.items.getLast().bindingUpdatedAt.contains("["));
+        var sys = all.items.stream().filter(i -> "claim-system".equals(i.sandboxId)).findFirst().orElseThrow();
+        assertEquals("SYSTEM", sys.reconciliationState);
+    }
+
+    @Test
+    void filtersOomSandboxesOnly() {
+        var env = fixture();
         var oomFilter = new ListAdminSandboxesRequest();
         oomFilter.onlyOom = Boolean.TRUE;
         var oomList = env.service.list(oomFilter);
@@ -67,7 +78,7 @@ class AdminSandboxServiceTest {
     }
 
     @Test
-    void pruneOrphansPreviewsBeforeDeletingResourcesAndDanglingBindings() {
+    void pruneOrphansPreviewsAndCleansAllDanglingSessionsWithoutTouchingSystemOrWorkspace() {
         var env = fixture();
 
         var dryRunReq = new PruneAdminSandboxesRequest();
@@ -75,17 +86,19 @@ class AdminSandboxServiceTest {
         var preview = env.service.pruneOrphans(dryRunReq, "admin-1");
         assertEquals(Boolean.TRUE, preview.dryRun);
         assertEquals(List.of("direct-orphan"), preview.orphanResources);
-        assertEquals(List.of("sess-dead"), preview.danglingBindingSessions);
+        assertEquals(List.of("sess-dead", "sess-dead-2"), preview.danglingBindingSessions);
         assertEquals(0, preview.deletedCount);
         verify(env.crClient, never()).deleteSandbox(anyString());
 
         var executeReq = new PruneAdminSandboxesRequest();
         executeReq.dryRun = Boolean.FALSE;
         var executed = env.service.pruneOrphans(executeReq, "admin-1");
-        assertEquals(2, executed.deletedCount);
+        assertEquals(3, executed.deletedCount);
         verify(env.crClient).deleteSandbox("direct-orphan");
         verify(env.bindingStore).deleteBinding("sess-dead");
+        verify(env.bindingStore).deleteBinding("sess-dead-2");
         verify(env.crClient, never()).deleteSandbox("ws-persist-1");
+        verify(env.extClient, never()).deleteClaim("claim-system");
     }
 
     @Test
@@ -128,7 +141,10 @@ class AdminSandboxServiceTest {
         assertFalse(view.logs.contains(bearerSample));
         assertFalse(view.logs.contains(keySample));
         assertTrue(view.logs.contains("[REDACTED]"));
-        verify(env.eventStore).insert(any(PgSandboxEventRow.class));
+        var captor = ArgumentCaptor.forClass(PgSandboxEventRow.class);
+        verify(env.eventStore).insert(captor.capture());
+        assertEquals("claim", captor.getValue().sandboxKind);
+        assertEquals("sb-oom", captor.getValue().podName);
     }
 
     @Test
@@ -169,9 +185,11 @@ class AdminSandboxServiceTest {
 
         var boundClaim = claim("claim-oom", "sb-oom", "10.0.0.2", Instant.now().minus(30, ChronoUnit.MINUTES),
                 Map.of("core-ai/session-id", "sess-1", "core-ai/user-id", "user-1"));
+        var systemClaim = claim("claim-system", "sb-sys", "10.0.0.5", Instant.now().minus(20, ChronoUnit.MINUTES),
+                Map.of("core-ai/session-id", "discovery", "core-ai/user-id", "system"));
         var orphanCr = directCr("direct-orphan", "10.0.0.3", Instant.now().minus(2, ChronoUnit.HOURS));
         var workspaceCr = workspaceCr("ws-persist-1", "10.0.0.4", Instant.now().minus(3, ChronoUnit.HOURS));
-        when(fleetReader.listClaims()).thenReturn(List.of(boundClaim));
+        when(fleetReader.listClaims()).thenReturn(List.of(boundClaim, systemClaim));
         when(fleetReader.listAllSandboxCrs()).thenReturn(List.of(orphanCr, workspaceCr));
         when(fleetReader.listWarmPools()).thenReturn(List.of(warmPool(4, 3)));
         when(k8s.listPods(anyString())).thenReturn(List.of(oomPod("sb-oom", "10.0.0.2")));
@@ -182,7 +200,8 @@ class AdminSandboxServiceTest {
         var bindingStore = mock(SandboxBindingStore.class);
         when(bindingStore.listAllBindings()).thenReturn(List.of(
                 new SandboxBindingEntry("sess-1", "claim-oom", ZonedDateTime.now()),
-                new SandboxBindingEntry("sess-dead", "claim-gone", ZonedDateTime.now().minusHours(1))));
+                new SandboxBindingEntry("sess-dead", "claim-gone", ZonedDateTime.now().minusHours(1)),
+                new SandboxBindingEntry("sess-dead-2", "claim-gone", ZonedDateTime.now().minusHours(2))));
 
         var eventStore = mock(SandboxEventStore.class);
         when(eventStore.latestFailureBySandboxIds(any())).thenReturn(Map.of());

@@ -62,18 +62,25 @@ export function formatBytes(bytes?: number | null): string {
   return `${gib.toFixed(2)} GiB`;
 }
 
+export function parseIsoDate(iso?: string | null): Date | null {
+  if (!iso) return null;
+  const normalized = iso.replace(/\[[^\]]+\]$/, '');
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function formatTime(iso?: string | null): string {
   if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  const d = parseIsoDate(iso);
+  if (!d) return iso;
   return d.toLocaleString();
 }
 
 export function formatRemainingTtl(shutdownIso?: string | null): { text: string; expired: boolean; soon: boolean } {
   if (!shutdownIso) return { text: '-', expired: false, soon: false };
-  const ts = new Date(shutdownIso).getTime();
-  if (Number.isNaN(ts)) return { text: shutdownIso, expired: false, soon: false };
-  const diffSec = Math.floor((ts - Date.now()) / 1000);
+  const d = parseIsoDate(shutdownIso);
+  if (!d) return { text: shutdownIso, expired: false, soon: false };
+  const diffSec = Math.floor((d.getTime() - Date.now()) / 1000);
   if (diffSec <= 0) return { text: `Expired ${formatDuration(-diffSec)} ago`, expired: true, soon: true };
   return { text: `${formatDuration(diffSec)} left`, expired: false, soon: diffSec < 600 };
 }

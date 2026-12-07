@@ -25,6 +25,7 @@ final class AdminSandboxItemBuilder {
         item.createdAt = claim.metadata != null ? claim.metadata.creationTimestamp : null;
         item.shutdownTime = claim.spec != null && claim.spec.lifecycle != null ? claim.spec.lifecycle.shutdownTime : null;
         fillLabels(item, claim.metadata != null ? claim.metadata.labels : null);
+        finalizeReconciliationState(item, binding, local);
         if (claim.status != null && claim.status.sandbox != null && claim.status.sandbox.podIPs != null
                 && claim.status.sandbox.podIPs.length > 0) {
             item.podIp = claim.status.sandbox.podIPs[0];
@@ -46,6 +47,7 @@ final class AdminSandboxItemBuilder {
         item.createdAt = cr.metadata != null ? cr.metadata.creationTimestamp : null;
         item.shutdownTime = cr.spec != null ? cr.spec.shutdownTime : null;
         fillLabels(item, cr.metadata != null ? cr.metadata.labels : null);
+        finalizeReconciliationState(item, binding, local);
         if (cr.status != null && cr.status.podIPs != null && cr.status.podIPs.length > 0) {
             item.podIp = cr.status.podIPs[0];
         }
@@ -63,15 +65,24 @@ final class AdminSandboxItemBuilder {
         item.restartCount = 0;
         if (binding != null) {
             item.sessionId = binding.sessionId();
-            item.bindingUpdatedAt = binding.updatedAt() != null ? binding.updatedAt().toString() : null;
+            item.bindingUpdatedAt = AdminSandboxViews.formatIso(binding.updatedAt());
         }
         if (local != null) {
             if (item.sessionId == null) item.sessionId = local.sessionId;
             item.userId = local.userId;
             if (item.podIp == null) item.podIp = local.sandbox.ip();
         }
-        item.reconciliationState = binding != null || local != null ? "BOUND" : "ORPHAN_CR";
+        finalizeReconciliationState(item, binding, local);
         return item;
+    }
+
+    static void finalizeReconciliationState(AdminSandboxItemView item, SandboxBindingEntry binding,
+                                            SandboxManager.SandboxEntry local) {
+        if (binding == null && "system".equals(item.userId)) {
+            item.reconciliationState = "SYSTEM";
+            return;
+        }
+        item.reconciliationState = binding != null || local != null ? "BOUND" : "ORPHAN_CR";
     }
 
     static void fillLabels(AdminSandboxItemView item, Map<String, String> labels) {

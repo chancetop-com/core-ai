@@ -32,6 +32,7 @@ import java.util.function.Predicate;
  */
 public class AdminSandboxReconciler {
     private static final Logger LOGGER = LoggerFactory.getLogger(AdminSandboxReconciler.class);
+    private static final String AGENT_SANDBOX_POD_SELECTOR = "agents.x-k8s.io/sandbox-name-hash";
     private static final int MAX_LIVE_HEALTH_PROBES = 25;
     private static final long CACHE_TTL_NANOS = Duration.ofSeconds(4).toNanos();
 
@@ -69,7 +70,7 @@ public class AdminSandboxReconciler {
         probeLiveHealth(cloned);
         return new ReconciledFleet(cloned, base.claimsLive(), base.directCrsLive(), base.podsLive(),
                 base.bindingsTotal(), base.orphansTotal(), base.danglingBindingsTotal(),
-                base.warmPoolReady(), base.warmPoolDesired());
+                base.warmPoolReady(), base.warmPoolDesired(), base.danglingBindingSessions());
     }
 
     private ReconciledFleet loadOrRefreshBase() {
@@ -108,17 +109,17 @@ public class AdminSandboxReconciler {
             collectLocalOnly(bindingBySandbox, localBySandbox, itemsById);
         }
 
-        int danglingBindings = appendDanglingBindings(bindings, itemsById);
+        var danglingSessions = appendDanglingBindings(bindings, itemsById);
         var items = new ArrayList<>(itemsById.values());
         enrichWithLatestFailures(items);
         enrichWithLatestSnapshots(items);
         enrichWithTurnActivity(items);
         items.sort(Comparator.comparing(this::sortPriority)
-                .thenComparing(item -> item.createdAt != null ? item.createdAt : "", Comparator.reverseOrder()));
+                .thenComparing(this::sortTimestamp, Comparator.reverseOrder()));
 
         int orphans = (int) items.stream().filter(i -> "ORPHAN_CR".equals(i.reconciliationState)).count();
         return new ReconciledFleet(items, claimsCount, directCrsCount, podsCount, bindings.size(),
-                orphans, danglingBindings, warmPoolReady, warmPoolDesired);
+                orphans, danglingSessions.size(), warmPoolReady, warmPoolDesired, List.copyOf(danglingSessions));
     }
 
     private AgentCollectionResult collectAgentSandboxes(AgentSandboxProvider agentProvider,
@@ -129,7 +130,7 @@ public class AdminSandboxReconciler {
         var claims = reader.listClaims();
         var allCrs = reader.listAllSandboxCrs();
         var warmPools = reader.listWarmPools();
-        var podsByName = indexPods(agentProvider.kubernetesClient());
+        var podsByName = indexAgentSandboxPods(agentProvider.kubernetesClient(), !claims.isEmpty() || !allCrs.isEmpty());
 
         var crByName = new HashMap<String, AgentSandboxClient.SandboxCR>();
         for (var cr : allCrs) {
@@ -196,6 +197,7 @@ public class AdminSandboxReconciler {
             var item = AdminSandboxItemBuilder.baseItem(id, "pod", bindingBySandbox.get(id), localBySandbox.get(id));
             item.createdAt = pod.metadata != null ? pod.metadata.creationTimestamp : null;
             AdminSandboxItemBuilder.fillLabels(item, pod.getLabels());
+            AdminSandboxItemBuilder.finalizeReconciliationState(item, bindingBySandbox.get(id), localBySandbox.get(id));
             AdminSandboxItemBuilder.applyPodInfo(item, pod);
             item.status = AdminSandboxItemBuilder.derivePodStatus(pod, item.failureCode);
             itemsById.put(id, item);
@@ -217,25 +219,31 @@ public class AdminSandboxReconciler {
         }
     }
 
-    private int appendDanglingBindings(List<SandboxBindingEntry> bindings, Map<String, AdminSandboxItemView> itemsById) {
-        int count = 0;
+    private List<String> appendDanglingBindings(List<SandboxBindingEntry> bindings, Map<String, AdminSandboxItemView> itemsById) {
+        var liveIds = itemsById.keySet();
+        var danglingSessions = new ArrayList<String>();
+        var seenDangling = new HashMap<String, AdminSandboxItemView>();
         for (var binding : bindings) {
-            if (binding.sandboxId() == null || itemsById.containsKey(binding.sandboxId())) continue;
+            if (binding.sandboxId() == null || liveIds.contains(binding.sandboxId())) continue;
+            if (binding.sessionId() != null && !binding.sessionId().isBlank()) {
+                danglingSessions.add(binding.sessionId());
+            }
+            if (seenDangling.containsKey(binding.sandboxId())) continue;
             var item = new AdminSandboxItemView();
             item.sandboxId = binding.sandboxId();
             item.kind = "unknown";
             item.status = "TERMINATED";
             item.reconciliationState = "DANGLING_BINDING";
             item.sessionId = binding.sessionId();
-            item.bindingUpdatedAt = binding.updatedAt() != null ? binding.updatedAt().toString() : null;
+            item.bindingUpdatedAt = AdminSandboxViews.formatIso(binding.updatedAt());
             item.failureCode = SandboxFailureCode.POD_GONE;
             item.failureSummary = "Binding points to sandbox that no longer exists in cluster";
             item.restartCount = 0;
             item.trackedLocally = Boolean.FALSE;
-            itemsById.put(binding.sandboxId(), item);
-            count++;
+            seenDangling.put(binding.sandboxId(), item);
         }
-        return count;
+        itemsById.putAll(seenDangling);
+        return danglingSessions;
     }
 
     private void enrichWithLatestFailures(List<AdminSandboxItemView> items) {
@@ -265,7 +273,7 @@ public class AdminSandboxReconciler {
             if (item.sessionId == null) continue;
             var snap = snapshots.get(item.sessionId);
             if (snap == null) continue;
-            item.latestSnapshotAt = snap.createdAt != null ? snap.createdAt.toString() : null;
+            item.latestSnapshotAt = AdminSandboxViews.formatIso(snap.createdAt);
             item.latestSnapshotBytes = snap.sizeBytes;
             item.latestSnapshotFileCount = snap.fileCount;
         }
@@ -335,9 +343,13 @@ public class AdminSandboxReconciler {
         return map;
     }
 
-    private Map<String, KubernetesClient.PodInfo> indexPods(KubernetesClient k8s) {
+    private Map<String, KubernetesClient.PodInfo> indexAgentSandboxPods(KubernetesClient k8s, boolean hasClusterResources) {
+        var pods = listPodsSafe(k8s, AGENT_SANDBOX_POD_SELECTOR);
+        if (hasClusterResources && pods.isEmpty()) {
+            pods = listPodsSafe(k8s, "");
+        }
         var map = new HashMap<String, KubernetesClient.PodInfo>();
-        for (var pod : listPodsSafe(k8s, "")) {
+        for (var pod : pods) {
             if (pod.getName() != null) map.put(pod.getName(), pod);
         }
         return map;
@@ -354,9 +366,16 @@ public class AdminSandboxReconciler {
     }
 
     private int sortPriority(AdminSandboxItemView item) {
-        if (item.failureCode != null) return 0;
-        if ("ORPHAN_CR".equals(item.reconciliationState) || "DANGLING_BINDING".equals(item.reconciliationState)) return 1;
+        if ("DANGLING_BINDING".equals(item.reconciliationState)) return 3;
+        if (item.failureCode != null || "ERROR".equals(item.status)
+                || item.restartCount != null && item.restartCount > 0) return 0;
+        if ("ORPHAN_CR".equals(item.reconciliationState)) return 1;
         return 2;
+    }
+
+    private String sortTimestamp(AdminSandboxItemView item) {
+        if (item.createdAt != null && !item.createdAt.isBlank()) return item.createdAt;
+        return item.bindingUpdatedAt != null ? item.bindingUpdatedAt : "";
     }
 
     private List<AdminSandboxItemView> copyItems(List<AdminSandboxItemView> source) {
@@ -382,7 +401,8 @@ public class AdminSandboxReconciler {
             int orphansTotal,
             int danglingBindingsTotal,
             int warmPoolReady,
-            int warmPoolDesired
+            int warmPoolDesired,
+            List<String> danglingBindingSessions
     ) {
     }
 }

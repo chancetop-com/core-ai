@@ -19,6 +19,7 @@ import ai.core.sandbox.SandboxConstants;
 import ai.core.server.sandbox.SandboxBindingStore;
 import ai.core.server.sandbox.SandboxManager;
 import ai.core.server.sandbox.agentsandbox.AgentSandboxProvider;
+import ai.core.server.sandbox.kubernetes.KubernetesClient;
 import ai.core.server.sandbox.kubernetes.KubernetesPodDetails;
 import ai.core.server.sandbox.kubernetes.KubernetesPodDiagnostics;
 import ai.core.server.sandbox.kubernetes.KubernetesSandboxProvider;
@@ -125,6 +126,7 @@ public class AdminSandboxService {
         var item = reconciled.items().stream()
                 .filter(i -> sandboxId.equals(i.sandboxId))
                 .findFirst()
+                .map(AdminSandboxViews::copyItem)
                 .orElseGet(() -> historicalPlaceholder(sandboxId));
 
         var view = new AdminSandboxDetailView();
@@ -146,12 +148,12 @@ public class AdminSandboxService {
         var pod = auditor.resolvePod(sandboxId, item != null ? item.kind : null);
         var view = new AdminSandboxLogsView();
         view.sandboxId = sandboxId;
-        view.podName = pod != null ? pod.getName() : null;
+        var resolvedPodName = resolvePodName(pod, item);
+        view.podName = resolvedPodName;
         view.previous = previous;
         view.logs = redactSecrets(auditor.getPodLogs(sandboxId, item != null ? item.kind : null, tailLines, previous));
         auditor.recorder().recordAdminAction(
-                new SandboxEventRecorder.EventContext(sandboxId, item != null ? item.sessionId : null,
-                        item != null ? item.userId : null),
+                eventContext(sandboxId, item, resolvedPodName),
                 actorUserId, null, "Admin viewed sandbox logs (previous=" + previous + ", tail=" + tailLines + ")", null);
         return view;
     }
@@ -188,7 +190,7 @@ public class AdminSandboxService {
         reconciler.invalidateCache();
         var latest = snapshotService.latestAvailable(item.sessionId);
         auditor.recorder().recordAdminAction(
-                new SandboxEventRecorder.EventContext(sandboxId, item.sessionId, item.userId),
+                eventContext(sandboxId, item, item.podName),
                 actorUserId, null, "Admin triggered manual snapshot", null);
         return AdminSandboxViews.actionResult(true, sandboxId, "Snapshot captured", latest != null ? latest.id : null, null);
     }
@@ -204,8 +206,7 @@ public class AdminSandboxService {
         patchRemoteShutdownTime(sandboxId, item != null ? item.kind : null, newShutdownTime);
         reconciler.invalidateCache();
         auditor.recorder().recordAdminAction(
-                new SandboxEventRecorder.EventContext(sandboxId, item != null ? item.sessionId : null,
-                        item != null ? item.userId : null),
+                eventContext(sandboxId, item, item != null ? item.podName : null),
                 actorUserId, null, "Admin extended TTL by " + extendSeconds + "s until " + newShutdownTime, null);
         return AdminSandboxViews.actionResult(true, sandboxId, "Renewed until " + newShutdownTime, null, newShutdownTime);
     }
@@ -233,13 +234,27 @@ public class AdminSandboxService {
             bindingStore.deleteBinding(item.sessionId);
         }
         reconciler.invalidateCache();
+        var resolvedPodName = resolvePodName(pod, item);
         auditor.recorder().recordAdminAction(
-                new SandboxEventRecorder.EventContext(sandboxId, item != null ? item.sessionId : null,
-                        item != null ? item.userId : null),
+                eventContext(sandboxId, item, resolvedPodName),
                 actorUserId, SandboxFailureCode.ADMIN_RELEASED,
                 "Admin deleted sandbox" + (snapFirst ? " (snapshot captured first)" : "") + (force ? " [forced]" : ""),
                 diag != null ? diag.detailJson() : null);
         return AdminSandboxViews.actionResult(true, sandboxId, "Sandbox deleted", null, null);
+    }
+
+    private String resolvePodName(KubernetesClient.PodInfo pod, AdminSandboxItemView item) {
+        if (pod != null && pod.getName() != null) return pod.getName();
+        return item != null ? item.podName : null;
+    }
+
+    private SandboxEventRecorder.EventContext eventContext(String sandboxId, AdminSandboxItemView item, String podName) {
+        return new SandboxEventRecorder.EventContext(
+                sandboxId,
+                item != null ? item.sessionId : null,
+                item != null ? item.userId : null,
+                item != null ? item.kind : null,
+                podName);
     }
 
     private boolean isSessionBusy(String sessionId) {
@@ -264,10 +279,11 @@ public class AdminSandboxService {
             if ("ORPHAN_CR".equals(item.reconciliationState) && AdminSandboxViews.isOlderThan(item.createdAt, cutoff)) {
                 orphanIds.add(item.sandboxId);
                 if (!dryRun) deleteRemoteAndLocal(item.sandboxId, item);
-            } else if ("DANGLING_BINDING".equals(item.reconciliationState) && item.sessionId != null) {
-                danglingSessions.add(item.sessionId);
-                if (!dryRun && bindingStore != null) bindingStore.deleteBinding(item.sessionId);
             }
+        }
+        for (var sessionId : reconciled.danglingBindingSessions()) {
+            danglingSessions.add(sessionId);
+            if (!dryRun && bindingStore != null) bindingStore.deleteBinding(sessionId);
         }
         int deleted = dryRun ? 0 : orphanIds.size() + danglingSessions.size();
         if (!dryRun && deleted > 0) {

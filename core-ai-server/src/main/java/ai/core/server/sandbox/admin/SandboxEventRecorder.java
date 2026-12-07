@@ -80,6 +80,8 @@ public class SandboxEventRecorder {
         row.sandboxId = ctx.sandboxId();
         row.sessionId = ctx.sessionId();
         row.userId = ctx.userId();
+        row.sandboxKind = ctx.sandboxKind();
+        row.podName = ctx.podName();
         row.eventType = eventType;
         row.severity = severity;
         row.failureCode = failureCode;
@@ -93,6 +95,8 @@ public class SandboxEventRecorder {
         row.sandboxId = ctx.sandboxId();
         row.sessionId = ctx.sessionId();
         row.userId = ctx.userId();
+        row.sandboxKind = ctx.sandboxKind();
+        row.podName = ctx.podName();
         row.actorUserId = actorUserId;
         row.eventType = "ADMIN_ACTION";
         row.severity = "INFO";
@@ -102,6 +106,9 @@ public class SandboxEventRecorder {
         record(row);
     }
 
-    public record EventContext(String sandboxId, String sessionId, String userId) {
+    public record EventContext(String sandboxId, String sessionId, String userId, String sandboxKind, String podName) {
+        public EventContext(String sandboxId, String sessionId, String userId) {
+            this(sandboxId, sessionId, userId, null, null);
+        }
     }
 }

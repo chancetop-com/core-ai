@@ -191,14 +191,14 @@ public class SandboxDiagnosticAuditor {
     public void onExpired(Sandbox sandbox, String sessionId, String userId) {
         if (sandbox == null) return;
         var kind = sandboxKind(sandbox);
-        var pod = resolvePod(sandbox.getId(), kind);
-        var diag = pod != null ? KubernetesPodDiagnostics.analyze(pod, listEvents(pod.getName())) : null;
+        var snapshot = inspectBounded(sandbox.getId(), kind);
+        var diag = snapshot.diag();
         var row = baseRow(sandbox, sessionId, userId, "EXPIRED", "INFO");
         row.failureCode = diag != null && diag.failureCode() != null ? diag.failureCode() : SandboxFailureCode.TTL_EXPIRED;
         if (diag != null && diag.failureCode() != null) {
             row.severity = "WARN";
         }
-        applyPodDiagnostic(row, pod, diag, "Sandbox expired after TTL inactivity");
+        applyPodDiagnostic(row, snapshot.pod(), diag, "Sandbox expired after TTL inactivity");
         recorder.record(row);
     }
 

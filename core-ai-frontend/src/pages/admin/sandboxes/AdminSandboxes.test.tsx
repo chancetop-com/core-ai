@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../../api/client';
 import AdminSandboxes from './AdminSandboxes';
+import { formatTime } from './sandboxFormatting';
 
 vi.mock('../../../api/client', () => ({
   api: {
@@ -212,6 +213,39 @@ describe('AdminSandboxes', () => {
           onlyFailures: true,
         }),
       );
+    });
+  });
+
+  it('parses ZonedDateTime timestamps with bracketed zone IDs and renders pagination once on events tab', async () => {
+    expect(formatTime('2026-12-07T07:06:21.572109Z[Etc/UTC]')).not.toContain('[Etc/UTC]');
+    mockedApi.events.mockResolvedValue({
+      total: 75,
+      items: [
+        {
+          id: 'ev-1',
+          sandboxId: 'claim-oom-1',
+          eventType: 'CREATED',
+          severity: 'INFO',
+          summary: 'Sandbox ready in 300ms',
+          createdAt: '2026-12-07T07:06:21.572109Z[Etc/UTC]',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/sandboxes']}>
+        <AdminSandboxes />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('claim-oom-1')).toBeTruthy();
+    });
+    expect(screen.queryAllByRole('button', { name: 'Next' })).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Events & Incidents/i }));
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Next' })).toHaveLength(1);
     });
   });
 });

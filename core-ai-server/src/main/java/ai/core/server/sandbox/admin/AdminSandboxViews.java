@@ -39,6 +39,10 @@ final class AdminSandboxViews {
                 || SandboxFailureCode.POD_UNSCHEDULABLE.equals(failureCode);
     }
 
+    static String formatIso(ZonedDateTime timestamp) {
+        return timestamp != null ? timestamp.toInstant().toString() : null;
+    }
+
     static boolean isOlderThan(String isoTimestamp, Instant cutoff) {
         if (isoTimestamp == null || isoTimestamp.isBlank()) return true;
         try {
@@ -134,8 +138,8 @@ final class AdminSandboxViews {
         view.sizeBytes = doc.sizeBytes;
         view.fileCount = doc.fileCount;
         view.runtimeVersion = doc.runtimeVersion;
-        view.createdAt = doc.createdAt != null ? doc.createdAt.toString() : null;
-        view.expiresAt = doc.expiresAt != null ? doc.expiresAt.toString() : null;
+        view.createdAt = formatIso(doc.createdAt);
+        view.expiresAt = formatIso(doc.expiresAt);
         return view;
     }
 
@@ -159,7 +163,7 @@ final class AdminSandboxViews {
         view.serverPod = row.serverPod;
         view.actorUserId = row.actorUserId;
         view.detailJson = row.detailJson;
-        view.createdAt = row.createdAt != null ? row.createdAt.toString() : null;
+        view.createdAt = formatIso(row.createdAt);
         return view;
     }
 
@@ -184,8 +188,12 @@ final class AdminSandboxViews {
     private static boolean isAbnormal(AdminSandboxItemView item) {
         return item.failureCode != null
                 || item.restartCount != null && item.restartCount > 0
-                || !"BOUND".equals(item.reconciliationState) && !"WORKSPACE".equals(item.reconciliationState)
+                || isAbnormalReconciliation(item.reconciliationState)
                 || "ERROR".equals(item.status);
+    }
+
+    private static boolean isAbnormalReconciliation(String state) {
+        return !"BOUND".equals(state) && !"WORKSPACE".equals(state) && !"SYSTEM".equals(state);
     }
 
     private AdminSandboxViews() {

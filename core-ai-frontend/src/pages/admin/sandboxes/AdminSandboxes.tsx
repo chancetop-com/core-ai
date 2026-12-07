@@ -213,66 +213,12 @@ export default function AdminSandboxes() {
       {error && (
         <div className="text-sm px-3.5 py-2.5 rounded-lg" style={badgeStyle('danger')}>
           {error}
-          {eventsTotal > EVENTS_PAGE_SIZE && (
-            <div className="flex items-center justify-between text-xs pt-2">
-              <span style={{ color: 'var(--color-text-secondary)' }}>
-                Showing {eventOffset + 1}–{Math.min(eventOffset + events.length, eventsTotal)} of {eventsTotal}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={eventOffset === 0}
-                  onClick={() => setEventOffset(Math.max(0, eventOffset - EVENTS_PAGE_SIZE))}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset === 0 ? 0.5 : 1 }}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={eventOffset + EVENTS_PAGE_SIZE >= eventsTotal}
-                  onClick={() => setEventOffset(eventOffset + EVENTS_PAGE_SIZE)}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset + EVENTS_PAGE_SIZE >= eventsTotal ? 0.5 : 1 }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
       {banner && (
         <div className="text-sm px-3.5 py-2.5 rounded-lg flex items-center justify-between" style={badgeStyle('ok')}>
           <span>{banner}</span>
           <button type="button" onClick={() => setBanner('')} className="text-xs underline">Dismiss</button>
-          {eventsTotal > EVENTS_PAGE_SIZE && (
-            <div className="flex items-center justify-between text-xs pt-2">
-              <span style={{ color: 'var(--color-text-secondary)' }}>
-                Showing {eventOffset + 1}–{Math.min(eventOffset + events.length, eventsTotal)} of {eventsTotal}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={eventOffset === 0}
-                  onClick={() => setEventOffset(Math.max(0, eventOffset - EVENTS_PAGE_SIZE))}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset === 0 ? 0.5 : 1 }}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={eventOffset + EVENTS_PAGE_SIZE >= eventsTotal}
-                  onClick={() => setEventOffset(eventOffset + EVENTS_PAGE_SIZE)}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset + EVENTS_PAGE_SIZE >= eventsTotal ? 0.5 : 1 }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -388,33 +334,6 @@ export default function AdminSandboxes() {
               <Camera size={18} style={{ color: 'var(--color-text-secondary)' }} />
             </button>
           </div>
-          {eventsTotal > EVENTS_PAGE_SIZE && (
-            <div className="flex items-center justify-between text-xs pt-2">
-              <span style={{ color: 'var(--color-text-secondary)' }}>
-                Showing {eventOffset + 1}–{Math.min(eventOffset + events.length, eventsTotal)} of {eventsTotal}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={eventOffset === 0}
-                  onClick={() => setEventOffset(Math.max(0, eventOffset - EVENTS_PAGE_SIZE))}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset === 0 ? 0.5 : 1 }}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={eventOffset + EVENTS_PAGE_SIZE >= eventsTotal}
-                  onClick={() => setEventOffset(eventOffset + EVENTS_PAGE_SIZE)}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset + EVENTS_PAGE_SIZE >= eventsTotal ? 0.5 : 1 }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -537,7 +456,11 @@ export default function AdminSandboxes() {
                             {item.reconciliationState && item.reconciliationState !== 'BOUND' && (
                               <span
                                 className="px-1.5 py-0.5 rounded"
-                                style={badgeStyle(item.reconciliationState === 'WORKSPACE' ? 'info' : 'warn')}
+                                style={badgeStyle(
+                                  item.reconciliationState === 'WORKSPACE' || item.reconciliationState === 'SYSTEM'
+                                    ? 'info'
+                                    : 'warn',
+                                )}
                               >
                                 {item.reconciliationState}
                               </span>
@@ -567,7 +490,11 @@ export default function AdminSandboxes() {
                             )}
                           </div>
                           {item.failureSummary && (
-                            <div className="mt-1 truncate" style={{ color: '#dc2626' }} title={item.failureSummary}>
+                            <div
+                              className="mt-1 truncate"
+                              style={{ color: item.reconciliationState === 'DANGLING_BINDING' ? 'var(--color-text-secondary)' : '#dc2626' }}
+                              title={item.failureSummary}
+                            >
                               {item.failureSummary}
                             </div>
                           )}
@@ -612,7 +539,7 @@ export default function AdminSandboxes() {
                         <td className="py-2.5 px-3 align-top">
                           <div style={{ color: ttl.expired ? '#dc2626' : ttl.soon ? '#d97706' : undefined }}>
                             <Clock size={11} className="inline mr-1" />
-                            {ttl.text}
+                            {item.shutdownTime ? ttl.text : item.bindingUpdatedAt ? formatTime(item.bindingUpdatedAt) : '-'}
                           </div>
                           <div className="text-[11px] mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
                             {item.latestSnapshotAt
@@ -640,33 +567,6 @@ export default function AdminSandboxes() {
               </tbody>
             </table>
           </div>
-          {eventsTotal > EVENTS_PAGE_SIZE && (
-            <div className="flex items-center justify-between text-xs pt-2">
-              <span style={{ color: 'var(--color-text-secondary)' }}>
-                Showing {eventOffset + 1}–{Math.min(eventOffset + events.length, eventsTotal)} of {eventsTotal}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={eventOffset === 0}
-                  onClick={() => setEventOffset(Math.max(0, eventOffset - EVENTS_PAGE_SIZE))}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset === 0 ? 0.5 : 1 }}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={eventOffset + EVENTS_PAGE_SIZE >= eventsTotal}
-                  onClick={() => setEventOffset(eventOffset + EVENTS_PAGE_SIZE)}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset + EVENTS_PAGE_SIZE >= eventsTotal ? 0.5 : 1 }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -890,33 +790,6 @@ export default function AdminSandboxes() {
               </button>
             </div>
           </div>
-          {eventsTotal > EVENTS_PAGE_SIZE && (
-            <div className="flex items-center justify-between text-xs pt-2">
-              <span style={{ color: 'var(--color-text-secondary)' }}>
-                Showing {eventOffset + 1}–{Math.min(eventOffset + events.length, eventsTotal)} of {eventsTotal}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={eventOffset === 0}
-                  onClick={() => setEventOffset(Math.max(0, eventOffset - EVENTS_PAGE_SIZE))}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset === 0 ? 0.5 : 1 }}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  disabled={eventOffset + EVENTS_PAGE_SIZE >= eventsTotal}
-                  onClick={() => setEventOffset(eventOffset + EVENTS_PAGE_SIZE)}
-                  className="px-2.5 py-1 rounded-lg"
-                  style={{ background: 'var(--color-bg-tertiary)', opacity: eventOffset + EVENTS_PAGE_SIZE >= eventsTotal ? 0.5 : 1 }}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
