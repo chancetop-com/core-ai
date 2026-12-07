@@ -55,7 +55,7 @@ public class EngineBootstrap {
     private static void registerAuthListener(BootstrapResult result) {
         var auth = AuthConfig.load();
         if (auth != null && auth.apiKey() != null) {
-            RuntimeAuthConfig.instance().update(auth.serverUrl() + RuntimeAuthConfig.LLM_PROXY_PATH, auth.apiKey());
+            RuntimeAuthConfig.instance().update(RuntimeAuthConfig.proxyEndpoint(auth.serverUrl()), auth.apiKey());
         }
         if (result.liteLLMProvider != null) {
             RuntimeAuthConfig.instance().addListener(() -> {

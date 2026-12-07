@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,6 +26,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * span (and with it the trace status) was lost and the trace was later marked "run interrupted".
  *
  * <p>V1: single-agent sequential nesting. parentSpanId is populated so the server schema is V2-ready.
+ *
+ * <p>Every turn is gated by {@link PlatformTraceGate} before anything is uploaded: the platform stores only
+ * the calls it mediated, so a turn served by a direct provider emits nothing at all.
  *
  * @author Xander
  */
@@ -66,17 +70,38 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 16);
     }
 
+    private static void mark(ExecutionContext context, boolean suppressed) {
+        if (context == null) return;
+        context.getCustomVariables().put(PlatformTraceGate.SUPPRESSED_KEY, suppressed);
+    }
+
+    private static void logSuppression(TurnDecision decision) {
+        if (decision.unexpected()) LOGGER.warn("trace upload suppressed: {}", decision.reason());
+        else LOGGER.info("trace upload suppressed: {}", decision.reason());
+    }
+
     private final TraceUploader uploader;
     private final String clientType;
+    private final PlatformTraceGate gate;
 
-    public TraceCollectorLifecycle(TraceUploader uploader, String clientType) {
+    public TraceCollectorLifecycle(TraceUploader uploader, String clientType, PlatformTraceGate gate) {
         this.uploader = uploader;
         this.clientType = clientType;
+        this.gate = gate;
     }
 
     @Override
     public void beforeAgentRun(AtomicReference<String> query, ExecutionContext executionContext) {
         safe(() -> {
+            // Node.aroundExecute does not catch Error, so a turn that dies on an Error leaves the previous
+            // turn's state on this long-lived thread; a suppressed turn must not inherit it and append its
+            // spans to that trace.
+            TURN.remove();
+            var decision = decideAndMark(executionContext);
+            if (decision.suppressed()) {
+                logSuppression(decision);
+                return;
+            }
             var state = new TurnState();
             state.traceId = hex32();
             state.rootSpanId = hex16();
@@ -101,9 +126,42 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
     public void beforeModel(CompletionRequest req, ExecutionContext ctx) {
         safe(() -> {
             var state = TURN.get();
-            if (state == null) return;
+            if (state == null) {
+                refreshContinuationDecision(ctx);
+                return;
+            }
             state.llmStartMs = System.currentTimeMillis();
         });
+    }
+
+    /**
+     * A runtime-injected continuation turn bypasses beforeAgentRun, so a subagent it spawns would otherwise
+     * inherit the previous user turn's flag. ModelGateway still calls beforeModel on that path, which is
+     * early enough: no tool can have run yet.
+     */
+    private void refreshContinuationDecision(ExecutionContext ctx) {
+        if (ctx == null || ctx.getTaskId() != null) return;
+        var previous = ctx.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY);
+        var decision = decideAndMark(ctx);
+        if (!Objects.equals(previous, decision.suppressed())) {
+            LOGGER.warn("trace upload decision changed on a continuation turn: {} -> {} ({})",
+                    previous, decision.suppressed(), decision.reason());
+        }
+    }
+
+    /**
+     * Resolves this turn's suppression and always overwrites the context flag, so a subagent reading the
+     * snapshot inherits this turn's decision instead of a stale one from the reused root context.
+     */
+    private TurnDecision decideAndMark(ExecutionContext context) {
+        boolean isRoot = context == null || context.getTaskId() == null;
+        if (!isRoot && Boolean.TRUE.equals(context.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY))) {
+            mark(context, true);
+            return new TurnDecision(true, "parent turn already suppressed", false);
+        }
+        var decision = gate.decide(context);
+        mark(context, !decision.allowed());
+        return new TurnDecision(!decision.allowed(), decision.reason(), decision.unexpected());
     }
 
     @Override
@@ -217,6 +275,9 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         span.cachedTokens = details != null ? (long) details.cachedTokens : 0L;
         var completionDetails = usage.getCompletionTokensDetails();
         span.reasoningTokens = completionDetails != null ? (long) completionDetails.reasoningTokens : 0L;
+    }
+
+    private record TurnDecision(boolean suppressed, String reason, boolean unexpected) {
     }
 
     // Mutable per-turn state. Each thread (main agent or sub-agent) has an independent turn via

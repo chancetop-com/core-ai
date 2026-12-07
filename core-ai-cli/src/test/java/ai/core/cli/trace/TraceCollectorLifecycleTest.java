@@ -1,9 +1,12 @@
 package ai.core.cli.trace;
 
+import ai.core.agent.ExecutionContext;
+import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Usage;
+import ai.core.llm.providers.LiteLLMProvider;
 import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +22,49 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TraceCollectorLifecycleTest {
+
+    private static final String PLATFORM_ENDPOINT = "https://platform.example.com/api/cli/v1";
+    private static final String DIRECT_ENDPOINT = "https://api.deepseek.com/v1";
+
+    private static PlatformTraceGate platformGate() {
+        return new PlatformTraceGate(() -> PLATFORM_ENDPOINT, PLATFORM_ENDPOINT);
+    }
+
+    private static ExecutionContext context(String endpoint) {
+        var context = ExecutionContext.builder().build();
+        context.setLlmProvider(new LiteLLMProvider(new LLMProviderConfig("server-model", 0.7d, null), endpoint, "k"));
+        return context;
+    }
+
+    private static ExecutionContext platformContext() {
+        return context(PLATFORM_ENDPOINT);
+    }
+
+    private static ExecutionContext directContext() {
+        return context(DIRECT_ENDPOINT);
+    }
+
+    /** A subagent context as TaskTool builds it: its own taskId plus a snapshot of the parent's custom variables. */
+    private static ExecutionContext subagentContext(ExecutionContext parent, String endpoint) {
+        var context = ExecutionContext.builder()
+                .taskId("task-1")
+                .customVariables(parent.getCustomVariables())
+                .build();
+        context.setLlmProvider(new LiteLLMProvider(new LLMProviderConfig("server-model", 0.7d, null), endpoint, "k"));
+        return context;
+    }
+
+    /** TaskTool runs a subagent on its own thread, which is what keeps the per-turn state independent. */
+    private static void runSubagentTurn(Runnable turn) {
+        var thread = new Thread(turn);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
 
     private CliTraceRequest captured;
 
@@ -57,8 +103,8 @@ class TraceCollectorLifecycleTest {
 
     @Test
     void uploadCarriesDeclaredClientType() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "desktop");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "desktop", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
 
         assertNotNull(captured);
@@ -68,9 +114,9 @@ class TraceCollectorLifecycleTest {
     @Test
     void buildsNestedSpanTreeForOneTurn() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
 
-        lifecycle.beforeAgentRun(new AtomicReference<>("hello"), null);
+        lifecycle.beforeAgentRun(new AtomicReference<>("hello"), platformContext());
 
         var request = CompletionRequest.of(new ArrayList<>(), null, 0.8, "gpt-4o", "agent");
         var usage = new Usage(10, 5, 15);
@@ -109,8 +155,8 @@ class TraceCollectorLifecycleTest {
     @Test
     void llmSpanRecordsTheModelTheUpstreamReported() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
 
         var request = CompletionRequest.of(new ArrayList<>(), null, 0.8, "deepseek-flash", "agent");
         var response = CompletionResponse.of(List.of(), new Usage(10, 5, 15));
@@ -132,8 +178,8 @@ class TraceCollectorLifecycleTest {
 
     @Test
     void marksRootErrorOnFailure() {
-        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(req -> this.captured = req, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         lifecycle.afterAgentFailed("hi", null, new RuntimeException("boom"));
 
         assertNotNull(captured);
@@ -146,8 +192,8 @@ class TraceCollectorLifecycleTest {
     void llmSpanSurvivesNullMessagesWithoutBreakingTurn() {
         // req.messages == null must NOT throw out of the hook (JsonUtil.toJson(null) throws Error).
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         var request = CompletionRequest.of(null, null, 0.8, "gpt-4o", "agent");
         lifecycle.afterModel(request, CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
         lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
@@ -161,8 +207,8 @@ class TraceCollectorLifecycleTest {
     @Test
     void recoverableToolFailureMarksToolSpanWarning() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
         var call = FunctionCall.of("c1", "function", "grep_file", "{}");
@@ -177,8 +223,8 @@ class TraceCollectorLifecycleTest {
     @Test
     void hardToolFailureMarksToolSpanError() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
         var call = FunctionCall.of("c1", "function", "bad_tool", "{}");
@@ -193,8 +239,8 @@ class TraceCollectorLifecycleTest {
     @Test
     void llmSpanCapturesDurationFromBeforeModel() throws InterruptedException {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         var request = CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a");
         lifecycle.beforeModel(request, null);
         Thread.sleep(2);
@@ -211,8 +257,8 @@ class TraceCollectorLifecycleTest {
     @Test
     void multipleToolsNestUnderSameLlmSpan() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
         var c1 = FunctionCall.of("c1", "function", "t1", "{}");
@@ -233,10 +279,10 @@ class TraceCollectorLifecycleTest {
     @Test
     void beforeAgentRunEmitsStartWithTruncatedInputAndConsistentMetadata() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "desktop");
+        var lifecycle = new TraceCollectorLifecycle(recorder, "desktop", platformGate());
         var longQuery = "q".repeat(120_000);
 
-        lifecycle.beforeAgentRun(new AtomicReference<>(longQuery), null);
+        lifecycle.beforeAgentRun(new AtomicReference<>(longQuery), platformContext());
 
         assertEquals(1, recorder.starts.size());
         assertTrue(recorder.spans.isEmpty());
@@ -271,9 +317,9 @@ class TraceCollectorLifecycleTest {
     @Test
     void afterModelAndAfterToolEmitCompletedSpansAndFinalCarriesOnlyRoot() {
         var recorder = new RecordingUploader();
-        var lifecycle = new TraceCollectorLifecycle(recorder, "cli");
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
 
-        lifecycle.beforeAgentRun(new AtomicReference<>("hello"), null);
+        lifecycle.beforeAgentRun(new AtomicReference<>("hello"), platformContext());
         var request = CompletionRequest.of(new ArrayList<>(), null, 0.8, "gpt-4o", "agent");
         var usage = new Usage(12, 7, 19);
         var response = CompletionResponse.of(List.of(), usage);
@@ -316,9 +362,9 @@ class TraceCollectorLifecycleTest {
     @Test
     void uploaderExceptionsNeverBreakTurnAcrossAllHooks() {
         var flaky = new ThrowingUploader();
-        var lifecycle = new TraceCollectorLifecycle(flaky, "cli");
+        var lifecycle = new TraceCollectorLifecycle(flaky, "cli", platformGate());
 
-        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
         lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
                 CompletionResponse.of(List.of(), new Usage(3, 4, 7)), null);
         var call = FunctionCall.of("c1", "function", "read_file", "{}");
@@ -336,6 +382,208 @@ class TraceCollectorLifecycleTest {
         var tool = flaky.spans.get(1);
         assertEquals(root.spanId, llm.parentSpanId);
         assertEquals(llm.spanId, tool.parentSpanId);
+    }
+
+    @Test
+    void directProviderTurnUploadsNothing() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        var context = directContext();
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), context);
+        lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
+                CompletionResponse.of(List.of(), new Usage(1, 1, 2)), context);
+        var call = FunctionCall.of("c1", "function", "read_file", "{}");
+        lifecycle.beforeTool(call, context);
+        lifecycle.afterTool(call, context, ToolCallResult.completed("contents"));
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), context);
+
+        assertTrue(recorder.events.isEmpty(), "a direct provider turn must not reach the platform at all");
+        assertEquals(Boolean.TRUE, context.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+    }
+
+    @Test
+    void subagentOnDirectProviderUploadsNothingEvenWhenRootIsOnPlatform() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        var root = platformContext();
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), root);
+        var sub = subagentContext(root, DIRECT_ENDPOINT);
+        runSubagentTurn(() -> {
+            lifecycle.beforeAgentRun(new AtomicReference<>("sub"), sub);
+            lifecycle.afterAgentRun("sub", new AtomicReference<>("sub done"), sub);
+        });
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), root);
+
+        assertEquals(List.of("start", "upload"), recorder.events, "only the root turn's own spans may be uploaded");
+        assertEquals(Boolean.TRUE, sub.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+    }
+
+    @Test
+    void subagentInheritsParentSuppression() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        var root = directContext();
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), root);
+        // the subagent picks the platform connection, but its parent turn was already suppressed
+        var sub = subagentContext(root, PLATFORM_ENDPOINT);
+        runSubagentTurn(() -> {
+            lifecycle.beforeAgentRun(new AtomicReference<>("sub"), sub);
+            lifecycle.afterAgentRun("sub", new AtomicReference<>("sub done"), sub);
+        });
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), root);
+
+        assertTrue(recorder.events.isEmpty(), "a subagent must not escape the parent turn's suppression");
+    }
+
+    @Test
+    void nullContextSuppressesUpload() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), null);
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
+
+        assertTrue(recorder.events.isEmpty(), "an undecidable turn must fail closed");
+    }
+
+    @Test
+    void rootResetsStaleFlagAndSubagentOfLaterPlatformTurnUploads() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        // the root context instance is reused across turns, so the first turn's flag must not survive
+        var root = directContext();
+        lifecycle.beforeAgentRun(new AtomicReference<>("turn 1"), root);
+        lifecycle.afterAgentRun("turn 1", new AtomicReference<>("done"), root);
+        assertEquals(Boolean.TRUE, root.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+
+        root.setLlmProvider(new LiteLLMProvider(new LLMProviderConfig("server-model", 0.7d, null), PLATFORM_ENDPOINT, "k"));
+        lifecycle.beforeAgentRun(new AtomicReference<>("turn 2"), root);
+        assertEquals(Boolean.FALSE, root.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY),
+                "an allowed turn must overwrite the flag, not leave the previous turn's value behind");
+
+        var sub = subagentContext(root, PLATFORM_ENDPOINT);
+        runSubagentTurn(() -> {
+            lifecycle.beforeAgentRun(new AtomicReference<>("sub"), sub);
+            lifecycle.afterAgentRun("sub", new AtomicReference<>("sub done"), sub);
+        });
+        lifecycle.afterAgentRun("turn 2", new AtomicReference<>("done"), root);
+
+        assertEquals(List.of("start", "start", "upload", "upload"), recorder.events);
+    }
+
+    @Test
+    void suppressionFlagStaysOutOfToolArgumentPayloads() {
+        assertTrue(PlatformTraceGate.SUPPRESSED_KEY.startsWith(ExecutionContext.INTERNAL_VARIABLE_PREFIX),
+                "a non-internal key would be injected into tool arguments and sent to the model");
+    }
+
+    @Test
+    void staleTurnStateFromAnErroredTurnIsClearedBeforeTheNextTurn() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        // an Error escapes Node.aroundExecute, so afterAgentFailed never runs and the state stays on the thread
+        lifecycle.beforeAgentRun(new AtomicReference<>("turn 1"), platformContext());
+        assertEquals(1, recorder.starts.size());
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("turn 2"), directContext());
+        lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
+                CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
+        lifecycle.afterAgentRun("turn 2", new AtomicReference<>("done"), null);
+
+        assertEquals(1, recorder.starts.size(), "the suppressed turn must not start a trace");
+        assertTrue(recorder.spans.isEmpty(), "the suppressed turn must not append spans to the previous trace");
+        assertTrue(recorder.uploads.isEmpty());
+    }
+
+    @Test
+    void continuationTurnRefreshesTheRootFlagForSubagentsItSpawns() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        var root = directContext();
+        lifecycle.beforeAgentRun(new AtomicReference<>("turn 1"), root);
+        lifecycle.afterAgentRun("turn 1", new AtomicReference<>("done"), root);
+
+        // the session switches to the platform connection while idle, then a background task completes:
+        // continueWithInjectedMessage bypasses beforeAgentRun, but beforeModel still runs
+        root.setLlmProvider(new LiteLLMProvider(new LLMProviderConfig("server-model", 0.7d, null), PLATFORM_ENDPOINT, "k"));
+        lifecycle.beforeModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"), root);
+        assertEquals(Boolean.FALSE, root.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+
+        var sub = subagentContext(root, PLATFORM_ENDPOINT);
+        runSubagentTurn(() -> {
+            lifecycle.beforeAgentRun(new AtomicReference<>("sub"), sub);
+            lifecycle.afterAgentRun("sub", new AtomicReference<>("sub done"), sub);
+        });
+
+        assertEquals(List.of("start", "upload"), recorder.events);
+    }
+
+    @Test
+    void continuationTurnRefreshAlsoSuppressesWhenTheSessionSwitchedToDirect() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        var root = platformContext();
+        lifecycle.beforeAgentRun(new AtomicReference<>("turn 1"), root);
+        lifecycle.afterAgentRun("turn 1", new AtomicReference<>("done"), root);
+
+        root.setLlmProvider(new LiteLLMProvider(new LLMProviderConfig("server-model", 0.7d, null), DIRECT_ENDPOINT, "k"));
+        lifecycle.beforeModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"), root);
+        assertEquals(Boolean.TRUE, root.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+
+        var sub = subagentContext(root, PLATFORM_ENDPOINT);
+        runSubagentTurn(() -> {
+            lifecycle.beforeAgentRun(new AtomicReference<>("sub"), sub);
+            lifecycle.afterAgentRun("sub", new AtomicReference<>("sub done"), sub);
+        });
+
+        assertEquals(List.of("start", "upload"), recorder.events, "only the first turn's own trace may exist");
+    }
+
+    @Test
+    void uploaderBoundToAnotherServerSuppressesUpload() {
+        var recorder = new RecordingUploader();
+        // the session switched servers: the live login points at B while the uploader still targets A
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli",
+                new PlatformTraceGate(() -> "https://b.example.com/api/cli/v1", PLATFORM_ENDPOINT));
+
+        var context = context("https://b.example.com/api/cli/v1");
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), context);
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), context);
+
+        assertTrue(recorder.events.isEmpty(), "uploading server B's conversation to server A must never happen");
+        assertEquals(Boolean.TRUE, context.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+    }
+
+    @Test
+    void gateFailureNeverBreaksTheTurn() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli",
+                new PlatformTraceGate(() -> {
+                    throw new IllegalStateException("boom");
+                }, PLATFORM_ENDPOINT));
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), platformContext());
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), null);
+
+        assertTrue(recorder.events.isEmpty(), "a failing gate must suppress, not propagate");
+    }
+
+    @Test
+    void allowedTurnWritesAnExplicitFalseFlag() {
+        var lifecycle = new TraceCollectorLifecycle(new RecordingUploader(), "cli", platformGate());
+        var context = platformContext();
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("hi"), context);
+
+        assertEquals(Boolean.FALSE, context.getCustomVariable(PlatformTraceGate.SUPPRESSED_KEY));
+        lifecycle.afterAgentRun("hi", new AtomicReference<>("done"), context);
     }
 
     private static final class ThrowingUploader implements TraceUploader {

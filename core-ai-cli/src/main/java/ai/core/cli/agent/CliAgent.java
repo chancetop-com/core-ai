@@ -12,6 +12,7 @@ import ai.core.agent.profile.BuiltinAgentProfileProvider;
 import ai.core.tool.wait.WaitCapability;
 import ai.core.cli.agent.profile.FilesystemAgentProfileProvider;
 import ai.core.cli.auth.AuthConfig;
+import ai.core.cli.auth.RuntimeAuthConfig;
 import ai.core.cli.decision.DecisionSupport;
 import ai.core.cli.hook.HookConfig;
 import ai.core.cli.hook.ScriptHookLifecycle;
@@ -40,6 +41,7 @@ import ai.core.cli.hub.skill.SkillHubClient;
 import ai.core.cli.subagent.FileSubagentOutputSinkFactory;
 import ai.core.cli.task.FileTodoStoreFactory;
 import ai.core.cli.trace.HttpTraceUploader;
+import ai.core.cli.trace.PlatformTraceGate;
 import ai.core.cli.trace.TraceCollectorLifecycle;
 import ai.core.llm.LLMProviders;
 import ai.core.media.CoreAiGatewayMediaProvider;
@@ -111,14 +113,7 @@ public class CliAgent {
         var multiModalModel = config.providers.getDefaultProvider().config.getMultiModalModel();
         if (multiModalModel != null) builder.multiModalModel(multiModalModel);
         var agent = builder.build();
-        // Login-gated, best-effort trace upload. Not logged in -> not attached -> zero overhead.
-        if (auth != null && auth.serverUrl() != null && auth.apiKey() != null) {
-            agent.addLifecycle(new TraceCollectorLifecycle(
-                    new HttpTraceUploader(auth.serverUrl(), auth.apiKey(), auth.insecure(),
-                            config.workspace.resolve(".core-ai").resolve("media").resolve("sessions")
-                                    .resolve(config.sessionId == null ? "default" : config.sessionId)),
-                    config.clientType));
-        }
+        attachTraceUpload(agent, config, auth);
         if (skillTelemetry != null) {
             skillTelemetry.uploader().replayOfflineAsync();
             agent.addLifecycle(new SkillTelemetryLifecycle(
@@ -129,6 +124,19 @@ public class CliAgent {
         }
         configureExecutionContext(agent, config, auth, decisionSupport, hookOutput);
         return agent;
+    }
+
+    /** Login-gated, best-effort trace upload. Not logged in -> not attached -> zero overhead. */
+    private static void attachTraceUpload(Agent agent, Config config, AuthConfig auth) {
+        if (auth == null || auth.serverUrl() == null || auth.apiKey() == null) return;
+        var uploader = new HttpTraceUploader(auth.serverUrl(), auth.apiKey(), auth.insecure(),
+                config.workspace.resolve(".core-ai").resolve("media").resolve("sessions")
+                        .resolve(config.sessionId == null ? "default" : config.sessionId));
+        // the uploader pins its server at construction, so the gate compares it against the live login:
+        // switching servers inside a session must not upload the new server's turns to the old one
+        var gate = new PlatformTraceGate(() -> RuntimeAuthConfig.instance().serverUrl(),
+                RuntimeAuthConfig.proxyEndpoint(auth.serverUrl()));
+        agent.addLifecycle(new TraceCollectorLifecycle(uploader, config.clientType, gate));
     }
 
     private static SkillTelemetryWiring createSkillTelemetry(AuthConfig auth) {

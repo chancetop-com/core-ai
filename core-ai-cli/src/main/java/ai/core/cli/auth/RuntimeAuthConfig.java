@@ -25,6 +25,18 @@ public final class RuntimeAuthConfig {
     /** Server-side OpenAI-compatible endpoint serving the CLI (base path, the provider appends /chat/completions). */
     public static final String LLM_PROXY_PATH = "/api/cli/v1";
 
+    /**
+     * The LLM proxy endpoint for a login server base URL. The base may carry trailing slashes (auth.json is
+     * hand-editable), and a naive concatenation would produce {@code https://host//api/cli/v1} — a URL that
+     * compares unequal to the one the provider was built with, so every platform turn would look like a
+     * direct provider.
+     */
+    public static String proxyEndpoint(String serverBase) {
+        if (serverBase == null) return null;
+        var base = serverBase.trim().replaceAll("/+$", "");
+        return base.isEmpty() ? null : base + LLM_PROXY_PATH;
+    }
+
     public static RuntimeAuthConfig instance() {
         return INSTANCE;
     }

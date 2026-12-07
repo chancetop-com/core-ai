@@ -62,9 +62,7 @@ public class LiteLLMProvider extends LLMProvider {
         return out.toByteArray();
     }
 
-    /**
-     * Whether this model name selects the /responses transport instead of /chat/completions.
-     */
+    /** Whether this model name selects the /responses transport instead of /chat/completions. */
     public static boolean isResponsesModel(String model) {
         return LiteLLMResponsesBridge.isResponsesModel(model);
     }
@@ -97,13 +95,15 @@ public class LiteLLMProvider extends LLMProvider {
         this.authHeaderValuePrefix = authHeaderValuePrefix;
     }
 
-    /**
-     * Update the provider's endpoint and auth token at runtime, e.g. when the
-     * active login session changes via {@code RuntimeAuthConfig}.
-     */
+    /** Update the provider's endpoint and auth token at runtime, e.g. when the active login session changes. */
     public void updateCredentials(String url, String token) {
         this.url = stripTrailingSlashes(url);
         this.token = token;
+    }
+
+    /** Read-only endpoint view: lets a caller tell platform-mediated traffic from a direct provider. */
+    public String endpoint() {
+        return url;
     }
 
     @Override
