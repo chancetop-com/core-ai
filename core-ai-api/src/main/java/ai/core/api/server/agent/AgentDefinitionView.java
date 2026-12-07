@@ -93,6 +93,21 @@ public class AgentDefinitionView {
     @Property(name = "definition_revision")
     public Integer definitionRevision;
 
+    /**
+     * True when the editable draft has moved past the published snapshot. Scheduled and triggered runs read
+     * the published config, so they keep running the older values until the draft is published again.
+     */
+    @Property(name = "has_unpublished_changes")
+    public Boolean hasUnpublishedChanges;
+
+    /** Definition revision the published snapshot was frozen at; null when the agent was never published. */
+    @Property(name = "published_definition_revision")
+    public Integer publishedDefinitionRevision;
+
+    /** Detail views only: draft fields that differ from the published snapshot; null on summary/picker views. */
+    @Property(name = "unpublished_fields")
+    public List<String> unpublishedFields;
+
     /** Catalog-visible metadata of the current publish; equal to the editable values until the next publish. */
     @Property(name = "published_name")
     public String publishedName;

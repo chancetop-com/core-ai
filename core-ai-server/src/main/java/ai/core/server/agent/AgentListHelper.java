@@ -37,6 +37,7 @@ final class AgentListHelper {
         var view = new AgentDefinitionView();
         view.id = entity.id;
         view.name = AgentViewHelper.catalogName(entity);
+        view.hasUnpublishedChanges = AgentPublishDrift.hasUnpublishedChanges(entity);
         return view;
     }
 

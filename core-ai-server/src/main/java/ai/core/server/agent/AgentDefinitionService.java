@@ -390,8 +390,22 @@ public class AgentDefinitionService {
 
     @SuppressFBWarnings("CFS_CONFUSING_FUNCTION_SEMANTICS")
     AgentDefinitionView toView(AgentDefinition entity) {
-        return AgentViewHelper.buildDetailedView(entity, agentDefinitionStore, userStore, skillService);
+        var view = AgentViewHelper.buildDetailedView(entity, agentDefinitionStore, userStore, skillService);
+        if (Boolean.TRUE.equals(view.hasUnpublishedChanges)) {
+            view.unpublishedFields = AgentPublishDrift.changedFields(entity, resolveDraftSystemPrompt(entity));
+        }
+        return view;
     }
+
+    private String resolveDraftSystemPrompt(AgentDefinition entity) {
+        if (entity.systemPromptId == null || entity.systemPromptId.isBlank()) return null;
+        try {
+            return systemPromptService.resolveContent(entity.systemPromptId);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     private void requireAdminForSystemDefault(AgentDefinition entity, String userId) {
         if (!Boolean.TRUE.equals(entity.systemDefault)) return;
         if (userId == null || !isAdmin(userId)) {

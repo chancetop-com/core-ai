@@ -1,6 +1,7 @@
 package ai.core.server.agent;
 
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.AgentQualityReceipt;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.pg.PgDocumentRow;
@@ -26,7 +27,9 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
     // json keys are bound as parameters: the framework rejects quoted literals in SQL
     private static final String SELECT_SUMMARY = "SELECT id, user_id, name, type, status, system_default, "
         + "data ->> ? AS published_name, data ->> ? AS description, "
-        + "data ->> ? AS published_description, data ->> ? AS model FROM " + TABLE;
+        + "data ->> ? AS published_description, data ->> ? AS model, "
+        + "(data ->> ?)::int AS definition_revision, "
+        + "jsonb_extract_path_text(data, ?, ?)::int AS published_definition_revision FROM " + TABLE;
     private static final String INSERT = "INSERT INTO " + TABLE + " (id, user_id, name, name_key, type, status, "
         + "system_default, forked_from, has_published_config, created_at, updated_at, data) ";
 
@@ -46,6 +49,12 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
         definition.publishedName = row.publishedName;
         definition.publishedDescription = row.publishedDescription;
         definition.model = row.model;
+        definition.definitionRevision = row.definitionRevision;
+        if (row.publishedDefinitionRevision != null) {
+            var receipt = new AgentQualityReceipt();
+            receipt.definitionRevision = row.publishedDefinitionRevision;
+            definition.qualityReceipt = receipt;
+        }
         return definition;
     }
 
@@ -67,6 +76,9 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
             params.add("description");
             params.add("publishedDescription");
             params.add("model");
+            params.add("definitionRevision");
+            params.add("qualityReceipt");
+            params.add("definitionRevision");
         }
         conditions(request, sql, params);
         var sort = switch (request.sortField) {

@@ -373,6 +373,15 @@ export default function Scheduler() {
                             {agentMap[s.agent_id]?.name ?? s.agent_id}
                           </div>
                         )}
+                        {agentMap[s.agent_id]?.has_unpublished_changes && (
+                          <div className="mt-1">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] whitespace-nowrap"
+                              title="This agent's draft has unpublished changes; scheduled runs still execute the published version"
+                              style={{ background: 'rgba(217,119,6,0.12)', color: '#b45309' }}>
+                              draft not published
+                            </span>
+                          </div>
+                        )}
                         {s.remark?.trim() && (
                           <div className="text-xs truncate" style={{ color: 'var(--color-text-muted)' }} title={s.remark}>
                             {s.remark}

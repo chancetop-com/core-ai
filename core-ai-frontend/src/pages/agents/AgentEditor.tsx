@@ -15,6 +15,7 @@ import QualityReportPanel from './QualityReportPanel';
 import { ApiError, publishAgent, qualityApi, type QualityReport } from '../../api/quality';
 import { findReferenceIssue, qualityMessage, referenceLabel, referenceReason } from './agentHealth';
 import { isChatModel } from './modelOptions';
+import { unpublishedFieldLabels } from './unpublishedChanges';
 
 const NEW_AGENT_SKELETON: AgentDefinition = {
   id: '', name: '', description: '', system_prompt: '', system_prompt_id: '',
@@ -1078,6 +1079,26 @@ The system prompt should define how this agent behaves, its capabilities, and it
           </button>
         </div>
       </div>
+
+      {!isVersionMode && agent.has_unpublished_changes && (
+        <div className="mb-4 rounded-xl border p-3"
+          style={{ borderColor: 'rgba(217,119,6,0.35)', background: 'rgba(217,119,6,0.08)' }}>
+          <div className="flex items-start gap-2">
+            <AlertTriangle size={17} className="flex-shrink-0 mt-0.5" style={{ color: '#d97706' }} />
+            <div className="text-sm min-w-0">
+              <div className="font-medium" style={{ color: '#b45309' }}>Draft has unpublished changes</div>
+              <div className="mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                Scheduled runs and Trigger Run still execute the published version. Publish to apply the draft.
+              </div>
+              {unpublishedFieldLabels(agent.unpublished_fields).length > 0 && (
+                <div className="mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                  Changed: {unpublishedFieldLabels(agent.unpublished_fields).join(', ')}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {agent.health && agent.health.status !== 'OK' && (
         <div className="mb-4 rounded-xl border p-3"

@@ -80,6 +80,8 @@ final class AgentViewHelper {
         applyReferences(view, entity, subAgentNameMap, skillNameMap);
         view.status = entity.status != null ? entity.status.name() : null;
         view.definitionRevision = entity.definitionRevision == null ? 0 : entity.definitionRevision;
+        view.hasUnpublishedChanges = AgentPublishDrift.hasUnpublishedChanges(entity);
+        view.publishedDefinitionRevision = entity.qualityReceipt != null ? entity.qualityReceipt.definitionRevision : null;
         view.publishedName = entity.publishedName;
         view.publishedDescription = entity.publishedDescription;
         view.quality = toReceiptView(entity.qualityReceipt);

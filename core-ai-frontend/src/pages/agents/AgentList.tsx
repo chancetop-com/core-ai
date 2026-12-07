@@ -435,6 +435,13 @@ export default function AgentList() {
                   </span>
                 )}
                 <StatusBadge status={a.status} />
+                {a.has_unpublished_changes && (
+                  <span className="px-2 py-0.5 rounded text-xs whitespace-nowrap"
+                    title="Scheduled and triggered runs still execute the published version"
+                    style={{ background: 'rgba(217,119,6,0.12)', color: '#b45309' }}>
+                    Unpublished changes
+                  </span>
+                )}
                 <span className="px-2 py-0.5 rounded text-xs"
                   style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
                   {a.type}

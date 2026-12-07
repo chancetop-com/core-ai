@@ -35,4 +35,10 @@ public class PgAgentSummaryRow {
 
     @Column(name = "model")
     public String model;
+
+    @Column(name = "definition_revision")
+    public Integer definitionRevision;
+
+    @Column(name = "published_definition_revision")
+    public Integer publishedDefinitionRevision;
 }

@@ -699,6 +699,9 @@ export interface AgentDefinition {
   created_by: string;
   status: string;
   definition_revision?: number;
+  has_unpublished_changes?: boolean;
+  published_definition_revision?: number | null;
+  unpublished_fields?: string[] | null;
   published_name?: string | null;
   published_description?: string | null;
   quality?: AgentQualityReceipt | null;
