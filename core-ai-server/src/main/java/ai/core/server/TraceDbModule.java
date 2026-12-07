@@ -1,5 +1,7 @@
 package ai.core.server;
 
+import ai.core.server.trace.PgCrossPoolOverflowRow;
+import ai.core.server.trace.PgLastOverflowRow;
 import ai.core.server.trace.PgLlmModelMetricsRow;
 import ai.core.server.trace.PgLlmThroughputRow;
 import ai.core.server.trace.PgMigrationProgressRow;
@@ -27,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * Binds the named trace datasource. Trace tables get their own pool even when they share the main
@@ -44,6 +47,39 @@ import java.time.Duration;
 public class TraceDbModule extends Module {
     public static final String NAME = "trace";
     private static final Logger LOGGER = LoggerFactory.getLogger(TraceDbModule.class);
+
+    /**
+     * Every view the trace stores select into, in one place. core-ng only validates a view class when it is
+     * registered, and an unregistered one fails the query instead of the startup, so the list is asserted
+     * against the row classes on the classpath by {@code TraceDbViewRegistrationTest}.
+     */
+    static List<Class<?>> views() {
+        return List.of(
+            PgStartupRow.class,
+            PgSettingRow.class,
+            PgSpanRow.class,
+            PgSpanTokenTotalsRow.class,
+            PgTraceCountRow.class,
+            PgTraceIdRow.class,
+            PgLlmThroughputRow.class,
+            PgLlmModelMetricsRow.class,
+            PgSpanMigrationLockRow.class,
+            PgSpanMigrationMarkerRow.class,
+            PgMigrationProgressRow.class,
+            PgTraceRow.class,
+            PgTraceFacetRow.class,
+            PgTraceAggregateRow.class,
+            PgTraceTraceIdRow.class,
+            PgTraceRollupRow.class,
+            PgTraceStatsRow.class,
+            PgTraceTrendRow.class,
+            PgTraceDimensionTrendRow.class,
+            PgTraceDailyUsageRow.class,
+            PgTracePayloadRow.class,
+            PgTraceStorageKeyRow.class,
+            PgCrossPoolOverflowRow.class,
+            PgLastOverflowRow.class);
+    }
 
     @Override
     protected void initialize() {
@@ -87,28 +123,9 @@ public class TraceDbModule extends Module {
     }
 
     private void registerViews(DBConfig config) {
-        config.view(PgStartupRow.class);
-        config.view(PgSettingRow.class);
-        config.view(PgSpanRow.class);
-        config.view(PgSpanTokenTotalsRow.class);
-        config.view(PgTraceCountRow.class);
-        config.view(PgTraceIdRow.class);
-        config.view(PgLlmThroughputRow.class);
-        config.view(PgLlmModelMetricsRow.class);
-        config.view(PgSpanMigrationLockRow.class);
-        config.view(PgSpanMigrationMarkerRow.class);
-        config.view(PgMigrationProgressRow.class);
-        config.view(PgTraceRow.class);
-        config.view(PgTraceFacetRow.class);
-        config.view(PgTraceAggregateRow.class);
-        config.view(PgTraceTraceIdRow.class);
-        config.view(PgTraceRollupRow.class);
-        config.view(PgTraceStatsRow.class);
-        config.view(PgTraceTrendRow.class);
-        config.view(PgTraceDimensionTrendRow.class);
-        config.view(PgTraceDailyUsageRow.class);
-        config.view(PgTracePayloadRow.class);
-        config.view(PgTraceStorageKeyRow.class);
+        for (var view : views()) {
+            config.view(view);
+        }
     }
 
     private int intProperty(String key, int defaultValue) {
