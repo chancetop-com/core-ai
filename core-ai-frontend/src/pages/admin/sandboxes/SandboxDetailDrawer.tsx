@@ -160,7 +160,7 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
   return (
     <div className="fixed inset-0 z-50 flex justify-end" style={{ background: 'rgba(0,0,0,0.45)' }} onClick={onClose}>
       <aside
-        className="w-full max-w-3xl h-full overflow-y-auto p-6 shadow-xl flex flex-col gap-5"
+        className="w-full max-w-3xl h-full overflow-y-auto p-6 pb-20 shadow-xl flex flex-col gap-5"
         style={{ background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)', borderLeft: '1px solid var(--color-border)' }}
         onClick={e => e.stopPropagation()}
         aria-label="Sandbox detail drawer"
@@ -335,46 +335,72 @@ export default function SandboxDetailDrawer({ sandboxId, onClose, onActionDone }
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>Loading sandbox diagnostics…</p>
         ) : detail && (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                <div style={{ color: 'var(--color-text-secondary)' }}>Pod / Phase</div>
-                <div className="font-mono mt-1 truncate" title={sb?.podName || ''}>{sb?.podName || '-'}</div>
-                <div className="mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>{sb?.podPhase || sb?.status || '-'} · {sb?.podIp || '-'}</div>
-              </div>
-              <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                <div style={{ color: 'var(--color-text-secondary)' }}>Memory (cgroup)</div>
-                <div className="font-mono mt-1">
-                  {formatBytes(sb?.memoryUsageBytes)} / {formatBytes(sb?.memoryLimitBytes)}
+            {isDangling ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>Reconciliation State</div>
+                  <div className="font-mono mt-1">DANGLING_BINDING</div>
+                  <div className="mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>No live pod in cluster</div>
                 </div>
-                {memPercent != null && (
-                  <div className="w-full h-1.5 rounded-full mt-1.5 overflow-hidden" style={{ background: 'var(--color-bg-tertiary)' }}>
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${memPercent}%`,
-                        background: memPercent >= 90 ? '#dc2626' : memPercent >= 75 ? '#d97706' : '#2563eb',
-                      }}
-                    />
+                <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>Last Binding Update</div>
+                  <div className="font-mono mt-1">{formatTime(sb?.bindingUpdatedAt)}</div>
+                </div>
+                <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>Bound Session</div>
+                  <div className="font-mono mt-1 truncate" title={sb?.sessionId || ''}>{sb?.sessionId || '-'}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-lg min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>Pod / Phase</div>
+                  <div className="font-mono mt-1 truncate" title={sb?.podName || ''}>{sb?.podName || '-'}</div>
+                  <div className="mt-0.5 truncate" style={{ color: 'var(--color-text-secondary)' }} title={sb?.podIp || ''}>
+                    {sb?.podPhase || sb?.status || '-'}{sb?.podIp ? ` · ${sb.podIp}` : ''}
                   </div>
-                )}
-              </div>
-              <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                <div style={{ color: 'var(--color-text-secondary)' }}>Disk Free &amp; Tasks</div>
-                <div className="font-mono mt-1">
-                  /ws: {formatBytes(detail.workspaceAvailBytes)} · /tmp: {formatBytes(detail.tmpAvailBytes)}
                 </div>
-                <div className="mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-                  Jobs: {sb?.runningAsyncTasks ?? 0}/{detail.maxAsyncTasks ?? '-'} · Up {formatDuration(detail.uptimeSeconds)}
+                <div className="p-3 rounded-lg min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>Memory (cgroup)</div>
+                  <div className="font-mono mt-1">
+                    {formatBytes(sb?.memoryUsageBytes)} / {formatBytes(sb?.memoryLimitBytes)}
+                  </div>
+                  {memPercent != null && (
+                    <div className="w-full h-1.5 rounded-full mt-1.5 overflow-hidden" style={{ background: 'var(--color-bg-tertiary)' }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{
+                          width: `${memPercent}%`,
+                          background: memPercent >= 90 ? '#dc2626' : memPercent >= 75 ? '#d97706' : '#2563eb',
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className="p-3 rounded-lg min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>Disk Free &amp; Tasks</div>
+                  <div className="font-mono mt-1 space-y-0.5">
+                    <div>/ws: {formatBytes(detail.workspaceAvailBytes)}</div>
+                    <div>/tmp: {formatBytes(detail.tmpAvailBytes)}</div>
+                  </div>
+                  <div className="mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                    Jobs: {sb?.runningAsyncTasks ?? 0}/{detail.maxAsyncTasks ?? '-'} · Up {formatDuration(detail.uptimeSeconds)}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+                  <div style={{ color: 'var(--color-text-secondary)' }}>TTL &amp; Runtime</div>
+                  <div className="mt-1" style={{ color: ttl.expired ? '#dc2626' : ttl.soon ? '#d97706' : undefined }}>{ttl.text}</div>
+                  <div
+                    className="mt-0.5 font-mono truncate"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                    title={[detail.runtimeVersion ? `v${detail.runtimeVersion}` : null, sb?.nodeName].filter(Boolean).join(' · ')}
+                  >
+                    {detail.runtimeVersion ? `v${detail.runtimeVersion}` : '-'}
+                    {sb?.nodeName ? ` · ${sb.nodeName}` : ''}
+                  </div>
                 </div>
               </div>
-              <div className="p-3 rounded-lg" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-                <div style={{ color: 'var(--color-text-secondary)' }}>TTL & Runtime</div>
-                <div className="mt-1" style={{ color: ttl.expired ? '#dc2626' : ttl.soon ? '#d97706' : undefined }}>{ttl.text}</div>
-                <div className="mt-0.5 font-mono truncate" style={{ color: 'var(--color-text-secondary)' }}>
-                  v{detail.runtimeVersion || '-'} · {sb?.nodeName || '-'}
-                </div>
-              </div>
-            </div>
+            )}
 
             {detail.containers.length > 0 && (
               <div className="rounded-lg p-3.5 space-y-2" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>

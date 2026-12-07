@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Box,
   Camera,
+  ChevronRight,
   Clock,
   RefreshCw,
   Search,
@@ -173,11 +174,11 @@ export default function AdminSandboxes() {
   const orphanTotal = (overview?.orphansTotal ?? 0) + (overview?.danglingBindingsTotal ?? 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <div className="flex items-center gap-2">
-            <Box size={20} />
+    <div className="p-6 pb-20 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Box size={20} className="shrink-0" />
             <h1 className="text-xl font-semibold">Sandboxes</h1>
             {overview?.providerType && (
               <span className="text-xs px-2 py-0.5 rounded-full font-mono" style={badgeStyle(overview.enabled ? 'ok' : 'neutral')}>
@@ -186,15 +187,15 @@ export default function AdminSandboxes() {
             )}
           </div>
           <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Cluster-wide sandbox reconciliation, OOM &amp; Kubernetes failure diagnostics, snapshots, and lifecycle audit.
+            Cluster-wide sandbox reconciliation, OOM &amp; K8s diagnostics, snapshots, and lifecycle audit.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => void handlePreviewPrune()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap"
             style={orphanTotal > 0 ? badgeStyle('warn') : { background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
           >
             <Trash2 size={13} /> Prune Orphans {orphanTotal > 0 ? `(${orphanTotal})` : ''}
@@ -202,7 +203,7 @@ export default function AdminSandboxes() {
           <button
             type="button"
             onClick={() => void (tab === 'instances' ? loadOverviewAndInstances() : loadEvents())}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap"
             style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
@@ -225,28 +226,28 @@ export default function AdminSandboxes() {
       {overview && (
         <div className="space-y-3">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="p-4 rounded-xl" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-              <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Live Sandboxes</div>
+            <div className="p-3.5 rounded-xl min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+              <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Live Sandboxes</div>
               <div className="text-2xl font-semibold mt-1">{liveTotal}</div>
-              <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                Claims: {overview.claimsLive ?? 0} · Direct: {overview.directCrsLive ?? 0}
-                {(overview.podsLive ?? 0) > 0 && ` · Pods: ${overview.podsLive}`}
+              <div className="text-[11px] mt-1 truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                Claims {overview.claimsLive ?? 0} · Direct {overview.directCrsLive ?? 0}
+                {(overview.podsLive ?? 0) > 0 && ` · Pods ${overview.podsLive}`}
               </div>
             </div>
-            <div className="p-4 rounded-xl" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-              <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Warm Pool</div>
+            <div className="p-3.5 rounded-xl min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+              <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Warm Pool</div>
               <div className="text-2xl font-semibold mt-1">
                 {overview.warmPoolReady ?? 0} / {overview.warmPoolDesired ?? 0}
               </div>
-              <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                Creates: {overview.createsTotal ?? 0} (Failed: {overview.createsFailedTotal ?? 0})
+              <div className="text-[11px] mt-1 truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                Creates {overview.createsTotal ?? 0} · Failed {overview.createsFailedTotal ?? 0}
               </div>
             </div>
-            <div className="p-4 rounded-xl" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
-              <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Active Bindings</div>
+            <div className="p-3.5 rounded-xl min-w-0" style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+              <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Active Bindings</div>
               <div className="text-2xl font-semibold mt-1">{overview.bindingsTotal ?? 0}</div>
-              <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                Evicted: {overview.evictedTotal ?? 0} · Rejected: {overview.rejectedTotal ?? 0}
+              <div className="text-[11px] mt-1 truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                Evicted {overview.evictedTotal ?? 0} · Rejected {overview.rejectedTotal ?? 0}
               </div>
             </div>
             <button
@@ -255,18 +256,19 @@ export default function AdminSandboxes() {
                 setQuickFilter('orphan');
                 setTab('instances');
               }}
-              className="p-4 rounded-xl text-left transition"
+              className="p-3.5 rounded-xl text-left transition min-w-0"
               style={{
                 background: 'var(--color-bg-secondary)',
                 border: orphanTotal > 0 ? '1px solid rgba(217, 119, 6, 0.5)' : '1px solid var(--color-border)',
               }}
+              title="Total orphan K8s resources plus stale DB session bindings"
             >
-              <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Orphans &amp; Dangling</div>
+              <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Orphans &amp; Dangling</div>
               <div className="text-2xl font-semibold mt-1" style={orphanTotal > 0 ? { color: '#d97706' } : undefined}>
                 {orphanTotal}
               </div>
-              <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                Orphan CRs: {overview.orphansTotal ?? 0} · Dangling: {overview.danglingBindingsTotal ?? 0}
+              <div className="text-[11px] mt-1 truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                CRs {overview.orphansTotal ?? 0} · Bindings {overview.danglingBindingsTotal ?? 0}
               </div>
             </button>
           </div>
@@ -275,63 +277,65 @@ export default function AdminSandboxes() {
             <button
               type="button"
               onClick={() => jumpToEvents({ failureCode: OOM_CODES })}
-              className="p-3.5 rounded-xl text-left flex items-center justify-between"
+              className="p-3.5 rounded-xl text-left flex items-center justify-between gap-2 min-w-0"
               style={{
                 background: 'var(--color-bg-secondary)',
                 border: (overview.oomCount24h ?? 0) > 0 ? '1px solid rgba(220, 38, 38, 0.5)' : '1px solid var(--color-border)',
               }}
             >
-              <div>
-                <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>OOM Kills (24h)</div>
+              <div className="min-w-0">
+                <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>OOM Kills (24h)</div>
                 <div className="text-xl font-semibold mt-0.5" style={(overview.oomCount24h ?? 0) > 0 ? { color: '#dc2626' } : undefined}>
                   {overview.oomCount24h ?? 0}
                 </div>
               </div>
-              <AlertOctagon size={18} style={{ color: (overview.oomCount24h ?? 0) > 0 ? '#dc2626' : 'var(--color-text-secondary)' }} />
+              <AlertOctagon size={18} className="shrink-0" style={{ color: (overview.oomCount24h ?? 0) > 0 ? '#dc2626' : 'var(--color-text-secondary)' }} />
             </button>
 
             <button
               type="button"
               onClick={() => jumpToEvents({ eventType: 'REPLACED' })}
-              className="p-3.5 rounded-xl text-left flex items-center justify-between"
+              className="p-3.5 rounded-xl text-left flex items-center justify-between gap-2 min-w-0"
               style={{
                 background: 'var(--color-bg-secondary)',
                 border: (overview.replacedCount24h ?? 0) > 0 ? '1px solid rgba(217, 119, 6, 0.5)' : '1px solid var(--color-border)',
               }}
             >
-              <div>
-                <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Replaced (24h)</div>
+              <div className="min-w-0">
+                <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Replaced (24h)</div>
                 <div className="text-xl font-semibold mt-0.5" style={(overview.replacedCount24h ?? 0) > 0 ? { color: '#d97706' } : undefined}>
                   {overview.replacedCount24h ?? 0}
                 </div>
               </div>
-              <AlertTriangle size={18} style={{ color: (overview.replacedCount24h ?? 0) > 0 ? '#d97706' : 'var(--color-text-secondary)' }} />
+              <AlertTriangle size={18} className="shrink-0" style={{ color: (overview.replacedCount24h ?? 0) > 0 ? '#d97706' : 'var(--color-text-secondary)' }} />
             </button>
 
             <button
               type="button"
               onClick={() => jumpToEvents({ failureCode: K8S_SCHED_IMAGE_CODES })}
-              className="p-3.5 rounded-xl text-left flex items-center justify-between"
+              className="p-3.5 rounded-xl text-left flex items-center justify-between gap-2 min-w-0"
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+              title="Evicted, Unschedulable, or Image Pull errors in last 24h"
             >
-              <div>
-                <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Evicted / Sched / Image (24h)</div>
+              <div className="min-w-0">
+                <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Evict / Image (24h)</div>
                 <div className="text-xl font-semibold mt-0.5">{overview.evictedOrScheduledFailed24h ?? 0}</div>
               </div>
-              <AlertTriangle size={18} style={{ color: 'var(--color-text-secondary)' }} />
+              <AlertTriangle size={18} className="shrink-0" style={{ color: 'var(--color-text-secondary)' }} />
             </button>
 
             <button
               type="button"
               onClick={() => jumpToEvents({ failureCode: SNAPSHOT_CODES })}
-              className="p-3.5 rounded-xl text-left flex items-center justify-between"
+              className="p-3.5 rounded-xl text-left flex items-center justify-between gap-2 min-w-0"
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+              title="Snapshot capture failures and degraded restores in last 24h"
             >
-              <div>
-                <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Snapshot Failures (24h)</div>
+              <div className="min-w-0">
+                <div className="text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>Snapshot Fail (24h)</div>
                 <div className="text-xl font-semibold mt-0.5">{overview.snapshotFailed24h ?? 0}</div>
               </div>
-              <Camera size={18} style={{ color: 'var(--color-text-secondary)' }} />
+              <Camera size={18} className="shrink-0" style={{ color: 'var(--color-text-secondary)' }} />
             </button>
           </div>
         </div>
@@ -419,12 +423,12 @@ export default function AdminSandboxes() {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b" style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
-                  <th className="py-2.5 px-3 font-medium">Sandbox</th>
-                  <th className="py-2.5 px-3 font-medium">Status &amp; Diagnosis</th>
-                  <th className="py-2.5 px-3 font-medium">Owner / Session</th>
-                  <th className="py-2.5 px-3 font-medium">Memory / OOM</th>
-                  <th className="py-2.5 px-3 font-medium">TTL &amp; Snapshot</th>
-                  <th className="py-2.5 px-3 font-medium text-right">Actions</th>
+                  <th className="py-2.5 px-2.5 font-medium">Sandbox</th>
+                  <th className="py-2.5 px-2.5 font-medium">Status &amp; Diagnosis</th>
+                  <th className="py-2.5 px-2.5 font-medium">Owner / Session</th>
+                  <th className="py-2.5 px-2.5 font-medium">Memory / OOM</th>
+                  <th className="py-2.5 px-2.5 font-medium">TTL / Updated</th>
+                  <th className="py-2.5 px-2 font-medium w-8" aria-label="Inspect" />
                 </tr>
               </thead>
               <tbody>
@@ -438,6 +442,7 @@ export default function AdminSandboxes() {
                   items.map(item => {
                     const fm = getFailureMeta(item.failureCode);
                     const ttl = formatRemainingTtl(item.shutdownTime);
+                    const hasMemory = item.memoryUsageBytes != null || item.memoryLimitBytes != null;
                     const memPct =
                       item.memoryUsageBytes != null && item.memoryLimitBytes != null && item.memoryLimitBytes > 0
                         ? Math.min(100, Math.round((item.memoryUsageBytes / item.memoryLimitBytes) * 100))
@@ -449,13 +454,13 @@ export default function AdminSandboxes() {
                         className="border-b cursor-pointer hover:opacity-90"
                         style={{ borderColor: 'var(--color-border)' }}
                       >
-                        <td className="py-2.5 px-3 align-top">
-                          <div className="font-mono font-medium">{item.sandboxId}</div>
-                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                            <span className="px-1.5 py-0.5 rounded" style={badgeStyle('neutral')}>{item.kind || '-'}</span>
+                        <td className="py-2.5 px-2.5 align-top max-w-[165px]">
+                          <div className="font-mono font-medium truncate" title={item.sandboxId}>{item.sandboxId}</div>
+                          <div className="flex items-center gap-1 mt-1 flex-wrap">
+                            <span className="px-1.5 py-0.5 rounded text-[11px]" style={badgeStyle('neutral')}>{item.kind || '-'}</span>
                             {item.reconciliationState && item.reconciliationState !== 'BOUND' && (
                               <span
-                                className="px-1.5 py-0.5 rounded"
+                                className="px-1.5 py-0.5 rounded text-[11px]"
                                 style={badgeStyle(
                                   item.reconciliationState === 'WORKSPACE' || item.reconciliationState === 'SYSTEM'
                                     ? 'info'
@@ -466,32 +471,32 @@ export default function AdminSandboxes() {
                               </span>
                             )}
                             {item.turnActive && (
-                              <span className="px-1.5 py-0.5 rounded" style={badgeStyle('info')}>Active Turn</span>
+                              <span className="px-1.5 py-0.5 rounded text-[11px]" style={badgeStyle('info')}>Active Turn</span>
                             )}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 align-top max-w-xs">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                        <td className="py-2.5 px-2.5 align-top max-w-[180px]">
+                          <div className="flex items-center gap-1 flex-wrap">
                             <span
-                              className="px-1.5 py-0.5 rounded font-medium"
+                              className="px-1.5 py-0.5 rounded font-medium text-[11px]"
                               style={badgeStyle(item.status === 'READY' ? 'ok' : item.status === 'ERROR' ? 'danger' : 'neutral')}
                             >
                               {item.status || '-'}
                             </span>
                             {fm && (
-                              <span className="px-1.5 py-0.5 rounded font-medium" style={badgeStyle(fm.tone)}>
+                              <span className="px-1.5 py-0.5 rounded font-medium text-[11px]" style={badgeStyle(fm.tone)}>
                                 {fm.label}
                               </span>
                             )}
                             {(item.restartCount ?? 0) > 0 && (
-                              <span className="px-1.5 py-0.5 rounded" style={badgeStyle('warn')}>
+                              <span className="px-1.5 py-0.5 rounded text-[11px]" style={badgeStyle('warn')}>
                                 Restart ×{item.restartCount}
                               </span>
                             )}
                           </div>
                           {item.failureSummary && (
                             <div
-                              className="mt-1 truncate"
+                              className="mt-1 truncate text-[11px]"
                               style={{ color: item.reconciliationState === 'DANGLING_BINDING' ? 'var(--color-text-secondary)' : '#dc2626' }}
                               title={item.failureSummary}
                             >
@@ -499,36 +504,42 @@ export default function AdminSandboxes() {
                             </div>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 align-top">
-                          <div className="font-mono truncate max-w-[160px]" title={item.userId || ''}>{item.userId || '-'}</div>
+                        <td className="py-2.5 px-2.5 align-top max-w-[125px]">
+                          <div className="font-mono truncate" title={item.userId || ''}>{item.userId || '-'}</div>
                           {item.sessionId ? (
                             <Link
                               to={`/traces?q=${encodeURIComponent(item.sessionId)}`}
                               onClick={e => e.stopPropagation()}
-                              className="font-mono underline text-[11px] block truncate max-w-[160px] mt-0.5"
+                              className="font-mono underline text-[11px] block truncate mt-0.5"
                               style={{ color: 'var(--color-text-secondary)' }}
                               title={item.sessionId}
                             >
                               {item.sessionId}
                             </Link>
                           ) : (
-                            <span style={{ color: 'var(--color-text-secondary)' }}>No session</span>
+                            <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>No session</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 align-top">
-                          <div className="font-mono">
-                            {formatBytes(item.memoryUsageBytes)} / {formatBytes(item.memoryLimitBytes)}
-                          </div>
-                          {memPct != null && (
-                            <div className="w-24 h-1.5 rounded-full mt-1 overflow-hidden" style={{ background: 'var(--color-bg-tertiary)' }}>
-                              <div
-                                className="h-full rounded-full"
-                                style={{
-                                  width: `${memPct}%`,
-                                  background: memPct >= 90 ? '#dc2626' : memPct >= 75 ? '#d97706' : '#2563eb',
-                                }}
-                              />
-                            </div>
+                        <td className="py-2.5 px-2.5 align-top whitespace-nowrap">
+                          {hasMemory ? (
+                            <>
+                              <div className="font-mono text-[11px]">
+                                {formatBytes(item.memoryUsageBytes)} / {formatBytes(item.memoryLimitBytes)}
+                              </div>
+                              {memPct != null && (
+                                <div className="w-20 h-1.5 rounded-full mt-1 overflow-hidden" style={{ background: 'var(--color-bg-tertiary)' }}>
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${memPct}%`,
+                                      background: memPct >= 90 ? '#dc2626' : memPct >= 75 ? '#d97706' : '#2563eb',
+                                    }}
+                                  />
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <span style={{ color: 'var(--color-text-secondary)' }}>-</span>
                           )}
                           {(item.oomKillCount ?? 0) > 0 && (
                             <div className="text-[11px] mt-0.5 font-medium" style={{ color: '#dc2626' }}>
@@ -536,28 +547,34 @@ export default function AdminSandboxes() {
                             </div>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 align-top">
-                          <div style={{ color: ttl.expired ? '#dc2626' : ttl.soon ? '#d97706' : undefined }}>
+                        <td className="py-2.5 px-2.5 align-top max-w-[130px]">
+                          <div
+                            className="truncate text-[11px]"
+                            style={{ color: ttl.expired ? '#dc2626' : ttl.soon ? '#d97706' : undefined }}
+                            title={item.shutdownTime ? ttl.text : item.bindingUpdatedAt ? formatTime(item.bindingUpdatedAt) : ''}
+                          >
                             <Clock size={11} className="inline mr-1" />
                             {item.shutdownTime ? ttl.text : item.bindingUpdatedAt ? formatTime(item.bindingUpdatedAt) : '-'}
                           </div>
-                          <div className="text-[11px] mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                          <div className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--color-text-secondary)' }}>
                             {item.latestSnapshotAt
-                              ? `Snap: ${formatTime(item.latestSnapshotAt)} (${formatBytes(item.latestSnapshotBytes)})`
+                              ? `Snap: ${formatBytes(item.latestSnapshotBytes)}`
                               : 'No snapshot'}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 align-top text-right">
+                        <td className="py-2.5 px-2 align-middle text-right">
                           <button
                             type="button"
                             onClick={e => {
                               e.stopPropagation();
                               openSandbox(item.sandboxId);
                             }}
-                            className="px-2.5 py-1 rounded-lg text-xs font-medium"
-                            style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
+                            aria-label={`Inspect ${item.sandboxId}`}
+                            title="Inspect sandbox"
+                            className="p-1 rounded-md"
+                            style={{ color: 'var(--color-text-secondary)' }}
                           >
-                            Inspect
+                            <ChevronRight size={14} />
                           </button>
                         </td>
                       </tr>
@@ -580,8 +597,8 @@ export default function AdminSandboxes() {
                 setEventSearch(e.target.value);
                 setEventOffset(0);
               }}
-              placeholder="Search sandbox, session, user, pod, summary…"
-              className="px-3 py-1.5 rounded-lg text-xs min-w-[240px]"
+              placeholder="Search sandbox, session, pod…"
+              className="px-3 py-1.5 rounded-lg text-xs flex-1 min-w-[180px] max-w-xs"
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
             />
             <select
@@ -742,9 +759,20 @@ export default function AdminSandboxes() {
       )}
 
       {prunePreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }}>
-          <div className="w-full max-w-lg rounded-xl p-5 space-y-4" style={{ background: 'var(--color-bg-primary)', border: '1px solid var(--color-border)' }}>
-            <h3 className="text-base font-semibold">Prune Orphan Sandbox Resources</h3>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="prune-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+          onClick={() => setPrunePreview(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl p-5 space-y-4"
+            style={{ background: 'var(--color-bg-primary)', border: '1px solid var(--color-border)' }}
+            onClick={e => e.stopPropagation()}
+          >
+            <h3 id="prune-modal-title" className="text-base font-semibold">Prune Orphan Sandbox Resources</h3>
             <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
               Dry-run preview (only orphan K8s resources older than 5 minutes and dangling DB bindings are included):
             </p>

@@ -190,8 +190,62 @@ describe('AdminSandboxes', () => {
     fireEvent.click(screen.getByRole('button', { name: /Prune Orphans/i }));
     await waitFor(() => {
       expect(mockedApi.pruneOrphans).toHaveBeenCalledWith(true);
+      expect(screen.getByRole('dialog')).toBeTruthy();
       expect(screen.getByText('direct-orphan-1')).toBeTruthy();
     });
+  });
+
+  it('shows compact stale-binding metadata and hides snapshot/renew on DANGLING_BINDING drawer', async () => {
+    mockedApi.list.mockResolvedValue({
+      enabled: true,
+      providerType: 'agent-sandbox',
+      total: 1,
+      items: [
+        {
+          sandboxId: 'ws-stale-1',
+          kind: 'unknown',
+          status: 'TERMINATED',
+          reconciliationState: 'DANGLING_BINDING',
+          sessionId: 'sess-old',
+          bindingUpdatedAt: '2026-12-01T07:26:30Z',
+          failureCode: 'POD_GONE',
+          failureSummary: 'Binding points to sandbox that no longer exists in cluster',
+        },
+      ],
+    });
+    mockedApi.detail.mockResolvedValue({
+      sandbox: {
+        sandboxId: 'ws-stale-1',
+        kind: 'unknown',
+        status: 'TERMINATED',
+        reconciliationState: 'DANGLING_BINDING',
+        sessionId: 'sess-old',
+        bindingUpdatedAt: '2026-12-01T07:26:30Z',
+        failureCode: 'POD_GONE',
+        failureSummary: 'Binding points to sandbox that no longer exists in cluster',
+      },
+      containers: [],
+      k8sEvents: [],
+      snapshots: [],
+      events: [],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/sandboxes']}>
+        <AdminSandboxes />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('ws-stale-1')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByText('ws-stale-1'));
+    await waitFor(() => {
+      expect(screen.getByText('Last Binding Update')).toBeTruthy();
+      expect(screen.getByRole('button', { name: /Remove Stale Binding/i })).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: /Capture Snapshot/i })).toBeNull();
+    expect(screen.queryByText(/v-/)).toBeNull();
   });
 
   it('jumps from OOM 24h card to events with combined container and subprocess OOM filter', async () => {
