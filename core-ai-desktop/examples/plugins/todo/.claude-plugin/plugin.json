@@ -1,5 +1,5 @@
 {
-  "name": "Todo",
+  "name": "todo",
   "version": "0.1.0",
   "description": "A local-first todo manager stored in desktop plugin storage, with multiple lists, priorities, due dates, search and filters.",
   "coreai": {

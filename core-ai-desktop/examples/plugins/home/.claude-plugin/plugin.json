@@ -1,5 +1,5 @@
 {
-  "name": "My Home",
+  "name": "home",
   "version": "0.1.0",
   "description": "A home page that shows your dataset reports and todos, with a daily summary of yesterday's sessions.",
   "coreai": {

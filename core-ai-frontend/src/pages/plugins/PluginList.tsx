@@ -21,7 +21,7 @@ import { useListState } from '../../hooks/useListState';
 const PAGE_SIZES = [10, 20, 50];
 
 const MANIFEST_TEMPLATE = `{
-  "name": "Example Plugin",
+  "name": "example-plugin",
   "version": "1.0.0",
   "description": "What this plugin does",
   "coreai": {

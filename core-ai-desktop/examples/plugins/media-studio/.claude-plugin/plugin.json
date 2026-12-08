@@ -1,5 +1,5 @@
 {
-  "name": "Media Studio",
+  "name": "media-studio",
   "version": "0.1.0",
   "description": "A plugin page that lists generated media and starts image/video generation without a conversation.",
   "coreai": {

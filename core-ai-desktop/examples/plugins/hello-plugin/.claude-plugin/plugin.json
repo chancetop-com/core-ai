@@ -1,5 +1,5 @@
 {
-  "name": "Hello Plugin",
+  "name": "hello-plugin",
   "version": "1.0.0",
   "description": "Example desktop plugin: one skill, one read-only dock panel, declarative settings and a composer template.",
   "coreai": {

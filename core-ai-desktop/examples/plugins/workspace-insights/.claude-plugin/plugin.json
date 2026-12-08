@@ -1,5 +1,5 @@
 {
-  "name": "Workspace Insights",
+  "name": "workspace-insights",
   "version": "0.1.0",
   "description": "A read-only plugin page for workspace, session, memory and live event data.",
   "coreai": {

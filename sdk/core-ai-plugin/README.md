@@ -28,7 +28,7 @@ hello-plugin/
 
 ```json
 {
-  "name": "Hello Plugin",
+  "name": "hello-plugin",
   "version": "1.0.0",
   "description": "Example plugin",
   "coreai": {
