@@ -1,10 +1,12 @@
 package ai.core.server.sandboxhub;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.api.apidefinition.ApiDefinition;
 import ai.core.api.server.sandboxhub.SandboxHubGroup;
 import ai.core.api.server.sandboxhub.SandboxHubToolDetail;
 import ai.core.mcp.client.McpClientManager;
 import ai.core.sandbox.SandboxConstants;
+import ai.core.server.apimcp.serviceapi.service.ApiDefinitionService;
 import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
 import ai.core.server.dataset.tool.DatasetAccessRegistry;
@@ -15,6 +17,7 @@ import ai.core.server.domain.DatasetPermission;
 import ai.core.server.domain.DatasetType;
 import ai.core.server.domain.SchemaField;
 import ai.core.server.domain.SchemaFieldType;
+import ai.core.server.tool.InternalApiToolLoader;
 import ai.core.skill.SkillCapability;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
@@ -285,6 +288,80 @@ class SandboxHubCatalogTest {
         assertEquals("api", entry.kind());
         assertEquals("menu-api", entry.group());
         assertEquals("menu-api", entry.refId());
+    }
+
+    @Test
+    void apiServiceRefExposesEveryOperationUnderTheService() {
+        var catalog = catalog(provider(
+                "api-tools:api-service:operation-assistant-api:InfluencerOutreachOperationWebService",
+                tool("operation_assistant_api_InfluencerOutreachOperationWebService_searchPlatformInfluencer"),
+                tool("operation_assistant_api_InfluencerOutreachOperationWebService_enrichAndPrescreen"),
+                tool("operation_assistant_api_InfluencerOutreachOperationWebService_vetting")));
+
+        assertEquals(3, catalog.size());
+        var search = entry(catalog.entries(), "operation_assistant_api_InfluencerOutreachOperationWebService_searchPlatformInfluencer");
+        var enrich = entry(catalog.entries(), "operation_assistant_api_InfluencerOutreachOperationWebService_enrichAndPrescreen");
+        var vet = entry(catalog.entries(), "operation_assistant_api_InfluencerOutreachOperationWebService_vetting");
+
+        assertEquals("operation-assistant-api", search.group());
+        assertEquals("operation-assistant-api/InfluencerOutreachOperationWebService/searchPlatformInfluencer", search.path());
+        assertEquals("operation-assistant-api/InfluencerOutreachOperationWebService/enrichAndPrescreen", enrich.path());
+        assertEquals("operation-assistant-api/InfluencerOutreachOperationWebService/vetting", vet.path());
+        assertEquals(3, group(catalog.groups(), "api", "operation-assistant-api").count);
+    }
+
+    @Test
+    void loadedApiServiceAndAppToolsKeepCanonicalAppServiceOperationPath() {
+        var def = new ApiDefinition();
+        def.app = "operation-assistant-api";
+        def.baseUrl = "http://operation-assistant-api.uat:8080";
+        def.types = List.of();
+        var outreach = new ApiDefinition.Service();
+        outreach.name = "InfluencerOutreachOperationWebService";
+        var op1 = new ApiDefinition.Operation();
+        op1.name = "enrichAndPrescreen";
+        op1.method = "PUT";
+        op1.path = "/influencer/campaign/:id/enrich-and-prescreen";
+        var op2 = new ApiDefinition.Operation();
+        op2.name = "vetting";
+        op2.method = "PUT";
+        op2.path = "/influencer/campaign/:id/vetting";
+        outreach.operations = List.of(op1, op2);
+
+        var brand = new ApiDefinition.Service();
+        brand.name = "BrandSiteOperationWebService";
+        var op3 = new ApiDefinition.Operation();
+        op3.name = "get";
+        op3.method = "GET";
+        op3.path = "/brand-site/:id";
+        brand.operations = List.of(op3);
+        def.services = List.of(outreach, brand);
+
+        var apiDefinitionService = mock(ApiDefinitionService.class);
+        when(apiDefinitionService.loadAll()).thenReturn(List.of(def));
+        var loader = new InternalApiToolLoader(apiDefinitionService);
+
+        var serviceTools = loader.loadByToolId("api-service:operation-assistant-api:InfluencerOutreachOperationWebService");
+        var serviceCatalog = catalog(provider(
+                "api-tools:api-service:operation-assistant-api:InfluencerOutreachOperationWebService",
+                serviceTools.toArray(ToolCall[]::new)));
+        assertEquals(2, serviceCatalog.size());
+        assertEquals("operation-assistant-api/InfluencerOutreachOperationWebService/enrichAndPrescreen",
+                entry(serviceCatalog.entries(), "operation_assistant_api_InfluencerOutreachOperationWebService_enrichAndPrescreen").path());
+        assertEquals("operation-assistant-api/InfluencerOutreachOperationWebService/vetting",
+                entry(serviceCatalog.entries(), "operation_assistant_api_InfluencerOutreachOperationWebService_vetting").path());
+
+        // Whole api-app mount and generic provider fallback must both preserve app/service/operation
+        var appTools = loader.loadByToolId("api-app:operation-assistant-api");
+        var appCatalog = catalog(provider("api-tools:api-app:operation-assistant-api", appTools.toArray(ToolCall[]::new)));
+        assertEquals(3, appCatalog.size());
+        assertEquals("operation-assistant-api/BrandSiteOperationWebService/get",
+                entry(appCatalog.entries(), "operation_assistant_api_BrandSiteOperationWebService_get").path());
+
+        var genericCatalog = catalog(provider("dynamic", appTools.toArray(ToolCall[]::new)));
+        assertEquals(3, genericCatalog.size());
+        assertEquals("operation-assistant-api/InfluencerOutreachOperationWebService/vetting",
+                entry(genericCatalog.entries(), "operation_assistant_api_InfluencerOutreachOperationWebService_vetting").path());
     }
 
     @Test

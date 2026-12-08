@@ -158,19 +158,43 @@ public final class SandboxHubCatalog {
     }
 
     private static String apiRefId(ToolCall tool, String providerId) {
+        var namespace = tool.getNamespace();
+        if (namespace != null && namespace.indexOf(PATH_SEPARATOR_CHAR) > 0) {
+            return appendLocalApiName(namespace, tool.getName());
+        }
         var ref = providerId != null && providerId.startsWith(API_PROVIDER_PREFIX)
                 ? providerId.substring(API_PROVIDER_PREFIX.length()) : "";
         if (ref.startsWith(API_OPERATION_PREFIX)) {
             return ref.substring(API_OPERATION_PREFIX.length()).replace(':', '/');
         }
         if (ref.startsWith(API_SERVICE_PREFIX)) {
-            return ref.substring(API_SERVICE_PREFIX.length()).replace(':', '/');
+            var servicePath = ref.substring(API_SERVICE_PREFIX.length()).replace(':', '/');
+            return appendLocalApiName(servicePath, tool.getName());
         }
         if (ref.startsWith(API_APP_PREFIX)) {
-            return ref.substring(API_APP_PREFIX.length());
+            var app = ref.substring(API_APP_PREFIX.length());
+            return appendLocalApiName(app, tool.getName());
         }
-        var namespace = tool.getNamespace();
         return namespace == null || namespace.isBlank() ? tool.getName() : namespace + PATH_SEPARATOR + tool.getName();
+    }
+
+    private static String appendLocalApiName(String basePath, String toolName) {
+        if (toolName == null || toolName.isBlank()) {
+            return basePath;
+        }
+        var slug = scriptName(basePath);
+        if (toolName.equals(slug)) {
+            return basePath;
+        }
+        var rawPrefix = basePath.replace(PATH_SEPARATOR_CHAR, '_').replace('-', '_') + "_";
+        String localName;
+        if (toolName.startsWith(rawPrefix)) {
+            localName = toolName.substring(rawPrefix.length());
+        } else {
+            var slugPrefix = slug + "_";
+            localName = toolName.startsWith(slugPrefix) ? toolName.substring(slugPrefix.length()) : toolName;
+        }
+        return localName.isBlank() ? basePath : basePath + PATH_SEPARATOR + localName;
     }
 
     private static String groupOf(String kind, String refId, String providerId, ToolCall tool) {

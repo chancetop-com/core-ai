@@ -292,7 +292,7 @@ public class InternalApiToolLoader {
         var params = toParams(api, operation);
 
         return Function.builder()
-                .namespace(api.app)
+                .namespace(api.app + "/" + service.name)
                 .sourceType("api")
                 .name(functionCallName(api.app, service.name, operation.name))
                 .description(operation.description != null ? operation.description : operation.name)
