@@ -1,14 +1,12 @@
 package ai.core.cli.command.plugins;
 
-import ai.core.utils.JsonUtil;
+import ai.core.cli.plugin.PluginManifestLoader;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
 /**
  * Discovers and loads plugin manifests from plugin directories.
@@ -49,31 +47,20 @@ public class PluginDiscovery {
         return result;
     }
 
-    /**
-     * Loads plugin manifest from a plugin directory.
-     * Checks both .claude-plugin/plugin.json and plugin.json formats.
-     */
     public PluginManifest loadPluginManifest(Path pluginDir) {
-        var manifestFile = pluginDir.resolve(".claude-plugin").resolve("plugin.json");
-        if (!Files.exists(manifestFile)) {
-            manifestFile = pluginDir.resolve("plugin.json");
-        }
-
-        if (!Files.exists(manifestFile)) {
-            return null;
-        }
-
         try {
-            String content = Files.readString(manifestFile, StandardCharsets.UTF_8);
-            var map = JsonUtil.fromJson(Map.class, content);
+            var loaded = PluginManifestLoader.load(pluginDir);
+            if (loaded == null) {
+                return null;
+            }
             return new PluginManifest(
-                (String) map.get("name"),
-                (String) map.get("version"),
-                (String) map.get("description"),
-                (String) map.get("author"),
-                (String) map.get("license")
+                loaded.name(),
+                loaded.version(),
+                loaded.description(),
+                loaded.author(),
+                loaded.license()
             );
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             return null;
         }
     }

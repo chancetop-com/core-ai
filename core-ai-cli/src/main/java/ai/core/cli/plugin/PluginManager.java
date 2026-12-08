@@ -1,6 +1,7 @@
 package ai.core.cli.plugin;
 
 import ai.core.utils.JsonUtil;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,7 +28,7 @@ import java.util.jar.JarInputStream;
 * description
 * createTime  2026/4/10
 **/
-@edu.umd.cs.findbugs.annotations.SuppressFBWarnings("MS_EXPOSE_REP")
+@SuppressFBWarnings("MS_EXPOSE_REP")
 public final class PluginManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(PluginManager.class);
 
@@ -59,14 +60,20 @@ public final class PluginManager {
     private final Path configDir;
     private final Set<String> disabledPlugins;
     private final Map<String, Plugin> pluginCache = new ConcurrentHashMap<>();
+    private final Map<String, PluginMcpConfig> pluginMcpConfigs = new ConcurrentHashMap<>();
 
     /** Ordered list of all loaded plugins (local-first). Populated by initializeIfNeeded. */
     private volatile List<Plugin> loadedPlugins = List.of();
 
     private PluginManager(Path configDir) {
+        this(configDir, Path.of(".core-ai", PLUGINS_DIR_NAME),
+                Path.of(System.getProperty("user.home"), ".core-ai", PLUGINS_DIR_NAME));
+    }
+
+    PluginManager(Path configDir, Path localPluginsDir, Path globalPluginsDir) {
         this.configDir = configDir;
-        this.globalPluginsDir = Path.of(System.getProperty("user.home"), ".core-ai", PLUGINS_DIR_NAME);
-        this.localPluginsDir = Path.of(".core-ai", PLUGINS_DIR_NAME);
+        this.localPluginsDir = localPluginsDir;
+        this.globalPluginsDir = globalPluginsDir;
         this.disabledPlugins = loadDisabledPlugins();
     }
 
@@ -78,6 +85,14 @@ public final class PluginManager {
 
     public List<Plugin> getLoadedPlugins() {
         return loadedPlugins;
+    }
+
+    public Map<String, PluginMcpConfig> getPluginMcpConfigs() {
+        return Collections.unmodifiableMap(pluginMcpConfigs);
+    }
+
+    public Optional<PluginMcpConfig> getPluginMcpConfig(String pluginName) {
+        return Optional.ofNullable(pluginMcpConfigs.get(pluginName));
     }
 
     public boolean isDisabled(String pluginName) {
@@ -129,7 +144,10 @@ public final class PluginManager {
 
             LOGGER.info("Updating plugin '{}' from version '{}' to '{}'...",
                     pluginName, installedVersion != null ? installedVersion : "none", bundledVersion);
-            pluginCache.remove(globalPluginsDir.resolve(pluginName).toString());
+            Plugin evicted = pluginCache.remove(globalPluginsDir.resolve(pluginName).toString());
+            if (evicted != null) {
+                pluginMcpConfigs.remove(evicted.manifest().name());
+            }
             extractPluginFromJar(jarPath, pluginName, globalPluginsDir);
             updatedPlugins.add(pluginName);
         }
@@ -164,7 +182,7 @@ public final class PluginManager {
         }
     }
 
-    private Optional<Plugin> loadPlugin(Path dir) {
+    Optional<Plugin> loadPlugin(Path dir) {
         String cacheKey = dir.toString();
         Plugin cached = pluginCache.get(cacheKey);
         if (cached != null) {
@@ -172,42 +190,51 @@ public final class PluginManager {
         }
         var manifest = loadPluginManifest(dir);
         if (manifest == null) return Optional.empty();
-        var plugin = new Plugin(dir, manifest, detectComponents(dir));
+        var mcpConfig = PluginMcpConfig.load(dir);
+        logMcpSummary(manifest.name(), mcpConfig);
+        pluginMcpConfigs.put(manifest.name(), mcpConfig);
+        var plugin = new Plugin(dir, manifest, detectComponents(dir, mcpConfig));
         pluginCache.put(cacheKey, plugin);
         return Optional.of(plugin);
     }
 
-    private PluginManifest loadPluginManifest(Path pluginDir) {
-        var manifestFile = pluginDir.resolve(PLUGIN_MANIFEST_DIR).resolve(PLUGIN_MANIFEST_FILE);
-        if (!Files.exists(manifestFile)) {
-            manifestFile = pluginDir.resolve(PLUGIN_MANIFEST_FILE);
-        }
-        if (!Files.exists(manifestFile)) return null;
-
+    PluginManifest loadPluginManifest(Path pluginDir) {
         try {
-            String content = Files.readString(manifestFile, StandardCharsets.UTF_8);
-            @SuppressWarnings("unchecked")
-            var map = (Map<String, Object>) JsonUtil.fromJson(Map.class, content);
+            var loaded = PluginManifestLoader.load(pluginDir);
+            if (loaded == null) {
+                return null;
+            }
             return new PluginManifest(
-                    (String) map.get("name"),
-                    (String) map.get("version"),
-                    (String) map.get("description"),
-                    (String) map.get("author"),
-                    map.get("license") != null ? (String) map.get("license") : "MIT"
+                    loaded.name(),
+                    loaded.version(),
+                    loaded.description(),
+                    loaded.author(),
+                    loaded.license()
             );
         } catch (Exception e) {
-            LOGGER.warn("Failed to load plugin manifest from {}: {}", manifestFile, e.getMessage());
+            LOGGER.warn("Failed to load plugin manifest from {}: {}", pluginDir, e.getMessage());
             return null;
         }
     }
 
-    private Set<PluginComponent> detectComponents(Path pluginDir) {
+    private void logMcpSummary(String pluginName, PluginMcpConfig mcpConfig) {
+        int parsed = mcpConfig.servers().size();
+        int skipped = mcpConfig.skippedCount();
+        if (mcpConfig.problems().isEmpty()) {
+            LOGGER.info("Plugin '{}' MCP config: {} server(s) parsed, {} skipped", pluginName, parsed, skipped);
+        } else {
+            LOGGER.warn("Plugin '{}' MCP config: {} server(s) parsed, {} skipped; reasons: {}",
+                    pluginName, parsed, skipped, String.join("; ", mcpConfig.problems()));
+        }
+    }
+
+    private Set<PluginComponent> detectComponents(Path pluginDir, PluginMcpConfig mcpConfig) {
         var components = EnumSet.noneOf(PluginComponent.class);
         if (Files.isDirectory(pluginDir.resolve(SKILLS_DIR))) components.add(PluginComponent.SKILLS);
         if (Files.isDirectory(pluginDir.resolve(COMMANDS_DIR))) components.add(PluginComponent.COMMANDS);
         if (Files.isDirectory(pluginDir.resolve(HOOKS_DIR))) components.add(PluginComponent.HOOKS);
         if (Files.isDirectory(pluginDir.resolve(AGENTS_DIR))) components.add(PluginComponent.AGENTS);
-        if (Files.exists(pluginDir.resolve(".mcp.json"))) components.add(PluginComponent.MCP);
+        if (mcpConfig.isPresent() && !mcpConfig.isDisabled()) components.add(PluginComponent.MCP);
         if (Files.exists(pluginDir.resolve(".lsp.json"))) components.add(PluginComponent.LSP);
         return components;
     }
@@ -237,39 +264,48 @@ public final class PluginManager {
 
     private String getBundledPluginVersion(Path jarPath, String pluginName) {
         if (!Files.exists(jarPath)) return null;
-        String manifestPath = PLUGINS_DIR_NAME + "/" + pluginName + "/" + PLUGIN_MANIFEST_DIR + "/" + PLUGIN_MANIFEST_FILE;
+        String rootManifestPath = PLUGINS_DIR_NAME + "/" + pluginName + "/" + PLUGIN_MANIFEST_FILE;
+        String legacyManifestPath = PLUGINS_DIR_NAME + "/" + pluginName + "/" + PLUGIN_MANIFEST_DIR + "/" + PLUGIN_MANIFEST_FILE;
+        String legacyVersion = null;
 
         try (JarInputStream jar = new JarInputStream(Files.newInputStream(jarPath))) {
             JarEntry entry = jar.getNextJarEntry();
             while (entry != null) {
-                if (entry.getName().equals(manifestPath)) {
-                    String content = new String(jar.readAllBytes(), StandardCharsets.UTF_8);
-                    @SuppressWarnings("unchecked")
-                    var map = (Map<String, Object>) JsonUtil.fromJson(Map.class, content);
-                    return (String) map.get("version");
+                if (rootManifestPath.equals(entry.getName())) {
+                    return readVersionFromJson(new String(jar.readAllBytes(), StandardCharsets.UTF_8));
+                }
+                if (legacyManifestPath.equals(entry.getName())) {
+                    legacyVersion = readVersionFromJson(new String(jar.readAllBytes(), StandardCharsets.UTF_8));
                 }
                 entry = jar.getNextJarEntry();
             }
         } catch (IOException e) {
             LOGGER.debug("Failed to read bundled plugin version for '{}': {}", pluginName, e.getMessage());
         }
-        return null;
+        return legacyVersion;
     }
 
     private String getInstalledPluginVersion(Path pluginsDir, String pluginName) {
-        var manifestFile = pluginsDir.resolve(pluginName).resolve(PLUGIN_MANIFEST_DIR).resolve(PLUGIN_MANIFEST_FILE);
-        if (!Files.exists(manifestFile)) {
-            manifestFile = pluginsDir.resolve(pluginName).resolve(PLUGIN_MANIFEST_FILE);
-        }
-        if (!Files.exists(manifestFile)) return null;
+        var manifestFile = PluginManifestLoader.resolveManifestFile(pluginsDir.resolve(pluginName));
+        if (manifestFile == null) return null;
 
         try {
             String content = Files.readString(manifestFile, StandardCharsets.UTF_8);
-            @SuppressWarnings("unchecked")
-            var map = (Map<String, Object>) JsonUtil.fromJson(Map.class, content);
-            return (String) map.get("version");
+            return readVersionFromJson(content);
         } catch (Exception e) {
             LOGGER.debug("Failed to read installed plugin version for '{}': {}", pluginName, e.getMessage());
+        }
+        return null;
+    }
+
+    private String readVersionFromJson(String content) {
+        try {
+            var root = JsonUtil.OBJECT_MAPPER.readTree(content);
+            if (root != null && root.isObject() && root.has("version") && root.get("version").isTextual()) {
+                return root.get("version").asText();
+            }
+        } catch (IOException | RuntimeException ignored) {
+            return null;
         }
         return null;
     }
