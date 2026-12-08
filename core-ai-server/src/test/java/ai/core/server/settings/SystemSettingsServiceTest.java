@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -431,8 +432,16 @@ class SystemSettingsServiceTest {
 
         var entity = ArgumentCaptor.forClass(SystemSettings.class);
         verify(settings).insert(entity.capture());
+        // both halves of the criterion must be consulted on each side; a valid model alone cannot show
+        // that the write path asks the plane or that the read path asks the store for chat capability
+        verify(routingEngine).isRoutableInPlane("agent-pool-chat", GatewayTrafficPlane.AGENT);
+
+        clearInvocations(models, routingEngine);
         when(settings.get("default")).thenReturn(Optional.of(entity.getValue()));
+
         assertEquals("agent-pool-chat", service.configuredLlmModel());
+        verify(models).existsEnabledChatModel("agent-pool-chat");
+        verify(routingEngine).isRoutableInPlane("agent-pool-chat", GatewayTrafficPlane.AGENT);
     }
 
     @Test
