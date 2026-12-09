@@ -97,9 +97,12 @@ public final class LLMModelContextRegistry {
                 var outputCostPerToken = getDoubleOrDefault(modelNode, "output_cost_per_token", 0.0);
                 var cacheReadInputTokenCost = getDoubleOrDefault(modelNode, "cache_read_input_token_cost",
                     getDoubleOrDefault(modelNode, "input_cost_per_token_cache_hit", inputCostPerToken));
+                var cacheCreationInputTokenCost = getDoubleOrDefault(modelNode, "cache_creation_input_token_cost",
+                    inputCostPerToken);
                 // Optional peak-hour price multiplier (e.g. DeepSeek 2026-08 peak/off-peak pricing); 1.0 = no peak pricing.
                 var peakPriceMultiplier = getDoubleOrDefault(modelNode, "peak_price_multiplier", 1.0);
-                var offPeakPricing = readOffPeakPricing(modelNode, inputCostPerToken, outputCostPerToken, cacheReadInputTokenCost);
+                var offPeakPricing = readOffPeakPricing(modelNode, inputCostPerToken, outputCostPerToken,
+                    cacheReadInputTokenCost, cacheCreationInputTokenCost);
                 var supportsVision = getBooleanOrNull(modelNode, "supports_vision");
                 var supportsPdfInput = getBooleanOrNull(modelNode, "supports_pdf_input");
                 var supportsVideoInput = getBooleanOrNull(modelNode, "supports_video_input");
@@ -114,8 +117,8 @@ public final class LLMModelContextRegistry {
                 var outputCostPerVideoToken = getDoubleOrNull(modelNode, "output_cost_per_video_token");
 
                 modelInfoMap.put(modelName, new ModelInfo(maxInputTokens, maxOutputTokens, provider, mode,
-                    inputCostPerToken, outputCostPerToken, cacheReadInputTokenCost, peakPriceMultiplier,
-                    supportsVision, supportsPdfInput, supportsVideoInput, supportsAudioInput,
+                    inputCostPerToken, outputCostPerToken, cacheReadInputTokenCost, cacheCreationInputTokenCost,
+                    peakPriceMultiplier, supportsVision, supportsPdfInput, supportsVideoInput, supportsAudioInput,
                     outputCostPerImage, outputCostPerSecond, inputCostPerImageToken, outputCostPerImageToken,
                     outputCostPerVideoToken, offPeakPricing));
             }
@@ -128,13 +131,11 @@ public final class LLMModelContextRegistry {
 
     private int getIntOrDefault(JsonNode node, String field, int defaultValue) {
         var fieldNode = node.get(field);
-        if (fieldNode != null && fieldNode.isNumber()) {
-            return fieldNode.asInt();
-        }
-        return defaultValue;
+        return fieldNode != null && fieldNode.isNumber() ? fieldNode.asInt() : defaultValue;
     }
 
-    private OffPeakPricing readOffPeakPricing(JsonNode modelNode, double inputCost, double outputCost, double cachedInputCost) {
+    private OffPeakPricing readOffPeakPricing(JsonNode modelNode, double inputCost, double outputCost,
+                                              double cachedInputCost, double cacheCreationInputCost) {
         var pricing = modelNode.get("off_peak_pricing");
         if (pricing == null || !pricing.isObject()) return null;
         var windows = new ArrayList<PricingWindow>();
@@ -144,9 +145,13 @@ public final class LLMModelContextRegistry {
         } else {
             windows.addAll(readPricingWindows(pricing));
         }
-        return new OffPeakPricing(getDoubleOrDefault(pricing, "input_cost_per_token", inputCost),
+        var offPeakInputCost = getDoubleOrDefault(pricing, "input_cost_per_token", inputCost);
+        var defaultCreationCost = pricing.has("input_cost_per_token") ? offPeakInputCost : cacheCreationInputCost;
+        return new OffPeakPricing(offPeakInputCost,
             getDoubleOrDefault(pricing, "output_cost_per_token", outputCost),
-            getDoubleOrDefault(pricing, "cache_read_input_token_cost", cachedInputCost), List.copyOf(windows));
+            getDoubleOrDefault(pricing, "cache_read_input_token_cost", cachedInputCost),
+            getDoubleOrDefault(pricing, "cache_creation_input_token_cost", defaultCreationCost),
+            List.copyOf(windows));
     }
 
     private List<PricingWindow> readPricingWindows(JsonNode window) {
@@ -175,10 +180,7 @@ public final class LLMModelContextRegistry {
 
     private double getDoubleOrDefault(JsonNode node, String field, double defaultValue) {
         var fieldNode = node.get(field);
-        if (fieldNode != null && fieldNode.isNumber()) {
-            return fieldNode.asDouble();
-        }
-        return defaultValue;
+        return fieldNode != null && fieldNode.isNumber() ? fieldNode.asDouble() : defaultValue;
     }
 
     private Double getDoubleOrNull(JsonNode node, String field) {
@@ -188,18 +190,12 @@ public final class LLMModelContextRegistry {
 
     private Boolean getBooleanOrNull(JsonNode node, String field) {
         var fieldNode = node.get(field);
-        if (fieldNode != null && fieldNode.isBoolean()) {
-            return fieldNode.asBoolean();
-        }
-        return null;
+        return fieldNode != null && fieldNode.isBoolean() ? fieldNode.asBoolean() : null;
     }
 
     private String getTextOrNull(JsonNode node, String field) {
         var fieldNode = node.get(field);
-        if (fieldNode != null && fieldNode.isTextual()) {
-            return fieldNode.asText();
-        }
-        return null;
+        return fieldNode != null && fieldNode.isTextual() ? fieldNode.asText() : null;
     }
 
     public int getMaxInputTokens(String modelName) {
@@ -227,25 +223,19 @@ public final class LLMModelContextRegistry {
     public ModelInfo getModelInfo(String modelName) {
         if (modelName == null) return null;
         var info = modelInfoMap.get(modelName);
-        if (info != null) {
-            return info;
-        }
+        if (info != null) return info;
 
         // routing-convention names (e.g. azure/responses/gpt-5-mini) are not litellm keys; drop the marker segment
         if (modelName.contains("responses/")) {
             info = getModelInfo(modelName.replaceFirst("responses/", ""));
-            if (info != null) {
-                return info;
-            }
+            if (info != null) return info;
         }
 
         // Try stripping a known provider prefix (litellm also keys many models without it)
         for (var prefix : STRIP_PREFIXES) {
             if (modelName.startsWith(prefix)) {
                 info = modelInfoMap.get(modelName.substring(prefix.length()));
-                if (info != null) {
-                    return info;
-                }
+                if (info != null) return info;
                 break;
             }
         }
@@ -253,19 +243,12 @@ public final class LLMModelContextRegistry {
         // Try with common prefixes for Azure/other providers
         for (var prefix : MODEL_PREFIXES) {
             info = modelInfoMap.get(prefix + modelName);
-            if (info != null) {
-                return info;
-            }
+            if (info != null) return info;
         }
 
         // Try to find a matching base model (e.g., gpt-4o-2024-05-13 -> gpt-4o)
         var baseName = extractBaseModelName(modelName);
-        if (!baseName.equals(modelName)) {
-            info = modelInfoMap.get(baseName);
-            return info;
-        }
-
-        return null;
+        return baseName.equals(modelName) ? null : modelInfoMap.get(baseName);
     }
 
     private String extractBaseModelName(String modelName) {
@@ -284,27 +267,41 @@ public final class LLMModelContextRegistry {
     }
 
     public Double estimateCostUsd(String modelName, long inputTokens, long outputTokens, long cachedInputTokens) {
-        return estimateCostUsd(modelName, inputTokens, outputTokens, cachedInputTokens, Instant.now());
+        return estimateCostUsd(modelName, inputTokens, outputTokens, cachedInputTokens, 0L, Instant.now());
     }
 
     public Double estimateCostUsd(String modelName, long inputTokens, long outputTokens, long cachedInputTokens, Instant when) {
+        return estimateCostUsd(modelName, inputTokens, outputTokens, cachedInputTokens, 0L, when);
+    }
+
+    public Double estimateCostUsd(String modelName, long inputTokens, long outputTokens, long cachedInputTokens,
+                                  long cacheCreationTokens) {
+        return estimateCostUsd(modelName, inputTokens, outputTokens, cachedInputTokens, cacheCreationTokens, Instant.now());
+    }
+
+    public Double estimateCostUsd(String modelName, long inputTokens, long outputTokens, long cachedInputTokens,
+                                  long cacheCreationTokens, Instant when) {
         var info = getModelInfo(modelName);
         if (info == null) return null;
 
         var safeInputTokens = Math.max(inputTokens, 0);
         var safeOutputTokens = Math.max(outputTokens, 0);
         var safeCachedTokens = Math.min(Math.max(cachedInputTokens, 0), safeInputTokens);
-        var uncachedInputTokens = safeInputTokens - safeCachedTokens;
+        var maxCreationTokens = Math.max(0L, safeInputTokens - safeCachedTokens);
+        var safeCreationTokens = Math.min(Math.max(cacheCreationTokens, 0), maxCreationTokens);
+        var uncachedInputTokens = Math.max(0L, safeInputTokens - safeCachedTokens - safeCreationTokens);
         var offPeak = info.offPeakPricing();
         if (offPeak != null && offPeak.windows().stream().anyMatch(window -> window.contains(when))) {
             return uncachedInputTokens * offPeak.inputCostPerToken()
                 + safeCachedTokens * offPeak.cacheReadInputTokenCost()
+                + safeCreationTokens * offPeak.cacheCreationInputTokenCost()
                 + safeOutputTokens * offPeak.outputCostPerToken();
         }
         var multiplier = info.peakPriceMultiplier() > 0 && isPeakHour(when) ? info.peakPriceMultiplier() : 1.0;
 
         return (uncachedInputTokens * info.inputCostPerToken()
             + safeCachedTokens * info.cacheReadInputTokenCost()
+            + safeCreationTokens * info.cacheCreationInputTokenCost()
             + safeOutputTokens * info.outputCostPerToken()) * multiplier;
     }
 
@@ -409,6 +406,7 @@ public final class LLMModelContextRegistry {
             double inputCostPerToken,
             double outputCostPerToken,
             double cacheReadInputTokenCost,
+            double cacheCreationInputTokenCost,
             double peakPriceMultiplier,
             Boolean supportsVision,
             Boolean supportsPdfInput,
@@ -429,7 +427,7 @@ public final class LLMModelContextRegistry {
     }
 
     public record OffPeakPricing(double inputCostPerToken, double outputCostPerToken, double cacheReadInputTokenCost,
-                                 List<PricingWindow> windows) {
+                                 double cacheCreationInputTokenCost, List<PricingWindow> windows) {
     }
 
     public record PricingWindow(List<DayOfWeek> weekdays, LocalTime start, LocalTime end) {

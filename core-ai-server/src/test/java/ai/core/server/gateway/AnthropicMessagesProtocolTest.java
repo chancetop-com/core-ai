@@ -104,6 +104,30 @@ class AnthropicMessagesProtocolTest {
         assertEquals(12, ((Number) usage.get("input_tokens")).intValue());
         assertEquals(34, ((Number) usage.get("output_tokens")).intValue());
         assertEquals(5, ((Number) usage.get("cache_read_input_tokens")).intValue());
+        assertEquals(0, ((Number) usage.get("cache_creation_input_tokens")).intValue());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void forwardsCacheCreationTokensFromTopLevelAndNestedUsageDetails() {
+        var topLevel = AnthropicMessagesProtocol.toMessageResponse(Map.of(
+                "choices", List.of(Map.of("message", Map.of("role", "assistant", "content", "ok"), "finish_reason", "stop")),
+                "usage", Map.of("prompt_tokens", 100, "completion_tokens", 10,
+                        "cache_creation_input_tokens", 42,
+                        "prompt_tokens_details", Map.of("cache_creation_tokens", 99))), "claude-test");
+        assertEquals(42, ((Number) ((Map<String, Object>) topLevel.get("usage")).get("cache_creation_input_tokens")).intValue());
+
+        var fromPromptDetails = AnthropicMessagesProtocol.toMessageResponse(Map.of(
+                "choices", List.of(Map.of("message", Map.of("role", "assistant", "content", "ok"), "finish_reason", "stop")),
+                "usage", Map.of("prompt_tokens", 100, "completion_tokens", 10,
+                        "prompt_tokens_details", Map.of("cache_creation_tokens", 33))), "claude-test");
+        assertEquals(33, ((Number) ((Map<String, Object>) fromPromptDetails.get("usage")).get("cache_creation_input_tokens")).intValue());
+
+        var fromInputDetails = AnthropicMessagesProtocol.toMessageResponse(Map.of(
+                "choices", List.of(Map.of("message", Map.of("role", "assistant", "content", "ok"), "finish_reason", "stop")),
+                "usage", Map.of("input_tokens", 100, "output_tokens", 10,
+                        "input_tokens_details", Map.of("cache_creation_tokens", 27))), "claude-test");
+        assertEquals(27, ((Number) ((Map<String, Object>) fromInputDetails.get("usage")).get("cache_creation_input_tokens")).intValue());
     }
 
     @Test

@@ -303,7 +303,8 @@ public class InProcessAgentSession implements AgentSession {
         var usage = agent.getCurrentTokenUsage();
         return new SessionTurnUsage.Before(usage.getPromptTokens(), usage.getCompletionTokens(),
                 agent.getCurrentCostUsd(),
-                usage.getPromptTokensDetails() != null ? usage.getPromptTokensDetails().cachedTokens : 0);
+                usage.getPromptTokensDetails() != null ? usage.getPromptTokensDetails().cachedTokens : 0,
+                usage.getCacheCreationTokens());
     }
 
     private void beginUserTurn(List<SessionCommandQueue.QueuedMessage> values) {

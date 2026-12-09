@@ -426,7 +426,8 @@ public abstract class Node<T extends Node<T>> {
         var cachedTokens = usage.getPromptTokensDetails() != null
                 ? usage.getPromptTokensDetails().cachedTokens : 0;
         var cost = LLMModelContextRegistry.getInstance().estimateCostUsd(
-                model, usage.getPromptTokens(), usage.getCompletionTokens(), cachedTokens, Instant.now());
+                model, usage.getPromptTokens(), usage.getCompletionTokens(), cachedTokens,
+                usage.getCacheCreationTokens(), Instant.now());
         if (cost != null) this.currentCostUsd += cost;
     }
 

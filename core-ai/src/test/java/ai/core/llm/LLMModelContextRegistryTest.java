@@ -127,6 +127,52 @@ class LLMModelContextRegistryTest {
     }
 
     @Test
+    void testEstimateCostUsdWithCacheCreationTokensChargesCreationRateWithoutDoubleCounting() {
+        var info = registry.getModelInfo("claude-sonnet-4-5");
+        assertNotNull(info);
+        assertEquals(3.75e-06, info.cacheCreationInputTokenCost(), 1e-12);
+
+        var cost = registry.estimateCostUsd("claude-sonnet-4-5", 1_000, 200, 300, 400);
+
+        assertNotNull(cost);
+        double expected = 300 * info.inputCostPerToken()
+                + 300 * info.cacheReadInputTokenCost()
+                + 400 * info.cacheCreationInputTokenCost()
+                + 200 * info.outputCostPerToken();
+        assertEquals(expected, cost, 1e-12);
+    }
+
+    @Test
+    void testEstimateCostUsdClampsCacheCreationTokensWhenSumExceedsInput() {
+        var info = registry.getModelInfo("claude-sonnet-4-5");
+        assertNotNull(info);
+
+        var clampedCreation = registry.estimateCostUsd("claude-sonnet-4-5", 1_000, 0, 600, 800);
+        assertNotNull(clampedCreation);
+        double expectedClamped = 600 * info.cacheReadInputTokenCost()
+                + 400 * info.cacheCreationInputTokenCost();
+        assertEquals(expectedClamped, clampedCreation, 1e-12);
+
+        var clampedAllCached = registry.estimateCostUsd("claude-sonnet-4-5", 1_000, 0, 1_200, 500);
+        assertNotNull(clampedAllCached);
+        assertEquals(1_000 * info.cacheReadInputTokenCost(), clampedAllCached, 1e-12);
+    }
+
+    @Test
+    void testEstimateCostUsdFallsBackToInputPriceWhenCacheCreationCostMissingAndNullForUnknown() {
+        var gpt4o = registry.getModelInfo("gpt-4o");
+        assertNotNull(gpt4o);
+        assertEquals(gpt4o.inputCostPerToken(), gpt4o.cacheCreationInputTokenCost(), 1e-12);
+
+        var withCreation = registry.estimateCostUsd("gpt-4o", 1_000, 200, 400, 300);
+        var withoutCreation = registry.estimateCostUsd("gpt-4o", 1_000, 200, 400);
+        assertNotNull(withCreation);
+        assertNotNull(withoutCreation);
+        assertEquals(withoutCreation, withCreation, 1e-12);
+        assertNull(registry.estimateCostUsd("unknown-model-xyz", 1_000, 200, 100, 200));
+    }
+
+    @Test
     void testEstimateCostUsdGpt6Luna() {
         var cost = registry.estimateCostUsd("gpt-6-luna", 1_000, 200, 0);
 

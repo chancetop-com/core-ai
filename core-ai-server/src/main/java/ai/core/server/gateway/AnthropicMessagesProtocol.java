@@ -317,7 +317,7 @@ final class AnthropicMessagesProtocol {
         result.put("input_tokens", input);
         result.put("output_tokens", output);
         result.put("cache_read_input_tokens", cachedTokens(usage));
-        result.put("cache_creation_input_tokens", 0);
+        result.put("cache_creation_input_tokens", cacheCreationTokens(usage));
         return result;
     }
 
@@ -331,6 +331,17 @@ final class AnthropicMessagesProtocol {
             cached = details.get("cached_tokens");
         }
         return number(cached, 0);
+    }
+
+    private static long cacheCreationTokens(Map<?, ?> usage) {
+        var created = usage.get("cache_creation_input_tokens");
+        if (created == null && usage.get("prompt_tokens_details") instanceof Map<?, ?> details) {
+            created = details.get("cache_creation_tokens");
+        }
+        if (created == null && usage.get("input_tokens_details") instanceof Map<?, ?> details) {
+            created = details.get("cache_creation_tokens");
+        }
+        return number(created, 0);
     }
 
     private static Map<String, Object> parseToolInput(String arguments) {

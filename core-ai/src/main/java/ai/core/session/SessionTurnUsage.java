@@ -36,6 +36,9 @@ public final class SessionTurnUsage {
         event.outputTokens = usageAfter.getCompletionTokens() - before.output;
         var detailsAfter = usageAfter.getPromptTokensDetails();
         event.cachedTokens = detailsAfter != null ? detailsAfter.cachedTokens - before.cached : null;
+        long cacheCreationAfter = usageAfter.getCacheCreationTokens();
+        event.cacheCreationTokens = cacheCreationAfter > 0 || before.cacheCreation > 0
+                ? cacheCreationAfter - before.cacheCreation : null;
         event.costUsd = agent.getCurrentCostUsd() - before.cost;
         var budget = agent.getExecutionContext().getRunBudget();
         if (budget == null) return;
@@ -51,6 +54,6 @@ public final class SessionTurnUsage {
     private SessionTurnUsage() {
     }
 
-    public record Before(long input, long output, double cost, long cached) {
+    public record Before(long input, long output, double cost, long cached, long cacheCreation) {
     }
 }

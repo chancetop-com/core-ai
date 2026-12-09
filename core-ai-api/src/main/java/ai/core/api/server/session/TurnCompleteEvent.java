@@ -78,6 +78,10 @@ public class TurnCompleteEvent implements AgentEvent {
     @Property(name = "cached_tokens")
     public Long cachedTokens;
 
+    /** Turn delta of prompt-cache creation tokens, when the provider reports them. */
+    @Property(name = "cache_creation_tokens")
+    public Long cacheCreationTokens;
+
     @Property(name = "cost_usd")
     public Double costUsd;
 

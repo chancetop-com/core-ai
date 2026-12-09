@@ -13,6 +13,8 @@ public class Usage {
     private int completionTokens;
     @Property(name = "total_tokens")
     private int totalTokens;
+    @Property(name = "cache_creation_input_tokens")
+    private int cacheCreationInputTokens;
     @Property(name = "completion_tokens_details")
     private CompletionTokensDetails completionTokensDetails;
     @Property(name = "prompt_tokens_details")
@@ -38,11 +40,13 @@ public class Usage {
         if (promptTokensDetails != null) {
             promptDetails = String.valueOf(promptTokensDetails.cachedTokens);
         }
+        int cacheCreation = getCacheCreationTokens();
         return "Usage{"
                 + "promptTokens=" + promptTokens
                 + ", completionTokens=" + completionTokens
                 + ", completionTokensDetails=" + reasoningDetails
                 + ", promptTokensDetails=" + promptDetails
+                + (cacheCreation != 0 ? ", cacheCreationTokens=" + cacheCreation : "")
                 + ", totalTokens=" + totalTokens
                 + '}';
     }
@@ -57,6 +61,17 @@ public class Usage {
 
     public int getTotalTokens() {
         return totalTokens;
+    }
+
+    public int getCacheCreationInputTokens() {
+        return cacheCreationInputTokens;
+    }
+
+    public int getCacheCreationTokens() {
+        if (cacheCreationInputTokens > 0) {
+            return cacheCreationInputTokens;
+        }
+        return promptTokensDetails != null ? promptTokensDetails.cacheCreationTokens : 0;
     }
 
     public PromptTokensDetails getPromptTokensDetails() {
@@ -86,12 +101,18 @@ public class Usage {
         this.totalTokens = totalTokens;
     }
 
+    public void setCacheCreationInputTokens(int cacheCreationInputTokens) {
+        this.cacheCreationInputTokens = cacheCreationInputTokens;
+    }
+
     public void subtract(Usage usage) {
         this.promptTokens -= usage.promptTokens;
         this.completionTokens -= usage.completionTokens;
         this.totalTokens -= usage.totalTokens;
+        this.cacheCreationInputTokens -= usage.cacheCreationInputTokens;
         if (usage.promptTokensDetails != null && this.promptTokensDetails != null) {
             this.promptTokensDetails.cachedTokens -= usage.promptTokensDetails.cachedTokens;
+            this.promptTokensDetails.cacheCreationTokens -= usage.promptTokensDetails.cacheCreationTokens;
         }
         if (usage.completionTokensDetails != null && this.completionTokensDetails != null) {
             this.completionTokensDetails.reasoningTokens -= usage.completionTokensDetails.reasoningTokens;
@@ -102,11 +123,13 @@ public class Usage {
         this.promptTokens += usage.promptTokens;
         this.completionTokens += usage.completionTokens;
         this.totalTokens += usage.totalTokens;
+        this.cacheCreationInputTokens += usage.cacheCreationInputTokens;
         if (usage.promptTokensDetails != null) {
             if (this.promptTokensDetails == null) {
                 this.promptTokensDetails = new PromptTokensDetails();
             }
             this.promptTokensDetails.cachedTokens += usage.promptTokensDetails.cachedTokens;
+            this.promptTokensDetails.cacheCreationTokens += usage.promptTokensDetails.cacheCreationTokens;
         }
         if (usage.completionTokensDetails != null) {
             if (this.completionTokensDetails == null) {
@@ -124,5 +147,7 @@ public class Usage {
     public static class PromptTokensDetails {
         @Property(name = "cached_tokens")
         public int cachedTokens;
+        @Property(name = "cache_creation_tokens")
+        public int cacheCreationTokens;
     }
 }
