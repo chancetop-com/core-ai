@@ -111,8 +111,8 @@ public class PgAgentMemoryStore implements AgentMemoryStore {
         if (layer != null) {
             params.add(layer);
         } else {
-            params.add(MemoryLayer.METHODS.mongoValue());
-            params.add(MemoryLayer.TRAJECTORIES.mongoValue());
+            params.add(MemoryLayer.METHODS.storedValue());
+            params.add(MemoryLayer.TRAJECTORIES.storedValue());
         }
         params.add("%" + keyword + "%");
         params.add(limit);
@@ -140,7 +140,7 @@ public class PgAgentMemoryStore implements AgentMemoryStore {
             memory.id,
             memory.agentId,
             memory.type,
-            memory.layer != null ? memory.layer.mongoValue() : "methods",
+            memory.layer != null ? memory.layer.storedValue() : "methods",
             JsonSanitizer.text(memory.content),
             memory.createdAt,
             memory.updatedAt,

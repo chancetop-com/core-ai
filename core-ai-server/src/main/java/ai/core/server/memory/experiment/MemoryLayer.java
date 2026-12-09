@@ -10,7 +10,7 @@ public enum MemoryLayer {
     METHODS,
     TRAJECTORIES;
 
-    public String mongoValue() {
+    public String storedValue() {
         return switch (this) {
             case KNOWLEDGE -> "knowledge";
             case METHODS -> "methods";

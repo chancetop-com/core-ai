@@ -17,7 +17,7 @@ public enum InjectionMode {
     LAYERED,
     FULL;
 
-    public String mongoValue() {
+    public String storedValue() {
         return switch (this) {
             case LAYERED -> "layered";
             case FULL -> "full";

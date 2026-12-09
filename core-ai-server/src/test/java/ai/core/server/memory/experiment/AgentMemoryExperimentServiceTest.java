@@ -46,9 +46,9 @@ class AgentMemoryExperimentServiceTest {
         assertTrue(prompt.contains("..."), "long content is summarised to one line");
         assertFalse(prompt.contains(tail), "indexed entries carry a summary, never the full text");
         assertEquals(List.of("m-know-1", "m-traj-1", "m-method-1"), result.injectedMemoryIds);
-        assertEquals(1, result.layerBreakdown.get(MemoryLayer.KNOWLEDGE.mongoValue()));
-        assertEquals(1, result.layerBreakdown.get(MemoryLayer.METHODS.mongoValue()));
-        assertEquals(1, result.layerBreakdown.get(MemoryLayer.TRAJECTORIES.mongoValue()));
+        assertEquals(1, result.layerBreakdown.get(MemoryLayer.KNOWLEDGE.storedValue()));
+        assertEquals(1, result.layerBreakdown.get(MemoryLayer.METHODS.storedValue()));
+        assertEquals(1, result.layerBreakdown.get(MemoryLayer.TRAJECTORIES.storedValue()));
     }
 
     @Test
@@ -75,8 +75,8 @@ class AgentMemoryExperimentServiceTest {
 
         var result = service.prepareInjection(AGENT_ID);
 
-        assertEquals(MemoryPolicy.KNOWLEDGE_FULL_MAX, result.layerBreakdown.get(MemoryLayer.KNOWLEDGE.mongoValue()));
-        assertEquals(MemoryPolicy.INDEX_MAX, result.layerBreakdown.get(MemoryLayer.METHODS.mongoValue()));
+        assertEquals(MemoryPolicy.KNOWLEDGE_FULL_MAX, result.layerBreakdown.get(MemoryLayer.KNOWLEDGE.storedValue()));
+        assertEquals(MemoryPolicy.INDEX_MAX, result.layerBreakdown.get(MemoryLayer.METHODS.storedValue()));
         assertTrue(result.injectedMemoryIds.contains("k-29"), "the newest knowledge survives the cap");
         assertFalse(result.injectedMemoryIds.contains("k-0"), "the oldest knowledge is dropped first");
         assertTrue(result.injectedMemoryIds.contains("m-29"));
@@ -93,7 +93,7 @@ class AgentMemoryExperimentServiceTest {
 
         assertTrue(result.injected);
         assertFalse(result.promptInject.inject().contains("## Indexed Memory"));
-        verify(memoryService, never()).findByAgentIdAndLayer(AGENT_ID, MemoryLayer.METHODS.mongoValue());
+        verify(memoryService, never()).findByAgentIdAndLayer(AGENT_ID, MemoryLayer.METHODS.storedValue());
     }
 
     @Test
@@ -159,7 +159,7 @@ class AgentMemoryExperimentServiceTest {
     }
 
     private void stubLayer(MemoryLayer layer, AgentMemory... memories) {
-        when(memoryService.findByAgentIdAndLayer(AGENT_ID, layer.mongoValue())).thenReturn(List.of(memories));
+        when(memoryService.findByAgentIdAndLayer(AGENT_ID, layer.storedValue())).thenReturn(List.of(memories));
     }
 
     private AgentMemoryExperimentConfig config(InjectionMode mode, List<MemoryLayer> layers, Integer topK) {

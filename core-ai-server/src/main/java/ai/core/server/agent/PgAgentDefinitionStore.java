@@ -272,8 +272,6 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
     @Override
     public boolean replaceIfRevision(AgentDefinition definition, int expectedRevision) {
         definition.definitionRevision = expectedRevision + 1;
-        definition.writeLeaseToken = null;
-        definition.writeLeaseExpiresAt = null;
         return database.execute("UPDATE " + TABLE + " SET user_id = ?, name = ?, name_key = ?, type = ?, status = ?, "
                 + "system_default = ?, forked_from = ?, has_published_config = ?, created_at = ?, updated_at = ?, "
                 + "data = ?::jsonb WHERE id = ? AND COALESCE((data ->> ?)::int, 0) = ?",

@@ -137,7 +137,7 @@ public class AgentMemoryExperimentService {
      */
     private MemoryInjectionResult layeredInjection(String agentId, AgentMemoryExperimentConfig config, List<MemoryLayer> activeLayers) {
         var knowledge = activeLayers.contains(MemoryLayer.KNOWLEDGE)
-                ? newestFirst(memoryService.findByAgentIdAndLayer(agentId, MemoryLayer.KNOWLEDGE.mongoValue()), MemoryPolicy.KNOWLEDGE_FULL_MAX)
+                ? newestFirst(memoryService.findByAgentIdAndLayer(agentId, MemoryLayer.KNOWLEDGE.storedValue()), MemoryPolicy.KNOWLEDGE_FULL_MAX)
                 : List.<AgentMemory>of();
         var indexed = selectIndexEntries(agentId, config, activeLayers);
         if (knowledge.isEmpty() && indexed.isEmpty()) return MemoryInjectionResult.skipped();
@@ -163,7 +163,7 @@ public class AgentMemoryExperimentService {
         var memoryIds = memories.stream().map(memory -> memory.id).collect(Collectors.toList());
         var layerBreakdown = new LinkedHashMap<String, Integer>();
         for (var memory : memories) {
-            var key = memory.layer != null ? memory.layer.mongoValue() : MemoryLayer.KNOWLEDGE.mongoValue();
+            var key = memory.layer != null ? memory.layer.storedValue() : MemoryLayer.KNOWLEDGE.storedValue();
             layerBreakdown.merge(key, 1, Integer::sum);
         }
         return MemoryInjectionResult.injected(formatted, memoryIds, layerBreakdown, estimateTokens(formatted));
@@ -179,7 +179,7 @@ public class AgentMemoryExperimentService {
     private List<AgentMemory> fetchMemoryPool(String agentId, List<MemoryLayer> layers) {
         var all = new ArrayList<AgentMemory>();
         for (var layer : layers) {
-            all.addAll(memoryService.findByAgentIdAndLayer(agentId, layer.mongoValue()));
+            all.addAll(memoryService.findByAgentIdAndLayer(agentId, layer.storedValue()));
         }
         return all;
     }
@@ -222,7 +222,7 @@ public class AgentMemoryExperimentService {
     }
 
     private String layerKey(AgentMemory memory) {
-        return memory.layer != null ? memory.layer.mongoValue() : MemoryLayer.KNOWLEDGE.mongoValue();
+        return memory.layer != null ? memory.layer.storedValue() : MemoryLayer.KNOWLEDGE.storedValue();
     }
 
     private String recency(AgentMemory memory) {

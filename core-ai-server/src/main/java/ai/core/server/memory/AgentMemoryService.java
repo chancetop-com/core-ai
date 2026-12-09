@@ -78,7 +78,7 @@ public class AgentMemoryService {
      * (DOMAIN_KNOWLEDGE, GOTCHA only — no workflow patterns).
      */
     public PromptInject buildMemoryPromptInject(String agentId) {
-        var memories = findByAgentIdAndLayer(agentId, MemoryLayer.KNOWLEDGE.mongoValue());
+        var memories = findByAgentIdAndLayer(agentId, MemoryLayer.KNOWLEDGE.storedValue());
         if (memories.isEmpty()) return null;
         return new AgentMemoryPromptInject(formatKnowledgePrompt(memories));
     }
@@ -134,7 +134,7 @@ public class AgentMemoryService {
      */
     public RememberResult rememberKnowledge(String agentId, String content, String type) {
         var normalized = normalizeContent(content);
-        for (var memory : findByAgentIdAndLayer(agentId, MemoryLayer.KNOWLEDGE.mongoValue())) {
+        for (var memory : findByAgentIdAndLayer(agentId, MemoryLayer.KNOWLEDGE.storedValue())) {
             if (normalized.equalsIgnoreCase(normalizeContent(memory.content))) {
                 return RememberResult.alreadyExists(memory);
             }
@@ -268,7 +268,7 @@ public class AgentMemoryService {
     }
 
     private void evictLayer2Excess(String agentId) {
-        var all = memoryStore.findByAgentIdAndLayer(agentId, MemoryLayer.METHODS.mongoValue());
+        var all = memoryStore.findByAgentIdAndLayer(agentId, MemoryLayer.METHODS.storedValue());
         if (all.size() > LAYER2_MAX_SIZE) {
             int toRemove = all.size() - LAYER2_MAX_SIZE;
             for (int i = 0; i < toRemove; i++) {
@@ -283,8 +283,8 @@ public class AgentMemoryService {
      * Returns up to {@code limit} results sorted by recency.
      */
     public List<AgentMemory> searchMemories(String agentId, String query, String layer, int limit) {
-        String storeLayer = "methods".equals(layer) ? MemoryLayer.METHODS.mongoValue()
-            : "trajectories".equals(layer) ? MemoryLayer.TRAJECTORIES.mongoValue() : null;
+        String storeLayer = "methods".equals(layer) ? MemoryLayer.METHODS.storedValue()
+            : "trajectories".equals(layer) ? MemoryLayer.TRAJECTORIES.storedValue() : null;
         return memoryStore.search(agentId, query.toLowerCase(Locale.ROOT), storeLayer, limit);
     }
 
@@ -292,7 +292,7 @@ public class AgentMemoryService {
      * Removes all Layer 3 trajectories older than retentionDays.
      */
     public int cleanupOldTrajectories(String agentId, int retentionDays) {
-        return (int) memoryStore.deleteLayerBefore(agentId, MemoryLayer.TRAJECTORIES.mongoValue(),
+        return (int) memoryStore.deleteLayerBefore(agentId, MemoryLayer.TRAJECTORIES.storedValue(),
             ZonedDateTime.now().minusDays(retentionDays));
     }
 
@@ -305,7 +305,7 @@ public class AgentMemoryService {
         var seen = new LinkedHashMap<String, AgentMemory>();
         for (var layer : List.of(MemoryLayer.KNOWLEDGE, MemoryLayer.METHODS, MemoryLayer.TRAJECTORIES)) {
             seen.clear();
-            for (var memory : findByAgentIdAndLayer(agentId, layer.mongoValue())) {
+            for (var memory : findByAgentIdAndLayer(agentId, layer.storedValue())) {
                 String key = normalizeContent(memory.content);
                 if (layer == MemoryLayer.KNOWLEDGE) key = key.toLowerCase(Locale.ROOT);
                 var previous = seen.put(key, memory);

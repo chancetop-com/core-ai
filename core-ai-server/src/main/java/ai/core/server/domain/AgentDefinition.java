@@ -29,18 +29,8 @@ public class AgentDefinition {
 
     public String metadataHash;
 
-    /** Monotonic CAS revision; every write path bumps it with a conditional update. Null means legacy 0. */
+    /** Monotonic PostgreSQL single-row CAS revision; every write path bumps it with a conditional update. Null means legacy 0. */
     public Integer definitionRevision;
-
-    /**
-     * Short-lived lease held while a writer replaces the document. Mongo has no conditional replace; the
-     * lease plus {@link #lastWriteToken} verification is the equivalent single-document CAS there.
-     */
-    public String writeLeaseToken;
-
-    public ZonedDateTime writeLeaseExpiresAt;
-
-    public String lastWriteToken;
 
     public AgentQualityReceipt qualityReceipt;
 
