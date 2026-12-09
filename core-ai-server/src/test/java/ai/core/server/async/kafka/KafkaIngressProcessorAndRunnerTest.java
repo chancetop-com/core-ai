@@ -17,9 +17,11 @@ import ai.core.server.async.AsyncOutboxStore;
 import ai.core.server.domain.User;
 import ai.core.server.user.UserStore;
 import core.framework.web.exception.ConflictException;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.MockConsumer;
+import org.apache.kafka.clients.consumer.OffsetOutOfRangeException;
 import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -33,9 +35,12 @@ import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -149,6 +154,47 @@ class KafkaIngressProcessorAndRunnerTest {
             runner.drainAndStop();
         }
         assertTrue(consumer.committed(Set.of(tp)).containsKey(tp));
+    }
+
+    @Test
+    void pollSafelyInitializesEmptyPartitionsAtZeroAndPausesNonEmptyPartitions() {
+        var runner = new KafkaIngressRunner();
+        var emptyPartition = new TopicPartition("async.requests", 0);
+        var nonEmptyPartition = new TopicPartition("async.requests", 1);
+        var consumer = new MockConsumer<byte[], byte[]>("none");
+        consumer.assign(List.of(emptyPartition, nonEmptyPartition));
+        consumer.updateBeginningOffsets(Map.of(emptyPartition, 0L, nonEmptyPartition, 0L));
+        consumer.updateEndOffsets(Map.of(emptyPartition, 0L, nonEmptyPartition, 5L));
+
+        assertNull(runner.pollSafely(consumer));
+        assertNull(runner.pollSafely(consumer));
+
+        var committed = consumer.committed(Set.of(emptyPartition, nonEmptyPartition));
+        assertNotNull(committed.get(emptyPartition));
+        assertEquals(0L, committed.get(emptyPartition).offset());
+        assertEquals(0L, consumer.position(emptyPartition));
+        assertFalse(consumer.paused().contains(emptyPartition));
+
+        assertNull(committed.get(nonEmptyPartition));
+        assertTrue(consumer.paused().contains(nonEmptyPartition));
+
+        var nextBatch = runner.pollSafely(consumer);
+        assertNotNull(nextBatch);
+        assertTrue(nextBatch.isEmpty());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void pollSafelyAlwaysPausesOnOffsetOutOfRange() {
+        var runner = new KafkaIngressRunner();
+        var tp = new TopicPartition("async.requests", 0);
+        Consumer<byte[], byte[]> consumer = mock(Consumer.class);
+        when(consumer.poll(any())).thenThrow(new OffsetOutOfRangeException(Map.of(tp, 99L)));
+
+        assertNull(runner.pollSafely(consumer));
+
+        verify(consumer).pause(Set.of(tp));
+        verify(consumer, never()).commitSync(any(Map.class));
     }
 
     private Harness harness() {

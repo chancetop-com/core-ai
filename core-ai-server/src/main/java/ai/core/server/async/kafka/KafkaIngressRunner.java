@@ -19,16 +19,19 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 
 /**
  * Native {@code KafkaConsumer<byte[], byte[]>} runner with manual contiguous per-partition offset
- * commits after PostgreSQL commit, {@code auto.offset.reset=none}, and partition pause/resume
- * backoff during transient database outages.
+ * commits after PostgreSQL commit, {@code auto.offset.reset=none} (auto-initializing only brand-new
+ * empty partitions at offset 0 while keeping non-empty partitions fail-closed), and partition
+ * pause/resume backoff during transient database outages.
  *
  * @author xander
  */
@@ -57,6 +60,7 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
     private BiFunction<AsyncKafkaControl, String, Consumer<byte[], byte[]>> consumerFactory =
             (control, password) -> new KafkaConsumer<>(consumerConfigs(control, password));
     private final Object lifecycleLock = new Object();
+    private final Set<TopicPartition> invalidOffsetPartitions = ConcurrentHashMap.newKeySet();
     private volatile boolean running;
     private volatile Consumer<byte[], byte[]> activeConsumer;
     private Thread consumerThread;
@@ -77,6 +81,7 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
                 throw new IllegalArgumentException("request_topic is required to start Kafka ingress");
             }
             var consumer = consumerFactory.apply(control, plainPassword);
+            invalidOffsetPartitions.clear();
             activeConsumer = consumer;
             running = true;
             consumerThread = Thread.ofVirtual().name("async-kafka-ingress").start(() -> runLoop(consumer, control));
@@ -101,6 +106,7 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
                 consumerThread = null;
             }
             activeConsumer = null;
+            invalidOffsetPartitions.clear();
         }
     }
 
@@ -138,6 +144,18 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
             consumer.commitSync(offsetsToCommit);
         }
         return healthy;
+    }
+
+    ConsumerRecords<byte[], byte[]> pollSafely(Consumer<byte[], byte[]> consumer) {
+        try {
+            return consumer.poll(POLL_TIMEOUT);
+        } catch (NoOffsetForPartitionException e) {
+            handleNoCommittedOffset(consumer, e.partitions());
+            return null;
+        } catch (OffsetOutOfRangeException e) {
+            pauseInvalidOffsetPartitions(consumer, e.partitions(), "OFFSET_OUT_OF_RANGE");
+            return null;
+        }
     }
 
     @SuppressWarnings("PMD.UseTryWithResources")
@@ -180,21 +198,48 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
         }
     }
 
-    private ConsumerRecords<byte[], byte[]> pollSafely(Consumer<byte[], byte[]> consumer) {
+    private void handleNoCommittedOffset(Consumer<byte[], byte[]> consumer, Set<TopicPartition> partitions) {
+        if (partitions == null || partitions.isEmpty()) return;
+        Map<TopicPartition, Long> beginning;
+        Map<TopicPartition, Long> end;
         try {
-            return consumer.poll(POLL_TIMEOUT);
-        } catch (NoOffsetForPartitionException e) {
-            pauseInvalidOffsetPartitions(consumer, e.partitions(), "NO_COMMITTED_OFFSET");
-            return null;
-        } catch (OffsetOutOfRangeException e) {
-            pauseInvalidOffsetPartitions(consumer, e.partitions(), "OFFSET_OUT_OF_RANGE");
-            return null;
+            beginning = consumer.beginningOffsets(partitions);
+            end = consumer.endOffsets(partitions);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to inspect partition offsets while handling missing committed offset, will retry, partitions={}",
+                    partitions, e);
+            return;
+        }
+
+        var initialOffsets = new HashMap<TopicPartition, OffsetAndMetadata>();
+        var nonEmptyPartitions = new HashSet<TopicPartition>();
+        for (var partition : partitions) {
+            if (Long.valueOf(0L).equals(beginning.get(partition)) && Long.valueOf(0L).equals(end.get(partition))) {
+                consumer.seek(partition, 0L);
+                initialOffsets.put(partition, new OffsetAndMetadata(0L));
+            } else {
+                nonEmptyPartitions.add(partition);
+            }
+        }
+        if (!initialOffsets.isEmpty()) {
+            consumer.commitSync(initialOffsets);
+            LOGGER.info("initialized committed offset=0 for empty kafka partitions on first startup, partitions={}",
+                    initialOffsets.keySet());
+        }
+        if (!nonEmptyPartitions.isEmpty()) {
+            pauseInvalidOffsetPartitions(consumer, nonEmptyPartitions, "NO_COMMITTED_OFFSET");
         }
     }
 
     private void pauseInvalidOffsetPartitions(Consumer<byte[], byte[]> consumer, Set<TopicPartition> partitions, String reason) {
         if (partitions != null && !partitions.isEmpty()) {
+            invalidOffsetPartitions.addAll(partitions);
             consumer.pause(partitions);
+            try {
+                consumer.seekToEnd(partitions);
+            } catch (RuntimeException e) {
+                LOGGER.warn("failed to park paused kafka partitions at end position, partitions={}", partitions, e);
+            }
         }
         LOGGER.error("paused kafka partitions due to {}, manual operator offset reset required, partitions={}",
                 reason, partitions);
@@ -214,10 +259,11 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
         if (pausedUntil.equals(Instant.EPOCH) || Instant.now().isBefore(pausedUntil)) {
             return pausedUntil;
         }
-        var paused = consumer.paused();
-        if (!paused.isEmpty()) {
-            consumer.resume(paused);
-            LOGGER.info("resumed kafka ingress partitions after backoff, partitions={}", paused.size());
+        var resumable = new HashSet<>(consumer.paused());
+        resumable.removeAll(invalidOffsetPartitions);
+        if (!resumable.isEmpty()) {
+            consumer.resume(resumable);
+            LOGGER.info("resumed kafka ingress partitions after backoff, partitions={}", resumable.size());
         }
         return Instant.EPOCH;
     }
