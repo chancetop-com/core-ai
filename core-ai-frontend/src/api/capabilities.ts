@@ -1,5 +1,13 @@
 import { createContext, useContext } from 'react';
 
+export interface AsyncKafkaCapabilities {
+  enabled: boolean;
+  inboundEnabled: boolean;
+  outboundEnabled: boolean;
+  requestTopic: string;
+  resultTopic: string;
+}
+
 export interface Capabilities {
   chat: boolean;
   traces: boolean;
@@ -10,6 +18,7 @@ export interface Capabilities {
   authRequired: boolean;
   sandboxTerminal: boolean;
   sandboxTerminalGatewayUrl: string;
+  asyncKafka: AsyncKafkaCapabilities;
 }
 
 export const defaultCapabilities: Capabilities = {
@@ -22,6 +31,13 @@ export const defaultCapabilities: Capabilities = {
   authRequired: true,
   sandboxTerminal: false,
   sandboxTerminalGatewayUrl: '',
+  asyncKafka: {
+    enabled: false,
+    inboundEnabled: false,
+    outboundEnabled: false,
+    requestTopic: '',
+    resultTopic: '',
+  },
 };
 
 export const CapabilitiesContext = createContext<Capabilities>(defaultCapabilities);
@@ -35,6 +51,7 @@ export async function fetchCapabilities(): Promise<Capabilities> {
     const res = await fetch('/api/capabilities');
     if (!res.ok) return defaultCapabilities;
     const caps = await res.json();
+    const kafka = caps.async_kafka ?? {};
     return {
       ...defaultCapabilities,
       chat: caps.chat ?? true,
@@ -45,10 +62,14 @@ export async function fetchCapabilities(): Promise<Capabilities> {
       systemPrompts: caps.systemPrompts ?? caps.prompts ?? false,
       authRequired: caps.auth_required ?? true,
       sandboxTerminal: caps.sandbox_terminal_enabled ?? false,
-      // Server already ANDs the enabled flag with this URL being configured; parsed
-      // defensively here too so a misconfigured deploy can't leave the frontend
-      // pointing a WebSocket at an empty string.
       sandboxTerminalGatewayUrl: caps.sandbox_terminal_gateway_url ?? '',
+      asyncKafka: {
+        enabled: kafka.enabled ?? false,
+        inboundEnabled: kafka.inbound_enabled ?? false,
+        outboundEnabled: kafka.outbound_enabled ?? false,
+        requestTopic: kafka.request_topic ?? '',
+        resultTopic: kafka.result_topic ?? '',
+      },
     };
   } catch {
     return defaultCapabilities;

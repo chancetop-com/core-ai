@@ -119,6 +119,16 @@ public final class AgentDependencyAccessPolicy {
             : executable;
     }
 
+    public static AgentDefinition executablePublishedAgent(AgentDefinition definition, String callerUserId) {
+        if (definition == null || callerUserId == null
+                || definition.type != DefinitionType.AGENT
+                || callerUserId.isBlank()
+                || !hasUsablePublishedConfig(definition)) {
+            throw unavailableAgent();
+        }
+        return detachedPublished(definition, callerUserId);
+    }
+
     public static AgentDefinition executablePublishedLlmCall(AgentDefinition definition, String callerUserId) {
         requireLlmCallCaller(callerUserId);
         if (!hasUsablePublishedLlmCall(definition)) throw unavailableLlmCall();

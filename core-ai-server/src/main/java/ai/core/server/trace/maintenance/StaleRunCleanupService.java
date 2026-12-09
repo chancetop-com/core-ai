@@ -90,6 +90,7 @@ public class StaleRunCleanupService {
         var query = new AgentRunQuery();
         query.statuses = List.of(RunStatus.RUNNING, RunStatus.PENDING);
         query.to = cutoff;
+        query.excludeManagedAsync = true;
         query.ascending = true;
         query.limit = MAX_BATCH;
         return agentRunStore.find(query);

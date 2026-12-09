@@ -33,6 +33,7 @@ import core.framework.web.exception.NotFoundException;
 
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 /**
  * @author stephen
@@ -44,6 +45,7 @@ public class AgentRunService {
 
     int callWaitGraceSeconds = CALL_WAIT_GRACE_SECONDS;
     long callPollIntervalMillis = CALL_POLL_INTERVAL_MILLIS;
+    private volatile Predicate<String> managedRunCancelHandler;
 
     @Inject
     AgentRunner agentRunner;
@@ -233,9 +235,15 @@ public class AgentRunService {
             : definition.inputTemplate;
     }
 
+    public void setManagedRunCancelHandler(Predicate<String> handler) {
+        this.managedRunCancelHandler = handler;
+    }
+
     public void cancel(String id, String callerUserId) {
         var entity = requireRun(id);
         checkRunAccess(entity, callerUserId);
+        var handler = managedRunCancelHandler;
+        if (handler != null && handler.test(id)) return;
         agentRunner.cancel(id);
     }
 
@@ -315,8 +323,10 @@ public class AgentRunService {
                 artifact.sourcePath = a.sourcePath;
                 artifact.title = a.title;
                 artifact.description = a.description;
-                var shared = fileService.share(a.fileId, entity.userId);
-                artifact.downloadUrl = publicUrlConfiguration.sharedArtifactDownloadUrl(shared.shareToken);
+                if (!apiCaller) {
+                    var shared = fileService.share(a.fileId, entity.userId);
+                    artifact.downloadUrl = publicUrlConfiguration.sharedArtifactDownloadUrl(shared.shareToken);
+                }
                 artifact.createdAt = a.createdAt;
                 return artifact;
             }).toList();

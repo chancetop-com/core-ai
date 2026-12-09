@@ -18,6 +18,7 @@ class AdmissionInterceptorTest {
         assertTrue(AdmissionInterceptor.guarded(HTTPMethod.POST, "/api/sessions/session-1/messages"));
         assertTrue(AdmissionInterceptor.guarded(HTTPMethod.PUT, "/api/sessions/events"));
         assertTrue(AdmissionInterceptor.guarded(HTTPMethod.POST, "/api/runs"));
+        assertTrue(AdmissionInterceptor.guarded(HTTPMethod.POST, "/api/async/v1/runs"));
         assertTrue(AdmissionInterceptor.guarded(HTTPMethod.POST, "/api/channels/slack/events"));
         assertTrue(AdmissionInterceptor.guarded(HTTPMethod.POST, "/api/gateway/v1/chat/completions"));
     }
@@ -35,6 +36,7 @@ class AdmissionInterceptorTest {
     void leavesReadsAdminAndInfrastructurePathsAlone() {
         assertFalse(AdmissionInterceptor.guarded(HTTPMethod.GET, "/api/sessions"));
         assertFalse(AdmissionInterceptor.guarded(HTTPMethod.GET, "/api/runs"));
+        assertFalse(AdmissionInterceptor.guarded(HTTPMethod.GET, "/api/async/v1/runs"));
         assertFalse(AdmissionInterceptor.guarded(HTTPMethod.GET, "/api/admin/runtime/stats"));
         assertFalse(AdmissionInterceptor.guarded(HTTPMethod.POST, "/api/admin/runtime/limits"));
         assertFalse(AdmissionInterceptor.guarded(HTTPMethod.GET, "/health-check"));

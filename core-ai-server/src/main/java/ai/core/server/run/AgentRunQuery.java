@@ -21,6 +21,7 @@ public class AgentRunQuery {
     public String fromField = "started_at";
     public ZonedDateTime to;
     public boolean hasArtifacts;
+    public boolean excludeManagedAsync;
     public String sortField = "started_at";
     public boolean ascending;
     public int offset;

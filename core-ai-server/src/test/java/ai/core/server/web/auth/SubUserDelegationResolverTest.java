@@ -116,6 +116,11 @@ class SubUserDelegationResolverTest {
         assertEquals(MANAGER_ID, delegation.delegatorUserId());
     }
 
+    @Test
+    void allowsDelegationHeaderOnAsyncApiSurface() {
+        SubUserDelegationResolver.requireDelegableSurface("/api/async/v1/runs", request(SUB_USER_ID));
+    }
+
     private SubUserDelegationResolver resolver(UserStore users) {
         var resolver = new SubUserDelegationResolver();
         resolver.userStore = users;

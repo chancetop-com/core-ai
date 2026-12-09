@@ -65,7 +65,7 @@ public class ServerApp extends App {
         load(new SandboxSnapshotStoreModule());
         load(new MediaJobStoreModule());
         load(new HubCallStoreModule());
-        load(new AgentRunStoreModule());
+        loadRunStoreModules();
         load(new AgentMemoryStoreModule());
         load(new AgentComparisonStoreModule());
         load(new WorkflowStoreModule());
@@ -221,7 +221,7 @@ public class ServerApp extends App {
         // Hub Catalog composes the MCP, API-tool and agent catalogs, so it follows all three modules.
         load(new HubCatalogModule());
         load(new TriggerModule());
-        load(new MessagingRuntimeModule());
+        loadMessagingAndAsyncModules();
         // direct desktop conversations inject AgentHubService and CommandPublisher, so they load last.
         load(new ai.core.server.conversation.ConversationModule());
         load(new SessionSchedulerModule());
@@ -234,6 +234,16 @@ public class ServerApp extends App {
     private void loadNotificationModules() {
         load(new NotificationModule());
         load(new ai.core.server.agenthealth.AgentHealthModule());
+    }
+
+    private void loadRunStoreModules() {
+        load(new AgentRunStoreModule());
+        load(new AsyncInvocationStoreModule());
+    }
+
+    private void loadMessagingAndAsyncModules() {
+        load(new MessagingRuntimeModule());
+        load(new AsyncInvocationModule());
     }
 
     /** gateway overflow guardrails and alerts need the trace store, the user store and the notification pipeline */

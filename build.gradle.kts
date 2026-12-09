@@ -219,6 +219,8 @@ project(":core-ai-server") {
         testImplementation("org.apache.commons:commons-lang3:3.12.0")
         // Redis client for distributed messaging
         implementation("redis.clients:jedis:${Versions.JEDIS_VERSION}")
+        // Kafka client for Admin hot-toggleable async invocation transport
+        implementation("org.apache.kafka:kafka-clients:4.1.1")
         // Pure-Java video frame extraction for generation posters; no host ffmpeg required
         implementation("org.jcodec:jcodec:${Versions.JCODEC_VERSION}")
         implementation("org.jcodec:jcodec-javase:${Versions.JCODEC_VERSION}")

@@ -25,6 +25,7 @@ public class AdmissionInterceptor implements Interceptor {
             new WorkRoute(HTTPMethod.POST, "/api/sessions/:sessionId/messages", "chat_turn"),
             new WorkRoute(HTTPMethod.PUT, "/api/sessions/events", "chat_turn"),
             new WorkRoute(HTTPMethod.POST, "/api/runs", "run"),
+            new WorkRoute(HTTPMethod.POST, "/api/async/v1/runs", "run"),
             new WorkRoute(HTTPMethod.POST, "/api/channels/**", "channel"),
             new WorkRoute(HTTPMethod.POST, "/api/gateway/v1/**", "gateway"));
 

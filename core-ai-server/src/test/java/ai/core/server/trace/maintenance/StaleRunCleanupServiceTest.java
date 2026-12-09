@@ -118,6 +118,19 @@ class StaleRunCleanupServiceTest {
         verify(agentRunStore).failIfUnfinished(eq("run-1"), argThat(error -> error.contains("interrupted")), any(ZonedDateTime.class));
     }
 
+    @Test
+    void excludesManagedAsyncRunsFromStaleRunQuery() {
+        var service = service();
+        when(traceStore.list(any(TraceQuery.class))).thenReturn(List.of());
+        when(agentRunStore.find(any(AgentRunQuery.class))).thenReturn(List.of());
+
+        service.cleanup();
+
+        var queryCaptor = ArgumentCaptor.forClass(AgentRunQuery.class);
+        verify(agentRunStore).find(queryCaptor.capture());
+        assertTrue(queryCaptor.getValue().excludeManagedAsync);
+    }
+
     private Trace trace(String traceId, TraceStatus status, ZonedDateTime startedAt, ZonedDateTime updatedAt) {
         var trace = new Trace();
         trace.traceId = traceId;

@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * @author stephen
@@ -45,6 +46,7 @@ public class InProcessCommandHandler {
     private final ai.core.server.asynctask.AsyncToolTaskService asyncToolTaskService;
     private final SandboxHubCommands sandboxHubCommands;
     private final ai.core.server.session.SessionNoticePrompt sessionNoticePrompt;
+    private volatile Function<String, Boolean> asyncInvocationCancelHandler;
 
     public InProcessCommandHandler(SessionCommandDependencies sessionDependencies, CommandRpcDependencies rpcDependencies) {
         this.sessionManager = sessionDependencies.sessionManager();
@@ -63,6 +65,10 @@ public class InProcessCommandHandler {
         this.sandboxHubCommands = new SandboxHubCommands(rpcDependencies.sandboxHubService());
     }
 
+    public void setAsyncInvocationCancelHandler(Function<String, Boolean> handler) {
+        this.asyncInvocationCancelHandler = handler;
+    }
+
     /**
      * Process a single command. Called by {@link CommandConsumer} from any thread.
      */
@@ -73,7 +79,8 @@ public class InProcessCommandHandler {
     private void handle(SessionCommand command, RpcResponder responder) {
         LOGGER.info("processing command: type={}, sessionId={}", command.type(), command.sessionId());
         try {
-            if (command.sessionId() != null && command.type() != CommandType.CLOSE_SESSION) {
+            if (command.sessionId() != null && command.type() != CommandType.CLOSE_SESSION
+                    && command.type() != CommandType.CANCEL_INVOCATION) {
                 sessionManager.touchActivity(command.sessionId());
             }
             switch (command.type()) {
@@ -93,6 +100,7 @@ public class InProcessCommandHandler {
                 case SANDBOX_CATALOG -> respondOk(responder, command, sandboxHubCommands.catalog(command));
                 case SANDBOX_TOOL_CALL -> respondOk(responder, command, sandboxHubCommands.call(command));
                 case SANDBOX_TOOL_POLL -> respondOk(responder, command, sandboxHubCommands.poll(command));
+                case CANCEL_INVOCATION -> handleCancelInvocation(command, responder);
                 default -> LOGGER.warn("unknown command type: {}", command.type());
             }
         } catch (Throwable t) {
@@ -348,6 +356,14 @@ public class InProcessCommandHandler {
         var message = JsonUtil.fromJson(Message.class, command.payload());
         var task = serverA2AService.resumeTaskOnOwner(message, command.userId());
         respondOk(responder, command, JsonUtil.toJson(task));
+    }
+
+    private void handleCancelInvocation(SessionCommand command, RpcResponder responder) {
+        var payload = JsonUtil.fromJson(Map.class, command.payload());
+        var invocationId = (String) payload.get("invocationId");
+        var handler = asyncInvocationCancelHandler;
+        boolean cancelled = handler != null && Boolean.TRUE.equals(handler.apply(invocationId));
+        respondOk(responder, command, JsonUtil.toJson(Map.of("cancelled", cancelled)));
     }
 
     // --- RPC response helpers ---

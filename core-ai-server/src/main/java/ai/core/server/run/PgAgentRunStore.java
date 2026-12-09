@@ -222,6 +222,9 @@ public class PgAgentRunStore implements AgentRunStore {
             params.add(request.to);
         }
         if (request.hasArtifacts) where.add("has_artifacts = true");
+        if (request.excludeManagedAsync) {
+            where.add("NOT EXISTS (SELECT 1 FROM app.async_invocation ai WHERE ai.run_id = app.agent_runs.id)");
+        }
     }
 
     private String sortField(String field) {

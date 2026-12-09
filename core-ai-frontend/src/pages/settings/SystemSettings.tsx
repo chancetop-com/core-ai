@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Box, CheckCircle2, ChevronDown, CircleAlert, Cpu, Database, Gauge, Image as ImageIcon, Monitor, PlugZap, RefreshCw, Save, Settings, Sparkles } from 'lucide-react';
+import { Box, CheckCircle2, ChevronDown, CircleAlert, Cpu, Database, Gauge, Image as ImageIcon, Monitor, PlugZap, Radio, RefreshCw, Save, Settings, Sparkles } from 'lucide-react';
 import { api, type GatewayModel, type SystemSettings as SystemSettingsData } from '../../api/client';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../api/auth';
 import { getSystemSettingsAccess } from '../../api/permissions';
 import { isChatModel } from '../agents/modelOptions';
+import KafkaPanel from './KafkaPanel';
 import RuntimePanel from './RuntimePanel';
 import SnapshotRetentionSettings from './SnapshotRetentionSettings';
 
-type TabKey = 'llm' | 'media' | 'storage' | 'sandbox' | 'skills' | 'desktop' | 'runtime' | 'integrations';
+type TabKey = 'llm' | 'media' | 'storage' | 'sandbox' | 'skills' | 'desktop' | 'runtime' | 'kafka' | 'integrations';
 
 const TABS: { key: TabKey; label: string; icon: ReactNode }[] = [
   { key: 'llm', label: 'LLM Models', icon: <Cpu size={14} /> },
@@ -18,6 +19,7 @@ const TABS: { key: TabKey; label: string; icon: ReactNode }[] = [
   { key: 'skills', label: 'Skills', icon: <Sparkles size={14} /> },
   { key: 'desktop', label: 'Desktop', icon: <Monitor size={14} /> },
   { key: 'runtime', label: 'Runtime', icon: <Gauge size={14} /> },
+  { key: 'kafka', label: 'Kafka', icon: <Radio size={14} /> },
   { key: 'integrations', label: 'Integrations', icon: <PlugZap size={14} /> },
 ];
 
@@ -815,6 +817,10 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
         <RuntimePanel />
       )}
 
+      {activeTab === 'kafka' && (
+        <KafkaPanel />
+      )}
+
       {activeTab === 'integrations' && (
         <>
           <section className="rounded-xl border mt-6" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)' }}>
@@ -909,7 +915,7 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
         </>
       )}
 
-      {canManageSystem && <div className="flex justify-end mt-6">
+      {canManageSystem && activeTab !== 'kafka' && activeTab !== 'runtime' && <div className="flex justify-end mt-6">
         <button
           onClick={save}
           disabled={saving || !settings}

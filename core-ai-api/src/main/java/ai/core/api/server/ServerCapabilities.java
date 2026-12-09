@@ -26,4 +26,19 @@ public class ServerCapabilities {
     public Boolean sandboxTerminalEnabled;
     @Property(name = "sandbox_terminal_gateway_url")
     public String sandboxTerminalGatewayUrl;
+    @Property(name = "async_kafka")
+    public AsyncKafkaCapabilities asyncKafka;
+
+    public static class AsyncKafkaCapabilities {
+        @Property(name = "enabled")
+        public Boolean enabled;
+        @Property(name = "inbound_enabled")
+        public Boolean inboundEnabled;
+        @Property(name = "outbound_enabled")
+        public Boolean outboundEnabled;
+        @Property(name = "request_topic")
+        public String requestTopic;
+        @Property(name = "result_topic")
+        public String resultTopic;
+    }
 }

@@ -51,7 +51,7 @@ class MessagingRuntimeModule extends Module {
                 bean(SessionAttachmentRefRepository.class), asyncToolTaskService, bean(ai.core.server.session.SessionNoticePrompt.class));
         var rpcDependencies = new CommandRpcDependencies(bean(AgentDraftGenerator.class), bean(AgentDefinitionService.class),
                 bean(ServerA2AService.class), bean(ToolRegistryService.class), bean(SandboxHubService.class));
-        var commandHandler = new InProcessCommandHandler(sessionDependencies, rpcDependencies);
+        var commandHandler = bind(new InProcessCommandHandler(sessionDependencies, rpcDependencies));
 
         var controller = new InternalRpcController(commandHandler, bean(PodRegistry.class),
                 property("sys.internal.token").orElse(""), property("sys.internal.token.previous").orElse(""));

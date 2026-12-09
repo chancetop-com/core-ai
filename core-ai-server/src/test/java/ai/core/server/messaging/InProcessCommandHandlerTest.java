@@ -17,6 +17,7 @@ import ai.core.session.InProcessAgentSession;
 import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -321,5 +322,21 @@ class InProcessCommandHandlerTest {
         handler.handle(SessionCommand.loadSkills("session-1", "caller-1", payload, null));
 
         verify(sessionManager).loadSkills("session-1", List.of(), "caller-1");
+    }
+
+    @Test
+    void cancelInvocationRpcInvokesRegisteredHandlerWithoutTouchingSessionActivity() {
+        var sessionManager = mock(AgentSessionManager.class);
+        var sessionDependencies = new SessionCommandDependencies(sessionManager, null,
+                mock(SessionOwnershipRegistry.class), null, null, null, null, null, null);
+        var rpcDependencies = new CommandRpcDependencies(null, null, null, null, null);
+        var handler = new InProcessCommandHandler(sessionDependencies, rpcDependencies);
+        handler.setAsyncInvocationCancelHandler("inv-1"::equals);
+
+        var response = handler.handleRpc(SessionCommand.cancelInvocation("inv-1", "run-1", "req-1"));
+
+        var parsed = RpcClient.parseResponse(response, Map.class);
+        assertEquals(Boolean.TRUE, parsed.get("cancelled"));
+        verify(sessionManager, never()).touchActivity(any());
     }
 }

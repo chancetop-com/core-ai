@@ -30,7 +30,7 @@ public class SubUserDelegationResolver {
     private static final String MANAGEMENT_API_MESSAGE = "management api does not accept X-Subuser-Id";
     private static final String NOT_DELEGABLE_MESSAGE = "X-Subuser-Id is not supported on this route";
     // surfaces where "acting as the sub user" is defined; extend by adding one entry plus a test
-    private static final List<String> DELEGABLE_PREFIXES = List.of("/api/agents", "/api/runs", "/api/llm", "/api/sessions");
+    private static final List<String> DELEGABLE_PREFIXES = List.of("/api/agents", "/api/runs", "/api/llm", "/api/sessions", "/api/async/v1");
 
     /**
      * Rejects the header on requests that do not authenticate with a ctk_/cmk_ bearer key; silently

@@ -153,6 +153,11 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
         return new SessionCommand(CommandType.SANDBOX_TOOL_POLL, sessionId, userId, payload, requestId);
     }
 
+    public static SessionCommand cancelInvocation(String invocationId, String runId, String requestId) {
+        var payload = JsonUtil.toJson(Map.of("invocationId", invocationId, "runId", runId));
+        return new SessionCommand(CommandType.CANCEL_INVOCATION, invocationId, null, payload, requestId);
+    }
+
     public Map<String, String> toStreamMap() {
         var map = new HashMap<String, String>();
         map.put("sessionId", sessionId);
