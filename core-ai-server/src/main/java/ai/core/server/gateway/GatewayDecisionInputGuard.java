@@ -35,13 +35,9 @@ public class GatewayDecisionInputGuard {
     @Inject
     SystemSettingsService systemSettingsService;
 
-    private final Function<String, InetAddress[]> dnsResolver;
+    private Function<String, InetAddress[]> dnsResolver;
 
-    public GatewayDecisionInputGuard() {
-        this(null);
-    }
-
-    GatewayDecisionInputGuard(Function<String, InetAddress[]> dnsResolver) {
+    void setDnsResolver(Function<String, InetAddress[]> dnsResolver) {
         this.dnsResolver = dnsResolver;
     }
 

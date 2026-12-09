@@ -274,7 +274,8 @@ class GatewayDecisionControllerTest {
         settings.decisionMultimodalAllowedUriHosts = allowedHosts;
         var settingsService = mock(SystemSettingsService.class);
         when(settingsService.current()).thenReturn(settings);
-        var guard = new GatewayDecisionInputGuard(host -> new InetAddress[]{publicAddress()});
+        var guard = new GatewayDecisionInputGuard();
+        guard.setDnsResolver(host -> new InetAddress[]{publicAddress()});
         guard.systemSettingsService = settingsService;
         var controller = new GatewayDecisionController();
         controller.decisionInputGuard = guard;
@@ -286,7 +287,8 @@ class GatewayDecisionControllerTest {
         settings.decisionMultimodalEnabled = Boolean.TRUE;
         var settingsService = mock(SystemSettingsService.class);
         when(settingsService.current()).thenReturn(settings);
-        var guard = new GatewayDecisionInputGuard(host -> new InetAddress[]{linkLocalAddress()});
+        var guard = new GatewayDecisionInputGuard();
+        guard.setDnsResolver(host -> new InetAddress[]{linkLocalAddress()});
         guard.systemSettingsService = settingsService;
         var controller = new GatewayDecisionController();
         controller.decisionInputGuard = guard;
