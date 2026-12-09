@@ -150,6 +150,56 @@ class GeminiDecisionProviderTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void sendsMultimodalContentBlocksAndParsesUsageByModality() {
+        responseBody.set("""
+                {"answers":{"shows_damage":{"type":"noul","noul":0.95}},
+                 "usage":{"total_tokens":1824,"total_input_tokens":1824,"total_output_tokens":0,
+                          "input_tokens_by_modality":[
+                            {"modality":"text","tokens":64},
+                            {"modality":"image","tokens":1500},
+                            {"modality":"audio","tokens":260}]}}
+                """);
+        var provider = provider();
+        var blocks = List.<DecisionInputBlock>of(
+                new DecisionInputBlock.Text("Claim context"),
+                new DecisionInputBlock.Image("https://cdn.example.com/p.jpg", null, "image/jpeg", "high"),
+                new DecisionInputBlock.Audio("https://cdn.example.com/a.mp3", null, "audio/mp3",
+                        new DecisionInputBlock.MediaProcessing("static", "1s", "10s", null, null)),
+                new DecisionInputBlock.Video("https://cdn.example.com/v.mov", null, "video/quicktime", "ultra_high",
+                        new DecisionInputBlock.MediaProcessing("static", "5s", "45s", 1.0, List.of("frames", "audio"))),
+                new DecisionInputBlock.Document("https://cdn.example.com/d.pdf", null, "application/pdf",
+                        new DecisionInputBlock.DocumentProcessing(List.of("page_image"))));
+
+        var response = provider.decide(DecisionRequest.ofInputs("gemini-decision-1", blocks, List.of(
+                DecisionQuestion.noul("shows_damage", "Is there damage?", null))));
+
+        var body = body();
+        assertFalse(body.containsKey("state"));
+        var input = (List<Map<String, Object>>) body.get("input");
+        assertEquals(5, input.size());
+        assertEquals("text", input.get(0).get("type"));
+        assertEquals("image", input.get(1).get("type"));
+        assertEquals("audio", input.get(2).get("type"));
+        var videoWire = input.get(3);
+        assertEquals("video", videoWire.get("type"));
+        assertEquals("video/quicktime", videoWire.get("mime_type"));
+        assertEquals("ultra_high", videoWire.get("resolution"));
+        assertFalse(videoWire.containsKey("name"));
+        var proc = (Map<String, Object>) videoWire.get("processing");
+        assertEquals("static", proc.get("type"));
+        assertEquals("5s", proc.get("start_offset"));
+        assertEquals("45s", proc.get("end_offset"));
+        assertEquals(1.0, ((Number) proc.get("fps")).doubleValue(), 1e-9);
+        assertEquals(List.of("frames", "audio"), proc.get("content_layers"));
+        assertEquals("document", input.get(4).get("type"));
+
+        assertEquals(1824, response.usage().inputTokens());
+        assertEquals(0, response.usage().outputTokens());
+        assertEquals(Map.of("text", 64, "image", 1500, "audio", 260), response.usage().inputTokensByModality());
+    }
+
+    @Test
     void keepsVendorStatusCodeAndErrorCode() {
         responseStatus = 400;
         responseBody.set("{\"error\":{\"code\":\"invalid_request\",\"message\":\"Unknown parameter 'state'.\"}}");

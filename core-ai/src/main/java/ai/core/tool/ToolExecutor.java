@@ -154,17 +154,18 @@ public class ToolExecutor {
         var validationResult = validate(tool, args, useSandbox);
         if (validationResult != null) return validationResult;
 
-        LOGGER.debug("tool {}: {}", functionCall.function.name, functionCall.function.arguments);
+        var sanitizedArgs = tool.sanitizeTraceArguments(functionCall.function.arguments);
+        LOGGER.debug("tool {}: {}", functionCall.function.name, sanitizedArgs);
         var startTime = System.currentTimeMillis();
 
         ToolCallResult result;
         var waitRequest = tool instanceof RuntimeWaitTool waitTool ? waitTool.prepareWait(args) : null;
         if (waitRequest != null) {
-            result = maybeTraceToolSpan(functionCall, tool.isSubAgent(), isolatedTrace,
+            result = maybeTraceToolSpan(tool, functionCall, isolatedTrace,
                     () -> TaskAwaitCoordinator.getInstance().await(waitRequest, functionCall, context));
         } else if (useSandbox) {
             LOGGER.debug("sandbox intercepting tool: {}", tool.getName());
-            result = maybeTraceToolSpan(functionCall, tool.isSubAgent(), isolatedTrace,
+            result = maybeTraceToolSpan(tool, functionCall, isolatedTrace,
                     () -> executeInSandbox(tool, functionCall, args, context, sandbox));
             result.withStats("executionMode", "sandbox");
             result.withStats("sandboxId", sandbox.getId());
@@ -208,7 +209,7 @@ public class ToolExecutor {
     private ToolCallResult executeToolCall(ToolCall tool, FunctionCall functionCall, ExecutionContext context, boolean isolatedTrace) {
         context.setCurrentToolCallId(functionCall.id);
         try {
-            return maybeTraceToolSpan(functionCall, tool.isSubAgent(), isolatedTrace,
+            return maybeTraceToolSpan(tool, functionCall, isolatedTrace,
                     () -> tool.execute(functionCall.function.arguments, context));
         } finally {
             context.clearCurrentToolCallId();
@@ -316,15 +317,16 @@ public class ToolExecutor {
         }
     }
 
-    private ToolCallResult maybeTraceToolSpan(FunctionCall functionCall, boolean isSubAgent, boolean isolatedTrace, Supplier<ToolCallResult> action) {
+    private ToolCallResult maybeTraceToolSpan(ToolCall tool, FunctionCall functionCall, boolean isolatedTrace, Supplier<ToolCallResult> action) {
         if (isolatedTrace) return action.get();
-        return traceToolSpan(functionCall, isSubAgent, action);
+        return traceToolSpan(tool, functionCall, action);
     }
 
-    private ToolCallResult traceToolSpan(FunctionCall functionCall, boolean isSubAgent, Supplier<ToolCallResult> action) {
+    private ToolCallResult traceToolSpan(ToolCall tool, FunctionCall functionCall, Supplier<ToolCallResult> action) {
         if (tracer == null) return action.get();
         var llmSpanContext = llmSpanContextSupplier != null ? llmSpanContextSupplier.get() : null;
-        return tracer.traceToolCall(functionCall.function.name, functionCall.function.arguments, llmSpanContext, isSubAgent, action);
+        var sanitizedArgs = tool.sanitizeTraceArguments(functionCall.function.arguments);
+        return tracer.traceToolCall(functionCall.function.name, sanitizedArgs, llmSpanContext, tool.isSubAgent(), action);
     }
 
     private void consumeLlmUsage(ToolCallResult result, ExecutionContext context) {

@@ -68,7 +68,7 @@ public class SystemOneDecisionProvider implements DecisionProvider {
 
     @Override
     public DecisionResponse decide(DecisionRequest request, DecisionOptions options) {
-        return post(body(request), options);
+        return post(requestBody(request), options);
     }
 
     /** Sends one already-built request body and normalizes the vendor response. */
@@ -116,15 +116,36 @@ public class SystemOneDecisionProvider implements DecisionProvider {
         return credential;
     }
 
+    protected Map<String, Object> requestBody(DecisionRequest request) {
+        return body(request);
+    }
+
     private Map<String, Object> body(DecisionRequest request) {
+        if (request.hasMediaBlocks()) {
+            throw new DecisionException(400, "MULTIMODAL_NOT_SUPPORTED",
+                    "decision provider '" + name() + "' does not support multimodal input");
+        }
         var body = new LinkedHashMap<String, Object>();
         if (request.model() != null && !request.model().isBlank()) body.put("model", request.model().trim());
-        body.put("state", stateValue(request.state()));
+        if (request.hasInputs()) {
+            body.put("state", joinTextBlocks(request.inputs()));
+        } else {
+            body.put("state", stateValue(request.state()));
+        }
         body.put("questions", questions(request.questions()));
         return body;
     }
 
-    private Map<String, Object> questions(List<DecisionQuestion> questions) {
+    private String joinTextBlocks(List<DecisionInputBlock> inputs) {
+        var builder = new StringBuilder();
+        for (int i = 0; i < inputs.size(); i++) {
+            if (i > 0) builder.append("\n\n");
+            builder.append(((DecisionInputBlock.Text) inputs.get(i)).text());
+        }
+        return builder.toString();
+    }
+
+    Map<String, Object> questions(List<DecisionQuestion> questions) {
         var value = new LinkedHashMap<String, Object>();
         for (var question : questions) {
             if (value.containsKey(question.name())) {
@@ -280,7 +301,8 @@ public class SystemOneDecisionProvider implements DecisionProvider {
             // non-JSON error body: keep the raw text
         }
         return new DecisionException(statusCode, code,
-                "decision request failed: HTTP " + statusCode + (code == null ? "" : " [" + code + "]") + ": " + message);
+                "decision request failed: HTTP " + statusCode + (code == null ? "" : " [" + code + "]") + ": "
+                        + DecisionInputParser.sanitizeErrorMessage(message));
     }
 
     private String truncate(String value) {

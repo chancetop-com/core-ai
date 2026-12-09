@@ -72,6 +72,10 @@ public abstract class ToolCall {
         return getTimeoutMs();
     }
 
+    public String sanitizeTraceArguments(String arguments) {
+        return arguments;
+    }
+
     public BudgetProfile budgetProfile(String arguments, ExecutionContext context) {
         return BudgetProfile.normal(getRequestedTimeoutMs(arguments));
     }
@@ -123,7 +127,6 @@ public abstract class ToolCall {
     public void setNeedAuth(Boolean needAuth) {
         this.needAuth = needAuth;
     }
-
 
     public Boolean isDirectReturn() {
         return directReturn != null && directReturn;

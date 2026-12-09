@@ -13,9 +13,11 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,13 +28,13 @@ class SystemOneDecisionProviderTest {
     private final AtomicReference<String> lastRequest = new AtomicReference<>();
     private final AtomicReference<String> lastApiKey = new AtomicReference<>();
     private final AtomicReference<String> lastPath = new AtomicReference<>();
+    private final AtomicReference<String> responseBody = new AtomicReference<>();
+    private final AtomicInteger responseStatus = new AtomicInteger(200);
     private HttpServer server;
-    private volatile String responseBody;
-    private volatile int responseStatus = 200;
 
     @BeforeEach
     void setUp() throws IOException {
-        responseBody = """
+        responseBody.set("""
                 {"model":"microsoft-decision-1","answers":{
                   "is_urgent":{"type":"noul","noul":0.0293},
                   "severity":{"type":"score","score":2.996,"legend":{"0":"Cosmetic","1":"Minor","2":"Major","3":"Critical"},
@@ -40,16 +42,16 @@ class SystemOneDecisionProviderTest {
                   "team":{"type":"choice","choice":"engineering",
                           "probabilities":{"billing":0.0012,"engineering":0.9985,"support":0.0004},"confidence":0.9977}},
                  "usage":{"input_tokens":125,"output_tokens":3}}
-                """;
+                """);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
             lastPath.set(exchange.getRequestURI().getPath());
             var apiKey = exchange.getRequestHeaders().getFirst("api-key");
             lastApiKey.set(apiKey != null ? apiKey : exchange.getRequestHeaders().getFirst("Authorization"));
             lastRequest.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            var bytes = responseBody.getBytes(StandardCharsets.UTF_8);
+            var bytes = responseBody.get().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(responseStatus, bytes.length);
+            exchange.sendResponseHeaders(responseStatus.get(), bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
             }
@@ -117,8 +119,8 @@ class SystemOneDecisionProviderTest {
 
     @Test
     void keepsVendorStatusCodeAndErrorCode() {
-        responseStatus = 429;
-        responseBody = "{\"error\":{\"code\":\"rate_limited\",\"message\":\"slow down\"}}";
+        responseStatus.set(429);
+        responseBody.set("{\"error\":{\"code\":\"rate_limited\",\"message\":\"slow down\"}}");
         var provider = provider();
 
         var error = assertThrows(DecisionException.class, () -> provider.decide(new DecisionRequest("Decision-1", "ping",
@@ -127,6 +129,47 @@ class SystemOneDecisionProviderTest {
         assertEquals(429, error.statusCode());
         assertEquals("rate_limited", error.code());
         assertTrue(error.getMessage().contains("slow down"));
+    }
+
+    @Test
+    void rejectsMultimodalInputBlocks() {
+        var provider = provider();
+        var request = DecisionRequest.ofInputs("Decision-1", List.of(
+                new DecisionInputBlock.Video("https://cdn.example.com/a.mp4", null, "video/mp4", null, null)),
+                List.of(DecisionQuestion.noul("q", "?", null)));
+
+        var error = assertThrows(DecisionException.class, () -> provider.decide(request));
+        assertEquals(400, error.statusCode());
+        assertEquals("MULTIMODAL_NOT_SUPPORTED", error.code());
+    }
+
+    @Test
+    void joinsTextInputBlocksAsRawStringWithoutJsonParsing() {
+        var provider = provider();
+        var request = DecisionRequest.ofInputs("Decision-1", List.of(
+                new DecisionInputBlock.Text("{\"ticket\":123}")),
+                List.of(DecisionQuestion.noul("q", "?", null)));
+
+        provider.decide(request);
+
+        var state = body().get("state");
+        assertTrue(state instanceof String, "text block containing JSON must stay a plain string");
+        assertEquals("{\"ticket\":123}", state);
+    }
+
+    @Test
+    void sanitizesSensitiveQueryParamsInErrorMessages() {
+        responseStatus.set(400);
+        responseBody.set("{\"error\":{\"code\":\"fetch_failed\",\"message\":\"Cannot fetch https://cdn.example.com/v.mp4?sig=secret123&token=tok456\"}}");
+        var provider = provider();
+
+        var error = assertThrows(DecisionException.class, () -> provider.decide(new DecisionRequest("Decision-1", "ping",
+                List.of(DecisionQuestion.noul("q", "?", null)))));
+
+        assertTrue(error.getMessage().contains("sig=<redacted>"));
+        assertTrue(error.getMessage().contains("token=<redacted>"));
+        assertFalse(error.getMessage().contains("secret123"));
+        assertFalse(error.getMessage().contains("tok456"));
     }
 
     @Test

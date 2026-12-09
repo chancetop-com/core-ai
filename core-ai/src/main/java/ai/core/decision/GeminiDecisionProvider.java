@@ -7,11 +7,11 @@ import java.util.Set;
 
 /**
  * Google Gemini Decisions API adapter. It answers the same typed questions as System One, but the wire
- * contract differs: the shared context is {@code input} and must be text, a noul criteria only accepts
- * {@code true_description} / {@code false_description}, question ids are limited to
+ * contract differs: the shared context is {@code input} (text or typed content blocks), a noul criteria
+ * only accepts {@code true_description} / {@code false_description}, question ids are limited to
  * {@code [A-Za-z0-9_-]{1,64}}, and usage is reported as {@code total_input_tokens} /
- * {@code total_output_tokens}. Question ids are sanitized on the way out and restored on the way in, so
- * callers keep their own names.
+ * {@code total_output_tokens} with optional {@code input_tokens_by_modality}. Question ids are sanitized
+ * on the way out and restored on the way in, so callers keep their own names.
  *
  * @author stephen
  */
@@ -40,14 +40,14 @@ public class GeminiDecisionProvider extends SystemOneDecisionProvider {
     DecisionUsage usage(Object value) {
         if (!(value instanceof Map<?, ?> usage)) return null;
         return new DecisionUsage(tokens(usage, "total_input_tokens", "input_tokens"),
-                tokens(usage, "total_output_tokens", "output_tokens"));
+                tokens(usage, "total_output_tokens", "output_tokens"),
+                DecisionInputParser.parseInputTokensByModality(usage.get("input_tokens_by_modality")));
     }
 
     private Map<String, Object> body(DecisionRequest request, Map<String, String> questionIds) {
         var body = new LinkedHashMap<String, Object>();
         if (request.model() != null && !request.model().isBlank()) body.put("model", request.model().trim());
-        // Google rejects a JSON object or array here: input is text or typed content blocks
-        body.put("input", request.state());
+        body.put("input", request.hasInputs() ? DecisionInputParser.toWireMaps(request.inputs()) : request.state());
         body.put("questions", questions(request.questions(), questionIds));
         return body;
     }

@@ -103,6 +103,7 @@ public final class LLMModelContextRegistry {
                 var supportsVision = getBooleanOrNull(modelNode, "supports_vision");
                 var supportsPdfInput = getBooleanOrNull(modelNode, "supports_pdf_input");
                 var supportsVideoInput = getBooleanOrNull(modelNode, "supports_video_input");
+                var supportsAudioInput = getBooleanOrNull(modelNode, "supports_audio_input");
                 var mediaMode = "video_generation".equals(mode) || "image_generation".equals(mode);
                 var outputCostPerImage = getDoubleOrNull(modelNode, "output_cost_per_image");
                 // bedrock chat models carry a compute output_cost_per_second that is not media pricing — only read for media modes
@@ -114,7 +115,7 @@ public final class LLMModelContextRegistry {
 
                 modelInfoMap.put(modelName, new ModelInfo(maxInputTokens, maxOutputTokens, provider, mode,
                     inputCostPerToken, outputCostPerToken, cacheReadInputTokenCost, peakPriceMultiplier,
-                    supportsVision, supportsPdfInput, supportsVideoInput,
+                    supportsVision, supportsPdfInput, supportsVideoInput, supportsAudioInput,
                     outputCostPerImage, outputCostPerSecond, inputCostPerImageToken, outputCostPerImageToken,
                     outputCostPerVideoToken, offPeakPricing));
             }
@@ -412,6 +413,7 @@ public final class LLMModelContextRegistry {
             Boolean supportsVision,
             Boolean supportsPdfInput,
             Boolean supportsVideoInput,
+            Boolean supportsAudioInput,
             Double outputCostPerImage,
             Double outputCostPerSecond,
             Double inputCostPerImageToken,

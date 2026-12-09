@@ -2,6 +2,7 @@ package ai.core.decision;
 
 import core.framework.http.HTTPRequest;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -68,6 +69,25 @@ public class CoreAiGatewayDecisionProvider extends SystemOneDecisionProvider {
             }
             throw e;
         }
+    }
+
+    @Override
+    protected Map<String, Object> requestBody(DecisionRequest request) {
+        if (!request.hasInputs()) return super.requestBody(request);
+        var body = new LinkedHashMap<String, Object>();
+        if (request.model() != null && !request.model().isBlank()) body.put("model", request.model().trim());
+        body.put("input", DecisionInputParser.toWireMaps(request.inputs()));
+        body.put("questions", questions(request.questions()));
+        return body;
+    }
+
+    @Override
+    DecisionUsage usage(Object value) {
+        if (!(value instanceof Map<?, ?> usage)) return null;
+        var base = super.usage(value);
+        if (base == null) return null;
+        return new DecisionUsage(base.inputTokens(), base.outputTokens(),
+                DecisionInputParser.parseInputTokensByModality(usage.get("input_tokens_by_modality")));
     }
 
     @Override

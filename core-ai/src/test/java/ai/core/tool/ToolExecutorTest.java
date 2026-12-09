@@ -2,6 +2,7 @@ package ai.core.tool;
 
 import ai.core.agent.ExecutionContext;
 import ai.core.api.server.session.EnvironmentOutputChunkEvent;
+import ai.core.decision.DecisionResponse;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Usage;
 import ai.core.persistence.PersistenceProvider;
@@ -10,6 +11,7 @@ import ai.core.sandbox.SandboxBinding;
 import ai.core.session.SessionStreamingCallback;
 import ai.core.sandbox.SandboxFile;
 import ai.core.tool.tools.AsyncTaskOutputTool;
+import ai.core.tool.tools.DecideTool;
 import ai.core.tool.tools.WriteFileTool;
 import ai.core.tool.tools.WriteTodosTool;
 import ai.core.sandbox.SandboxStatus;
@@ -28,11 +30,13 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ToolExecutorTest {
     private static final AttributeKey<Boolean> TOOL_IS_SUB_AGENT = AttributeKey.booleanKey("tool.is_sub_agent");
+    private static final AttributeKey<String> INPUT_VALUE = AttributeKey.stringKey("gen_ai.prompt");
 
     private static ToolCall tool(String toolName, boolean isSubAgent) {
         return new FakeToolCall(toolName, isSubAgent);
@@ -348,6 +352,48 @@ class ToolExecutorTest {
         assertTrue(result.isHardFailure(), "an unreachable sandbox is a system fault, not a model-level miss");
         assertTrue(result.getResult().startsWith("SANDBOX_UNAVAILABLE"), result.getResult());
         assertTrue(result.getResult().contains("/networks/core-ai-sandbox"), result.getResult());
+    }
+
+    @Test
+    void sanitizesDecideToolTraceArgumentsWithoutMutatingOtherTools() {
+        var spans = new RecordingSpanProcessor();
+        var tracerProvider = SdkTracerProvider.builder().addSpanProcessor(spans).build();
+        try {
+            var tracer = new AgentTracer(OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build(), true);
+            var executor = new ToolExecutor(List.of(), tracer, status -> { }, () -> null);
+
+            var capturedUri = new AtomicReference<String>();
+            var context = ExecutionContext.builder().build();
+            context.setDecisionProvider(request -> {
+                capturedUri.set(request.inputs().getFirst().uri());
+                return new DecisionResponse(Map.of(), "gemini-decision-1", null);
+            });
+            var decideTool = DecideTool.builder().build();
+            var decideCall = FunctionCall.of("call_decide", "function", "decide", """
+                    {"input":[{"type":"video","uri":"https://cdn.example.com/clip.mp4?sig=secret_param","mime_type":"video/mp4"}],
+                     "questions":{"q":{"type":"noul","instructions":"?"}}}""");
+
+            var decideResult = executor.execute(decideTool, decideCall, context);
+            assertTrue(decideResult.isCompleted(), decideResult.getResult());
+            assertEquals("https://cdn.example.com/clip.mp4?sig=secret_param", capturedUri.get());
+
+            var decideSpan = spans.find("decide").orElseThrow();
+            var decidePrompt = decideSpan.getAttributes().get(INPUT_VALUE);
+            assertFalse(decidePrompt.contains("secret_param"), decidePrompt);
+            assertTrue(decidePrompt.contains("https://cdn.example.com/clip.mp4?<redacted>"), decidePrompt);
+
+            var webFetch = echoTool("web_fetch", "url");
+            var fetchCall = FunctionCall.of("call_fetch", "function", "web_fetch",
+                    "{\"url\":\"https://api.example.com/items?page=2&token=keep_me\"}");
+            var fetchResult = executor.execute(webFetch, fetchCall, ExecutionContext.empty());
+            assertTrue(fetchResult.isCompleted());
+
+            var fetchSpan = spans.find("web_fetch").orElseThrow();
+            var fetchPrompt = fetchSpan.getAttributes().get(INPUT_VALUE);
+            assertTrue(fetchPrompt.contains("page=2&token=keep_me"), fetchPrompt);
+        } finally {
+            tracerProvider.shutdown();
+        }
     }
 
     private static class FakeToolCall extends ToolCall {

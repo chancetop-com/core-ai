@@ -10,6 +10,7 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.context.Context;
 
+import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -21,6 +22,9 @@ import java.util.function.Supplier;
  * @author stephen
  */
 public class AgentTracer extends Tracer {
+    private static final int MAX_TOOL_INPUT_BYTES = 64 * 1024;
+    private static final String TRUNCATED_SUFFIX = "...[truncated]";
+
     // OpenTelemetry semantic convention attributes for GenAI agents
     private static final AttributeKey<String> GEN_AI_OPERATION_NAME = AttributeKey.stringKey("gen_ai.operation.name");
     private static final AttributeKey<String> GEN_AI_AGENT_NAME = AttributeKey.stringKey("gen_ai.agent.name");
@@ -174,7 +178,7 @@ public class AgentTracer extends Tracer {
 
         // Add input as attribute for Langfuse (tool arguments)
         if (arguments != null && !arguments.isEmpty()) {
-            span.setAttribute(INPUT_VALUE, arguments);
+            span.setAttribute(INPUT_VALUE, truncateToolInput(arguments));
         }
 
         try (var scope = span.makeCurrent()) {
@@ -219,5 +223,30 @@ public class AgentTracer extends Tracer {
             currentSpan.setAttribute(AGENT_STATUS, status);
             currentSpan.setAttribute(AGENT_MESSAGE_COUNT, (long) messageCount);
         }
+    }
+
+    private String truncateToolInput(String value) {
+        if (value.length() * 3 <= MAX_TOOL_INPUT_BYTES) return value;
+        var bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= MAX_TOOL_INPUT_BYTES) return value;
+        int limit = MAX_TOOL_INPUT_BYTES - TRUNCATED_SUFFIX.length();
+        int used = 0;
+        int index = 0;
+        while (index < value.length()) {
+            int codePoint = value.codePointAt(index);
+            int charCount = Character.charCount(codePoint);
+            int byteLen = utf8Length(codePoint);
+            if (used + byteLen > limit) break;
+            used += byteLen;
+            index += charCount;
+        }
+        return value.substring(0, index) + TRUNCATED_SUFFIX;
+    }
+
+    private int utf8Length(int codePoint) {
+        if (codePoint <= 0x7F) return 1;
+        if (codePoint <= 0x7FF) return 2;
+        if (codePoint <= 0xFFFF) return 3;
+        return 4;
     }
 }
