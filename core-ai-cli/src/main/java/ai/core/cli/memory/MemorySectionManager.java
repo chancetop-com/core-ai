@@ -36,14 +36,6 @@ public final class MemorySectionManager {
         }
     }
 
-    /**
-     * Reload the {@code <memories>} section in the agent's system prompt and first message.
-     * Called after T1/T3 extraction agents complete, or on session resume / compression.
-     */
-    public static void reloadAgentMemorySection(Agent agent, MdMemoryProvider memoryProvider) {
-        applyAgentMemorySection(agent, memoryProvider.load());
-    }
-
     public static void applyAgentMemorySection(Agent agent, String content) {
         String replacement = memoriesBlock(content);
         // the memories section is injected as a prompt section, so it lives in the literal appendix
