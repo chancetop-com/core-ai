@@ -12,6 +12,162 @@ export function decodePathRef(value: string): string {
   }
 }
 
+/**
+ * Punctuation markdown lets a backslash escape — marked unescapes `\X` to `X` inside a link destination.
+ * Parentheses are deliberately absent: marked also uses that escape to balance them, so doubling the
+ * backslash would turn `x\(y` into an unclosed group and the whole link would stop parsing.
+ */
+const ESCAPABLE = new Set([
+  '!', '"', '#', '$', '%', '&', "'", '*', '+', ',', '-', '.', '/', ':', ';',
+  '<', '=', '>', '?', '@', '[', ']', '^', '_', '`', '{', '|', '}', '~',
+]);
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const INDENTED_CODE = /^(?: {4}|\t)/;
+const DEFINITION = /^( {0,3}\[[^\]\n]*\]:[ \t]*)(<[^>\n]*>|\S+)/;
+
+/**
+ * marked unescapes `\X` inside a link destination for every punctuation X it treats as escapable, so a
+ * Windows path silently loses the separator in front of a segment that starts with punctuation:
+ * `D:\ws\.core-ai\x.png` tokenizes as `D:\ws.core-ai\x.png`, which resolves to nothing and renders as a
+ * broken image. Doubling that backslash makes marked's own unescape restore the original path. Only
+ * destinations are rewritten — fenced blocks, indented code and code spans keep their literal text.
+ */
+export function protectDestinationBackslashes(markdown: string): string {
+  if (!markdown.includes('\\')) return markdown;
+  const lines = markdown.split('\n');
+  let fence: string | null = null;
+  let indented = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const marker = FENCE.exec(line)?.[1] ?? null;
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim().length === marker.length) fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      continue;
+    }
+    if (indented) {
+      if (line.trim() === '' || INDENTED_CODE.test(line)) continue;
+      indented = false;
+    } else if (INDENTED_CODE.test(line) && (index === 0 || lines[index - 1].trim() === '')) {
+      indented = true;
+      continue;
+    }
+    lines[index] = protectLineDestinations(line);
+  }
+  return lines.join('\n');
+}
+
+function protectLineDestinations(line: string): string {
+  const definition = DEFINITION.exec(line);
+  if (definition) {
+    return definition[1] + protectDestination(definition[2]) + line.slice(definition[0].length);
+  }
+  let out = '';
+  let index = 0;
+  while (index < line.length) {
+    const char = line[index];
+    if (char === '`') {
+      const run = backtickRun(line, index);
+      const close = closingBackticks(line, run, index + run.length);
+      const end = close < 0 ? index + run.length : close + run.length;
+      out += line.slice(index, end);
+      index = end;
+      continue;
+    }
+    if (char === ']' && line[index + 1] === '(') {
+      const end = destinationEnd(line, index + 2);
+      if (end >= 0) {
+        out += `](${protectDestination(line.slice(index + 2, end))})`;
+        index = end + 1;
+        continue;
+      }
+    }
+    out += char;
+    index += 1;
+  }
+  return out;
+}
+
+/** Index of the `)` that closes the destination opened at `start`, or -1 when the line never closes it. */
+function destinationEnd(line: string, start: number): number {
+  let depth = 0;
+  for (let index = start; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === '\\') index += 1;
+    else if (char === '(') depth += 1;
+    else if (char === ')') {
+      if (depth === 0) return index;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+/** Rewrites the destination part of `](…)`; a title after it, and `<…>` wrapping, are left in place. */
+function protectDestination(span: string): string {
+  const leading = /^\s*/.exec(span)?.[0] ?? '';
+  const rest = span.slice(leading.length);
+  if (rest.startsWith('<')) {
+    const close = rest.indexOf('>');
+    if (close < 0) return span;
+    return `${leading}<${doubleEscapableBackslashes(rest.slice(1, close))}${rest.slice(close)}`;
+  }
+  const end = destinationTokenEnd(rest);
+  return leading + doubleEscapableBackslashes(rest.slice(0, end)) + rest.slice(end);
+}
+
+/** A bare destination ends at the first unescaped whitespace; `D:\my\ dir\x.png` keeps its escaped space. */
+function destinationTokenEnd(text: string): number {
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '\\') index += 1;
+    else if (/\s/.test(char)) return index;
+  }
+  return text.length;
+}
+
+function doubleEscapableBackslashes(text: string): string {
+  let out = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char !== '\\' || index + 1 >= text.length) {
+      out += char;
+      continue;
+    }
+    const next = text[index + 1];
+    // `\\` is already an escaped backslash and marked keeps one of the two; only a lone one is at risk.
+    if (next === '\\') {
+      out += '\\\\';
+      index += 1;
+    } else if (ESCAPABLE.has(next)) {
+      out += `\\\\${next}`;
+      index += 1;
+    } else {
+      out += char;
+    }
+  }
+  return out;
+}
+
+function backtickRun(line: string, index: number): string {
+  let end = index;
+  while (line[end] === '`') end += 1;
+  return line.slice(index, end);
+}
+
+function closingBackticks(line: string, run: string, from: number): number {
+  let at = line.indexOf(run, from);
+  while (at >= 0) {
+    if (line[at - 1] !== '`' && line[at + run.length] !== '`') return at;
+    at = line.indexOf(run, at + 1);
+  }
+  return -1;
+}
+
 export function workspaceRelativePath(workspace: string | null, value: string | null): string | null {
   if (!workspace || !value) return null;
   const root = slashes(workspace).replace(/\/+$/, '');

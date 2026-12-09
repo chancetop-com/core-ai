@@ -10,7 +10,7 @@ import { marked } from 'marked';
 import { mergeArtifactEntries, unscannedArtifactPaths } from './artifactList';
 import { addAssistantChips, addTranscriptToggle, createAssistToggle, fillPlanBlock, formatSpan, liveToolEntryView, planBlockEl, planState, prettyJson, reasoningBlockView, recordToolUse as recordToolUseChip, transcriptPre, type AssistToggle, type ToolUseChip } from './chat/transcriptView';
 import { handleComposerKeyDown } from './composerKeyboard';
-import { decodePathRef, workspaceRelativePath } from './localPaths';
+import { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } from './localPaths';
 import {
   defaultNotifyTarget,
   maskNotifyTarget,
@@ -98,7 +98,8 @@ const STREAM_RENDER_INTERVAL_MS = 50;
  * cannot replace the app or reach the OS handler from an artifact/memory preview.
  */
 function sanitizeMarkdown(text: string): string {
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { ALLOW_UNKNOWN_PROTOCOLS: true });
+  const html = marked.parse(protectDestinationBackslashes(text), { async: false }) as string;
+  return DOMPurify.sanitize(html, { ALLOW_UNKNOWN_PROTOCOLS: true });
 }
 
 /** Renders sanitized markdown and syntax-highlights fenced code blocks (CLI palette). */

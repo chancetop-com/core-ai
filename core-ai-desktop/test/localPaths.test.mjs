@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { marked } from 'marked';
 import localPaths from '../dist/test/localPaths.js';
 
-const { decodePathRef, workspaceRelativePath } = localPaths;
+const { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } = localPaths;
+
+marked.setOptions({ gfm: true, breaks: true });
 
 const workspace = 'D:\\core-ai';
 const relative = (value) => workspaceRelativePath(workspace, value);
@@ -51,4 +54,66 @@ test('the root keeps its boundary: a sibling with the same prefix is not inside 
   assert.equal(workspaceRelativePath('D:\\core-ai', 'D:\\core-ai-evil\\x.png'), null);
   assert.equal(workspaceRelativePath('D:\\core-ai\\', 'D:\\core-ai\\x.png'), 'x.png');
   assert.equal(workspaceRelativePath('D:/core-ai', 'D:\\core-ai\\x.png'), 'x.png');
+});
+
+const hrefOf = (markdown) => /(?:src|href)="([^"]*)"/.exec(marked.parse(markdown, { async: false }))[1];
+const protectedHref = (markdown) => hrefOf(protectDestinationBackslashes(markdown));
+
+/** The destination marked tokenized — entity escaping in the rendered attribute would hide it. */
+const tokenHref = (markdown) => {
+  const flat = [];
+  const walk = (tokens) => {
+    for (const token of tokens ?? []) {
+      flat.push(token);
+      walk(token.tokens);
+    }
+  };
+  walk(marked.lexer(markdown));
+  return flat.find((token) => typeof token.href === 'string')?.href;
+};
+
+test('a Windows path survives marked: the separator before a dot segment is not unescaped away', () => {
+  const markdown = '![cat](D:\\core-ai\\.core-ai\\media\\images\\x.png)';
+  // what marked alone does — the reason the inline image was broken
+  assert.equal(relative(decodePathRef(hrefOf(markdown))), null);
+  assert.equal(relative(decodePathRef(protectedHref(markdown))), '.core-ai/media/images/x.png');
+});
+
+test('every escapable punctuation keeps the backslash in front of it', () => {
+  // parentheses are excluded on purpose: marked balances them through that escape, so doubling it
+  // would unbalance the destination and the link would stop parsing at all
+  for (const char of '!"#$%&\'*+,-./:;<=>?@[]^_`{|}~') {
+    const markdown = `![a](D:\\core-ai\\out\\x\\${char}y\\z.png)`;
+    assert.equal(tokenHref(protectDestinationBackslashes(markdown)), `D:\\core-ai\\out\\x\\${char}y\\z.png`, `char ${char}`);
+  }
+});
+
+test('a path with an escaped parenthesis still parses as a link', () => {
+  const markdown = '![a](D:\\core-ai\\out\\x\\(1\\)\\z.png)';
+  assert.equal(tokenHref(protectDestinationBackslashes(markdown)), tokenHref(markdown));
+  assert.equal(relative(decodePathRef(protectedHref(markdown))), 'out/x(1)/z.png');
+});
+
+test('an already escaped backslash, an unescapable one and a forward-slash path are left alone', () => {
+  assert.equal(tokenHref(protectDestinationBackslashes('![a](D:\\core-ai\\out\\\\x.png)')), tokenHref('![a](D:\\core-ai\\out\\\\x.png)'));
+  assert.equal(tokenHref(protectDestinationBackslashes('![a](D:\\core-ai\\out\\x.png)')), tokenHref('![a](D:\\core-ai\\out\\x.png)'));
+  assert.equal(protectedHref('![a](.core-ai/media/images/x.png)'), '.core-ai/media/images/x.png');
+  assert.equal(protectedHref('![a](https://example.com/a.png)'), 'https://example.com/a.png');
+});
+
+test('reference definitions, angle-bracket destinations and link titles are covered too', () => {
+  assert.equal(relative(decodePathRef(protectedHref('[a][ref]\n\n[ref]: D:\\core-ai\\.core-ai\\media\\x.png'))), '.core-ai/media/x.png');
+  assert.equal(relative(decodePathRef(protectedHref('![a](<D:\\core-ai\\.core-ai\\media\\x.png>)'))), '.core-ai/media/x.png');
+  assert.match(marked.parse(protectDestinationBackslashes('![a](D:\\core-ai\\.core-ai\\x.png "title")'), { async: false }), /title="title"/);
+});
+
+test('code spans, fenced blocks and indented code keep their literal backslashes', () => {
+  const source = '`![a](D:\\ws\\.core-ai\\x.png)`\n\n```\n![a](D:\\ws\\.core-ai\\x.png)\n```\n\n    ![a](D:\\ws\\.core-ai\\x.png)';
+  assert.equal(protectDestinationBackslashes(source), source);
+  assert.equal(marked.parse(protectDestinationBackslashes(source), { async: false }), marked.parse(source, { async: false }));
+});
+
+test('markdown without backslashes is returned untouched', () => {
+  const source = '![a](out/x.png) and [b](https://example.com)';
+  assert.equal(protectDestinationBackslashes(source), source);
 });
