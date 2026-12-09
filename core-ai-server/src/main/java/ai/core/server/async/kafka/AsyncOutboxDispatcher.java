@@ -50,7 +50,7 @@ public class AsyncOutboxDispatcher implements KafkaRuntimeChannel {
                 || cursor instanceof IllegalArgumentException;
     }
 
-    private final BiFunction<AsyncKafkaControl, String, KafkaOutboundSender> senderFactory;
+    private BiFunction<AsyncKafkaControl, String, KafkaOutboundSender> senderFactory = KafkaOutboundSender::new;
     private final Object lifecycleLock = new Object();
     private final Semaphore wakeSignal = new Semaphore(0);
     private volatile boolean running;
@@ -63,11 +63,7 @@ public class AsyncOutboxDispatcher implements KafkaRuntimeChannel {
     @Inject
     PodRegistry podRegistry;
 
-    public AsyncOutboxDispatcher() {
-        this(KafkaOutboundSender::new);
-    }
-
-    AsyncOutboxDispatcher(BiFunction<AsyncKafkaControl, String, KafkaOutboundSender> senderFactory) {
+    void setSenderFactory(BiFunction<AsyncKafkaControl, String, KafkaOutboundSender> senderFactory) {
         this.senderFactory = senderFactory;
     }
 

@@ -103,11 +103,7 @@ public class AsyncInvocationWorker {
     PodRegistry podRegistry;
 
     public AsyncInvocationWorker() {
-        this(DEFAULT_CONCURRENCY);
-    }
-
-    public AsyncInvocationWorker(int maxConcurrency) {
-        this.maxConcurrency = Math.max(1, maxConcurrency);
+        this.maxConcurrency = DEFAULT_CONCURRENCY;
         this.slots = new Semaphore(this.maxConcurrency);
         this.executor = Executors.newFixedThreadPool(this.maxConcurrency);
         this.leaseScheduler = Executors.newScheduledThreadPool(1);

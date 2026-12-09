@@ -32,13 +32,9 @@ public class KafkaConnectionTester {
         return item;
     }
 
-    private final Function<Map<String, Object>, Admin> adminFactory;
+    private Function<Map<String, Object>, Admin> adminFactory = Admin::create;
 
-    public KafkaConnectionTester() {
-        this(Admin::create);
-    }
-
-    KafkaConnectionTester(Function<Map<String, Object>, Admin> adminFactory) {
+    void setAdminFactory(Function<Map<String, Object>, Admin> adminFactory) {
         this.adminFactory = adminFactory;
     }
 

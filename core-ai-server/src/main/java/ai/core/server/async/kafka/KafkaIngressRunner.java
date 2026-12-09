@@ -54,7 +54,8 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
         return configs;
     }
 
-    private final BiFunction<AsyncKafkaControl, String, Consumer<byte[], byte[]>> consumerFactory;
+    private BiFunction<AsyncKafkaControl, String, Consumer<byte[], byte[]>> consumerFactory =
+            (control, password) -> new KafkaConsumer<>(consumerConfigs(control, password));
     private final Object lifecycleLock = new Object();
     private volatile boolean running;
     private volatile Consumer<byte[], byte[]> activeConsumer;
@@ -63,11 +64,7 @@ public class KafkaIngressRunner implements KafkaRuntimeChannel {
     @Inject
     KafkaIngressProcessor processor;
 
-    public KafkaIngressRunner() {
-        this((control, password) -> new KafkaConsumer<>(consumerConfigs(control, password)));
-    }
-
-    KafkaIngressRunner(BiFunction<AsyncKafkaControl, String, Consumer<byte[], byte[]>> consumerFactory) {
+    void setConsumerFactory(BiFunction<AsyncKafkaControl, String, Consumer<byte[], byte[]>> consumerFactory) {
         this.consumerFactory = consumerFactory;
     }
 

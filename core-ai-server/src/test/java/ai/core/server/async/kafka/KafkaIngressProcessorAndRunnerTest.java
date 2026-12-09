@@ -119,7 +119,8 @@ class KafkaIngressProcessorAndRunnerTest {
     @Test
     void runnerCommitsOnlyContiguousSucceededOffsetsAndRewindsOnDatabaseFailure() {
         var processor = mock(KafkaIngressProcessor.class);
-        var runner = new KafkaIngressRunner((c, p) -> new MockConsumer<>("none"));
+        var runner = new KafkaIngressRunner();
+        runner.setConsumerFactory((c, p) -> new MockConsumer<>("none"));
         runner.processor = processor;
         var tp = new TopicPartition("async.requests", 0);
         var consumer = new MockConsumer<byte[], byte[]>("none");

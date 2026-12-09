@@ -57,7 +57,8 @@ class KafkaOutboundAndDispatcherTest {
         when(podRegistry.podId()).thenReturn("pod-1");
         var sender = mock(KafkaOutboundSender.class);
 
-        var dispatcher = new AsyncOutboxDispatcher((c, p) -> sender);
+        var dispatcher = new AsyncOutboxDispatcher();
+        dispatcher.setSenderFactory((c, p) -> sender);
         dispatcher.outboxStore = outboxStore;
         dispatcher.podRegistry = podRegistry;
 

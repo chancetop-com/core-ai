@@ -179,7 +179,7 @@ class AsyncInvocationWorkerTest {
         finalizer.fileService = fileService;
         finalizer.transactionRunner = BooleanSupplier::getAsBoolean;
 
-        var worker = new AsyncInvocationWorker(2);
+        var worker = new AsyncInvocationWorker();
         worker.invocationStore = invocationStore;
         worker.kafkaControlStore = kafkaControlStore;
         worker.agentRunStore = agentRunStore;
