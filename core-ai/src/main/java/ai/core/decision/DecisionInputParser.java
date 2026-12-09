@@ -264,10 +264,10 @@ public final class DecisionInputParser {
         }
         var mimeType = validateMime(type, optionalString(map, "mime_type"), allowedMimes);
         return switch (type) {
-            case "image" -> new DecisionInputBlock.Image(uri, data, mimeType, parseResolution(optionalString(map, "resolution")));
+            case "image" -> new DecisionInputBlock.Image(uri, data, mimeType, parseResolution("image", optionalString(map, "resolution")));
             case "audio" -> new DecisionInputBlock.Audio(uri, data, mimeType, parseMediaProcessing(map.get("processing")));
             case "video" -> new DecisionInputBlock.Video(uri, data, mimeType,
-                    parseResolution(optionalString(map, "resolution")), parseMediaProcessing(map.get("processing")));
+                    parseResolution("video", optionalString(map, "resolution")), parseMediaProcessing(map.get("processing")));
             default -> new DecisionInputBlock.Document(uri, data, mimeType, parseDocumentProcessing(map.get("processing")));
         };
     }
@@ -281,10 +281,10 @@ public final class DecisionInputParser {
         return normalized;
     }
 
-    private static String parseResolution(String rawResolution) {
+    private static String parseResolution(String blockType, String rawResolution) {
         if (rawResolution == null || rawResolution.isBlank()) return null;
         try {
-            return DecisionInputBlock.validateResolution(rawResolution);
+            return DecisionInputBlock.validateResolution(blockType, rawResolution);
         } catch (IllegalArgumentException e) {
             throw new InvalidInputException("INVALID_PROCESSING_OPTION", "invalid resolution option: " + e.getMessage(), e);
         }

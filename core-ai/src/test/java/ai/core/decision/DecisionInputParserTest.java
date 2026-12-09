@@ -24,7 +24,7 @@ class DecisionInputParserTest {
                   {"type":"image","uri":"https://cdn.example.com/photo.jpg","mime_type":"IMAGE/JPEG; charset=utf-8","resolution":"high","name":"img1"},
                   {"type":"audio","uri":"https://cdn.example.com/call.mp3","mime_type":"audio/mp3",
                    "processing":{"type":"static","start_offset":"1.5s","end_offset":"20s"}},
-                  {"type":"video","uri":"https://cdn.example.com/unbox.mov","mime_type":"video/quicktime","resolution":"ultra_high",
+                  {"type":"video","uri":"https://cdn.example.com/unbox.mov","mime_type":"video/quicktime","resolution":"high",
                    "processing":{"type":"static","start_offset":"5s","end_offset":"45s","fps":1,"content_layers":["frames","audio"]}},
                   {"type":"document","uri":"https://cdn.example.com/invoice.pdf","mime_type":"application/pdf",
                    "processing":{"page_options":["page_image"],"content_layers":["page_text"]}}
@@ -42,7 +42,7 @@ class DecisionInputParserTest {
         assertEquals("20s", audio.processing().endOffset());
         var video = assertInstanceOf(DecisionInputBlock.Video.class, blocks.get(3));
         assertEquals("video/quicktime", video.mimeType());
-        assertEquals("ultra_high", video.resolution());
+        assertEquals("high", video.resolution());
         assertEquals(List.of("frames", "audio"), video.processing().contentLayers());
         var document = assertInstanceOf(DecisionInputBlock.Document.class, blocks.get(4));
         assertEquals("application/pdf", document.mimeType());
@@ -54,7 +54,36 @@ class DecisionInputParserTest {
             assertFalse(item.containsKey("name"), "P0 must not emit optional name field on wire");
         }
         assertEquals("video/quicktime", wire.get(3).get("mime_type"));
-        assertEquals("ultra_high", wire.get(3).get("resolution"));
+        assertEquals("high", wire.get(3).get("resolution"));
+    }
+
+    @Test
+    void enforcesResolutionSupportPerBlockType() {
+        for (var resolution : List.of("low", "medium", "high", "ultra_high")) {
+            var image = assertInstanceOf(DecisionInputBlock.Image.class, DecisionInputParser.parseObject(Map.of(
+                    "type", "image", "uri", "https://cdn.example.com/photo.jpg",
+                    "mime_type", "image/jpeg", "resolution", resolution)).getFirst());
+            assertEquals(resolution, image.resolution());
+        }
+        var upperCaseImage = assertInstanceOf(DecisionInputBlock.Image.class, DecisionInputParser.parseObject(Map.of(
+                "type", "image", "uri", "https://cdn.example.com/photo.jpg",
+                "mime_type", "image/jpeg", "resolution", "ULTRA_HIGH")).getFirst());
+        assertEquals("ultra_high", upperCaseImage.resolution());
+
+        for (var resolution : List.of("low", "medium", "high")) {
+            var video = assertInstanceOf(DecisionInputBlock.Video.class, DecisionInputParser.parseObject(Map.of(
+                    "type", "video", "uri", "https://cdn.example.com/clip.mp4",
+                    "mime_type", "video/mp4", "resolution", resolution)).getFirst());
+            assertEquals(resolution, video.resolution());
+        }
+
+        var rejected = assertThrows(DecisionInputParser.InvalidInputException.class, () -> DecisionInputParser.parseObject(Map.of(
+                "type", "video", "uri", "https://cdn.example.com/clip.mp4",
+                "mime_type", "video/mp4", "resolution", "ultra_high")));
+        assertEquals("INVALID_PROCESSING_OPTION", rejected.code());
+        assertTrue(rejected.getMessage().contains("ultra_high"), rejected.getMessage());
+        assertTrue(rejected.getMessage().contains("for video block"), rejected.getMessage());
+        assertTrue(rejected.getMessage().contains("low, medium, high"), rejected.getMessage());
     }
 
     @Test

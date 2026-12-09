@@ -36,7 +36,8 @@ public sealed interface DecisionInputBlock permits
 
     Set<String> DOCUMENT_MIME_TYPES = Set.of("application/pdf");
 
-    Set<String> RESOLUTIONS = Set.of("low", "medium", "high", "ultra_high");
+    List<String> IMAGE_RESOLUTIONS = List.of("low", "medium", "high", "ultra_high");
+    List<String> VIDEO_RESOLUTIONS = List.of("low", "medium", "high");
 
     Pattern OFFSET_PATTERN = Pattern.compile("^\\d+(\\.\\d+)?s$");
     double MAX_FPS = 24.0;
@@ -74,12 +75,18 @@ public sealed interface DecisionInputBlock permits
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    static String validateResolution(String resolution) {
+    static String validateResolution(String blockType, String resolution) {
         var normalized = normalizeOptional(resolution);
         if (normalized == null) return null;
         var lower = normalized.toLowerCase(Locale.ROOT);
-        if (!RESOLUTIONS.contains(lower)) {
-            throw new IllegalArgumentException("unsupported resolution: " + resolution);
+        var supported = switch (blockType) {
+            case "image" -> IMAGE_RESOLUTIONS;
+            case "video" -> VIDEO_RESOLUTIONS;
+            default -> throw new IllegalArgumentException("resolution is not supported for " + blockType + " block");
+        };
+        if (!supported.contains(lower)) {
+            throw new IllegalArgumentException("unsupported resolution '" + normalized + "' for " + blockType
+                    + " block; supported levels: " + String.join(", ", supported));
         }
         return lower;
     }
@@ -119,7 +126,7 @@ public sealed interface DecisionInputBlock permits
             data = normalizeOptional(data);
             validateMediaSource(uri, data);
             mimeType = validateMimeType("image", mimeType, IMAGE_MIME_TYPES);
-            resolution = validateResolution(resolution);
+            resolution = validateResolution("image", resolution);
         }
 
         @Override
@@ -149,7 +156,7 @@ public sealed interface DecisionInputBlock permits
             data = normalizeOptional(data);
             validateMediaSource(uri, data);
             mimeType = validateMimeType("video", mimeType, VIDEO_MIME_TYPES);
-            resolution = validateResolution(resolution);
+            resolution = validateResolution("video", resolution);
         }
 
         @Override

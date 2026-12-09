@@ -80,7 +80,7 @@ Google `gemini-decision-1` 的核心差异化能力之一是在**单次 prefill 
 | Block `type` | 核心字段 | 可选处理参数 | 来源与核实度 |
 |---|---|---|---|
 | `text` (`TextContent`) | `type: "text"`, `text: string` | 无 | 官方文档 **已核实** |
-| `image` (`ImageContent`) | `type: "image"`, `data`（base64）或 `uri`, `mime_type` | `resolution`: `"low" \| "medium" \| "high" \| "ultra_high"` | 官方文档 **已核实** |
+| `image` (`ImageContent`) | `type: "image"`, `data`（base64）或 `uri`, `mime_type` | `resolution`: `"low" \| "medium" \| "high" \| "ultra_high"` | 官方文档 **已核实**；`ultra_high` 另有 2026-12-09 集群实测（§11.2 第 2 项） |
 | `audio` (`AudioContent`) | `type: "audio"`, `data`（base64）或 `uri`, `mime_type` | `processing`: `{"type": "static", "start_offset": "10.5s", "end_offset": "30s"}` | 官方文档 **已核实** |
 | `video` (`VideoContent`) | `type: "video"`, `data`（base64）或 `uri`, `mime_type` | `resolution`（见下说明）<br>`processing`: `{"type": "static", "start_offset": "10s", "end_offset": "45s", "fps": 1, "content_layers": [...]}` | 官方文档 **已核实**（见下方细节与未完全核实项） |
 | `document` (`DocumentContent`) | `type: "document"`, `data`（base64）或 `uri`, `mime_type` (`application/pdf`) | `processing.page_options` / `content_layers`（如 `["page_image"]`、`["page_text"]`；默认同时发送渲染页图与提取文本） | 官方文档 **已核实** |
@@ -91,7 +91,7 @@ Google `gemini-decision-1` 的核心差异化能力之一是在**单次 prefill 
 - `fps`：视频抽帧密度，默认 `1 fps`，有效范围 `(0, 24]`。
 - `content_layers`：可选字符串枚举数组，按层抽取并计费（视频/音频如 `"frames"` / `"audio"` / `"transcript"`；PDF 文档如 `"page_image"` / `"page_text"`）。
 - **`name` 字段（部分未核实）**：检索词 `site:aistudio.google.com "VideoContent" "name" "resolution" "processing" "mime_type" "uri" "data"` 仅在 GenAI SDK / Interactions schema（GitHub 源码引用）中看到 `VideoContent.name` 作为可选资源标识；在 `aistudio.google.com/api-reference/decisions/create-decision` 页面中未能逐字核实 Decisions API 是否接受/忽略每个 block 上的 `name` 字段。**本设计在 P0 对 `name` 不作强制依赖，仅在透传白名单中待 UAT 探针确认后决定是否放行（见 §11）**。
-- **`VideoContent.resolution` 是否支持 `ultra_high`（部分未核实）**：`MediaResolution` 枚举含 `low | medium | high | ultra_high` 已在官方文档确认（`ImageContent` 明确支持），但 `VideoContent` 是否同样接受 `ultra_high` 未能在 `create-decision` 页面逐字确认（检索词 `site:aistudio.google.com/api-reference/decisions/create-decision "VideoContent" "ultra_high"` 未命中单独说明），需 UAT 探针验证。
+- **`VideoContent.resolution` 不支持 `ultra_high`（2026-12-09 集群实测收敛）**：视频块只接受 `low | medium | high`；发 `ultra_high` 上游返回 `400 media resolution ULTRA_HIGH is not supported for video content; supported levels are LOW, MEDIUM, HIGH`。`ImageContent` 接受 `low | medium | high | ultra_high`（实测 `high` / `ultra_high` 均 200，image token 分别为 1080 / 2166）。因此本地校验白名单按块类型拆分：image 4 档、video 3 档（`DecisionInputBlock.IMAGE_RESOLUTIONS` / `VIDEO_RESOLUTIONS`）。
 
 ### 3.3 媒体来源、MIME 白名单与体积上限
 
@@ -411,7 +411,7 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 | 入参侧私网 / 非法地址拦截 | URI 含 `user:pass@`、host 无法解析、或本机 DNS 解析命中私网/环回/链路本地/CGNAT/ULA IPv6/metadata IP | `FORBIDDEN_MEDIA_URI` | `media uri resolves to a private or blocked network address` |
 | 域名白名单（可选配置） | `decisionMultimodalAllowedUriHosts` 非空且 host 不在白名单内 | `FORBIDDEN_MEDIA_URI` | `media uri host is not in the allowed host list` |
 | MIME 缺失/非法/错配 | 缺 `mime_type`、`application/octet-stream`、或 MIME 不属于该 block `type` 白名单 | `UNSUPPORTED_MIME_TYPE` | `unsupported mime_type '<mime>' for <type> block` |
-| `processing` 参数非法 | `type != "static"`；`start_offset`/`end_offset` 格式非 `^\d+(\.\d+)?s$`；`end <= start`；裁剪时长 > 600s；`fps <= 0` 或 `fps > 24`；`resolution` 非 `{low, medium, high, ultra_high}` | `INVALID_PROCESSING_OPTION` | `invalid video processing option: fps must be in (0, 24]` |
+| `processing` 参数非法 | `type != "static"`；`start_offset`/`end_offset` 格式非 `^\d+(\.\d+)?s$`；`end <= start`；裁剪时长 > 600s；`fps <= 0` 或 `fps > 24`；`video` 的 `resolution` 非 `{low, medium, high}`（`ultra_high` 上游不支持）；`image` 的 `resolution` 非 `{low, medium, high, ultra_high}` | `INVALID_PROCESSING_OPTION` | `invalid resolution option: unsupported resolution 'ultra_high' for video block; supported levels: low, medium, high` |
 | 非多模态模型 / 非 Gemini 协议 | 显式指定的 `model`（或其 `decisionProtocol`）不支持请求中任一模态（Q4） | `MULTIMODAL_NOT_SUPPORTED` | `decision model '<model>' does not support <modality> input; use a multimodal decision model such as gemini-decision-1` |
 | 省略 `model` 但无多模态候选 | 请求含媒体块、未指定 `model`，且网关无任何启用且支持该模态的 `DECISION` 模型 | `MULTIMODAL_NOT_SUPPORTED` | `no enabled decision model supports required modalities: <modalities>` |
 
@@ -485,7 +485,7 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 
 1. **参数表（`Builder.build()`，`DecideTool.java:258-262`）**：
    - `state`（`String.class`，**改为可选**）：`"The text or serialized JSON state being judged. Provide either state or input (mutually exclusive)."`
-   - `input`（`String.class`，**新增可选**）：`"JSON array of typed content blocks for multimodal inputs (requires a multimodal decision model such as gemini-decision-1). Supported block types: {type:'text', text}, {type:'image'|'audio'|'video'|'document', uri:'https://...', mime_type:'...', resolution?:'low|medium|high|ultra_high', processing?:{type:'static', start_offset?, end_offset?, fps?, content_layers?}}. Inline base64 data, gs://, and YouTube URLs are not supported."`
+   - `input`（`String.class`，**新增可选**）：`"JSON array of typed content blocks for multimodal inputs (requires a multimodal decision model such as gemini-decision-1). Supported block types: {type:'text', text}, {type:'image'|'audio'|'video'|'document', uri:'https://...', mime_type:'...', processing?:{...}}. resolution is optional on image ('low|medium|high|ultra_high') and video ('low|medium|high'); processing is {type:'static', start_offset?, end_offset?, fps?, content_layers?} for audio/video and {page_options?, content_layers?} for documents. Inline base64 data, gs://, and YouTube URLs are not supported."`
    - `questions`（`String.class`，保持必填）
    - `model`（`String.class`，保持可选）
    - 说明：`ToolCall.parseArguments()`（`ToolCall.java:292-303`）对声明为 `String.class` 的参数会自动将 LLM 传入的原生 JSON 数组序列化为 JSON 字符串，与 `questions` 现有解析方式完全一致。
@@ -692,7 +692,7 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 ### 8.2 发布顺序（Server 先行，CLI 跟进）
 
 1. **构建与镜像**：先发布 `core-ai-server` 镜像（`make server VERSION=<ver>`），再发布 `core-ai-cli` 二进制（`make release VERSION=<ver>`）。Server 完全向后兼容老 CLI 与老外部客户端。
-2. **实现前 UAT 探针前置门禁**：先在 UAT 集群 Pod 内对 §11.2 第 1、2、5 项执行一次性实测探针，收敛 `name`、`VideoContent.resolution=ultra_high`、`content_layers` 枚举与 `video/quicktime` MIME，再落代码校验白名单。
+2. **实现前集群探针门禁（2026-12-09 已执行）**：在集群 Pod 内对 §11.2 第 1、2、5 项做实测探针，收敛 `name`、`VideoContent.resolution`、`content_layers` 枚举与 `video/quicktime` MIME，再落代码校验白名单。结论：`video.resolution` 仅 `low|medium|high`（`ultra_high` 上游 400），`image.resolution` 支持 `ultra_high`；`video/quicktime` 与 `video/mov` 均接受；`name` 仍未验证（P0 解析接受但不发送）。
 3. **UAT 阶段**：
    - 部署新 `core-ai-server`（此时 `decisionMultimodalEnabled = false`），先跑纯文本回归验收 1；
    - 核对 UAT `gateway_model` 中 `gemini-decision-1` 的能力标记（建议显式补齐 `supportsVision=true, supportsVideo=true, supportsAudio=true, supportsFile=true`）及 Ingress `proxy-read-timeout >= 180s`；
@@ -804,10 +804,10 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 
 ### 11.2 未核实项清单（实现前探针门禁与上线前核查）
 
-> **实现前必做门禁**：以下 **第 1、2、5 项** 必须在落校验白名单代码前，于 **UAT 集群 Pod 内执行一次集中探针**收敛，避免把不确定字段/枚举硬编码进校验白名单。
+> **探针门禁状态（2026-12-09）**：§11.2 第 2 项的 `resolution` 部分与第 5 项已由集群探针收敛（见各项结论）；第 1 项（`name`）与第 2 项的 `content_layers` 枚举仍未核实，不写入本地校验白名单（解析接受但不发送 / 原样透传）。
 
 1. **【实现前探针收敛】`VideoContent` / `ImageContent` 等块上的 `name` 字段**：检索词 `site:aistudio.google.com "VideoContent" "name" "resolution" "processing" "mime_type" "uri" "data"` 仅在 SDK/Interactions 参考中出现，未在 `aistudio.google.com/api-reference/decisions/create-decision` 逐字核实 Decisions API 是否接受 `name`。**行动**：实现前 UAT 探针发一次带 `name` 的请求确认是否放行或拒收；P0 不依赖该字段。
-2. **【实现前探针收敛】`VideoContent.resolution` 是否支持 `ultra_high` 及 `VideoContent.processing.content_layers` 精确枚举值**：检索词 `site:aistudio.google.com/api-reference/decisions/create-decision "VideoContent" "ultra_high"` 与 `"content_layers"` 未拿到 Decisions API 专属完整枚举定义表。**行动**：实现前通过 UAT 集群探针实测 `resolution: "low"|"medium"|"high"|"ultra_high"` 与 `content_layers: ["frames"]` / `["audio"]` / `["transcript"]` 的上游验收结果后再定稿校验白名单。
+2. **【已部分收敛，2026-12-09 集群探针】`VideoContent.resolution` 与 `processing.content_layers` 枚举**：（a）`resolution`：视频块**不支持** `ultra_high`，上游返回 `400 media resolution ULTRA_HIGH is not supported for video content; supported levels are LOW, MEDIUM, HIGH`，支持 `low|medium|high`；图片块**接受** `ultra_high`（实测 200，image token 1080→2166）。本地白名单已按块类型拆分（§3.2、§6）。（b）`content_layers` 精确枚举（`frames` / `audio` / `transcript`）**仍未单独验证**，保持原样透传，不写入白名单。
 3. **Gemini Files API URI 在 Decisions API 下的单文件体积上限**：检索词 `site:aistudio.google.com/docs/decisions-api "Files API" "2 GB" OR "size limit"` 未找到专属上限数值（通用 Files API 为 2 GB，但仍受 262,144 token 窗口约束）。
 4. **UAT / Prod 线上数据库模型行与 K8s Ingress 读超时配置**：本设计会话未直连 UAT/Prod 环境；上线前需确认 UAT/Prod 的 `gateway_model` 配置、节点出口区域及 Ingress `proxy-read-timeout >= 180s`。
 5. **【实现前探针收敛】`video/quicktime` vs `video/mov` MIME 兼容性**：官方文档摘要同时出现两种写法，需实现前 UAT 探针实测 `video/quicktime` 是否被上游直接接受，决定保留或映射为 `video/mov`。
@@ -885,3 +885,4 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 |---|---|---|---|
 | 2026-12-09 | v0.1 | 设计方 | 初稿：完成现状代码核查、Google Decisions API 官方契约核实、4 方案对比、推荐方案详细设计（Q1–Q12 全覆盖）、ADR-01~06 与 D1~D6 待确认决策。 |
 | 2026-12-09 | v0.2 | 设计方 | 按主 agent 评审 R-01~R-12（3 S1 / 5 S2 / 4 S3 全部核实并修复）与用户拍板决策 D1–D6（全 A）修订：新增 `requestBody()` 钩子（ADR-07）、`ToolCall.sanitizeTraceArguments` + `ToolExecutor` 脱敏落点（ADR-05）、审计空值保护与 path 短哈希（ADR-09）、legacy 路由与 HTTP 180s 超时补齐、`LocalToolRuntime`/`CliAgent` 默认模型文案修复、D3-A 跳过 `stateValue()`（ADR-08）、P0 保持 `NOUL` 响应不变（ADR-10），并补齐 §7 验收、§8.2 Prod 白名单与实现前探针门禁及 §12 处置记录。 |
+| 2026-12-09 | v0.3 | 设计方 | 集群实测收敛 resolution 上游契约：视频块拒绝 `ultra_high`（400，支持 LOW/MEDIUM/HIGH）、图片块接受 `ultra_high`（200，image token 1080→2166）；据此按块类型拆分校验白名单并在解析前拦截视频 `ultra_high`（`INVALID_PROCESSING_OPTION`），同步修正 §3.2、§6 校验表、§5.5 工具描述、§8.2 与 §11.2。 |

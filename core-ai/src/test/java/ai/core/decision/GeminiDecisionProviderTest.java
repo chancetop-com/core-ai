@@ -163,10 +163,10 @@ class GeminiDecisionProviderTest {
         var provider = provider();
         var blocks = List.<DecisionInputBlock>of(
                 new DecisionInputBlock.Text("Claim context"),
-                new DecisionInputBlock.Image("https://cdn.example.com/p.jpg", null, "image/jpeg", "high"),
+                new DecisionInputBlock.Image("https://cdn.example.com/p.jpg", null, "image/jpeg", "ultra_high"),
                 new DecisionInputBlock.Audio("https://cdn.example.com/a.mp3", null, "audio/mp3",
                         new DecisionInputBlock.MediaProcessing("static", "1s", "10s", null, null)),
-                new DecisionInputBlock.Video("https://cdn.example.com/v.mov", null, "video/quicktime", "ultra_high",
+                new DecisionInputBlock.Video("https://cdn.example.com/v.mov", null, "video/quicktime", "high",
                         new DecisionInputBlock.MediaProcessing("static", "5s", "45s", 1.0, List.of("frames", "audio"))),
                 new DecisionInputBlock.Document("https://cdn.example.com/d.pdf", null, "application/pdf",
                         new DecisionInputBlock.DocumentProcessing(List.of("page_image"))));
@@ -181,10 +181,11 @@ class GeminiDecisionProviderTest {
         assertEquals("text", input.get(0).get("type"));
         assertEquals("image", input.get(1).get("type"));
         assertEquals("audio", input.get(2).get("type"));
+        assertEquals("ultra_high", input.get(1).get("resolution"));
         var videoWire = input.get(3);
         assertEquals("video", videoWire.get("type"));
         assertEquals("video/quicktime", videoWire.get("mime_type"));
-        assertEquals("ultra_high", videoWire.get("resolution"));
+        assertEquals("high", videoWire.get("resolution"));
         assertFalse(videoWire.containsKey("name"));
         var proc = (Map<String, Object>) videoWire.get("processing");
         assertEquals("static", proc.get("type"));

@@ -220,6 +220,9 @@ class GatewayDecisionControllerTest {
         assertBadRequestCode(() -> enabled.decisionRequest("""
                 {"input":[{"type":"video","uri":"https://cdn.example.com/a.bin","mime_type":"application/octet-stream"}],
                  "questions":{"q":{"type":"noul","instructions":"?"}}}""".getBytes(StandardCharsets.UTF_8)), "UNSUPPORTED_MIME_TYPE");
+        assertBadRequestCode(() -> enabled.decisionRequest("""
+                {"input":[{"type":"video","uri":"https://cdn.example.com/a.mp4","mime_type":"video/mp4","resolution":"ultra_high"}],
+                 "questions":{"q":{"type":"noul","instructions":"?"}}}""".getBytes(StandardCharsets.UTF_8)), "INVALID_PROCESSING_OPTION");
 
         var privateGuard = controllerWithPrivateDns();
         assertBadRequestCode(() -> privateGuard.decisionRequest("""
