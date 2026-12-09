@@ -9,7 +9,7 @@ import java.util.List;
  * A node execution at one scope: the engine's only durable per-node fact, and a checkpoint for value reuse,
  * recovery and observability. Identity is (run_id, node_id, scope_path_key), so a container sub-graph node
  * executed N times yields N distinct records; the race-safe insert relies on the unique index over those
- * three fields (same idiom as spans.span_id — see SchemaMigrationVWorkflowIndexes).
+ * three fields (same idiom as spans.span_id — see V30__workflows.sql).
  *
  * <p>Control flow is carried by {@code chosen_edge_ids} alone: null means NORMAL (every out-edge active),
  * non-null means BRANCH (only those edges active). The planner derives all edge verdicts from this; edge
