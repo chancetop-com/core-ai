@@ -81,7 +81,7 @@ final class GenerateImageToolDescription {
                 - model_scope: Optional, "once" (default) or "session". "session" makes the model
                   the default for the rest of the conversation; pass model="" with
                   model_scope="session" to clear the session default and fall back to the system default.
-                - n: Number of images to generate (1-10, default 1)
+                - n: Number of images to generate (1-10, default 1). For Gemini image models this is an expected upper bound; the model decides the actual number of images returned.
                 - size: Image dimensions as "WxH", e.g. %s. gpt-image-2 and gpt-image-2.5 take custom frames on the 16-pixel grid (longest edge 3840); on OpenAI/Azure models a side that is not a multiple of 16 is snapped to the nearest one. Omit it to use the model default.
                 - quality: Optional output quality. For gpt-image-2, use only "low", "medium", "high", or "auto"; gpt-image-2.5 also accepts "xhigh" and "max", which cost many more output tokens. Omit it unless the user requests a quality preference. Never use "standard" or "hd".
                 - output_format: Image format — "png" or "jpeg" (default depends on model)

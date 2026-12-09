@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * @author stephen
@@ -58,6 +60,8 @@ class GeminiImageMediaProviderTest {
         var response = provider.generateImage(request("imagen-4.0-generate-001", "a cat", null));
 
         assertEquals(1, response.data().size());
+        assertEquals("aW1hZ2U=", response.data().getFirst().b64Json());
+        assertEquals(1, response.usage().imageCount());
         assertEquals(128, response.usage().totalTokens());
         assertEquals(100, response.usage().inputTokens());
         assertEquals(28, response.usage().outputTokens());
@@ -87,16 +91,45 @@ class GeminiImageMediaProviderTest {
     }
 
     @Test
-    void keepsTheFinalImageOfACandidateOnly() {
+    void keepsEveryNonThoughtImageOfACandidateInOrder() {
+        response = Map.of(
+                "candidates", List.of(Map.of("content", Map.of("parts", List.of(
+                        Map.of("inlineData", Map.of("data", "Zmlyc3Q=")),
+                        Map.of("text", "here is the render"),
+                        Map.<String, Object>of("thought", Boolean.TRUE, "inlineData", Map.of("data", "dGhvdWdodA==")),
+                        Map.of("inlineData", Map.of("data", "c2Vjb25k")))))),
+                "usageMetadata", Map.of("totalTokenCount", 256, "promptTokenCount", 100, "candidatesTokenCount", 156));
+
+        var generated = provider.generateImage(request("gemini-3.1-flash-image", "a cat", null));
+
+        assertEquals(2, generated.data().size());
+        assertEquals("Zmlyc3Q=", generated.data().get(0).b64Json());
+        assertEquals("c2Vjb25k", generated.data().get(1).b64Json());
+        assertEquals(2, generated.usage().imageCount());
+    }
+
+    @Test
+    void dropsThoughtMarkedImagesEvenWhenTheyAreLast() {
         response = Map.of("candidates", List.of(Map.of("content", Map.of("parts", List.of(
-                Map.of("inlineData", Map.of("data", "aW50ZXJtZWRpYXRl")),
-                Map.of("text", "here is the render"),
-                Map.of("inlineData", Map.of("data", "ZmluYWw=")))))));
+                Map.of("inlineData", Map.of("data", "cmVzdWx0")),
+                Map.<String, Object>of("thought", Boolean.TRUE, "inlineData", Map.of("data", "dGhvdWdodA==")))))));
 
         var generated = provider.generateImage(request("gemini-3.1-flash-image", "a cat", null));
 
         assertEquals(1, generated.data().size());
-        assertEquals("ZmluYWw=", generated.data().getFirst().b64Json());
+        assertEquals("cmVzdWx0", generated.data().getFirst().b64Json());
+    }
+
+    @Test
+    void failsWhenTheResponseHasNoUsableImage() {
+        response = Map.of("candidates", List.of(Map.of("content", Map.of("parts", List.of(
+                Map.of("text", "I cannot generate that"),
+                Map.<String, Object>of("thought", Boolean.TRUE, "inlineData", Map.of("data", "dGhvdWdodA==")))))));
+
+        var error = assertThrows(IllegalStateException.class,
+                () -> provider.generateImage(request("gemini-3.1-flash-image", "a cat", null)));
+
+        assertTrue(error.getMessage().contains("no usable image"));
     }
 
     @SuppressWarnings("unchecked")

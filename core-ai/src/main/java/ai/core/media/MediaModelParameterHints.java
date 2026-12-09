@@ -201,6 +201,9 @@ public final class MediaModelParameterHints {
         if (upstreamModel.startsWith("seedream")) {
             return "n (1-4), size; negative prompt via provider_extra";
         }
+        if (upstreamModel.startsWith("gemini-")) {
+            return "n is an expected upper bound; the model decides the actual number of images returned";
+        }
         if (upstreamModel.startsWith("imagen")) {
             return "quality (standard/hd), size, style via provider_extra";
         }

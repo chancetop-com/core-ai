@@ -124,36 +124,39 @@ public class GeminiImageMediaProvider implements MediaProvider {
         var images = new ArrayList<ImageData>();
         var candidates = (List<Map<String, Object>>) response.get("candidates");
         if (candidates != null) {
-            for (var candidate : candidates) {
-                var image = outputImage(candidate);
-                if (image != null) images.add(image);
-            }
+            for (var candidate : candidates) images.addAll(outputImages(candidate));
         }
-        return new ImageGenerationResponse(images, usage(response));
+        if (images.isEmpty()) throw new IllegalStateException("Gemini image response contained no usable image");
+        return new ImageGenerationResponse(images, usage(response, images.size()));
     }
 
-    /** A candidate can carry intermediate renders before the final one, which is the output the caller asked for. */
+    /**
+     * A candidate can carry several rendered images; keep every non-thought one in arrival order. Keeping only
+     * the last inlineData assumed the final image is the result, which silently discarded the others.
+     */
     @SuppressWarnings("unchecked")
-    private ImageData outputImage(Map<String, Object> candidate) {
+    private List<ImageData> outputImages(Map<String, Object> candidate) {
         var content = (Map<String, Object>) candidate.get("content");
         var parts = content == null ? null : (List<Map<String, Object>>) content.get("parts");
-        if (parts == null) return null;
-        ImageData image = null;
+        if (parts == null) return List.of();
+        var images = new ArrayList<ImageData>();
         for (var part : parts) {
+            // thought parts are intermediate renders, not delivered output
+            if (Boolean.TRUE.equals(part.get("thought"))) continue;
             var inlineData = (Map<String, Object>) part.get("inlineData");
-            if (inlineData != null && inlineData.get("data") instanceof String data) image = new ImageData(data, null, null);
+            if (inlineData != null && inlineData.get("data") instanceof String data) images.add(new ImageData(data, null, null));
         }
-        return image;
+        return images;
     }
 
     @SuppressWarnings("unchecked")
-    private Usage usage(Map<String, Object> response) {
+    private Usage usage(Map<String, Object> response, int imageCount) {
         var metadata = (Map<String, Object>) response.get("usageMetadata");
         if (metadata == null) return null;
         var total = metadata.get("totalTokenCount");
         var input = metadata.get("promptTokenCount");
         var output = metadata.get("candidatesTokenCount");
-        return new Usage(total instanceof Number number ? number.intValue() : null, null, null,
+        return new Usage(total instanceof Number number ? number.intValue() : null, imageCount, null,
                 input instanceof Number number ? number.intValue() : null,
                 output instanceof Number number ? number.intValue() : null,
                 null, null, null, null, null);
