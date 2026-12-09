@@ -3,6 +3,7 @@ package ai.core.cli.memory;
 import ai.core.agent.Agent;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.lifecycle.AbstractLifecycle;
+import ai.core.llm.domain.CompletionRequest;
 
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -46,6 +47,12 @@ public class CliMemoryLifecycle extends AbstractLifecycle {
     public void beforeAgentRun(AtomicReference<String> query, ExecutionContext executionContext) {
         service.onAgentStart(agent);
         service.onUserActivity(agent);
+        service.refreshMemoryIfDue(agent);
+    }
+
+    @Override
+    public void beforeModel(CompletionRequest request, ExecutionContext executionContext) {
+        service.onModelRequest(agent);
     }
 
     @Override

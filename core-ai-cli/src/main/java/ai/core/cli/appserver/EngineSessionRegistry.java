@@ -4,7 +4,6 @@ import ai.core.api.server.session.ApprovalDecision;
 import ai.core.cli.CliAppHelper;
 import ai.core.cli.agent.CliAgent;
 import ai.core.cli.helper.HelperConfigStore;
-import ai.core.cli.memory.MdMemoryProvider;
 import ai.core.cli.memory.MemoryTriggerService;
 import ai.core.llm.LLMProviderType;
 import ai.core.session.InProcessAgentSession;
@@ -67,7 +66,6 @@ public class EngineSessionRegistry {
     private final HostRequestBridge hostRequests;
     private final SessionTitleStore titles;
     private final EngineSessionModels models;
-    private final MdMemoryProvider memoryProvider;
     private final Map<String, EngineSession> sessions = new ConcurrentHashMap<>();
     private final SessionTitleResolver titleResolver;
     private final SessionLifecycle lifecycle;
@@ -87,7 +85,6 @@ public class EngineSessionRegistry {
         this.titleResolver = new SessionTitleResolver(titles, bootstrap.sessionManager, sessions);
         var sidecars = new SessionSidecars(titles, models, titleResolver);
         this.lifecycle = new SessionLifecycle(bootstrap, sessions, sidecars, () -> scheduler, sinkSupplier);
-        this.memoryProvider = bootstrap.memoryEnabled ? new MdMemoryProvider(bootstrap.workspace) : null;
         if (bootstrap.memoryEnabled) {
             MemoryTriggerService.getInstance(bootstrap.workspace).addActivityListener(
                 new MemoryActivityReporter(sessions::values)::publish);
@@ -391,7 +388,7 @@ public class EngineSessionRegistry {
                     "CORE_AI_SESSION_ID", sessionId));
         }
         var lifecycle = new SessionLifecycleSource(sessionId, inProcess, bootstrap.sessionsDir, sinkSupplier);
-        var engineSession = new EngineSession(sessionId, agent, inProcess, memoryProvider, lock, recorder);
+        var engineSession = new EngineSession(sessionId, agent, inProcess, lock, recorder);
         engineSession.setLifecycle(lifecycle);
         return engineSession;
     }

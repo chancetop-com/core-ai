@@ -6,6 +6,10 @@ import ai.core.llm.domain.Message;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,13 +25,26 @@ public final class MemorySectionManager {
 
     private static final Pattern MEMORIES_SECTION = Pattern.compile("(?s)<memories>.*?</memories>");
 
+    static String fingerprint(String content) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(digest.digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
+    }
+
     /**
      * Reload the {@code <memories>} section in the agent's system prompt and first message.
      * Called after T1/T3 extraction agents complete, or on session resume / compression.
      */
     public static void reloadAgentMemorySection(Agent agent, MdMemoryProvider memoryProvider) {
-        String fresh = memoryProvider.load();
-        String replacement = "<memories>\n" + (fresh.isBlank() ? "(empty)" : fresh) + "\n</memories>";
+        applyAgentMemorySection(agent, memoryProvider.load());
+    }
+
+    public static void applyAgentMemorySection(Agent agent, String content) {
+        String replacement = "<memories>\n" + (content.isBlank() ? "(empty)" : content) + "\n</memories>";
         // the memories section is injected as a prompt section, so it lives in the literal appendix
         String current = agent.getSystemPromptAppendix();
         if (current != null) {

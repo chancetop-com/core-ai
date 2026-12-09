@@ -1,8 +1,6 @@
 package ai.core.cli.agent;
 
 import ai.core.agent.Agent;
-import ai.core.cli.command.MemoryCommandHandler;
-import ai.core.cli.memory.MemorySectionManager;
 import ai.core.cli.ui.AnsiTheme;
 import ai.core.cli.ui.TerminalUI;
 import ai.core.cli.ui.TextUtil;
@@ -40,7 +38,6 @@ class AgentSessionRunnerCommandHandler {
     private final String sessionId;
     private final SessionManager sessionManager;
     private final ModelPicker modelPicker;
-    private final MemoryCommandHandler memoryCommand;
     private final TranscriptRecorder recorder;
 
     AgentSessionRunnerCommandHandler(TerminalUI ui, Agent agent, String sessionId,
@@ -50,7 +47,6 @@ class AgentSessionRunnerCommandHandler {
         this.sessionId = sessionId;
         this.sessionManager = sessionManager;
         this.modelPicker = handlers.modelPicker();
-        this.memoryCommand = handlers.memoryCommand();
         this.recorder = handlers.recorder();
     }
 
@@ -207,9 +203,6 @@ class AgentSessionRunnerCommandHandler {
         messages.clear();
         messages.addAll(compressed);
         boolean persisted = TurnPersistence.save(agent, sessionId, LOGGER, "compact");
-        if (memoryCommand != null) {
-            MemorySectionManager.reloadAgentMemorySection(agent, memoryCommand.getMemoryProvider());
-        }
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Compacted: "
                 + beforeCount + " → " + messages.size() + " messages, "
                 + String.format(Locale.ROOT, "%,d → %,d tokens", beforeTokens, MessageTokenCounterUtil.count(messages)) + "\n\n");
@@ -308,6 +301,6 @@ class AgentSessionRunnerCommandHandler {
         return agent;
     }
 
-    record Handlers(ModelPicker modelPicker, MemoryCommandHandler memoryCommand, TranscriptRecorder recorder) {
+    record Handlers(ModelPicker modelPicker, TranscriptRecorder recorder) {
     }
 }

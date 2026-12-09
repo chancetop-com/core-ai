@@ -25,15 +25,15 @@ public final class MemoryMaintenanceService {
     private static final double CURATOR_TEMPERATURE = 0.2;
 
     private final Path workspace;
-    private final MdMemoryProvider memoryProvider;
-    private final Supplier<Agent> mainAgent;
+    private final Supplier<Agent> configSource;
+    private final Runnable onMemoryChanged;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private volatile LocalDate lastRunDate;
 
-    MemoryMaintenanceService(Path workspace, MdMemoryProvider memoryProvider, Supplier<Agent> mainAgent) {
+    MemoryMaintenanceService(Path workspace, Supplier<Agent> configSource, Runnable onMemoryChanged) {
         this.workspace = workspace;
-        this.memoryProvider = memoryProvider;
-        this.mainAgent = mainAgent;
+        this.configSource = configSource;
+        this.onMemoryChanged = onMemoryChanged;
     }
 
     /**
@@ -47,9 +47,8 @@ public final class MemoryMaintenanceService {
         try {
             var result = MemoryIndexMaintainer.reconcile(workspace);
             KnowledgeLogTool.pruneOldEntries(workspace);
-            var agent = mainAgent.get();
-            if (agent != null && result.changed()) {
-                MemorySectionManager.reloadAgentMemorySection(agent, memoryProvider);
+            if (onMemoryChanged != null && result.changed()) {
+                onMemoryChanged.run();
             }
             lastRunDate = LocalDate.now(MemoryTriggerService.getTimezone());
             LOGGER.info("memory maintenance completed: added={}, removed={}, updated={}, total={}",
@@ -76,7 +75,7 @@ public final class MemoryMaintenanceService {
      * when no main agent is available yet.
      */
     public CuratorResult runCurator() {
-        var source = mainAgent.get();
+        var source = configSource.get();
         if (source == null || !running.compareAndSet(false, true)) {
             return null;
         }

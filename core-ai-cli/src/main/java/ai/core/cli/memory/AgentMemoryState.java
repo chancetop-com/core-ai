@@ -3,6 +3,7 @@ package ai.core.cli.memory;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -18,4 +19,8 @@ final class AgentMemoryState {
     final AtomicBoolean compressionListenerAttached = new AtomicBoolean(false);
     final AtomicInteger extractionCursor = new AtomicInteger(-1);
     final AtomicInteger extractionTargetCount = new AtomicInteger(-1);
+    final AtomicBoolean memoryDirty = new AtomicBoolean(false);
+    final AtomicReference<String> loadedMemoryFingerprint = new AtomicReference<>(null);
+    final AtomicLong lastModelRequestEpochMs = new AtomicLong(0);
+    final AtomicBoolean modelRequested = new AtomicBoolean(false);
 }

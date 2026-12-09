@@ -358,7 +358,7 @@ public class AgentSessionRunner {
     private void readInputLoop(BlockingQueue<String> queue, Semaphore readyForInput) {
         var sessionHandler = new AgentSessionRunnerCommandHandler(
                 ui, agent, sessionId, sessionManager,
-                new AgentSessionRunnerCommandHandler.Handlers(modelPicker, memoryCommand, recorder));
+                new AgentSessionRunnerCommandHandler.Handlers(modelPicker, recorder));
         var dispatcher = new CommandDispatcher(
                 ui, modelPicker, switchSessionId,
                 new HandlerContext(commands, memoryCommand, memoryEnabled), sessionHandler,

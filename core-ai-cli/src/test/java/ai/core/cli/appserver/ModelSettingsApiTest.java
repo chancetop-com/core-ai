@@ -384,7 +384,7 @@ class ModelSettingsApiTest {
                 new TranscriptMetadata(sessionsDir.toString(), "test", "desktop", agent::getModel, null),
                 () -> 0, record -> { });
         var inProcess = new InProcessAgentSession(id, agent, true, null, false, recorder);
-        return new EngineSession(id, agent, inProcess, null, null, recorder) {
+        return new EngineSession(id, agent, inProcess, null, recorder) {
             @Override
             public boolean running() {
                 return runningFlag.get();

@@ -1,8 +1,6 @@
 package ai.core.cli.appserver;
 
 import ai.core.agent.Agent;
-import ai.core.cli.memory.MdMemoryProvider;
-import ai.core.cli.memory.MemorySectionManager;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.InProcessAgentSession;
 import ai.core.session.SessionLock;
@@ -27,19 +25,17 @@ public class EngineSession {
     private final String id;
     private final Agent agent;
     private final InProcessAgentSession session;
-    private final MdMemoryProvider memoryProvider;
     private final SessionLock lock;
     private final TranscriptRecorder recorder;
     private final TranscriptReader transcript;
     private SessionLifecycleSource lifecycle;
     private volatile long lastActivityMillis = System.currentTimeMillis();
 
-    EngineSession(String id, Agent agent, InProcessAgentSession session, MdMemoryProvider memoryProvider,
+    EngineSession(String id, Agent agent, InProcessAgentSession session,
                   SessionLock lock, TranscriptRecorder recorder) {
         this.id = id;
         this.agent = agent;
         this.session = session;
-        this.memoryProvider = memoryProvider;
         this.lock = lock;
         this.recorder = recorder;
         this.transcript = new TranscriptReader(recorder.store());
@@ -148,9 +144,6 @@ public class EngineSession {
         messages.clear();
         messages.addAll(compressed);
         boolean persisted = TurnPersistence.save(agent, id, LOGGER, "compact");
-        if (memoryProvider != null) {
-            MemorySectionManager.reloadAgentMemorySection(agent, memoryProvider);
-        }
         node.put("compacted", true);
         node.put("persisted", persisted);
         node.put("beforeCount", beforeCount);

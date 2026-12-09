@@ -3,9 +3,7 @@ package ai.core.cli.memory;
 import ai.core.agent.Agent;
 import ai.core.cli.utils.AgentFork;
 import ai.core.context.CompressionReport;
-import ai.core.tool.BuiltinTools;
 import ai.core.tool.ToolCall;
-import ai.core.tool.tools.ShellCommandTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
-import java.util.stream.Stream;
 
 @edu.umd.cs.findbugs.annotations.SuppressFBWarnings("MS_EXPOSE_REP")
 public final class MemoryTriggerService {
@@ -37,9 +34,10 @@ public final class MemoryTriggerService {
     private static final int EXTRACTION_TURN_TRIGGER = 5;
     private static final int EXTRACTION_IDLE_SECONDS = 180;
     private static final int EXTRACTION_MAX_TURNS = 20;
-    private static final int LOCK_PROCESSING_MAX_TURNS = 15;
     private static final int IDLE_CHECK_INTERVAL_SECONDS = 30;
     private static final float EXTRACTION_TEMPERATURE = 0.3f;
+    // Approximates provider prompt-cache TTL; rewriting the system prompt after this idle window avoids extra cache-write cost.
+    static final long MEMORY_REFRESH_TTL_SECONDS = 480;
 
     private static final ThreadLocal<Boolean> EXTRACTION_THREAD = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -68,22 +66,21 @@ public final class MemoryTriggerService {
     }
 
     private final Path workspace;
-    private final Path dailyLogsDir;
     private final MdMemoryProvider memoryProvider;
+    private final MemoryLockFileProcessor lockProcessor;
     private final MemoryMaintenanceService maintenance;
     private final MemoryActivityPublisher activity = new MemoryActivityPublisher();
     private final Map<Agent, AgentMemoryState> agentStates = Collections.synchronizedMap(new WeakHashMap<>());
     private final AtomicBoolean extractionInProgress = new AtomicBoolean(false);
     private final AtomicReference<CountDownLatch> lockProcessingLatch = new AtomicReference<>();
     private volatile ScheduledExecutorService scheduler;
-    private volatile Agent mainAgent;
     private volatile boolean dailyLogsEnabled = false;
 
-    private MemoryTriggerService(Path workspace) {
+    MemoryTriggerService(Path workspace) {
         this.workspace = workspace.toAbsolutePath();
-        this.dailyLogsDir = this.workspace.resolve(".core-ai/daily-logs");
         this.memoryProvider = new MdMemoryProvider(this.workspace);
-        this.maintenance = new MemoryMaintenanceService(this.workspace, this.memoryProvider, () -> this.mainAgent);
+        this.lockProcessor = new MemoryLockFileProcessor(this.workspace, this.memoryProvider);
+        this.maintenance = new MemoryMaintenanceService(this.workspace, this::anyLiveAgent, this::markAllAgentsDirty);
     }
 
     public void setDailyLogsEnabled(boolean enabled) {
@@ -96,7 +93,8 @@ public final class MemoryTriggerService {
     }
 
     public void init(Agent agent) {
-        this.mainAgent = agent;
+        var state = state(agent);
+        state.loadedMemoryFingerprint.compareAndSet(null, MemorySectionManager.fingerprint(memoryProvider.load()));
         // every build creates a fresh agent (and compression), so the listener must be attached per
         // agent, not only for the first one
         attachCompressionListener(agent);
@@ -118,7 +116,7 @@ public final class MemoryTriggerService {
         scheduler.execute(() -> {
             try {
                 KnowledgeLogTool.pruneOldEntries(workspace);
-                processLockFiles();
+                processLockFiles(agent);
                 maintenance.run();
             } finally {
                 latch.countDown();
@@ -147,9 +145,7 @@ public final class MemoryTriggerService {
     public void clearKnowledge() {
         var knowledgeDir = workspace.resolve(".core-ai/knowledge");
         try {
-            if (Files.exists(knowledgeDir)) {
-                MemoryFiles.deleteRecursive(knowledgeDir);
-            }
+            if (Files.exists(knowledgeDir)) MemoryFiles.deleteRecursive(knowledgeDir);
             Files.deleteIfExists(workspace.resolve(".core-ai/MEMORY.md"));
             MemoryFiles.deleteRecursive(workspace.resolve(".core-ai/memory"));
             ensureDirectories();
@@ -193,10 +189,7 @@ public final class MemoryTriggerService {
     }
 
     public void runIncrementalExtractionAndWait(Agent sourceAgent) {
-        while (true) {
-            waitForExtractionIdle();
-            if (extractionInProgress.compareAndSet(false, true)) break;
-        }
+        acquireExtractionSlot();
         try {
             runExtractionAgent(sourceAgent, MemoryExtractionReport.Trigger.PROMPT, null);
         } finally {
@@ -211,14 +204,18 @@ public final class MemoryTriggerService {
      */
     public int runExplicitMemoryExtraction(Agent sourceAgent, String explicitRequest) {
         if (isExtractionRunningOnCurrentThread()) return state(sourceAgent).extractionCursor.get(); // re-entrant call from inside an extraction run
-        while (true) {
-            waitForExtractionIdle();
-            if (extractionInProgress.compareAndSet(false, true)) break;
-        }
+        acquireExtractionSlot();
         try {
             return runExtractionAgent(sourceAgent, MemoryExtractionReport.Trigger.EXPLICIT, explicitRequest);
         } finally {
             extractionInProgress.set(false);
+        }
+    }
+
+    private void acquireExtractionSlot() {
+        while (true) {
+            waitForExtractionIdle();
+            if (extractionInProgress.compareAndSet(false, true)) break;
         }
     }
 
@@ -263,6 +260,49 @@ public final class MemoryTriggerService {
         state(agent).lastActivity.set(Instant.now());
     }
 
+    void onModelRequest(Agent agent) {
+        var state = state(agent);
+        state.modelRequested.set(true);
+        state.lastModelRequestEpochMs.set(System.currentTimeMillis());
+    }
+
+    void markAllAgentsDirty() {
+        for (Agent agent : liveAgents()) {
+            var state = state(agent);
+            if (!state.modelRequested.get() && !state.agentBusy.get()) {
+                applyFreshMemory(agent, state, "maintenance-cold");
+            } else {
+                state.memoryDirty.set(true);
+            }
+        }
+    }
+
+    void refreshMemoryIfDue(Agent agent) {
+        refreshMemoryIfDue(agent, Instant.now());
+    }
+
+    void refreshMemoryIfDue(Agent agent, Instant now) {
+        var state = existingState(agent);
+        if (state == null || !state.memoryDirty.get()) return;
+        long elapsedMs = now.toEpochMilli() - state.lastModelRequestEpochMs.get();
+        if (elapsedMs < MEMORY_REFRESH_TTL_SECONDS * 1000L && state.modelRequested.get()) return;
+        applyFreshMemory(agent, state, "ttl-idle");
+    }
+
+    boolean applyFreshMemory(Agent agent, AgentMemoryState state, String reason) {
+        String fresh = memoryProvider.load();
+        String fp = MemorySectionManager.fingerprint(fresh);
+        if (fp.equals(state.loadedMemoryFingerprint.get())) {
+            state.memoryDirty.set(false);
+            return false;
+        }
+        MemorySectionManager.applyAgentMemorySection(agent, fresh);
+        state.loadedMemoryFingerprint.set(fp);
+        state.memoryDirty.set(false);
+        LOGGER.debug("Memory section applied (reason={}, chars={})", reason, fresh.length());
+        return true;
+    }
+
     public List<ToolCall> buildMemoryTools(Agent agent) {
         var state = state(agent);
         var tools = new ArrayList<ToolCall>();
@@ -284,9 +324,15 @@ public final class MemoryTriggerService {
         return tools;
     }
 
-    private AgentMemoryState state(Agent agent) {
+    AgentMemoryState state(Agent agent) {
         synchronized (agentStates) {
             return agentStates.computeIfAbsent(agent, ignored -> new AgentMemoryState());
+        }
+    }
+
+    private AgentMemoryState existingState(Agent agent) {
+        synchronized (agentStates) {
+            return agentStates.get(agent);
         }
     }
 
@@ -294,6 +340,11 @@ public final class MemoryTriggerService {
         synchronized (agentStates) {
             return new ArrayList<>(agentStates.keySet());
         }
+    }
+
+    private Agent anyLiveAgent() {
+        var agents = liveAgents();
+        return agents.isEmpty() ? null : agents.getFirst();
     }
 
     private int readCursor(Agent agent, AgentMemoryState state) {
@@ -316,7 +367,7 @@ public final class MemoryTriggerService {
             compression.addListener(report -> {
                 if (report.completed()) {
                     // history is append-only — compression does not move the extraction cursor
-                    MemorySectionManager.reloadAgentMemorySection(agent, memoryProvider);
+                    applyFreshMemory(agent, state, "compression");
                 } else if (scheduler != null && report.phase() == CompressionReport.Phase.STARTED && !extractionInProgress.get()) {
                     scheduler.execute(() -> runIncrementalExtraction(agent, MemoryExtractionReport.Trigger.COMPRESSION));
                 }
@@ -324,41 +375,8 @@ public final class MemoryTriggerService {
         }
     }
 
-    private void processLockFiles() {
-        if (!dailyLogsEnabled) return;
-        try {
-            List<Path> lockFiles = findLockFiles();
-            if (lockFiles.isEmpty()) return;
-            for (Path lockFile : lockFiles) {
-                runLockProcessingAgent(lockFile);
-            }
-            var agent = mainAgent;
-            if (agent != null) MemorySectionManager.reloadAgentMemorySection(agent, memoryProvider);
-        } catch (Exception e) {
-            LOGGER.warn("Startup lock processing failed: {}", e.getMessage());
-        }
-    }
-
-    private void runLockProcessingAgent(Path lockFile) {
-        try {
-            String lockContent = Files.readString(lockFile).strip();
-            if (lockContent.isBlank()) {
-                return;
-            }
-            String userPrompt = LockProcessingPrompt.format(lockFile, lockContent,
-                    workspace, ZonedDateTime.now(timezone), LOCK_PROCESSING_MAX_TURNS);
-            var tools = new ArrayList<>(BuiltinTools.FILE_OPERATIONS);
-            tools.add(ShellCommandTool.builder().build());
-            tools.add(MemoryExtractionTool.builder().build());
-            tools.add(SaveUserMemoryTool.builder().globalMemory(memoryProvider.getGlobalMemory()).build());
-            tools.add(KnowledgeLogTool.addBuilder().workspace(workspace).build());
-            var agent = AgentFork.forkConfigOnly(mainAgent, new AgentFork.ForkConfig("lock", LOCK_PROCESSING_MAX_TURNS,
-                    (double) EXTRACTION_TEMPERATURE, false, null, tools));
-            agent.injectUserMessage(userPrompt);
-            agent.continueWithInjectedMessage();
-        } catch (Exception e) {
-            LOGGER.warn("Lock agent failed: {}", e.getMessage());
-        }
+    private void processLockFiles(Agent sourceAgent) {
+        if (dailyLogsEnabled && lockProcessor.process(sourceAgent)) markAllAgentsDirty();
     }
 
     private void checkIdleTrigger() {
@@ -416,6 +434,9 @@ public final class MemoryTriggerService {
             EXTRACTION_THREAD.remove();
             activity.publish(sourceAgent, new MemoryExtractionReport(runId, MemoryExtractionReport.Phase.COMPLETED, trigger,
                     System.currentTimeMillis() - startedAt, state.extractionCursor.get(), observer.added(), observer.updated(), observer.note()));
+            if (!observer.added().isEmpty() || !observer.updated().isEmpty()) {
+                markAllAgentsDirty();
+            }
         }
         return state.extractionCursor.get();
     }
@@ -425,18 +446,5 @@ public final class MemoryTriggerService {
                 ? "Messages 0–" + (cursor - 1) + " have been extracted (cursor=" + cursor + ", total=" + totalMessages + ")."
                 : "No messages have been extracted yet (total=" + totalMessages + ").";
         return ExtractionPrompt.format(workspace, cursorInfo, ZonedDateTime.now(timezone), maxTurns, explicitRequest);
-    }
-
-    private List<Path> findLockFiles() {
-        if (!Files.isDirectory(dailyLogsDir)) return List.of();
-        try (Stream<Path> stream = Files.list(dailyLogsDir)) {
-            return stream
-                    .filter(MemoryFiles::isLockFile)
-                    .sorted()
-                    .toList();
-        } catch (IOException e) {
-            LOGGER.warn("Failed to list lock files: {}", e.getMessage());
-            return List.of();
-        }
     }
 }
