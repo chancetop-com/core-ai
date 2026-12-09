@@ -31,7 +31,7 @@ class KnowledgeSearchRankerTest {
         var result = KnowledgeSearchRanker.rank("退款 优惠券", terms, List.of(bodyOnly, titleAndHeading, secondSection), false, 8);
         assertFalse(result.weakMatch());
         assertNull(result.hint());
-        assertEquals(1.0, result.bestCoverage());
+        assertEquals(1.0, result.bestCoverage(), 0.0001);
         assertEquals(3, result.hits().size());
         assertEquals("d2", result.hits().get(0).candidate().documentId());
         assertEquals("s2", result.hits().get(0).candidate().sectionId());

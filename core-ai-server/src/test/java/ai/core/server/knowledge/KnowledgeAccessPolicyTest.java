@@ -31,8 +31,8 @@ class KnowledgeAccessPolicyTest {
         when(permissionService.permissionsOf("admin-user")).thenReturn(List.of(RoleRegistry.ALL_PERMISSIONS));
         when(permissionService.permissionsOf("alice")).thenReturn(List.of(PermissionCodes.KNOWLEDGE_VIEW));
         when(permissionService.permissionsOf("bob")).thenReturn(List.of(PermissionCodes.KNOWLEDGE_VIEW));
-        when(permissionService.hasInternalPermission("alice", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(true);
-        when(permissionService.hasInternalPermission("api-user", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(false);
+        when(permissionService.hasInternalPermission("alice", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(Boolean.TRUE);
+        when(permissionService.hasInternalPermission("api-user", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(Boolean.FALSE);
         policy = new KnowledgeAccessPolicy();
         policy.permissionService = permissionService;
     }

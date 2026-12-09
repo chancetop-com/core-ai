@@ -66,7 +66,7 @@ class KnowledgeDocumentServiceTest {
         when(store.findActiveByPath(KB, "/site/c.md", ARCHIVED)).thenReturn(Optional.of(stale));
         when(store.findActiveByPath(KB, "/site/d.md", ARCHIVED)).thenReturn(Optional.of(nativeDoc));
         when(store.findActiveByPath(KB, "/site/new.md", ARCHIVED)).thenReturn(Optional.empty());
-        when(store.update(any(), anyInt(), anyList(), anyString())).thenReturn(true);
+        when(store.update(any(), anyInt(), anyList(), anyString())).thenReturn(Boolean.TRUE);
 
         var result = service.batchUpsert("alice", KB, List.of(
                 item("/site/new.md", 1L, "# New page\nbody"),
@@ -111,9 +111,9 @@ class KnowledgeDocumentServiceTest {
 
     @Test
     void pinningRequiresSpaceAdmin() {
-        assertThrows(ForbiddenException.class, () -> service.create("alice", KB, create("/a.md", "x", true), KnowledgeChannel.WEB));
+        assertThrows(ForbiddenException.class, () -> service.create("alice", KB, create("/a.md", "x", Boolean.TRUE), KnowledgeChannel.WEB));
         grant(KnowledgeRole.ADMIN);
-        var created = service.create("alice", KB, create("/a.md", "x", true), KnowledgeChannel.WEB);
+        var created = service.create("alice", KB, create("/a.md", "x", Boolean.TRUE), KnowledgeChannel.WEB);
         assertEquals(Boolean.TRUE, created.pinned);
     }
 
@@ -132,7 +132,7 @@ class KnowledgeDocumentServiceTest {
         assertThrows(ConflictException.class, () -> service.update("alice", KB, "doc-native", update(2, "new"), KnowledgeChannel.WEB));
         verify(store, never()).update(any(), anyInt(), anyList(), any());
 
-        when(store.update(any(), eq(3), anyList(), any())).thenReturn(true);
+        when(store.update(any(), eq(3), anyList(), any())).thenReturn(Boolean.TRUE);
         var updated = service.update("alice", KB, "doc-native", update(3, "new body"), KnowledgeChannel.WEB);
         assertEquals(4, updated.version);
         assertEquals("new body", updated.content);

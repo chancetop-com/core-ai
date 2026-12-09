@@ -41,6 +41,7 @@ import core.framework.web.WebContext;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ConflictException;
 import core.framework.web.exception.ForbiddenException;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +69,7 @@ import static org.mockito.Mockito.when;
  *
  * @author xander
  */
+@SuppressFBWarnings("RFI_SET_ACCESSIBLE")
 class KnowledgeFailClosedSecurityTest {
     private KnowledgeBaseService baseService;
     private KnowledgeSearchService searchService;

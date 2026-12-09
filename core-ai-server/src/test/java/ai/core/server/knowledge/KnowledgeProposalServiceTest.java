@@ -80,7 +80,7 @@ class KnowledgeProposalServiceTest {
             .thenReturn(Optional.empty());
         var createdDoc = nativeDoc("doc-new", "/processes/refund.md", 1, "# Refund\nSteps");
         when(documentService.createInTransaction(eq("u-1"), eq("kb-1"), any(), any(), eq(KnowledgeChannel.WEB))).thenReturn(createdDoc);
-        when(proposalStore.transition(eq("kb-1"), any(), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(true);
+        when(proposalStore.transition(eq("kb-1"), any(), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(Boolean.TRUE);
 
         var proposal = service.create("u-1", "kb-1", new KnowledgeProposalService.CreateProposal(
             "create", null, "/processes/refund", null, null, null, "# Refund\r\nSteps", "Process", null,
@@ -92,7 +92,7 @@ class KnowledgeProposalServiceTest {
         assertEquals("# Refund\nSteps", proposal.newText);
 
         when(proposalStore.get("kb-1", proposal.id)).thenReturn(Optional.of(proposal));
-        var approved = service.approve("u-1", "kb-1", proposal.id, new KnowledgeProposalService.ReviewProposal("LGTM", false), KnowledgeChannel.WEB);
+        var approved = service.approve("u-1", "kb-1", proposal.id, new KnowledgeProposalService.ReviewProposal("LGTM", Boolean.FALSE), KnowledgeChannel.WEB);
 
         assertEquals(KnowledgeValues.PROPOSAL_APPROVED, approved.status);
         assertEquals("doc-new", approved.targetDocumentId);
@@ -112,7 +112,7 @@ class KnowledgeProposalServiceTest {
         proposal.newText = "body";
         proposal.status = KnowledgeValues.PROPOSAL_PENDING;
         when(proposalStore.get("kb-1", "p-race")).thenReturn(Optional.of(proposal));
-        when(proposalStore.transition(eq("kb-1"), eq("p-race"), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(false);
+        when(proposalStore.transition(eq("kb-1"), eq("p-race"), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(Boolean.FALSE);
 
         assertThrows(ConflictException.class, () -> service.approve("u-1", "kb-1", "p-race", null, KnowledgeChannel.WEB));
         verify(documentService, never()).createInTransaction(any(), any(), any(), any(), any());
@@ -154,7 +154,7 @@ class KnowledgeProposalServiceTest {
             "Max 14 days.", null, null, "tighten window", "session:s-2", null, "s-2"), KnowledgeChannel.WEB);
 
         when(proposalStore.get("kb-1", proposal.id)).thenReturn(Optional.of(proposal));
-        when(proposalStore.transition(eq("kb-1"), eq(proposal.id), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(true);
+        when(proposalStore.transition(eq("kb-1"), eq(proposal.id), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(Boolean.TRUE);
 
         doc.version = 4;
         assertThrows(ConflictException.class, () -> service.approve("u-1", "kb-1", proposal.id, null, KnowledgeChannel.WEB));
@@ -163,7 +163,7 @@ class KnowledgeProposalServiceTest {
         var shrinkError = assertThrows(ConflictException.class, () -> service.approve("u-1", "kb-1", proposal.id, null, KnowledgeChannel.WEB));
         assertEquals(KnowledgeValues.SHRINKAGE_ERROR_CODE, shrinkError.errorCode());
 
-        var approved = service.approve("u-1", "kb-1", proposal.id, new KnowledgeProposalService.ReviewProposal("verified", true), KnowledgeChannel.WEB);
+        var approved = service.approve("u-1", "kb-1", proposal.id, new KnowledgeProposalService.ReviewProposal("verified", Boolean.TRUE), KnowledgeChannel.WEB);
         assertEquals(KnowledgeValues.PROPOSAL_APPROVED, approved.status);
 
         var captor = ArgumentCaptor.forClass(KnowledgeDocumentService.UpdateDocument.class);
@@ -179,7 +179,7 @@ class KnowledgeProposalServiceTest {
         proposal.kbId = "kb-1";
         proposal.status = KnowledgeValues.PROPOSAL_PENDING;
         when(proposalStore.get("kb-1", "p-1")).thenReturn(Optional.of(proposal));
-        when(proposalStore.transition(eq("kb-1"), eq("p-1"), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(true);
+        when(proposalStore.transition(eq("kb-1"), eq("p-1"), eq(KnowledgeValues.PROPOSAL_PENDING), any())).thenReturn(Boolean.TRUE);
 
         var rejected = service.reject("u-1", "kb-1", "p-1", new KnowledgeProposalService.ReviewProposal("duplicate", null), KnowledgeChannel.WEB);
 
