@@ -15,6 +15,7 @@ import ChatConfigModal, { type DatasetConfigDraft } from './ChatConfigModal';
 import ChatSessionsSidebar from './ChatSessionsSidebar';
 import ComparisonChat from './ComparisonChat';
 import type { ArtifactSpec } from './components/artifactTypes';
+import type { KnowledgeCitationRef } from './components/knowledgeCitations';
 import ChatMessagesPanel, { INITIAL_VISIBLE_MESSAGES, MESSAGE_RENDER_BATCH } from './components/ChatMessagesPanel';
 import ChatComposer from './components/ChatComposer';
 import type { ChatComposerHandle, ComposerAttachment } from './components/ChatComposer';
@@ -29,6 +30,7 @@ import SessionShareModal from './components/SessionShareModal';
 
 const VoiceTranscriberSidebar = lazy(() => import('./components/VoiceTranscriberSidebar'));
 const ArtifactDrawer = lazy(() => import('./components/ArtifactDrawer'));
+const KnowledgeCitationDrawer = lazy(() => import('./components/KnowledgeCitationDrawer'));
 const FeedbackModal = lazy(() => import('./components/FeedbackModal'));
 
 const DRAFT_CHAT_SESSION_ID = '__new_chat_draft__';
@@ -166,6 +168,8 @@ export default function Chat() {
   const [selectedAgentIds, setSelectedAgentIds] = useState<Set<string>>(new Set());
   // Dataset config draft for session-level override
   const [draftDatasetConfigs, setDraftDatasetConfigs] = useState<DatasetConfigDraft[]>([]);
+  const [draftKnowledgeIds, setDraftKnowledgeIds] = useState<string[]>([]);
+  const [activeKnowledgeCitation, setActiveKnowledgeCitation] = useState<KnowledgeCitationRef | null>(null);
   const [datasets, setDatasets] = useState<{ id: string; name: string }[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   // per-chat switch: ping the owner on their channel when a long turn of this session ends
@@ -190,16 +194,25 @@ export default function Chat() {
   const openArtifact = useCallback((spec: ArtifactSpec) => {
     setShowVoiceSidebar(false);
     setActiveSandboxTerminal(null);
+    setActiveKnowledgeCitation(null);
     setActiveArtifact(spec);
+  }, []);
+  const openKnowledgeCitation = useCallback((citation: KnowledgeCitationRef) => {
+    setShowVoiceSidebar(false);
+    setActiveSandboxTerminal(null);
+    setActiveArtifact(null);
+    setActiveKnowledgeCitation(citation);
   }, []);
   const openVoiceSidebar = useCallback(() => {
     setActiveArtifact(null);
     setActiveSandboxTerminal(null);
+    setActiveKnowledgeCitation(null);
     setShowVoiceSidebar(true);
   }, []);
   const openSandboxTerminal = useCallback((spec: Omit<SandboxTerminalSpec, 'sessionId'>) => {
     setShowVoiceSidebar(false);
     setActiveArtifact(null);
+    setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal({ ...spec, sessionId: sessionId ?? '' });
   }, [sessionId]);
 
@@ -521,6 +534,7 @@ export default function Chat() {
     setMessages([]);
     setSessionArtifacts([]);
     setActiveArtifact(null);
+    setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal(null);
     setAwaitInfo(null);
     setPlanTodos(null);
@@ -539,6 +553,7 @@ export default function Chat() {
     setLoadedNames(new Map());
     setWorkspaceChip(null);
     setDraftDatasetConfigs([]);
+    setDraftKnowledgeIds([]);
     setNotifyOnComplete(Boolean(session.notify_on_complete));
     setShowConfigModal(false);
     setShowSkillPicker(false);
@@ -690,6 +705,7 @@ export default function Chat() {
     setMessages([]);
     setSessionArtifacts([]);
     setActiveArtifact(null);
+    setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal(null);
     setWorkspaceChip(null);
     setSharingSession(null);
@@ -1694,6 +1710,7 @@ export default function Chat() {
     const preSkillIdsArr = Array.from(preSkillIds);
     const preSubAgentIdsArr = Array.from(preSubAgentIds);
     const res = await sessionApi.create(selectedAgentId, {
+      config: draftKnowledgeIds.length > 0 ? { knowledgeBaseIds: draftKnowledgeIds } : undefined,
       tools: preToolIdsArr.length > 0 ? preToolIdsArr : undefined,
       skill_ids: preSkillIdsArr.length > 0 ? preSkillIdsArr : undefined,
       sub_agent_ids: preSubAgentIdsArr.length > 0 ? preSubAgentIdsArr : undefined,
@@ -1740,7 +1757,7 @@ export default function Chat() {
     setPreSubAgentIds(new Set());
 
     return id;
-  }, [availableTools, draftDatasetConfigs, preSkillIds, preSubAgentIds, preToolIds, promoteOptimisticSession, selectedAgentId, sessionId, showToast, syncUrlToSession]);
+  }, [availableTools, draftDatasetConfigs, draftKnowledgeIds, preSkillIds, preSubAgentIds, preToolIds, promoteOptimisticSession, selectedAgentId, sessionId, showToast, syncUrlToSession]);
 
   const handleSend = useCallback(async (text: string, attachments: ComposerAttachment[]) => {
     if ((!text && attachments.length === 0) || !selectedAgentId) return;
@@ -1872,6 +1889,7 @@ export default function Chat() {
     setMessages([]);
     setSessionArtifacts([]);
     setActiveArtifact(null);
+    setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal(null);
     setStatus('idle');
     setVisibleMessageLimit(INITIAL_VISIBLE_MESSAGES);
@@ -1889,6 +1907,7 @@ export default function Chat() {
     setLoadedNames(new Map());
     setWorkspaceChip(null);
     setDraftDatasetConfigs([]);
+    setDraftKnowledgeIds([]);
     setNotifyOnComplete(false);
     setShowConfigModal(false);
     setShowSkillPicker(false);
@@ -2326,6 +2345,7 @@ export default function Chat() {
         onShowEarlierMessages={handleShowEarlierMessages}
         onScrollToBottom={scrollToBottom}
         onOpenArtifact={openArtifact}
+        onOpenKnowledgeCitation={openKnowledgeCitation}
         terminalEnabled={terminalEnabled}
         onOpenSandboxTerminal={openSandboxTerminal}
         onApproval={handleApproval}
@@ -2444,6 +2464,9 @@ export default function Chat() {
           onLoadAgents={loadSelectedAgents}
           draftDatasetConfigs={draftDatasetConfigs}
           onUpdateDatasetConfigs={setDraftDatasetConfigs}
+          selectedKnowledgeIds={draftKnowledgeIds}
+          onToggleKnowledge={id => setDraftKnowledgeIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
+          knowledgeReadOnly={Boolean(sessionId)}
           onClose={() => setShowConfigModal(false)}
         />
       )}
@@ -2468,6 +2491,15 @@ export default function Chat() {
       {activeArtifact && (
         <Suspense fallback={null}>
           <ArtifactDrawer artifact={activeArtifact} onClose={() => setActiveArtifact(null)} />
+        </Suspense>
+      )}
+      {activeKnowledgeCitation && (
+        <Suspense fallback={null}>
+          <KnowledgeCitationDrawer
+            citation={activeKnowledgeCitation}
+            onClose={() => setActiveKnowledgeCitation(null)}
+            onNavigateCitation={setActiveKnowledgeCitation}
+          />
         </Suspense>
       )}
       {activeSandboxTerminal && (

@@ -243,6 +243,7 @@ public class SessionRebuildManager {
         config.temperature = snapshot.temperature;
         config.reasoningEffort = normalizeThinkingEffort(snapshot.thinkingEffort);
         config.maxTurns = snapshot.maxTurns;
+        if (state != null && state.config != null) config.knowledgeBaseIds = state.config.knowledgeBaseIds;
         List<AgentDatasetConfig> datasetConfig;
         if (state != null && state.config != null && state.config.datasetConfigs != null && !state.config.datasetConfigs.isEmpty()) {
             datasetConfig = state.config.datasetConfigs.stream().map(entry -> {
@@ -344,6 +345,7 @@ public class SessionRebuildManager {
                 : ToolRegistryFactory.createEmpty();
         datasetHelper().addDatasetToolsToRegistry(toolRegistry, params.datasetConfig,
                 hasText(agentId) ? agentId : "default", params.sessionId);
+        var knowledgeScope = SessionKnowledgeHelper.attachTools(toolRegistry, effectiveConfig, params.userId, params.sessionId, agentId);
         var memoryInject = attachMemory(toolRegistry, sandbox.context, agentId);
         Map<String, Object> extraVars = null;
         if (params.datasetConfig != null && !params.datasetConfig.isEmpty()) {
@@ -358,6 +360,7 @@ public class SessionRebuildManager {
                 sandbox.sandboxOn ? List.of(new SandboxLifecycle(fileService, artifactSetup.createChatSessionSink(params.sessionId), publicUrlConfiguration, sandboxService.attachmentRepository())) : null,
                 memoryInject, SessionSubAgentManager.channelInject(effectiveConfig)));
         agent.addLifecycle(new SessionMcpReadinessLifecycle(sandboxService, params.sessionId, eventPublisher));
+        SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         var session = new InProcessAgentSession(params.sessionId, agent, true, new InMemoryToolPermissionStore());
         sandbox.sessionRef[0] = session;
         session.setOnIdle(() -> renewSessionOwnership(params.sessionId));

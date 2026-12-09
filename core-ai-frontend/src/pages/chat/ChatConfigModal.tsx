@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { X, Search, Check, Loader2, Wrench, Sparkles, Users, Database, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { X, Search, Check, Loader2, Wrench, Sparkles, Users, Database, BookOpen, Globe, Lock, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import type { ToolRegistryView, SkillDefinition, AgentDefinition, DatasetView, ApiAppView, ApiServiceView, McpToolInfo, AgentDatasetConfig } from '../../api/client';
+import { knowledgeApi, type KnowledgeBaseView } from '../../api/knowledge';
 
-type TabKey = 'tools' | 'skills' | 'subagents' | 'dataset';
+type TabKey = 'tools' | 'skills' | 'subagents' | 'dataset' | 'knowledge';
 
 export interface DatasetConfigDraft extends AgentDatasetConfig {
   // extends AgentDatasetConfig with runtime-only key for React reconciliation
@@ -43,6 +44,11 @@ interface ChatConfigModalProps {
   draftDatasetConfigs: DatasetConfigDraft[];
   onUpdateDatasetConfigs: (configs: DatasetConfigDraft[]) => void;
 
+  // Knowledge spaces mounted on the chat session
+  selectedKnowledgeIds?: string[];
+  onToggleKnowledge?: (id: string) => void;
+  knowledgeReadOnly?: boolean;
+
   onClose: () => void;
 }
 
@@ -51,6 +57,7 @@ const TABS: { key: TabKey; label: string; icon: React.ReactNode; color: string; 
   { key: 'skills', label: 'Skills', icon: <Sparkles size={16} />, color: '#f59e0b', count: 0 },
   { key: 'subagents', label: 'Subagents', icon: <Users size={16} />, color: '#8b5cf6', count: 0 },
   { key: 'dataset', label: 'Dataset', icon: <Database size={16} />, color: '#3b82f6', count: 0 },
+  { key: 'knowledge', label: 'Knowledge', icon: <BookOpen size={16} />, color: '#6366f1', count: 0 },
 ];
 
 function countUniqueIds(...sets: Set<string>[]): number {
@@ -76,6 +83,7 @@ export default function ChatConfigModal(props: ChatConfigModalProps) {
     skills: countUniqueIds(props.loadedSkillIds, props.preSkillIds, props.selectedSkillIds),
     subagents: countUniqueIds(props.loadedSubAgentIds, props.preSubAgentIds, props.selectedAgentIds),
     dataset: props.draftDatasetConfigs.length,
+    knowledge: (props.selectedKnowledgeIds ?? []).length,
   };
 
   return (
@@ -122,6 +130,13 @@ export default function ChatConfigModal(props: ChatConfigModalProps) {
           {activeTab === 'skills' && <SkillsTab {...props} />}
           {activeTab === 'subagents' && <SubAgentsTab {...props} />}
           {activeTab === 'dataset' && <DatasetTab {...props} />}
+          {activeTab === 'knowledge' && (
+            <KnowledgeTab
+              selectedIds={props.selectedKnowledgeIds ?? []}
+              onToggle={props.onToggleKnowledge}
+              readOnly={Boolean(props.knowledgeReadOnly)}
+            />
+          )}
         </div>
 
         {/* Footer */}
@@ -136,7 +151,7 @@ export default function ChatConfigModal(props: ChatConfigModalProps) {
               style={{ background: 'transparent', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}>
               Done
             </button>
-            {activeTab !== 'dataset' && (
+            {activeTab !== 'dataset' && activeTab !== 'knowledge' && (
               <button
                 onClick={() => {
                   if (activeTab === 'tools') props.onLoadTools();
@@ -815,5 +830,120 @@ function ToolCheckItem({ name, description, state, color, onToggle }: {
       {state === 'pending' && <span className="text-[10px]" style={{ color: 'var(--color-warning)' }}>pending</span>}
       {description && <span className="text-[10px] truncate max-w-[160px]" style={{ color: 'var(--color-text-secondary)' }}>{description}</span>}
     </label>
+  );
+}
+
+const MAX_SESSION_KNOWLEDGE_SPACES = 5;
+
+function KnowledgeTab({ selectedIds, onToggle, readOnly }: {
+  selectedIds: string[];
+  onToggle?: (id: string) => void;
+  readOnly: boolean;
+}) {
+  const [bases, setBases] = useState<KnowledgeBaseView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    knowledgeApi.listBases()
+      .then(res => {
+        if (active) setBases((res.bases || []).filter(b => b.status === 'ACTIVE'));
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : 'Failed to load knowledge spaces');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const selectedSet = new Set(selectedIds);
+  const filtered = bases.filter(b => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return b.name.toLowerCase().includes(q) || (b.description || '').toLowerCase().includes(q);
+  });
+
+  return (
+    <div className="p-4 space-y-3">
+      <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+        {readOnly
+          ? 'Knowledge spaces are mounted when a chat starts. Start a new chat to change mounted spaces.'
+          : `Mount up to ${MAX_SESSION_KNOWLEDGE_SPACES} knowledge spaces on this chat (in-process search, pinned rules injected each turn).`}
+      </div>
+
+      <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs"
+        style={{ background: 'var(--color-bg-tertiary)', borderColor: 'var(--color-border)' }}>
+        <Search size={13} style={{ color: 'var(--color-text-muted)' }} />
+        <input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Filter knowledge spaces..."
+          className="flex-1 bg-transparent outline-none"
+          style={{ color: 'var(--color-text)' }}
+        />
+      </div>
+
+      {error && (
+        <div className="text-xs p-2.5 rounded-lg border"
+          style={{ borderColor: 'var(--color-error)', background: 'var(--color-error-bg)', color: 'var(--color-error)' }}>
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="py-8 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+          <Loader2 size={14} className="animate-spin" /> Loading spaces...
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="py-8 text-center text-xs" style={{ color: 'var(--color-text-muted)' }}>
+          No active knowledge spaces available.
+        </div>
+      ) : (
+        <div className="rounded-lg border divide-y" style={{ borderColor: 'var(--color-border)' }}>
+          {filtered.map(base => {
+            const checked = selectedSet.has(base.id);
+            const atLimit = !checked && selectedIds.length >= MAX_SESSION_KNOWLEDGE_SPACES;
+            const disabled = readOnly || atLimit || !onToggle;
+            return (
+              <label
+                key={base.id}
+                className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${disabled ? 'opacity-60' : 'cursor-pointer hover:bg-[var(--color-bg-tertiary)]'}`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={() => onToggle?.(base.id)}
+                  className="mt-0.5"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    {base.visibility === 'PUBLIC'
+                      ? <Globe size={12} style={{ color: 'var(--color-primary)' }} />
+                      : <Lock size={12} style={{ color: 'var(--color-text-secondary)' }} />}
+                    <span className="font-medium truncate">{base.name}</span>
+                    {base.pinned_paths && base.pinned_paths.length > 0 && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full"
+                        style={{ background: 'var(--color-primary-bg)', color: 'var(--color-primary)' }}>
+                        {base.pinned_paths.length} pinned
+                      </span>
+                    )}
+                  </div>
+                  {base.description && (
+                    <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                      {base.description}
+                    </div>
+                  )}
+                </div>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }

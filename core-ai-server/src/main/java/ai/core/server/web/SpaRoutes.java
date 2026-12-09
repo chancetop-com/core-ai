@@ -31,6 +31,7 @@ public final class SpaRoutes {
         "/prompts/:id",
         "/api-tools/:id",
         "/datasets/:id", "/datasets/:id/records",
+        "/knowledge", "/knowledge/:kbId",
         "/projects/:id", "/projects/:id/playbook", "/projects/:id/subjects/:subjectId",
         "/shared/artifacts/:token",
         "/shared/sessions/:token",

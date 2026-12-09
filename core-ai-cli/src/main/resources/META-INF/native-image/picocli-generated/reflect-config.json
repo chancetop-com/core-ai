@@ -486,6 +486,30 @@
     "allDeclaredFields": true
   },
   {
+    "name": "ai.core.cli.hub.knowledge.KnowledgeSpacesCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.knowledge.KnowledgeLsCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.knowledge.KnowledgeGrepCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.knowledge.KnowledgeReadCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
     "name": "ai.core.cli.hub.knowledge.KnowledgeSyncCommand",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,

@@ -44,6 +44,9 @@ public class SessionConfig {
     @Property(name = "datasetConfigs")
     public List<DatasetConfigEntry> datasetConfigs;
 
+    @Property(name = "knowledgeBaseIds")
+    public List<String> knowledgeBaseIds;
+
     @Property(name = "channelType")
     public String channelType;
 }

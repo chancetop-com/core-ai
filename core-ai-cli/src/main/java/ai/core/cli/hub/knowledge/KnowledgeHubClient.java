@@ -6,6 +6,8 @@ import ai.core.api.server.knowledge.KnowledgeBaseView;
 import ai.core.api.server.knowledge.KnowledgeDocumentSummaryView;
 import ai.core.api.server.knowledge.ListKnowledgeBasesResponse;
 import ai.core.api.server.knowledge.ListKnowledgeDocumentsResponse;
+import ai.core.api.server.knowledge.ReadKnowledgeResponse;
+import ai.core.api.server.knowledge.SearchKnowledgeResponse;
 import ai.core.cli.http.RemoteApiClient;
 import ai.core.utils.JsonUtil;
 
@@ -47,9 +49,33 @@ public class KnowledgeHubClient {
     }
 
     public List<KnowledgeDocumentSummaryView> documents(String kbId, String prefix) {
-        var body = apiClient(TIMEOUT).getRequired("/api/knowledge/bases/" + encode(kbId) + "/documents?prefix=" + encode(prefix));
+        var query = prefix == null || prefix.isBlank() ? "" : "?prefix=" + encode(prefix);
+        var body = apiClient(TIMEOUT).getRequired("/api/knowledge/bases/" + encode(kbId) + "/documents" + query);
         var response = JsonUtil.fromJson(ListKnowledgeDocumentsResponse.class, body);
         return response.documents != null ? response.documents : List.of();
+    }
+
+    public SearchKnowledgeResponse search(String kbId, SearchQuery query) {
+        var params = new StringBuilder(128).append("?q=").append(encode(query.query()));
+        if (query.prefix() != null && !query.prefix().isBlank()) params.append("&prefix=").append(encode(query.prefix()));
+        if (query.excludeDocId() != null && !query.excludeDocId().isBlank()) params.append("&exclude_doc_id=").append(encode(query.excludeDocId()));
+        if (query.limit() != null) params.append("&limit=").append(query.limit());
+        var body = apiClient(TIMEOUT).getRequired("/api/knowledge/bases/" + encode(kbId) + "/search" + params);
+        return JsonUtil.fromJson(SearchKnowledgeResponse.class, body);
+    }
+
+    public ReadKnowledgeResponse read(String kbId, ReadQuery query) {
+        var params = new StringBuilder(64);
+        appendParam(params, query.docRefIsPath() ? "path" : "doc_id", query.docRef());
+        if (query.version() != null) appendParam(params, "version", String.valueOf(query.version()));
+        if (query.startLine() != null) appendParam(params, "start_line", String.valueOf(query.startLine()));
+        if (query.maxLines() != null) appendParam(params, "max_lines", String.valueOf(query.maxLines()));
+        var body = apiClient(TIMEOUT).getRequired("/api/knowledge/bases/" + encode(kbId) + "/read" + params);
+        return JsonUtil.fromJson(ReadKnowledgeResponse.class, body);
+    }
+
+    private void appendParam(StringBuilder params, String name, String value) {
+        params.append(params.isEmpty() ? '?' : '&').append(name).append('=').append(encode(value));
     }
 
     public BatchUpsertKnowledgeDocumentsResponse batchUpsert(String kbId, BatchUpsertKnowledgeDocumentsRequest request) {
@@ -63,5 +89,11 @@ public class KnowledgeHubClient {
 
     private RemoteApiClient apiClient(Duration timeout) {
         return new RemoteApiClient(serverUrl, apiKey, timeout, Map.of(CLIENT_HEADER, "cli"), insecure);
+    }
+
+    public record SearchQuery(String query, String prefix, String excludeDocId, Integer limit) {
+    }
+
+    public record ReadQuery(String docRef, boolean docRefIsPath, Integer version, Integer startLine, Integer maxLines) {
     }
 }

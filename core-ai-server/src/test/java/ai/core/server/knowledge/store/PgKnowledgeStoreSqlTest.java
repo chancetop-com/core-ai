@@ -1,5 +1,6 @@
 package ai.core.server.knowledge.store;
 
+import ai.core.server.knowledge.KnowledgeSearchTerms;
 import ai.core.server.knowledge.KnowledgeSectionSplitter;
 import core.framework.db.Database;
 import core.framework.db.Transaction;
@@ -85,6 +86,28 @@ class PgKnowledgeStoreSqlTest {
         var sql = ArgumentCaptor.forClass(String.class);
         verify(db, atLeastOnce()).execute(sql.capture(), any(Object[].class));
         verify(db, atLeastOnce()).selectOne(sql.capture(), any(), any(Object[].class));
+        verify(db, atLeastOnce()).select(sql.capture(), any(), any(Object[].class));
+        assertSafe(sql.getAllValues());
+    }
+
+    @Test
+    void searchStoreSqlHasNoLiterals() {
+        var db = mock(Database.class);
+        when(db.beginTransaction()).thenReturn(mock(Transaction.class));
+        var store = new PgKnowledgeSearchStore();
+        store.database = db;
+        var terms = KnowledgeSearchTerms.parse("refund-assistant 退款 retry");
+
+        store.candidates(new PgKnowledgeSearchStore.CandidateQuery("kb", "PUBLISHED", "/processes/", "doc-1", terms, true, 50));
+        store.candidates(new PgKnowledgeSearchStore.CandidateQuery("kb", "PUBLISHED", null, null, terms, false, 50));
+        store.resolveLinks("kb", List.of("/agents/refund.md", "/skills/check.md"), "PUBLISHED");
+        store.insertLog(new KnowledgeSearchLog("l1", "kb", "cli", "u1", null, null, "refund", "refund", 1, "d1", 12, ZonedDateTime.now()));
+        store.recordRead("d1", ZonedDateTime.now());
+        store.pinned("kb", "PUBLISHED");
+        store.pinnedPaths(List.of("kb", "kb2"), "PUBLISHED");
+
+        var sql = ArgumentCaptor.forClass(String.class);
+        verify(db, atLeastOnce()).execute(sql.capture(), any(Object[].class));
         verify(db, atLeastOnce()).select(sql.capture(), any(), any(Object[].class));
         assertSafe(sql.getAllValues());
     }

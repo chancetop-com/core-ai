@@ -103,7 +103,7 @@ public class KnowledgeDocumentService {
         row.docType = docType(request.docType());
         row.managedBy = KnowledgeValues.MANAGED_NATIVE;
         row.title = title(request.title(), content, path);
-        row.summary = request.summary();
+        row.summary = KnowledgeValues.extractSummary(request.summary(), content);
         row.version = 1;
         row.sourceRef = SOURCE_MANUAL;
         row.staleAfter = request.staleAfter() != null ? request.staleAfter() : defaultStaleAfter(access.base().defaultStaleDays);
@@ -151,6 +151,9 @@ public class KnowledgeDocumentService {
             if (delta > 0) requireQuota(kbId, 0, delta);
         }
         if (request.title() != null) doc.title = title(request.title(), content, doc.path);
+        if (request.summary() == null && (doc.summary == null || doc.summary.isBlank())) {
+            doc.summary = KnowledgeValues.extractSummary(null, content);
+        }
         doc.version = expectedVersion + 1;
         doc.sourceRef = SOURCE_MANUAL;
         applyContent(doc, content, userId, now);
@@ -247,7 +250,7 @@ public class KnowledgeDocumentService {
         row.docType = docType(item.docType());
         row.managedBy = KnowledgeValues.MANAGED_EXTERNAL;
         row.title = title(item.title(), content, path);
-        row.summary = item.summary();
+        row.summary = KnowledgeValues.extractSummary(item.summary(), content);
         row.version = 1;
         row.sourceVersion = item.sourceVersion();
         row.sourceUrl = item.sourceUrl();
@@ -281,7 +284,7 @@ public class KnowledgeDocumentService {
         existing.sourceRef = context.lineage;
         if (item.sourceUrl() != null) existing.sourceUrl = item.sourceUrl();
         if (item.docType() != null) existing.docType = docType(item.docType());
-        if (item.summary() != null) existing.summary = item.summary();
+        existing.summary = KnowledgeValues.extractSummary(item.summary(), content);
         existing.title = title(item.title(), content, existing.path);
         applyContent(existing, content, context.userId, ZonedDateTime.now());
         if (!documentStore.update(existing, expectedVersion, KnowledgeSectionSplitter.split(existing.title, content), context.lineage)) {

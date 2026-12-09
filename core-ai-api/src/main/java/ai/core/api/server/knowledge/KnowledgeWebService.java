@@ -84,4 +84,12 @@ public interface KnowledgeWebService {
     @GET
     @Path("/api/knowledge/bases/:kbId/documents/:docId/revisions")
     ListKnowledgeRevisionsResponse listRevisions(@PathParam("kbId") String kbId, @PathParam("docId") String docId);
+
+    @GET
+    @Path("/api/knowledge/bases/:kbId/search")
+    SearchKnowledgeResponse search(@PathParam("kbId") String kbId, SearchKnowledgeRequest request);
+
+    @GET
+    @Path("/api/knowledge/bases/:kbId/read")
+    ReadKnowledgeResponse read(@PathParam("kbId") String kbId, ReadKnowledgeRequest request);
 }

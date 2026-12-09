@@ -6,11 +6,12 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import type { PluggableList } from 'unified';
-import { AlertCircle, BarChart3, Bot, CheckCircle2, ChevronDown, ChevronRight, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
+import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
 import type { SessionArtifact } from '../../../api/session';
 import type { CardSegment, ChatMessage, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
 import { formatMessageTime, formatMessageTimeFull, getMessageText } from '../utils';
 import { chatSanitizeSchema } from '../markdownSanitizeSchema';
+import { linkifyKnowledgeCitations, parseKnowledgeCitationHref, type KnowledgeCitationRef } from './knowledgeCitations';
 import type { ArtifactSpec } from './artifactTypes';
 import ArtifactCard from './ArtifactCard';
 import AuthedImage from './AuthedImage';
@@ -296,7 +297,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
                     remarkPlugins={REMARK_PLUGINS}
                     rehypePlugins={!readOnly && msg.role === 'agent' && !isStreamingLast ? AGENT_REHYPE_PLUGINS : undefined}
                     components={msg.role === 'agent' || readOnly ? agentMarkdownComponents : undefined}>
-                    {generatedVideo ? generatedVideo.content : textSeg.content}
+                    {msg.role === 'agent'
+                      ? linkifyKnowledgeCitations(generatedVideo ? generatedVideo.content : textSeg.content)
+                      : (generatedVideo ? generatedVideo.content : textSeg.content)}
                   </ReactMarkdown>
                   {generatedVideo && <GeneratedVideo href={generatedVideo.url} label={generatedVideo.label} />}
                 </div>
@@ -429,6 +432,7 @@ interface ChatMessagesPanelProps {
   onShowEarlierMessages: () => void;
   onScrollToBottom: (behavior?: ScrollBehavior) => void;
   onOpenArtifact: (spec: ArtifactSpec) => void;
+  onOpenKnowledgeCitation?: (ref: KnowledgeCitationRef) => void;
   terminalEnabled: boolean;
   onOpenSandboxTerminal: (spec: Omit<SandboxTerminalSpec, 'sessionId'>) => void;
   onApproval: (decision: 'APPROVE' | 'DENY') => void;
@@ -458,6 +462,7 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
   onShowEarlierMessages,
   onScrollToBottom,
   onOpenArtifact,
+  onOpenKnowledgeCitation,
   terminalEnabled,
   onOpenSandboxTerminal,
   onApproval,
@@ -504,6 +509,33 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
       }
       return <code className={className} {...props}>{children}</code>;
     },
+    a({ href, children, ...props }: { href?: string; children?: ReactNode } & HTMLAttributes<HTMLAnchorElement>) {
+      const linkHref = href || '';
+      const citation = onOpenKnowledgeCitation ? parseKnowledgeCitationHref(linkHref) : null;
+      if (citation && onOpenKnowledgeCitation) {
+        return (
+          <button
+            type="button"
+            onClick={() => onOpenKnowledgeCitation(citation)}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-md border text-xs font-mono align-baseline cursor-pointer hover:opacity-90"
+            style={{
+              borderColor: 'var(--color-primary)',
+              background: 'var(--color-primary-bg)',
+              color: 'var(--color-primary)',
+            }}
+            title={citation.raw}
+          >
+            <BookOpen size={11} />
+            {children}
+          </button>
+        );
+      }
+      return (
+        <a href={linkHref} target="_blank" rel="noopener noreferrer" {...props}>
+          {children}
+        </a>
+      );
+    },
     img({ src, alt }: { src?: string; alt?: string }) {
       const isAbsolute = !!src && (/^(https?:|data:|blob:|\/api\/)/.test(src) || src.startsWith('/'));
       if (isAbsolute) {
@@ -518,7 +550,7 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
         </span>
       );
     },
-  }), [onOpenArtifact]);
+  }), [onOpenArtifact, onOpenKnowledgeCitation]);
 
   return (
     <div ref={messagesContainerRef} onScroll={onMessagesScroll} className="flex-1 overflow-auto p-6 relative">

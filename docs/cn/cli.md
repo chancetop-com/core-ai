@@ -39,9 +39,34 @@ core-ai-cli mcp search echo --json
 
 根命令没有 `--server`，Hub 子命令仍支持它。精确参数位置看对应 help；共享截图和命令历史中不要包含实际 key。
 
-## 同步文档到知识库
+## 知识库查询、阅读与同步
 
-把本地或 Git 仓库里的 Markdown 目录镜像到知识空间，作为只读的 `EXTERNAL` 文档（设计见 [design-knowledge-base.md](design-knowledge-base.md)）。空间必须开启 `allow_cli_access`，调用者至少是该空间的 `EDITOR`。
+操作服务端知识空间需要空间开启 `allow_cli_access`，并由调用者具备对应权限（设计见 [design-knowledge-base.md](design-knowledge-base.md)）。
+
+### 查询与阅读（`spaces` / `ls` / `grep` / `read`）
+
+```sh
+# 列出当前账号可读且开放 CLI 的空间及各空间必读路径（pinned_paths）
+core-ai-cli knowledge spaces
+
+# 查看空间目录索引（path + title + summary）；超 200 篇时先按顶层目录聚合
+core-ai-cli knowledge ls "Engineering Handbook"
+core-ai-cli knowledge ls "Engineering Handbook" --prefix /processes/
+core-ai-cli knowledge ls "Engineering Handbook" --all --json
+
+# 关键词检索（严格全词命中优先，零命中时回退部分命中并提示）
+core-ai-cli knowledge grep "Engineering Handbook" "订单 退款" --prefix /processes/ --limit 8
+
+# 按 doc_id 或路径精确行号阅读（支持历史版本，EXTERNAL 镜像自动包裹防注入边界并解析文内互链）
+core-ai-cli knowledge read "Engineering Handbook" /processes/order-refund.md --start-line 1 --max-lines 200
+core-ai-cli knowledge read "Engineering Handbook" <doc-id> --version 2 --json
+```
+
+所有读命令均支持 `--json` 输出结构化结果；`grep` 另支持 `--exclude-doc <doc-id>` 排除当前文档（便于查重与内链推荐）。
+
+### 同步本地文档到知识库（`sync`）
+
+把本地或 Git 仓库里的 Markdown 目录镜像到知识空间，作为只读的 `EXTERNAL` 文档；调用者至少是该空间的 `EDITOR`。
 
 ```sh
 core-ai-cli knowledge sync "Engineering Handbook" ./docs/cn --prefix /eng/ \

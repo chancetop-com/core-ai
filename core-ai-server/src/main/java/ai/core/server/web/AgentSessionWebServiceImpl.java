@@ -40,6 +40,7 @@ import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.messaging.TurnStatusResolver;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.ChatMessageService;
+import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.session.SessionState;
 import ai.core.server.skill.SkillSdkAssignmentPlanService;
 import ai.core.server.skill.SkillService;
@@ -127,13 +128,9 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         String sessionId = null;
         var state = new SessionState();
         state.userId = userId;
-        state.config = request.config;
-        if (state.config == null) {
-            state.config = new SessionConfig();
-        }
-        if (request.datasetConfigs != null && !request.datasetConfigs.isEmpty()) {
-            state.config.datasetConfigs = request.datasetConfigs;
-        }
+        state.config = request.config != null ? request.config : new SessionConfig();
+        if (request.datasetConfigs != null && !request.datasetConfigs.isEmpty()) state.config.datasetConfigs = request.datasetConfigs;
+        SessionKnowledgeHelper.validateConfig(userId, state.config);
         var loadedSubAgents = new ArrayList<IdName>();
         var loadedSkills = new ArrayList<IdName>();
 

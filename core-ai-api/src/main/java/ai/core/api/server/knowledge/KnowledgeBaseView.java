@@ -3,6 +3,7 @@ package ai.core.api.server.knowledge;
 import core.framework.api.json.Property;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 
 /**
  * @author xander
@@ -37,6 +38,9 @@ public class KnowledgeBaseView {
 
     @Property(name = "my_role")
     public String myRole;
+
+    @Property(name = "pinned_paths")
+    public List<String> pinnedPaths;
 
     @Property(name = "created_at")
     public ZonedDateTime createdAt;

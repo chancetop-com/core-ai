@@ -30,6 +30,45 @@ public final class KnowledgeValues {
     public static final int DEFAULT_PINNED_BUDGET = 4000;
     public static final int MAX_PINNED_BUDGET = 20000;
     public static final int MAX_STALE_DAYS = 3650;
+    private static final int MAX_AUTO_SUMMARY_CHARS = 120;
+
+    public static String extractSummary(String requested, String content) {
+        if (requested != null && !requested.isBlank()) return requested.trim();
+        if (content == null || content.isBlank()) return null;
+        boolean inFence = false;
+        var paragraph = new StringBuilder();
+        for (var line : content.split("\n", 80)) {
+            var trimmed = line.trim();
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                inFence = !inFence;
+                continue;
+            }
+            if (inFence) continue;
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("|") || "---".equals(trimmed)) {
+                if (!paragraph.isEmpty()) break;
+                continue;
+            }
+            var plain = stripInlineMarkdown(trimmed);
+            if (plain.isEmpty()) continue;
+            if (!paragraph.isEmpty()) paragraph.append(' ');
+            paragraph.append(plain);
+            if (paragraph.length() >= MAX_AUTO_SUMMARY_CHARS) break;
+        }
+        if (paragraph.isEmpty()) return null;
+        var text = paragraph.toString().strip();
+        return text.length() <= MAX_AUTO_SUMMARY_CHARS ? text : text.substring(0, MAX_AUTO_SUMMARY_CHARS - 1).stripTrailing() + "…";
+    }
+
+    private static String stripInlineMarkdown(String line) {
+        return line.replaceAll("^[-*+]\\s+", "")
+            .replaceAll("^>\\s*", "")
+            .replaceAll("\\[([^\\]]+)\\]\\([^)]+\\)", "$1")
+            .replace("`", "")
+            .replace("**", "")
+            .replace("__", "")
+            .replaceAll("\\s+", " ")
+            .trim();
+    }
 
     public static String normalizePath(String raw) {
         if (raw == null || raw.isBlank()) throw new IllegalArgumentException("path is required");

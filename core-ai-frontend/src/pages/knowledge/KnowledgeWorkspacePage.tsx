@@ -45,6 +45,7 @@ import {
   type KnowledgeDocumentSummaryView,
   type KnowledgeDocumentView,
   type KnowledgeRevisionView,
+  type SearchKnowledgeResponse,
 } from '../../api/knowledge';
 import { chatSanitizeSchema } from '../chat/markdownSanitizeSchema';
 import type { EditorSyntaxMode } from './MarkdownWysiwygEditor';
@@ -126,12 +127,17 @@ export default function KnowledgeWorkspacePage() {
   const [treeOpen, setTreeOpen] = useState(true);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [treeFilter, setTreeFilter] = useState('');
+  const [searchResult, setSearchResult] = useState<SearchKnowledgeResponse | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
 
   const viewParam = searchParams.get('view') as WorkspaceView | null;
   const activeView: WorkspaceView =
     viewParam === 'inbox' || viewParam === 'metrics' || viewParam === 'settings' ? viewParam : 'doc';
   const selectedDocId = searchParams.get('doc') || '';
+  const versionParam = searchParams.get('version');
+  const requestedVersion = versionParam && Number.isFinite(Number(versionParam)) ? Number(versionParam) : undefined;
 
   const [activeDoc, setActiveDoc] = useState<KnowledgeDocumentView | null>(null);
   const [docLoading, setDocLoading] = useState(false);
@@ -192,6 +198,8 @@ export default function KnowledgeWorkspacePage() {
     setActiveDoc(null);
     setRightDrawer(null);
     setConflictServerDoc(null);
+    setSearchResult(null);
+    setSearchError('');
     loadSpace();
   }, [loadSpace]);
 
@@ -227,8 +235,8 @@ export default function KnowledgeWorkspacePage() {
     if (draft && !draft.isNew && activeDoc?.id === selectedDocId) return;
     setDraft(null);
     setConflictServerDoc(null);
-    loadDocument(selectedDocId);
-  }, [activeView, selectedDocId, loadDocument]); // eslint-disable-line react-hooks/exhaustive-deps
+    loadDocument(selectedDocId, requestedVersion);
+  }, [activeView, selectedDocId, requestedVersion, loadDocument]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load revisions when history drawer opens
   useEffect(() => {
@@ -529,6 +537,34 @@ export default function KnowledgeWorkspacePage() {
     }
   };
 
+  const runFullTextSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!kbId) return;
+    const q = treeFilter.trim();
+    if (!q) {
+      setSearchResult(null);
+      setSearchError('');
+      return;
+    }
+    setSearching(true);
+    setSearchError('');
+    try {
+      const res = await knowledgeApi.search(kbId, { q, limit: 12 });
+      setSearchResult(res);
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : 'Search failed');
+      setSearchResult(null);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const clearSearch = () => {
+    setTreeFilter('');
+    setSearchResult(null);
+    setSearchError('');
+  };
+
   const renderTreeNodes = (nodes: KnowledgeTreeNode[], depth = 0) =>
     nodes.map(node => {
       if (node.kind === 'folder') {
@@ -706,29 +742,73 @@ export default function KnowledgeWorkspacePage() {
             )}
           </div>
 
-          {/* Filter Input */}
-          <div className="p-2.5 border-b shrink-0" style={{ borderColor: 'var(--color-border)' }}>
+          {/* Filter & Full-Text Search Input */}
+          <form onSubmit={runFullTextSearch} className="p-2.5 border-b shrink-0 space-y-1.5" style={{ borderColor: 'var(--color-border)' }}>
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs"
               style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg)' }}>
               <Search size={13} style={{ color: 'var(--color-text-muted)' }} />
               <input
                 value={treeFilter}
-                onChange={e => setTreeFilter(e.target.value)}
-                placeholder="Filter docs..."
+                onChange={e => {
+                  const next = e.target.value;
+                  setTreeFilter(next);
+                  if (!next.trim()) {
+                    setSearchResult(null);
+                    setSearchError('');
+                  }
+                }}
+                placeholder="Filter or press Enter to search..."
                 className="flex-1 bg-transparent outline-none min-w-0"
                 style={{ color: 'var(--color-text)' }}
               />
-              {treeFilter && (
-                <button type="button" onClick={() => setTreeFilter('')} className="cursor-pointer" style={{ color: 'var(--color-text-muted)' }}>
+              {searching && <Loader2 size={12} className="animate-spin shrink-0" style={{ color: 'var(--color-primary)' }} />}
+              {treeFilter && !searching && (
+                <button type="button" onClick={clearSearch} className="cursor-pointer" style={{ color: 'var(--color-text-muted)' }} aria-label="Clear search">
                   <X size={12} />
                 </button>
               )}
             </div>
-          </div>
+            {searchError && (
+              <div className="text-[11px] px-1" style={{ color: 'var(--color-error)' }}>{searchError}</div>
+            )}
+          </form>
 
-          {/* Folder Tree */}
+          {/* Search Hits or Folder Tree */}
           <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
-            {treeNodes.length === 0 ? (
+            {searchResult ? (
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between px-1.5 text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                  <span>{searchResult.hits.length} hit(s)</span>
+                  <button type="button" onClick={() => setSearchResult(null)} className="underline cursor-pointer" style={{ color: 'var(--color-primary)' }}>
+                    Back to tree
+                  </button>
+                </div>
+                {searchResult.hint && (
+                  <div className="p-2 rounded-lg text-[11px] border" style={{ borderColor: 'var(--color-warning)', background: 'var(--color-warning-bg)' }}>
+                    {searchResult.hint}
+                  </div>
+                )}
+                {searchResult.hits.map(hit => (
+                  <button
+                    key={`${hit.doc_id}:${hit.snippet_start_line}`}
+                    type="button"
+                    onClick={() => openDocument(hit.doc_id)}
+                    className="w-full text-left p-2 rounded-lg border space-y-1 cursor-pointer hover:border-[var(--color-primary)]"
+                    style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg)' }}
+                  >
+                    <div className="font-medium truncate">{hit.title}</div>
+                    <div className="font-mono text-[10px] truncate" style={{ color: 'var(--color-text-muted)' }}>
+                      {hit.path} · L{hit.snippet_start_line}-{hit.snippet_end_line}
+                    </div>
+                    {hit.snippet && (
+                      <div className="text-[11px] line-clamp-2" style={{ color: 'var(--color-text-secondary)' }}>
+                        {hit.snippet}
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ) : treeNodes.length === 0 ? (
               <div className="py-8 px-3 text-center text-xs space-y-2" style={{ color: 'var(--color-text-muted)' }}>
                 <div>{documents.length === 0 ? 'No documents yet' : 'No matching documents'}</div>
                 {documents.length === 0 && canEdit && (

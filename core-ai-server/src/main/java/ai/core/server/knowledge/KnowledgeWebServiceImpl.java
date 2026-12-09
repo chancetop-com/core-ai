@@ -9,6 +9,7 @@ import ai.core.api.server.knowledge.GetKnowledgeDocumentRequest;
 import ai.core.api.server.knowledge.KnowledgeBaseView;
 import ai.core.api.server.knowledge.KnowledgeDocumentSummaryView;
 import ai.core.api.server.knowledge.KnowledgeDocumentView;
+import ai.core.api.server.knowledge.KnowledgeLinkedDocumentView;
 import ai.core.api.server.knowledge.KnowledgeMemberView;
 import ai.core.api.server.knowledge.KnowledgeRevisionView;
 import ai.core.api.server.knowledge.KnowledgeWebService;
@@ -17,7 +18,12 @@ import ai.core.api.server.knowledge.ListKnowledgeDocumentsRequest;
 import ai.core.api.server.knowledge.ListKnowledgeDocumentsResponse;
 import ai.core.api.server.knowledge.ListKnowledgeMembersResponse;
 import ai.core.api.server.knowledge.ListKnowledgeRevisionsResponse;
+import ai.core.api.server.knowledge.KnowledgeSearchHitView;
 import ai.core.api.server.knowledge.PutKnowledgeMemberRequest;
+import ai.core.api.server.knowledge.ReadKnowledgeRequest;
+import ai.core.api.server.knowledge.ReadKnowledgeResponse;
+import ai.core.api.server.knowledge.SearchKnowledgeRequest;
+import ai.core.api.server.knowledge.SearchKnowledgeResponse;
 import ai.core.api.server.knowledge.TransferKnowledgeBaseOwnerRequest;
 import ai.core.api.server.knowledge.UpdateKnowledgeBaseRequest;
 import ai.core.api.server.knowledge.UpdateKnowledgeDocumentRequest;
@@ -32,6 +38,8 @@ import core.framework.log.ActionLogContext;
 import core.framework.web.WebContext;
 
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 
 /**
  * @author xander
@@ -43,6 +51,8 @@ public class KnowledgeWebServiceImpl implements KnowledgeWebService {
     KnowledgeBaseService baseService;
     @Inject
     KnowledgeDocumentService documentService;
+    @Inject
+    KnowledgeSearchService searchService;
 
     @Override
     @PermissionsRequired(PermissionCodes.KNOWLEDGE_MANAGE)
@@ -55,8 +65,10 @@ public class KnowledgeWebServiceImpl implements KnowledgeWebService {
     @Override
     @PermissionsRequired(PermissionCodes.KNOWLEDGE_VIEW)
     public ListKnowledgeBasesResponse listBases() {
+        var accesses = baseService.list(userId(), channel());
+        var pinned = searchService.pinnedPaths(accesses.stream().map(access -> access.base().id).toList());
         var response = new ListKnowledgeBasesResponse();
-        response.bases = baseService.list(userId(), channel()).stream().map(this::baseView).toList();
+        response.bases = accesses.stream().map(access -> baseView(access, pinned)).toList();
         return response;
     }
 
@@ -185,6 +197,88 @@ public class KnowledgeWebServiceImpl implements KnowledgeWebService {
         return response;
     }
 
+    @Override
+    @PermissionsRequired(PermissionCodes.KNOWLEDGE_VIEW)
+    public SearchKnowledgeResponse search(String kbId, SearchKnowledgeRequest request) {
+        var userId = userId();
+        var result = searchService.search(new KnowledgeSearchService.SearchRequest(userId, List.of(kbId), request.query, request.prefix,
+            request.excludeDocId, request.limit, channel(), null, null));
+        var response = new SearchKnowledgeResponse();
+        response.query = result.query();
+        response.parsedTerms = result.parsedTerms();
+        response.hits = result.ranked().hits().stream().map(this::hitView).toList();
+        response.weakMatch = result.ranked().weakMatch();
+        response.bestCoverage = result.ranked().bestCoverage();
+        response.hint = result.ranked().hint();
+        return response;
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.KNOWLEDGE_VIEW)
+    public ReadKnowledgeResponse read(String kbId, ReadKnowledgeRequest request) {
+        var userId = userId();
+        var result = searchService.read(new KnowledgeSearchService.ReadRequest(userId, kbId, request.docId, request.path, request.version,
+            request.startLine, request.maxLines, channel(), false));
+        var doc = result.document();
+        var slice = result.slice();
+        var response = new ReadKnowledgeResponse();
+        response.kbId = result.kbId();
+        response.docId = doc.id;
+        response.path = result.path();
+        response.title = result.title();
+        response.docVersion = result.version();
+        response.currentVersion = doc.version;
+        response.managedBy = doc.managedBy;
+        response.untrusted = KnowledgeValues.MANAGED_EXTERNAL.equals(doc.managedBy);
+        response.sourceUrl = doc.sourceUrl;
+        response.stale = stale(doc.staleAfter);
+        response.staleAfter = doc.staleAfter;
+        response.verifiedAt = doc.verifiedAt;
+        response.startLine = slice.startLine();
+        response.endLine = slice.endLine();
+        response.totalLines = slice.totalLines();
+        response.nextStartLine = slice.nextStartLine();
+        response.content = String.join("\n", slice.lines());
+        response.citation = KnowledgeSearchService.citation(result.kbId(), doc.id, result.version(), slice.startLine(),
+            Math.max(slice.startLine(), slice.endLine()));
+        response.links = result.links().stream().map(this::linkedView).toList();
+        return response;
+    }
+
+    private KnowledgeLinkedDocumentView linkedView(KnowledgeSearchService.LinkedDocument link) {
+        var view = new KnowledgeLinkedDocumentView();
+        view.docId = link.docId();
+        view.path = link.path();
+        view.title = link.title();
+        return view;
+    }
+
+    private KnowledgeSearchHitView hitView(KnowledgeSearchRanker.Hit hit) {
+        var candidate = hit.candidate();
+        var view = new KnowledgeSearchHitView();
+        view.kbId = candidate.kbId();
+        view.docId = candidate.documentId();
+        view.path = candidate.path();
+        view.title = candidate.title();
+        view.docVersion = candidate.version();
+        view.headingPath = candidate.headingPath();
+        view.snippet = hit.snippet();
+        view.snippetStartLine = hit.snippetStartLine();
+        view.snippetEndLine = hit.snippetEndLine();
+        view.sectionStartLine = candidate.startLine();
+        view.sectionEndLine = candidate.endLine();
+        view.score = hit.score();
+        view.coverage = hit.coverage();
+        view.managedBy = candidate.managedBy();
+        view.pinned = candidate.pinned();
+        view.stale = stale(candidate.staleAfter());
+        view.staleAfter = candidate.staleAfter();
+        view.verifiedAt = candidate.verifiedAt();
+        view.citation = KnowledgeSearchService.citation(candidate.kbId(), candidate.documentId(), candidate.version(),
+            hit.snippetStartLine(), hit.snippetEndLine());
+        return view;
+    }
+
     private String userId() {
         var userId = AuthContext.userId(webContext);
         ActionLogContext.put("user_id", userId);
@@ -193,6 +287,12 @@ public class KnowledgeWebServiceImpl implements KnowledgeWebService {
 
     private KnowledgeChannel channel() {
         return KnowledgeChannel.of(webContext.request());
+    }
+
+    private KnowledgeBaseView baseView(KnowledgeBaseService.Access access, Map<String, List<String>> pinned) {
+        var view = baseView(access);
+        view.pinnedPaths = pinned.getOrDefault(access.base().id, List.of());
+        return view;
     }
 
     private KnowledgeBaseView baseView(KnowledgeBaseService.Access access) {

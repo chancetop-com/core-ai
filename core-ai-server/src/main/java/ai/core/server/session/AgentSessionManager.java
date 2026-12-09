@@ -159,12 +159,14 @@ public class AgentSessionManager {
         CallerContexts.attach(context, userStore, userId);
         var sandboxOn = sandboxService.isSandboxEnabled(null);
         var toolRegistry = datasetHelper().buildSessionToolRegistry(effectiveConfig, sessionId, scheduledTaskStore);
+        var knowledgeScope = SessionKnowledgeHelper.attachTools(toolRegistry, effectiveConfig, userId, sessionId, null);
         var sessionDatasetConfig = datasetHelper().sessionDatasetConfig(effectiveConfig);
         var extraVars = datasetHelper().buildExtraVars(effectiveConfig, sessionDatasetConfig);
         var agent = subAgentManager().buildAgent(new SessionSubAgentManager.BuildAgentParams(
                 effectiveConfig, toolRegistry, context, null, extraVars, null,
                 sandboxOn ? List.of(new SandboxLifecycle(fileService, artifactSetup.createChatSessionSink(sessionId), publicUrlConfiguration, sandboxService.attachmentRepository())) : null,
                 null, SessionSubAgentManager.channelInject(effectiveConfig)));
+        SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         var session = new InProcessAgentSession(sessionId, agent, true, new InMemoryToolPermissionStore());
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
         SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher));
@@ -197,6 +199,7 @@ public class AgentSessionManager {
             if (overrides.systemPrompt != null) config.systemPrompt = overrides.systemPrompt;
             if (overrides.maxTurns != null) config.maxTurns = overrides.maxTurns;
             if (overrides.channelType != null) config.channelType = overrides.channelType;
+            if (overrides.knowledgeBaseIds != null) config.knowledgeBaseIds = overrides.knowledgeBaseIds;
         }
         var sessionId = UUID.randomUUID().toString();
         var datasetConfig = sessionAgentHelper.resolveDatasetConfig(executableDefinition, config, overrides);
@@ -205,8 +208,7 @@ public class AgentSessionManager {
         claimForStartup(sessionId, userId);
         var buildResult = SessionStartupSteps.registerAndRun(registration, WorkspacePolicy.of(executableDefinition.sandboxConfig, sandboxService),
                 sessionRegistry, () -> abortStartup(sessionId, userId), () -> buildAgentForDefinition(executableDefinition, sessionId, userId, config, datasetConfig));
-        var agent = buildResult.agent;
-        var session = new InProcessAgentSession(sessionId, agent, true, new InMemoryToolPermissionStore());
+        var session = new InProcessAgentSession(sessionId, buildResult.agent, true, new InMemoryToolPermissionStore());
         buildResult.sessionRef[0] = session;
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
         SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher));
@@ -221,10 +223,7 @@ public class AgentSessionManager {
             abortSessionCreation(sessionId);
             throw e;
         }
-        return new SessionCreationResult(sessionId,
-                IdLists.clean(loadedSubAgentIds),
-                IdLists.clean(loadedSkillIds),
-                executableDefinition);
+        return new SessionCreationResult(sessionId, IdLists.clean(loadedSubAgentIds), IdLists.clean(loadedSkillIds), executableDefinition);
     }
 
     private AgentBuildResult buildAgentForDefinition(AgentDefinition definition, String sessionId, String userId,
@@ -237,6 +236,7 @@ public class AgentSessionManager {
         });
         var toolRegistry = subAgentManager().resolveTopLevelToolsToRegistry(definition, sessionId, userId);
         datasetHelper().addDatasetToolsToRegistry(toolRegistry, datasetConfig, definition.id, sessionId);
+        var knowledgeScope = SessionKnowledgeHelper.attachTools(toolRegistry, config, userId, sessionId, definition.id);
         var extraVars = datasetHelper().buildExtraVars(config, datasetConfig);
         var context = new SessionContextBuilder(artifactSetup, fileService, publicUrlConfiguration, systemSettingsService, sessionAgentHelper.mediaProvider, apiUserQuotaService).withDecisionProvider(sessionAgentHelper.decisionProvider).withMediaStore(sessionMediaStore).withAsyncTaskManager(asyncTaskManager()).withBackgroundTaskStore(backgroundTaskStore()).build(sessionId, userId, SandboxSubagentOutputSinkFactory.of(sandboxService, sessionId));
         var caller = CallerContexts.attach(context, userStore, userId);
@@ -251,6 +251,7 @@ public class AgentSessionManager {
                 sandboxOn ? List.of(new SandboxLifecycle(fileService, artifactSetup.createChatSessionSink(sessionId), publicUrlConfiguration, sandboxService.attachmentRepository())) : null,
                 memoryInject, SessionSubAgentManager.channelInject(config)));
         agent.addLifecycle(new SessionMcpReadinessLifecycle(sandboxService, sessionId, eventPublisher));
+        SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         return new AgentBuildResult(agent, sessionRef);
     }
 

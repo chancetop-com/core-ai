@@ -1,7 +1,7 @@
 # Core AI Server 知识层（Knowledge Base）V1 技术设计
 
-- **文档版本**：v0.9（2026-12-09，定稿 UI 架构与评估指标展示：留在 `Registry` 下并自动收起图标栏、单工作区原地所见即所得/源码切换编辑、双层知识评估漏斗与诊断面板、Chat/Agent 闭环嵌入）
-- **状态**：Tech Design（定稿，Phase 1 实施中）
+- **文档版本**：v0.10（2026-12-09，定稿四层渐进披露检索契约 L0–L3：自动摘要 L1 索引、诚实 AND 优先原词 `grep`、阅读时文内互链解析；同步 Phase 1–2 落地状态）
+- **状态**：Tech Design（Phase 1 & Phase 2 已实现，Phase 3 待实施）
 - **适用模块**：`core-ai-api`、`core-ai-server-db-migration`、`core-ai-server`、`core-ai-cli`、`core-ai-frontend`
 - **目标读者**：
   - **产品 / 业务 / 评审人**：读 **§0–§4**（约 5 分钟），即可完整理解并向他人复述整套设计与治理方式；
@@ -213,7 +213,7 @@ flowchart LR
 | **内容接入** | UI 直接编辑 + **粘贴自动转 Markdown**；`batch-upsert` 纯 JSON 批量接口（带 `source_version` 防回滚）+ **`core-ai-cli knowledge sync`**（覆盖 Git CI 与官网快照同步）；**业务流程与 Agent/Skill 用途手册**按 §0.4 的路径约定人工维护，手册按注册名关联注册表 | 平台 Agent/Skill 元数据的静态复制镜像（版本/工具/权限改由 `core-ai-cli agent/skill/catalog` 实时查）、在线爬虫/SSRF、ZIP 解压、PDF/DOCX 转换、异步导入队列、OKF Frontmatter 双向解析 |
 | **消费入口** | **Server 进程内 4 工具**（交互式 Chat Agent，0 Pod）+ **`core-ai-cli knowledge`**（覆盖 Codex / AGY / Claude Code 与 CI，复用 `HubCredentialResolver`） | HTTP MCP Server（V2 仅在需接入无 Shell 纯云端客户端时再薄包）；Run / Schedule / Webhook / Workflow / SubAgent / Hub / 公开分享（V1 遇知识挂载显式 Fail-Closed）；外部 `api` 用户（`ctk_/cmk_`）访问 |
 | **协作与审批** | `owner / EDITOR` 直编 `NATIVE` 立即生效（留修订）+ 一键「确认有效 Verify」；`proposals` 专供局部 Patch/追加 | 人类改一句也要走审批、`CONFLICT_ALERT` 状态机、后台定时 Distiller、自动把 Knowledge 转成 Skill |
-| **检索与工具** | PG 原生 `tsvector` + 独立词表 `ILIKE` SQL 内排序 + **按页去重**；明确「具体路径优先覆盖通则」 | 向量/Embedding/Rerank、正则模式、`mode(terms\|phrase)` 冗余开关、`attributes` 复杂过滤 |
+| **检索与工具** | **四层渐进披露（L0–L3）**：L0 `Pinned` 动态常驻 → L1 自动摘要目录索引（`ls`，≤ 200 篇全量展示、超 200 篇顶层目录聚合）→ L2 诚实原词 `grep`（零停用词/2-gram 魔数，AND 优先 + 仅 0 命中回退 OR + 按文档去重）→ L3 精确行号 `read` + 文内互链解析；明确「具体路径优先覆盖通则」 | 向量/Embedding/Rerank、人工停用词表与 CJK 2-gram 暴力切词、正则模式、`mode(terms\|phrase)` 冗余开关、`attributes` 复杂过滤 |
 | **权限与安全** | `kb_members` + `allow_cli_access` 高敏空间隔离 + 空间硬删；每轮/每次 CLI 请求实时鉴权（仅认内部用户）；**撤权封存旧会话**；`EXTERNAL` 防注入包裹（保护 Server 与本地 Shell Agent） | 文档级 ACL、企业用户组同步 |
 | **度量与前端** | `search_logs`（区分 `server_chat` / `cli`）+ `documents` 轻量计数 + Phase 4 按天聚合表 `doc_usage_daily`（L1→L4 漏斗与 Papercuts）；`Registry` 下自动收起图标栏的单屏工作区（原地所见即所得/源码切换、待处理、评估与洞察、空间设置）+ Chat 引用抽屉/内联审批 + AgentEditor 绑定 | 独立检索测试台、复杂通用三方合并编辑器、多维度自定义 BI 拖拽报表 |
 
@@ -406,26 +406,33 @@ CREATE TABLE knowledge.search_logs (
 CREATE INDEX ix_kb_search_logs_time ON knowledge.search_logs (created_at);
 ```
 
-### 6.2 工具、检索与 `core-ai-cli` 硬契约
+### 6.2 工具、检索与 `core-ai-cli` 硬契约（四层渐进披露 L0–L3）
 
-1. **独立切词器 `KnowledgeSearchTerms`**：不复用 `SessionSearchTerms`（会删 `"not"` / `"没有"` 破坏规则与禁语检索）。保留全部否定/约束词；中文连续串切 2-gram（保留 3–4 字词），上限 12 词。
-2. **`grep` 检索契约（Server 工具与 CLI 共用底层 `KnowledgeSearchService`）**：
-   - `query` 明确为空格分隔关键词（无 `mode` 开关），响应回显 `parsed_terms` 与零命中 `hint`；
-   - SQL 层按实时鉴权后的 `kb_id` + `status = 'PUBLISHED'` + `starts_with(d.path, ?)` 过滤，独立只读事务设 `SET LOCAL statement_timeout = 3000`；
-   - **默认按文档去重（`DISTINCT ON` / 窗口函数保留每篇最高分段落）**，支持可选 `exclude_doc_id`，再按 `hit_terms DESC, tsv_rank DESC, title_hit DESC, pinned DESC, updated_at DESC LIMIT ?`（`limit <= 20`）；
-   - 每条命中**直接返回精确 `snippet_start_line` / `snippet_end_line` 与 `doc_version`**，附 `managed_by`、`verified_at` 与 `[STALE]` 标记。
-3. **`read` 契约**：接受 `doc_id` 或 `path` + 可选 `version`（支持读 `document_revisions` 历史版）+ `start_line / max_lines`，回显同一 `doc_version` 与带行号正文（单次 ≤ 16,000 字符，附 `next_start_line`）；若为 `EXTERNAL` 文档，外层统一包裹 `[EXTERNAL_UNTRUSTED_CONTENT]` 边界（**同时保护 Server Agent 与拥有本机 Shell 权限的 Codex / AGY / Claude Code**）。
-4. **`propose` 契约**：仅对有写/提议权限的调用者与 `NATIVE` 文档开放（Server Chat 需同时满足挂载配置 `allowPropose = true`；CLI 需空间 `allow_cli_access = true` 且调用者具备 `EDITOR / ADMIN / owner` 或空间显式开启成员提议）；仅支持 `CREATE` / `APPEND` / `REPLACE_SECTION`，**禁止整篇覆写**；审批合入校验 `target_document_id + base_version + status='PUBLISHED'`，且字数缩水 >10% 强制人工二次确认。
-5. **`core-ai-cli knowledge` 命令面**（位于 `core-ai-cli/src/main/java/ai/core/cli/hub/knowledge/`，复用 `HubCommandBase`、`HubCredentialResolver`、`HubClient`、`HubRenderer`）：
+> 设计原则：**不替强模型做自作聪明的词法猜测，也不向弱模型隐藏真相**——用确定性摘要目录做语义路由，用诚实原词 `grep` 做精确查证，把拆词、换词与追链留给模型自己。
+
+1. **L0 必读红线（`KnowledgePinnedLifecycle`）**：每轮构建系统提示前实时重查当前用户仍有权的空间，按 `pinned_priority` 在 `pinned_budget` 内注入已发布的 `Pinned` 文档并标注具体路径覆盖通则；超预算的必读路径以列表显式告知，供模型按需 `read`。
+2. **L1 自动摘要索引（`ls` + `KnowledgeValues.extractSummary`）**：
+   - 文档创建/更新/批量同步时若未显式提供 `summary`，自动从正文首段有效文字确定性提取 ≤ 120 字符摘要（跳过标题、围栏代码块与表格）；
+   - `knowledge_ls` 与 `core-ai-cli knowledge ls` 对 ≤ 200 篇的空间直接返回全量 `path + title + summary` 目录索引，让模型一轮扫目录即可完成同义理解与快速 `NOT_FOUND` 判断；对 > 200 篇的大空间（且未传 `prefix`）先按顶层目录输出篇数分布，引导模型按目录钻取或直接 `grep`。
+3. **L2 诚实原词 `grep`（`KnowledgeSearchTerms` + `KnowledgeSearchService` + `KnowledgeSearchRanker`）**：
+   - **极简原词解析器（零停用词表、零 CJK 2-gram）**：仅做 NFKC 小写、引号短语整体保留、去外围标点，保留全部否定词（`"不要"` / `"禁止"` / `"not"`）与标识符（`refund-assistant`、`/processes/order.md`），最多取 8 词；
+   - **AND 优先、诚实回退**：SQL 层按实时鉴权后的 `kb_id` + `status = 'PUBLISHED'` + `starts_with(d.path, ?)` 过滤，独立只读事务设 `SET LOCAL statement_timeout = 3000`；先查**所有词同时命中**（ASCII 英文词同时匹配 `search_tsv @@ knowledge.build_tsquery(?)` 与 `LIKE`，中文与标识符走 `LIKE` 精确匹配）；仅当严格全词命中为 0 时才回退到任意词命中，并在 `hint` 中如实告知；
+   - **确定性排序与按文档去重**：按命中词数 → 标题/路径（+3）> 章节标题（+2）> 正文（+1）+ 完整短语加分排序；默认按文档去重（第一名文档若存在另一强命中章节可附第 2 段），支持 `exclude_doc_id` 与 `limit <= 20`，返回精确 `snippet_start_line` / `snippet_end_line`、`doc_version`、`coverage`、`citation` 与 `managed_by` / `[STALE]` 标记，并全量记录 `knowledge.search_logs`（区分 `server_chat` / `cli` / `web`）。
+4. **L3 精确行号阅读与文内互链解析（`read`）**：
+   - 接受 `doc_id` 或 `path` + 可选 `version`（支持读 `document_revisions` 历史版）+ `start_line / max_lines`，回显同一 `doc_version` 与带行号正文（单次 ≤ 16,000 字符，附 `next_start_line`）；
+   - 自动解析正文里的站内 Markdown 链接（如 `[退款助手](/agents/refund-assistant.md)`）并批量反查返回 `links`（`doc_id`、`path`、`title`），让模型 1 跳追完“流程 → Agent/Skill 手册”；
+   - 若为 `EXTERNAL` 镜像文档，外层统一包裹 `[EXTERNAL_UNTRUSTED_CONTENT]` 边界（**同时保护 Server Agent 与拥有本机 Shell 权限的 Codex / AGY / Claude Code**）；非 `WEB` 最新版阅读自动累加 `read_count` 与 `last_read_at`。
+5. **`propose` 契约（Phase 3）**：仅对有写/提议权限的调用者与 `NATIVE` 文档开放（Server Chat 需同时满足挂载配置 `allowPropose = true`；CLI 需空间 `allow_cli_access = true` 且调用者具备 `EDITOR / ADMIN / owner` 或空间显式开启成员提议）；仅支持 `CREATE` / `APPEND` / `REPLACE_SECTION`，**禁止整篇覆写**；审批合入校验 `target_document_id + base_version + status='PUBLISHED'`，且字数缩水 >10% 强制人工二次确认。
+6. **`core-ai-cli knowledge` 命令面**（位于 `core-ai-cli/src/main/java/ai/core/cli/hub/knowledge/`，复用 `HubCommandBase`、`HubCredentialResolver`、`HubClient`、`HubRenderer`）：
    - `core-ai-cli knowledge spaces [--json]`：列出有权且 `allow_cli_access = true` 的空间及各空间 `pinned_paths`；
-   - `core-ai-cli knowledge ls <space> [--prefix <dir>] [--json]`；
-   - `core-ai-cli knowledge grep <space> "<keywords>" [--prefix <dir>] [--exclude-doc <id>] [--limit 10] [--json]`；
+   - `core-ai-cli knowledge ls <space> [--prefix <dir>] [--all] [--json]`；
+   - `core-ai-cli knowledge grep <space> "<keywords>" [--prefix <dir>] [--exclude-doc <id>] [--limit 8] [--json]`；
    - `core-ai-cli knowledge read <space> <docId|path> [--version N] [--start-line 1] [--max-lines 200] [--json]`；
-   - `core-ai-cli knowledge propose <space> --mode <create|append|replace_section> ... --reason "..."`；
+   - `core-ai-cli knowledge propose <space> --mode <create|append|replace_section> ... --reason "..."`（Phase 3）；
    - `core-ai-cli knowledge sync <space> <local-dir> [--prefix /docs/] [--source-url-base <url>] [--prune]`（按文件 SHA-256 增量调用 `batch-upsert` + 单调 `source_version`，供 Git CI 与离线脚本同步 `EXTERNAL` 镜像）。
    - 配一份极薄全局 Skill 给本机 Codex / AGY / Claude Code：查线上实时 Agent / Skill / Dataset 走现成 `core-ai-cli agent / skill / catalog / dataset`，查业务流程与规范走 `core-ai-cli knowledge`。
-6. **版本化引用格式**：`kb:<kbId>:<docId>@v<version>#L<start>-L<end>`（前端按 `docId` 渲染标题与跳转链接，规避同路径重建歧义）。
-7. **层级覆盖规则**（写入 Server System Prompt 与 CLI 说明）：同一空间内更具体路径与通用规则同时命中且均有效时，**更具体路径优先**；同级存在未解冲突时须明示用户。
+7. **版本化引用格式**：`kb:<kbId>:<docId>@v<version>#L<start>-L<end>`（前端按 `docId` 与 `version` 渲染可点击角标并在 Chat 右侧 `KnowledgeCitationDrawer` 高亮原文行号，规避同路径重建歧义）。
+8. **层级覆盖规则**（写入 Server System Prompt 与 CLI 说明）：同一空间内更具体路径与通用规则同时命中且均有效时，**更具体路径优先**；同级存在未解冲突时须明示用户。
 
 ### 6.3 安全与数据生命周期硬红线
 

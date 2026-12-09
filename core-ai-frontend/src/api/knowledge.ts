@@ -20,6 +20,7 @@ export interface KnowledgeBaseView {
   default_stale_days?: number;
   status: KnowledgeBaseStatus;
   my_role?: KnowledgeRole;
+  pinned_paths?: string[];
   created_at: string;
   updated_at: string;
 }
@@ -136,6 +137,65 @@ export interface KnowledgeRevisionView {
   source_ref?: string;
   changed_by: string;
   changed_at: string;
+}
+
+export interface KnowledgeSearchHitView {
+  kb_id: string;
+  doc_id: string;
+  path: string;
+  title: string;
+  doc_version: number;
+  heading_path?: string;
+  snippet: string;
+  snippet_start_line: number;
+  snippet_end_line: number;
+  section_start_line: number;
+  section_end_line: number;
+  score: number;
+  coverage: number;
+  managed_by: KnowledgeManagedBy;
+  pinned: boolean;
+  stale: boolean;
+  stale_after?: string;
+  verified_at?: string;
+  citation: string;
+}
+
+export interface SearchKnowledgeResponse {
+  query: string;
+  parsed_terms: string[];
+  hits: KnowledgeSearchHitView[];
+  weak_match: boolean;
+  best_coverage: number;
+  hint?: string;
+}
+
+export interface KnowledgeLinkedDocumentView {
+  doc_id: string;
+  path: string;
+  title: string;
+}
+
+export interface ReadKnowledgeResponse {
+  kb_id: string;
+  doc_id: string;
+  path: string;
+  title: string;
+  doc_version: number;
+  current_version: number;
+  managed_by: KnowledgeManagedBy;
+  untrusted: boolean;
+  source_url?: string;
+  stale: boolean;
+  stale_after?: string;
+  verified_at?: string;
+  start_line: number;
+  end_line: number;
+  total_lines: number;
+  next_start_line?: number;
+  content: string;
+  citation: string;
+  links?: KnowledgeLinkedDocumentView[];
 }
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -263,4 +323,27 @@ export const knowledgeApi = {
     request<{ revisions: KnowledgeRevisionView[] }>(
       `/api/knowledge/bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/revisions`,
     ),
+
+  search: (kbId: string, params: { q: string; prefix?: string; excludeDocId?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    qs.set('q', params.q);
+    if (params.prefix) qs.set('prefix', params.prefix);
+    if (params.excludeDocId) qs.set('exclude_doc_id', params.excludeDocId);
+    if (params.limit !== undefined) qs.set('limit', String(params.limit));
+    return request<SearchKnowledgeResponse>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/search?${qs.toString()}`,
+    );
+  },
+
+  read: (kbId: string, params: { docId?: string; path?: string; version?: number; startLine?: number; maxLines?: number }) => {
+    const qs = new URLSearchParams();
+    if (params.docId) qs.set('doc_id', params.docId);
+    if (params.path) qs.set('path', params.path);
+    if (params.version !== undefined) qs.set('version', String(params.version));
+    if (params.startLine !== undefined) qs.set('start_line', String(params.startLine));
+    if (params.maxLines !== undefined) qs.set('max_lines', String(params.maxLines));
+    return request<ReadKnowledgeResponse>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/read?${qs.toString()}`,
+    );
+  },
 };
