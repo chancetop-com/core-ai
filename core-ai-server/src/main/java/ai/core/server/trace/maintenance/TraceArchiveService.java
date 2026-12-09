@@ -30,7 +30,7 @@ import java.util.zip.GZIPOutputStream;
 
 /**
  * Archives traces older than the retention window to object storage,
- * then deletes the archived traces and their spans from MongoDB.
+ * then deletes the archived traces and their spans from PostgreSQL.
  *
  * @author stephen
  */

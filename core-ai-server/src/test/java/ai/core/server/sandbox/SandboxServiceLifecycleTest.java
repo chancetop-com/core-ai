@@ -182,7 +182,7 @@ class SandboxServiceLifecycleTest {
                 .thenReturn(java.util.Optional.of(attached));
         var snapshotService = mock(SandboxSnapshotService.class);
         when(snapshotService.beginEpoch("session-1"))
-                .thenThrow(new IllegalStateException("mongo unavailable"));
+                .thenThrow(new IllegalStateException("database unavailable"));
         var scheduler = mock(ScheduledExecutorService.class);
         when(scheduler.scheduleAtFixedRate(any(), anyLong(), anyLong(), any())).thenReturn(null);
         var service = new SandboxService(provider, enabledConfig(), null,

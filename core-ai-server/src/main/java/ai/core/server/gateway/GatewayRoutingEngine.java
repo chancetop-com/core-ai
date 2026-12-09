@@ -32,7 +32,7 @@ import static ai.core.server.gateway.GatewaySupport.hasText;
  * @author stephen
  */
 public class GatewayRoutingEngine {
-    // model/provider configs change rarely; short TTL keeps the proxy hot path off Mongo
+    // model/provider configs change rarely; short TTL keeps the proxy hot path off PostgreSQL
     private static final long CACHE_TTL_NANOS = Duration.ofSeconds(5).toNanos();
 
     @Inject

@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Resolves outbound caller headers from the manager user's {@code outbound_caller_headers}
  * config. Config is cached per manager with a short TTL so changes take effect quickly
- * without a per-request Mongo read on every tool call.
+ * without a per-request database read on every tool call.
  *
  * @author stephen
  */

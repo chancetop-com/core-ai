@@ -105,7 +105,7 @@ public class TraceWebServiceImpl implements TraceWebService {
         var filter = parseFilter(request);
         scope.visibility().applyTo(filter, filter.userId);
         filter.offset = Math.max(request.offset == null ? 0 : request.offset, 0);
-        // lower bound matters: limit=0 means "no limit" at the Mongo driver and would bypass the cap
+        // lower bound matters: non-positive limit means "no limit" at the store layer and would bypass the cap
         filter.limit = Math.clamp(request.limit == null ? 20 : request.limit, 1, 200);
         var traces = traceService.list(filter);
         var response = new ListTracesResponse();
@@ -114,8 +114,8 @@ public class TraceWebServiceImpl implements TraceWebService {
         return response;
     }
 
-    // total is best-effort: an unindexable filter combination (e.g. pure text search on dev with notablescan)
-    // must not break the list, so the frontend falls back to prev/next paging on -1
+    // total is best-effort: a failing count query must not break the list,
+    // so the frontend falls back to prev/next paging on -1
     private long countTotal(TraceListFilter filter) {
         try {
             return traceService.count(filter);

@@ -12,8 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The stored day rows already carry avg/max/P90, so the queries re-aggregate those columns exactly the
- * way the Mongo pipelines did: sum the sums, average the averages and take the max of the maxima.
+ * The stored day rows already carry avg/max/P90, so the queries re-aggregate those columns
+ * directly in PostgreSQL: sum the sums, average the averages and take the max of the maxima.
  *
  * @author stephen
  */

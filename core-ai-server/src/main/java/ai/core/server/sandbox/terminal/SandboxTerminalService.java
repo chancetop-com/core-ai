@@ -29,7 +29,7 @@ import java.util.function.Consumer;
  * lifecycle-safe (attach-only, no provider round trip on the owner pod).
  * <p>
  * Depends on narrow functional seams rather than concrete SessionRegistry /
- * SandboxService types so it can be unit-tested without Mongo or Redis;
+ * SandboxService types so it can be unit-tested without PostgreSQL or Redis;
  * production wiring adapts {@code sessionRegistry::requireAccessible} and
  * {@code terminalRuntimeResolver::resolveTerminalRuntime}.
  * <p>

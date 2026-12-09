@@ -354,7 +354,7 @@ public class FileService {
     }
 
     /**
-     * Pre-signed download credential for direct access, or null when content is still in Mongo.
+     * Pre-signed download credential for direct access, or null when content is still stored inline in PostgreSQL.
      */
     public DownloadCredential downloadCredential(FileRecord record) {
         if (record.storagePath == null) return null;
@@ -364,7 +364,7 @@ public class FileService {
     }
 
     /**
-     * Pre-signed download URL for direct browser access, or null when content is still in Mongo.
+     * Pre-signed download URL for direct browser access, or null when content is still stored inline in PostgreSQL.
      */
     public String downloadUrl(FileRecord record) {
         var credential = downloadCredential(record);

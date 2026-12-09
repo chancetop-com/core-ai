@@ -207,7 +207,7 @@ class PgChatSessionStoreTest {
     }
 
     @Test
-    void keepsMongoNullOrdering() {
+    void ordersNullLastMessageAtConsistently() {
         var noMessages = insert("chat", "user-1", "agent-1", null, null);
         var withMessages = insert("chat", "user-1", "agent-1", null, null);
         withMessages.lastMessageAt = ZonedDateTime.now();
@@ -229,11 +229,11 @@ class PgChatSessionStoreTest {
         store.upsert(session);
         assertEquals(1, store.count(new ChatSessionQuery()));
 
-        session.title = "from mongo";
+        session.title = "updated title";
         session.messageCount = 42L;
         store.upsert(session);
         var loaded = store.get(session.id).orElseThrow();
-        assertEquals("from mongo", loaded.title);
+        assertEquals("updated title", loaded.title);
         assertEquals(42L, loaded.messageCount);
     }
 

@@ -96,8 +96,8 @@ public class ServerApp extends App {
     }
 
     /**
-     * PostgreSQL is the only supported store. A leftover Mongo switch must fail loudly instead of
-     * silently running against PostgreSQL with stale expectations.
+     * PostgreSQL is the only supported store. Any unsupported {@code sys.store.mode} value must fail
+     * loudly instead of silently running against PostgreSQL with stale expectations.
      */
     private void verifyStoreMode() {
         var mode = property("sys.store.mode").orElse("pg");

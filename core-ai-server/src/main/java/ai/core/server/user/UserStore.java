@@ -9,9 +9,9 @@ import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
- * User persistence. Reads are explicit methods so callers no longer depend on Mongo filters; writes
- * use a load/mutate/diff patch (Mongo) or a row-locked replace (PostgreSQL) to keep concurrent
- * quota/favorite/last-login updates from clobbering each other.
+ * User persistence backed by PostgreSQL. Reads are explicit methods so callers stay decoupled from
+ * SQL filters; writes use a row-locked replace to keep concurrent quota/favorite/last-login updates
+ * from clobbering each other.
  *
  * @author stephen
  */

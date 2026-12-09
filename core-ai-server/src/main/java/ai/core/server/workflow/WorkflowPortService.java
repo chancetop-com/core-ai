@@ -28,7 +28,7 @@ public class WorkflowPortService {
     public static final String PRIVATE_AGENT_REPLACEMENT_MESSAGE =
         "Private embedded agent is not available — choose a replacement";
 
-    // Parse + validate the envelope without touching Mongo, so it is unit-testable. A bad envelope is a client
+    // Parse + validate the envelope without touching the database, so it is unit-testable. A bad envelope is a client
     // error (400) and no draft is created.
     public static ExportWorkflowResponse parseEnvelope(String content) {
         ExportWorkflowResponse envelope;

@@ -175,9 +175,10 @@ public class InternalApiToolLoader {
     }
 
     /**
-     * One-pass snapshot of every enabled app's services/operations (single Mongo read),
+     * One-pass snapshot of every enabled app's services/operations (single PostgreSQL read),
      * used by the API-Tool Hub catalog. Schemas are pre-built like the tool-loading path.
-     */    public List<ApiAppCatalog> loadCatalog() {
+     */
+    public List<ApiAppCatalog> loadCatalog() {
         if (apiDefinitionService == null) return List.of();
         var apis = apiDefinitionService.loadAll();
         return apis.stream().map(api -> new ApiAppCatalog(api.app, api.baseUrl, api.version, appDescription(api),

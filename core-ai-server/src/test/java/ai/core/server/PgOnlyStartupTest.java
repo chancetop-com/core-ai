@@ -19,15 +19,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Proves that a PostgreSQL deployment never configures the Mongo client: no MongoConfig, no Mongo bean
- * and no Mongo probe are requested during startup. This is the regression guard for P2 runtime
- * decoupling.
+ * Proves that PostgreSQL-only startup never configures any additional external store config
+ * during initialization.
  *
  * @author stephen
  */
-class MongoStartupPathTest {
+class PgOnlyStartupTest {
     @Test
-    void pgModeStartupNeverTouchesMongo() {
+    void pgModeStartupConfiguresNoExternalStore() {
         var app = new PgModeApp();
 
         app.initialize();
@@ -36,13 +35,10 @@ class MongoStartupPathTest {
         }
 
         assertTrue(app.configured.isEmpty(), "pg startup must not configure any external store, configured=" + app.configured);
-        assertTrue(app.beanRequests.stream().noneMatch(type -> "Mongo".equals(type.getSimpleName())),
-            "pg startup must not resolve a Mongo bean, requests=" + app.beanRequests);
     }
 
     private static final class PgModeApp extends ServerApp {
         private final List<Class<?>> configured = new ArrayList<>();
-        private final List<Class<?>> beanRequests = new ArrayList<>();
         private final List<Task> startupTasks = new ArrayList<>();
 
         PgModeApp() {
@@ -72,12 +68,6 @@ class MongoStartupPathTest {
         public <T extends Config> T config(Class<T> configClass) {
             configured.add(configClass);
             throw new AssertionError("unexpected store config in pg mode: " + configClass.getName());
-        }
-
-        @Override
-        public <T> T bean(Class<T> beanClass) {
-            beanRequests.add(beanClass);
-            return super.bean(beanClass);
         }
     }
 }

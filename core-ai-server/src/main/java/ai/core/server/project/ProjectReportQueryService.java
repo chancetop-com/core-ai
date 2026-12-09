@@ -70,7 +70,7 @@ public class ProjectReportQueryService {
         return new ReportStats(unassigned, attributionStore.fileStatsBySubject(projectId));
     }
 
-    // ---- filed: attribution table is the source of truth, paged in Mongo ----
+    // ---- filed: attribution table is the source of truth, paged in PostgreSQL ----
 
     private ReportPage filed(String projectId, ReportFilter filter, int offset, int limit) {
         var rows = attributionStore.filedFiles(projectId, filter.subjectId(), filter.from(), filter.to(), offset, limit);

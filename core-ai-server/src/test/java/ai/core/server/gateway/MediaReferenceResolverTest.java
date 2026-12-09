@@ -177,7 +177,7 @@ class MediaReferenceResolverTest {
         assertTrue(forOpenAI.references().getFirst().b64Json().startsWith("data:image/jpeg;base64,"));
     }
 
-    /** Every Mongo-backed method used by the resolver is overridden, so this needs no database. */
+    /** Every persistence-backed method used by the resolver is overridden, so this needs no database. */
     private static final class StubJobService extends MediaJobService {
         MediaJob job;
         FileRecord record;

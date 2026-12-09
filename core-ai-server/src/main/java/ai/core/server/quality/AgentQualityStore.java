@@ -17,9 +17,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Persistence of publish policy, runs and publication audit. Both store modes are first-class: the agent
- * store already runs on PostgreSQL in deployed environments and on Mongo locally, and a quality gate that
- * only exists on one of them would be bypassed by switching store mode.
+ * Persistence of publish policy, runs and publication audit backed by PostgreSQL alongside the agent store.
  *
  * @author core-ai
  */

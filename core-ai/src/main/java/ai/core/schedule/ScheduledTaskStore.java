@@ -4,7 +4,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
- * Persistence for {@link ScheduledTask}. Server uses a Mongo-backed implementation,
+ * Persistence for {@link ScheduledTask}. Server uses a PostgreSQL-backed implementation,
  * the CLI uses a local file-backed implementation.
  *
  * @author stephen

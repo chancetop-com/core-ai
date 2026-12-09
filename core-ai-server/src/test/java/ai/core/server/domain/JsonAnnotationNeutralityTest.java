@@ -11,14 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * PostgreSQL stores serialize these entities with {@link JsonUtil}, which must keep using the Java
- * field names. This pins that behaviour while the legacy Mongo mapping annotations are removed: the
- * stored JSONB columns must not change.
+ * field and enum constant names so the stored JSONB columns remain stable.
  *
  * @author stephen
  */
 class JsonAnnotationNeutralityTest {
     @Test
-    void entityJsonUsesJavaFieldNamesNotMongoFieldNames() {
+    void entityJsonUsesJavaFieldNames() {
         var user = new User();
         user.id = "u1";
         user.name = "Stephen";
@@ -36,7 +35,7 @@ class JsonAnnotationNeutralityTest {
     }
 
     @Test
-    void enumJsonUsesConstantNamesNotMongoValues() {
+    void enumJsonUsesConstantNames() {
         var notification = new Notification();
         notification.id = "n1";
         notification.type = NotificationType.AGENT_NOTIFICATION;

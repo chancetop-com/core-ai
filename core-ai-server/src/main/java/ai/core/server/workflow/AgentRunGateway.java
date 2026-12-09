@@ -10,7 +10,6 @@ import java.util.List;
  * The seam between an AGENT/LLM node and the existing agent run subsystem. It hides AgentRunner, the agent_runs
  * polling, and the snapshot -> transient AgentDefinition build behind a small contract, so {@link
  * ai.core.server.workflow.executor.AgentExecutor}'s submit/await/collect logic is unit-testable with a fake.
- * The Mongo/AgentRunner-backed implementation lands once the server module compiles.
  *
  * @author Xander
  */

@@ -4,8 +4,8 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
- * Storage-neutral filter for chat session lookups. Only fields that a caller actually filters on are
- * declared here; Mongo and PostgreSQL translate the same query so read paths cannot drift apart.
+ * Filter for chat session lookups. Only fields that a caller actually filters on are
+ * declared here so PostgreSQL read paths share one query contract.
  *
  * @author stephen
  */
@@ -35,6 +35,6 @@ public class ChatSessionQuery {
     public String sortField = "last_message_at";
     public boolean ascending;
     public int offset;
-    /** null or non-positive means no limit; the Mongo store must never receive a sentinel length because core-ng pre-sizes the result list with it */
+    /** null or non-positive means no limit */
     public Integer limit = 100;
 }

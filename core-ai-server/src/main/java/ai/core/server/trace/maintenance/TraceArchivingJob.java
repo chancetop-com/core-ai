@@ -18,7 +18,7 @@ import java.time.format.DateTimeFormatter;
  * Cron trigger that delegates to {@link TaskRunner} so every run produces
  * a persistent {@code background_tasks} record.
  *
- * <p>Wakes on every scheduler tick and decides from the last run recorded in Mongo whether
+ * <p>Wakes on every scheduler tick and decides from the last run recorded in PostgreSQL whether
  * an archive run is due. The interval is read per run, so the value set on the system
  * configuration page applies without a restart.</p>
  *

@@ -77,7 +77,7 @@ public class AgentScheduler {
         try {
             fireClaimed(schedule);
         } catch (Exception e) {
-            // Unexpected failure after claim (Mongo hiccup, runner submit failure): roll back
+            // Unexpected failure after claim (database hiccup, runner submit failure): roll back
             // next_run_at to the original due time so the next tick retries, otherwise this
             // occurrence is silently lost until the next cron time.
             rollbackClaim(schedule, nextRunAt);

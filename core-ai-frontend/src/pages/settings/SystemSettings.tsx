@@ -612,7 +612,7 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
               <h2 className="font-semibold">Trace Archive</h2>
               <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
                 Traces and spans older than the 30-day retention window are archived to private object storage, then
-                deleted from MongoDB so the trace collections stay bounded. The interval controls how often the archive
+                deleted from PostgreSQL so the trace tables stay bounded. The interval controls how often the archive
                 job checks for data that passed the window.
               </p>
             </div>

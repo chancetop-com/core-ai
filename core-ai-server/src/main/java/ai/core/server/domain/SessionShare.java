@@ -6,7 +6,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
- * Holds one share generation per session, using the session as Mongo's immutable key.
+ * Holds one share generation per session, using the session id as the immutable primary key.
  *
  * @author Xander
  */

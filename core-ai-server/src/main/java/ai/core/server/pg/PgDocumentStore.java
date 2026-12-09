@@ -7,9 +7,8 @@ import java.util.Optional;
 import java.util.function.Function;
 
 /**
- * JSONB document store for entities whose fields are mostly read/written as a whole. This is not a
- * Mongo compatibility layer: callers still use explicit SQL for filtering, sorting and aggregation;
- * only the row payload is serialized as JSON.
+ * JSONB document store for entities whose fields are mostly read/written as a whole. Callers still
+ * use explicit SQL for filtering, sorting and aggregation; only the row payload is serialized as JSON.
  *
  * @author stephen
  */

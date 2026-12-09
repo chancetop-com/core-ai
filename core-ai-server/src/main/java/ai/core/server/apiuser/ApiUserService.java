@@ -217,8 +217,6 @@ public class ApiUserService {
     }
 
     private User findByOwnerAndExternalId(String ownerId, String externalId) {
-        // explicit $type predicates are required for the partial unique index to be usable
-        // (MongoDB cannot derive $type from $eq; without them notablescan rejects the query)
         return userStore.findByOwnerAndExternalId(ownerId, externalId).orElse(null);
     }
 

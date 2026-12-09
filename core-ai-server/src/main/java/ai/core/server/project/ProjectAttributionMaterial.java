@@ -16,7 +16,7 @@ import java.util.Set;
  * advance. The cursor is tracked PER TARGET TYPE and only follows the slowest one: the types are
  * collected in batches of different sizes, so on a single cursor the fastest type walks ahead and
  * drags the cursor over the slower type's backlog, which is then never offered again. Pure in-memory
- * logic, unit-testable without Mongo.
+ * logic, unit-testable without a database.
  *
  * @author stephen
  */

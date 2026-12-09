@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Normalizes Mongo id arrays accepted from APIs or older stored documents.
+ * Normalizes id arrays accepted from APIs or older stored documents.
  */
 public final class IdLists {
     public static List<String> clean(List<String> ids) {

@@ -18,7 +18,7 @@ import java.util.Set;
 /**
  * Read side of {@code hub_calls}: the filtered, paged list of hub tool and model executions behind the
  * observability "Hub Calls" page. Every query is anchored to the {@code created_at} window so
- * MongoDB (with {@code notablescan} on) always has an index to scan; the user visibility scope is
+ * PostgreSQL always has an index to scan; the user visibility scope is
  * applied by the caller, not here.
  *
  * @author stephen

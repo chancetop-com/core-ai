@@ -24,7 +24,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 
 /**
- * Drives one claimed run to completion: the spec's continuous ready-queue. Pure of Mongo and DI — its three
+ * Drives one claimed run to completion: the spec's continuous ready-queue. Pure of persistence and DI — its three
  * collaborators (journal, executor, pool) are injected — so the whole drive-to-completion behaviour is
  * unit-testable with fakes. Production wiring lives in {@link WorkflowRunner}.
  *
@@ -166,7 +166,7 @@ public final class WorkflowAdvancer {
     }
 
     // Record the outcome, but only while this worker still holds the lease — once the lease is lost the new owner
-    // has reset our orphaned RUNNING node-run, so a late write here would clobber its view. A transient Mongo
+    // has reset our orphaned RUNNING node-run, so a late write here would clobber its view. A transient database
     // failure on the write is retried a few times so a successful node's COMPLETED result isn't silently lost.
     private static void commit(WorkflowJournal journal, WorkflowRun run, WorkflowNode node, NodeOutcome outcome,
                                BooleanSupplier leaseHeld) {

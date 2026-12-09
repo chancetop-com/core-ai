@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Engine-level proof of the resume-from-node contract: seeding a source run's frozen prefix (everything outside the
- * resume node's forward cone) makes the planner derive the resume node as the only ready node. No Mongo — the
+ * resume node's forward cone) makes the planner derive the resume node as the only ready node. No database — the
  * seeding the service does is exactly "put these terminal facts into RunState", so this validates the core claim.
  *
  * @author Xander

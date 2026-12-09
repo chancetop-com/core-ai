@@ -148,8 +148,7 @@ final class AgentListHelper {
         return agentDefinitionStore.find(query);
     }
 
-    // Mongo cannot use an index for an unanchored case-insensitive regex, so keyword search is rejected by
-    // notablescan. Fetch the index-backed access matches and filter in Java instead, like TraceService does.
+    // Fetch the indexed access matches and apply case-insensitive keyword filtering in Java, like TraceService does.
     List<AgentDefinition> searchAgents(AgentDefinitionQuery query, String keyword, String sortField, String priorityAgentId) {
         var lower = keyword.toLowerCase(Locale.ROOT);
         query.sortField = sortField;

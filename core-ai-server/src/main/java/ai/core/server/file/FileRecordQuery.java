@@ -19,7 +19,7 @@ public class FileRecordQuery {
     /** strict lower bound */
     public ZonedDateTime createdAfter;
 
-    /** Mongo-only: legacy records whose content is still inline */
+    /** legacy records whose base64 content is still stored inline */
     public boolean legacyInlineOnly;
 
     /** list surfaces must not pull legacy base64 payloads */
@@ -29,6 +29,6 @@ public class FileRecordQuery {
     public String sortField = "created_at";
     public boolean ascending;
     public int offset;
-    /** null or non-positive means no limit; the Mongo store must never receive a sentinel length because core-ng pre-sizes the result list with it */
+    /** null or non-positive means no limit */
     public Integer limit = 100;
 }

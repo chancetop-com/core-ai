@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Behaviour every dataset record store must agree on. Implementations decide how to run it: against a
- * mocked core-ng collection, a real Mongo, or a real PostgreSQL.
+ * fake store or a real PostgreSQL.
  *
  * @author stephen
  */

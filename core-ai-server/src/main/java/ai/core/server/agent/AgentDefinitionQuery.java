@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * Storage-neutral agent-definition query. Scopes mirror the visibility rules the API exposes; they
- * are deliberately expressed here instead of leaking Mongo filters into 30+ callers.
+ * are deliberately expressed here instead of leaking SQL predicates into 30+ callers.
  *
  * @author stephen
  */
@@ -39,7 +39,7 @@ public class AgentDefinitionQuery {
     public String sortField = "updated_at";
     public boolean ascending;
     public int offset;
-    /** null or non-positive means no limit; the Mongo store must never receive a sentinel length because core-ng pre-sizes the result list with it */
+    /** null or non-positive means no limit */
     public Integer limit = 1000;
 
     public enum Scope {

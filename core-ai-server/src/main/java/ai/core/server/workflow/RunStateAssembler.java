@@ -11,7 +11,7 @@ import java.util.Set;
 
 /**
  * Projects persisted node-runs at one scope into the engine's {@link RunState} (the durable facts the pure
- * Planner folds). The only bridge from the Mongo journal to the framework-free engine. It pins two mappings:
+ * Planner folds). The only bridge from the PostgreSQL journal to the framework-free engine. It pins two mappings:
  * NodeRunStatus -> NodeFactStatus (FAILED_RETRYABLE/WAITING) and chosen_edge_ids -> NORMAL/BRANCH.
  *
  * @author Xander

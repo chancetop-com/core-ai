@@ -16,7 +16,7 @@ import java.nio.file.Path;
 import java.util.Base64;
 
 /**
- * Migrates legacy Mongo base64 file content to object storage.
+ * Migrates legacy inline base64 file content stored in PostgreSQL to object storage.
  * Runs periodically; records without a storage_path are processed in small batches
  * and both read paths stay available until the batch finishes, so no downtime is needed.
  *

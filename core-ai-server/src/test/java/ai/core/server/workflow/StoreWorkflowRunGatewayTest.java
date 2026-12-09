@@ -16,7 +16,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-class MongoWorkflowRunGatewayTest {
+class StoreWorkflowRunGatewayTest {
     @Test
     void nestedPinnedRunRejectsPreviouslyPublishedUnsafeVersionBeforeInsert() {
         var version = new WorkflowPublishedVersion();

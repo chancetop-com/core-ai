@@ -12,8 +12,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The aggregation half of {@link PgTraceStore}. Mongo pushes raw values and computes P90 in Java; here
- * percentile_disc does the same nearest-rank P90 in SQL, and count(distinct) replaces the pushed set.
+ * The aggregation half of {@link PgTraceStore}. Uses PostgreSQL {@code percentile_disc} for
+ * nearest-rank P90 in SQL and {@code count(distinct)} for distinct session/entity counts.
  *
  * @author stephen
  */
@@ -258,7 +258,7 @@ public class PgTraceAnalytics {
     private String firstExpression(TraceAggregation aggregation) {
         if (aggregation.firstField == null) return "NULL";
         var column = aggregation.firstField == TraceAggregation.FirstField.TRACE_ID ? "trace_id" : "agent_name";
-        // Mongo sorts by started_at before grouping; the array_agg ordering does the same in one pass
+        // array_agg ordered by started_at picks the latest value per group in one pass
         return aggregation.latestFirst
             ? "(array_agg(" + column + " ORDER BY started_at DESC))[1]"
             : "min(" + column + ")";

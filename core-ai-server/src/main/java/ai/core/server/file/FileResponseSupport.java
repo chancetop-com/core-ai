@@ -8,7 +8,7 @@ import core.framework.web.Response;
 
 /**
  * Builds the download response for a file record: 307 redirect to the pre-signed object storage URL
- * when the content was migrated, otherwise the legacy Mongo base64 payload.
+ * when the content was migrated, otherwise the legacy inline base64 payload.
  *
  * @author stephen
  */

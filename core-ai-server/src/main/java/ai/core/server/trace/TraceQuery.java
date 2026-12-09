@@ -4,8 +4,7 @@ import java.time.ZonedDateTime;
 import java.util.List;
 
 /**
- * Typed trace lookup criteria. Both stores translate this to their own query dialect, so callers do
- * not need to know whether the trace lives in Mongo or PostgreSQL.
+ * Typed trace lookup criteria translated into SQL predicates by {@link PgTraceStore}.
  *
  * @author stephen
  */

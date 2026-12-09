@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Exercises SandboxTerminalService's authorization/resolution/ticket-minting
  * path via the narrow functional seams (SessionAccessChecker/TerminalRuntimeResolver)
- * instead of real Mongo/Redis collaborators.
+ * instead of real PostgreSQL/Redis collaborators.
  *
  * @author xander
  */

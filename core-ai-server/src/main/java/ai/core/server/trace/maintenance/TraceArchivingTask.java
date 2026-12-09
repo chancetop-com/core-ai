@@ -9,7 +9,7 @@ import java.time.ZoneId;
 
 /**
  * Archives traces older than the retention window to object storage
- * and deletes them from MongoDB.
+ * and deletes them from PostgreSQL.
  *
  * <p>Cutoff date = today - retentionDays. The job derives a taskId per due slot, so at
  * most one pod executes a slot.</p>
@@ -49,10 +49,10 @@ public class TraceArchivingTask extends AbstractTask {
             ctx.setState("UPLOADED");
         }
 
-        // Phase 2: delete archived traces from MongoDB
+        // Phase 2: delete archived traces from PostgreSQL
         // Runs on first execution (just after Phase 1 above) or on retry (when state was already UPLOADED)
         if ("UPLOADED".equals(ctx.state())) {
-            ctx.log("deleting archived traces from MongoDB, cutoff=" + cutoff);
+            ctx.log("deleting archived traces from PostgreSQL, cutoff=" + cutoff);
             archiveService.deleteArchivedTraces(cutoffInstant);
             ctx.log("deletion completed");
             ctx.setState("DELETED");

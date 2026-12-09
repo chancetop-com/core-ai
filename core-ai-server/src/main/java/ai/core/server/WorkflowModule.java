@@ -94,7 +94,7 @@ public class WorkflowModule extends Module {
         bind(WorkflowRunService.class);
         // Pure recovery/fallback: every creation path submits immediately, so this only catches hard crashes
         // (OOM/SIGKILL/node loss) that leave a stale lease — a slow tick is enough. (No shutdown-time DB hand-off:
-        // a Mongo write that late in teardown fails when the codec registry is already gone.)
+        // a database write that late in teardown fails when the connection pool is already closed.)
         schedule().fixedRate("workflow-runner", bind(WorkflowRunnerJob.class), Duration.ofSeconds(60));
     }
 }

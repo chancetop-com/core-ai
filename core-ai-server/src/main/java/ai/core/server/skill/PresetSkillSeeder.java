@@ -16,8 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Idempotent PostgreSQL startup seeder for the seven shipped builtin preset skills. Runs only when
- * sys.store.mode=pg (Mongo deployments continue using SchemaMigrationVPresetSkills). Updates
+ * Idempotent PostgreSQL startup seeder for the seven shipped builtin preset skills. Updates
  * untouched presets via revision CAS when the shipped content digest changes, while preserving
  * admin-edited copies.
  *

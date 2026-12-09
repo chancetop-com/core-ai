@@ -8,7 +8,7 @@ import java.util.Locale;
 /**
  * In-memory search matching and paging for the {@code /api/skills} management list —
  * kept out of {@link SkillService} to stay under the file-length limit. Indexed
- * filters (namespace/source_type) run in Mongo; text/user-id filters match here.
+ * filters (namespace/source_type) run in PostgreSQL; text/user-id filters match here.
  *
  * @author stephen
  */

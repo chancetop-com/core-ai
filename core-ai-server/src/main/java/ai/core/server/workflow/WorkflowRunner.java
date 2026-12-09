@@ -29,9 +29,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Mongo lifecycle around the pure {@link WorkflowAdvancer} drive loop: claim a run with a run-level CAS lease
+ * PostgreSQL lifecycle around the pure {@link WorkflowAdvancer} drive loop: claim a run with a run-level CAS lease
  * (the only cross-replica claim, mirroring AgentScheduler's CAS on next_run_at), keep the lease alive with an
- * independent heartbeat (never gated on node completion, and tolerant of a transient Mongo blip), drive it,
+ * independent heartbeat (never gated on node completion, and tolerant of a transient database blip), drive it,
  * then settle it with a status-guarded conditional update. One run is owned whole by one replica; parallel
  * nodes run in this worker's pool.
  *
@@ -150,7 +150,7 @@ public class WorkflowRunner {
     // Independent of node completion: a slow node must never let the lease expire. Renew only while we still own
     // the run (claimed_by == workerId); if the update matches 0 rows another replica has claimed it, so flag the
     // lease lost — the drive loop then stops dispatching and the runner skips finalization (no phantom execution,
-    // no overwriting the new owner). A transient Mongo failure is NOT treated as lost (one blip is harmless; we
+    // no overwriting the new owner). A transient database failure is NOT treated as lost (one blip is harmless; we
     // retry next tick) — scheduleAtFixedRate would otherwise cancel the task forever if it threw.
     private void renewLease(String runId, AtomicBoolean lostLease) {
         if (lostLease.get()) {
@@ -185,7 +185,7 @@ public class WorkflowRunner {
         }
     }
 
-    // Cross-replica cancel goes through Mongo state, never the in-process pool (which lives on a different pod).
+    // Cross-replica cancel goes through PostgreSQL state, never the in-process pool (which lives on a different pod).
     // A transient read failure must not fail the run — a one-tick miss is harmless, we re-read next iteration.
     private boolean isCancelled(String runId) {
         try {

@@ -41,7 +41,7 @@ public class AgentPortService {
         return view;
     }
 
-    // Parse + validate the envelope without touching Mongo, so it is unit-testable. A bad envelope is a
+    // Parse + validate the envelope without touching the database, so it is unit-testable. A bad envelope is a
     // client error (400) and no draft is created.
     static ExportAgentResponse parseEnvelope(String content) {
         if (Strings.isBlank(content) || "null".equals(content.trim())) {

@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * API key persistence. Kept as an interface so callers do not depend on MongoCollection and the
- * storage can move to PostgreSQL with an explicit key_hash lookup.
+ * API key persistence backed by PostgreSQL with an explicit key_hash lookup. Kept as an interface
+ * so callers stay decoupled from SQL storage details.
  *
  * @author stephen
  */
