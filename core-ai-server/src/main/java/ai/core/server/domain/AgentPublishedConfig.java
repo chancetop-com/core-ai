@@ -48,4 +48,6 @@ public class AgentPublishedConfig {
     public AgentSandboxConfig sandboxConfig;
 
     public List<AgentDatasetConfig> datasetConfig;
+
+    public List<AgentKnowledgeConfig> knowledgeConfig;
 }

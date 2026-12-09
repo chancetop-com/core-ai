@@ -62,6 +62,7 @@ final class AgentPublishDrift {
         if (differs(draft.enableMemory, published.enableMemory)) changed.add("enableMemory");
         if (differsJson(draft.sandboxConfig, published.sandboxConfig)) changed.add("sandboxConfig");
         if (differsJsonList(draft.datasetConfig, published.datasetConfig)) changed.add("datasetConfig");
+        if (differsJsonList(draft.knowledgeConfig, published.knowledgeConfig)) changed.add("knowledgeConfig");
         return List.copyOf(changed);
     }
 

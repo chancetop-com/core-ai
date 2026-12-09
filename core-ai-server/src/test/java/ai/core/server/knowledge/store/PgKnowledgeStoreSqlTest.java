@@ -91,6 +91,40 @@ class PgKnowledgeStoreSqlTest {
     }
 
     @Test
+    void proposalStoreSqlHasNoLiterals() {
+        var db = mock(Database.class);
+        when(db.execute(anyString(), any(Object[].class))).thenReturn(1);
+        when(db.selectOne(anyString(), eq(PgKnowledgeProposalRow.class), any(Object[].class))).thenReturn(Optional.empty());
+        var store = new PgKnowledgeProposalStore();
+        store.database = db;
+        var row = new PgKnowledgeProposalRow();
+        row.id = "p-1";
+        row.kbId = "kb-1";
+        row.patchMode = "APPEND";
+        row.targetPath = "/a.md";
+        row.newText = "body";
+        row.docType = "Note";
+        row.reason = "reason";
+        row.status = "PENDING";
+        row.proposedByUserId = "u-1";
+        row.createdAt = ZonedDateTime.now();
+
+        store.insert(row);
+        store.get("kb-1", "p-1");
+        store.list("kb-1", "PENDING", 20);
+        store.list("kb-1", null, 20);
+        assertTrue(store.transition("kb-1", "p-1", "PENDING",
+            new PgKnowledgeProposalStore.ReviewDecision("APPROVED", "u-1", ZonedDateTime.now(), "ok")));
+        store.attachTargetDocument("kb-1", "p-1", "doc-1");
+
+        var sql = ArgumentCaptor.forClass(String.class);
+        verify(db, atLeastOnce()).execute(sql.capture(), any(Object[].class));
+        verify(db, atLeastOnce()).selectOne(sql.capture(), any(), any(Object[].class));
+        verify(db, atLeastOnce()).select(sql.capture(), any(), any(Object[].class));
+        assertSafe(sql.getAllValues());
+    }
+
+    @Test
     void searchStoreSqlHasNoLiterals() {
         var db = mock(Database.class);
         when(db.beginTransaction()).thenReturn(mock(Transaction.class));

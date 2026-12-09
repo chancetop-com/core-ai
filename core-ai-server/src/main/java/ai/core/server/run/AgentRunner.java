@@ -19,6 +19,7 @@ import ai.core.server.runtime.CapacityExceededException;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.StagedFile;
 import ai.core.server.sandboxhub.RunAgentRegistry;
+import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.skill.SkillService;
 import ai.core.server.util.IdLists;
 import core.framework.inject.Inject;
@@ -70,16 +71,12 @@ public class AgentRunner {
 
     @Inject
     SandboxService sandboxService;
-
     @Inject
     SkillService skillService;
-
     @Inject
     ChannelConfigStore channelConfigStore;
-
     @Inject
     ChannelRegistry channelRegistry;
-
     @Inject
     AgentRunStore agentRunStore;
     @Inject
@@ -132,6 +129,7 @@ public class AgentRunner {
     }
 
     private String run(RunParams params) {
+        SessionKnowledgeHelper.requireNoKnowledgeForRun(params.definition);
         requireTrustedDefinitionSkills(params.definition);
         var resolvedVariables = new HashMap<String, Object>();
         if (params.runtimeVariables != null) {

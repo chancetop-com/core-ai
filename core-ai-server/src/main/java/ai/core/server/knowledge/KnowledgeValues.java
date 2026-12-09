@@ -20,6 +20,13 @@ public final class KnowledgeValues {
     public static final String DOC_ARCHIVED = "ARCHIVED";
     public static final String MANAGED_NATIVE = "NATIVE";
     public static final String MANAGED_EXTERNAL = "EXTERNAL";
+    public static final String PROPOSAL_CREATE = "CREATE";
+    public static final String PROPOSAL_APPEND = "APPEND";
+    public static final String PROPOSAL_REPLACE_SECTION = "REPLACE_SECTION";
+    public static final String PROPOSAL_PENDING = "PENDING";
+    public static final String PROPOSAL_APPROVED = "APPROVED";
+    public static final String PROPOSAL_REJECTED = "REJECTED";
+    public static final String SHRINKAGE_ERROR_CODE = "SHRINKAGE_CONFIRMATION_REQUIRED";
     public static final String DEFAULT_DOC_TYPE = "Note";
     public static final Set<String> DOC_TYPES = Set.of("Process", "Guide", "Rule", "Reference", "Decision", "Note");
     public static final int MAX_PATH_LENGTH = 512;
@@ -123,6 +130,24 @@ public final class KnowledgeValues {
         var value = raw.trim().toUpperCase(Locale.ROOT);
         if (DOC_DRAFT.equals(value) || DOC_PUBLISHED.equals(value)) return value;
         throw new IllegalArgumentException("unsupported document status: " + raw);
+    }
+
+    public static String patchMode(String raw) {
+        if (raw == null || raw.isBlank()) throw new IllegalArgumentException("patch_mode is required");
+        var value = raw.trim().toUpperCase(Locale.ROOT);
+        if (PROPOSAL_CREATE.equals(value) || PROPOSAL_APPEND.equals(value) || PROPOSAL_REPLACE_SECTION.equals(value)) {
+            return value;
+        }
+        throw new IllegalArgumentException("unsupported patch_mode (use CREATE, APPEND or REPLACE_SECTION): " + raw);
+    }
+
+    public static String proposalStatus(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        var value = raw.trim().toUpperCase(Locale.ROOT);
+        if (PROPOSAL_PENDING.equals(value) || PROPOSAL_APPROVED.equals(value) || PROPOSAL_REJECTED.equals(value)) {
+            return value;
+        }
+        throw new IllegalArgumentException("unsupported proposal status: " + raw);
     }
 
     public static String titleFromPath(String path) {

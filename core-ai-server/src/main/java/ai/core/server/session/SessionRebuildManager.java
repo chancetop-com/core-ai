@@ -199,6 +199,7 @@ public class SessionRebuildManager {
         if (meta.loadedSubAgentIds != null && !meta.loadedSubAgentIds.isEmpty()) {
             state.subAgentIds = mergeIds(state.subAgentIds, meta.loadedSubAgentIds);
         }
+        SessionKnowledgeHelper.populateStateFromMeta(state, meta);
     }
     private List<String> mergeIds(List<String> first, List<String> second) {
         var merged = new LinkedHashSet<String>();
@@ -211,6 +212,8 @@ public class SessionRebuildManager {
     }
     public InProcessAgentSession rebuildSession(String sessionId, SessionState state, String callerUserId) {
         if (state.fromAgent && state.agentConfig == null) return null;
+        var effectiveUserId = callerUserId != null && !callerUserId.isBlank() ? callerUserId : state.userId;
+        SessionKnowledgeHelper.requireSessionNotSealed(effectiveUserId, chatMessageService.getSessionMeta(sessionId));
         try {
             if (state.fromAgent && state.agentConfig != null && SessionAgentSnapshotSecurity.isTrusted(state)) {
                 var trustedUserId = SessionAgentSnapshotSecurity.trustedUserId(state, callerUserId);
@@ -243,7 +246,7 @@ public class SessionRebuildManager {
         config.temperature = snapshot.temperature;
         config.reasoningEffort = normalizeThinkingEffort(snapshot.thinkingEffort);
         config.maxTurns = snapshot.maxTurns;
-        if (state != null && state.config != null) config.knowledgeBaseIds = state.config.knowledgeBaseIds;
+        SessionKnowledgeHelper.applySnapshotKnowledge(config, state, snapshot.knowledgeConfig);
         List<AgentDatasetConfig> datasetConfig;
         if (state != null && state.config != null && state.config.datasetConfigs != null && !state.config.datasetConfigs.isEmpty()) {
             datasetConfig = state.config.datasetConfigs.stream().map(entry -> {

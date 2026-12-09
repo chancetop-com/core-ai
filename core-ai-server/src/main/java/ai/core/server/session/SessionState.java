@@ -2,6 +2,7 @@ package ai.core.server.session;
 
 import ai.core.api.server.session.SessionConfig;
 import ai.core.server.domain.AgentDatasetConfig;
+import ai.core.server.domain.AgentKnowledgeConfig;
 import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.ToolRef;
 import core.framework.json.JSON;
@@ -64,6 +65,7 @@ public class SessionState {
         public List<ToolRef> tools;
         public List<String> skillIds;
         public List<AgentDatasetConfig> datasetConfig;
+        public List<AgentKnowledgeConfig> knowledgeConfig;
         public AgentSandboxConfig sandboxConfig;
     }
 }

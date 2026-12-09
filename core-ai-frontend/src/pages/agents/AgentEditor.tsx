@@ -1,12 +1,14 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Save, Trash2, Upload, Play, Copy, Check, Code, Download, FileUp, Maximize2, Minimize2, Square, Loader2, ChevronDown, ChevronRight, X, Wrench, Search, Link, Trash, Users, Sparkles, Plus, Database, Braces, SlidersHorizontal, Brain, HelpCircle, History, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Save, Trash2, Upload, Play, Copy, Check, Code, Download, FileUp, Maximize2, Minimize2, Square, Loader2, ChevronDown, ChevronRight, X, Wrench, Search, Link, Trash, Users, Sparkles, Plus, Database, BookOpen, Globe, Lock, Braces, SlidersHorizontal, Brain, HelpCircle, History, AlertTriangle } from 'lucide-react';
 import { api } from '../../api/client';
-import type { AgentDefinition, SandboxConfig, SystemPrompt, AgentRun, AgentRunDetail, ToolRegistryView, ToolRef, SkillDefinition, ApiAppView, ApiServiceView, McpToolInfo, AgentDatasetConfig, GatewayAvailableModel } from '../../api/client';
+import type { AgentDefinition, SandboxConfig, SystemPrompt, AgentRun, AgentRunDetail, ToolRegistryView, ToolRef, SkillDefinition, ApiAppView, ApiServiceView, McpToolInfo, AgentDatasetConfig, AgentKnowledgeConfig, GatewayAvailableModel } from '../../api/client';
+import { knowledgeApi, type KnowledgeBaseView } from '../../api/knowledge';
 import { sessionApi } from '../../api/session';
 import type { SseTextChunkEvent, SseErrorEvent } from '../../api/session';
 import KeyValueVariablesEditor from '../../components/KeyValueVariablesEditor';
 import { useAuth } from '../../api/auth';
+import { useCapabilities } from '../../api/capabilities';
 import { hasPermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
 import { agentVersionApi } from '../../api/comparison';
@@ -25,6 +27,7 @@ const NEW_AGENT_SKELETON: AgentDefinition = {
   created_by: '', status: 'DRAFT', published_at: '', created_at: '', updated_at: '', updated_by: '',
   subagent_ids: [], skill_ids: [],
   dataset_config: [],
+  knowledge_config: [],
   enable_memory: false,
 };
 
@@ -107,6 +110,7 @@ function agentUpdatePayload(agent: AgentDefinition) {
     subagent_ids: agent.subagent_ids,
     skill_ids: agent.skill_ids,
     dataset_config: agent.dataset_config,
+    knowledge_config: agent.knowledge_config,
     sandbox_config: agent.sandbox_config,
     enable_memory: agent.enable_memory,
     system_default: agent.system_default,
@@ -192,6 +196,11 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
   const [datasetSearch, setDatasetSearch] = useState('');
   const [datasetFocused, setDatasetFocused] = useState(false);
   const [datasetsOpen, setDatasetsOpen] = useState(false);
+  const [allKnowledgeBases, setAllKnowledgeBases] = useState<KnowledgeBaseView[]>([]);
+  const [knowledgeLoaded, setKnowledgeLoaded] = useState(false);
+  const [knowledgeSearch, setKnowledgeSearch] = useState('');
+  const [knowledgeFocused, setKnowledgeFocused] = useState(false);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [inputTemplateOpen, setInputTemplateOpen] = useState(false);
   const [variablesOpen, setVariablesOpen] = useState(false);
   const [modelConfigOpen, setModelConfigOpen] = useState(true);
@@ -205,7 +214,10 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
   // When agent loads (edit mode), sync the toggle if multi_modal_model is set
   useEffect(() => {
     if (agent?.multi_modal_model) setShowMultiModalModel(true);
-  }, [agent?.id]);
+    if (agent?.knowledge_config && agent.knowledge_config.length > 0 && !knowledgeLoaded) {
+      void loadKnowledgeBases();
+    }
+  }, [agent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // mcp server tool picker - expand individual MCP servers to select specific tools
   const [mcpServerTools, setMcpServerTools] = useState<Record<string, McpToolInfo[]>>({});
@@ -359,6 +371,33 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
   const visionModels = chatModels.filter(m => m.supportsVision !== false);
 
   const datasetConfig = agent.dataset_config || [];
+  const knowledgeConfig = agent.knowledge_config || [];
+  const isPersonalFork = Boolean((agent as { forked_from?: string }).forked_from);
+  const isPublishedShared = !isPersonalFork && agent.status === 'PUBLISHED';
+
+  const addKnowledgeConfig = (kbId: string) => {
+    const current = agent.knowledge_config || [];
+    if (current.length >= 5 || current.some(c => c.knowledge_base_id === kbId)) return;
+    const entry: AgentKnowledgeConfig = { knowledge_base_id: kbId, allow_propose: false };
+    setAgent({ ...agent, knowledge_config: [...current, entry] } as AgentDefinition);
+    setKnowledgeSearch('');
+  };
+
+  const removeKnowledgeConfig = (kbId: string) => {
+    setAgent({
+      ...agent,
+      knowledge_config: (agent.knowledge_config || []).filter(c => c.knowledge_base_id !== kbId),
+    } as AgentDefinition);
+  };
+
+  const toggleKnowledgePropose = (kbId: string) => {
+    setAgent({
+      ...agent,
+      knowledge_config: (agent.knowledge_config || []).map(c => c.knowledge_base_id === kbId
+        ? { ...c, allow_propose: !c.allow_propose }
+        : c),
+    } as AgentDefinition);
+  };
 
   const addDatasetConfig = (datasetId: string) => {
     const current = agent.dataset_config || [];
@@ -490,6 +529,17 @@ The system prompt should define how this agent behaves, its capabilities, and it
       setDatasetsLoaded(true);
     } catch (e) {
       console.error('Failed to load datasets:', e);
+    }
+  };
+
+  const loadKnowledgeBases = async () => {
+    if (knowledgeLoaded) return;
+    try {
+      const res = await knowledgeApi.listBases();
+      setAllKnowledgeBases((res.bases || []).filter(b => b.status === 'ACTIVE'));
+      setKnowledgeLoaded(true);
+    } catch (e) {
+      console.error('Failed to load knowledge spaces:', e);
     }
   };
 
@@ -656,6 +706,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
           subagent_ids: agent.subagent_ids,
           skill_ids: agent.skill_ids,
           dataset_config: agent.dataset_config,
+          knowledge_config: agent.knowledge_config,
           sandbox_config: agent.sandbox_config,
           enable_memory: agent.enable_memory,
           system_default: agent.system_default,
@@ -1662,6 +1713,131 @@ The system prompt should define how this agent behaves, its capabilities, and it
               </div>
             )}
           </div>
+
+          {/* Knowledge Spaces */}
+          {agent.type !== 'LLM_CALL' && (
+            <div id="agent-section-knowledge" className="rounded-xl border mt-4" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
+              <button
+                type="button"
+                onClick={() => { if (!knowledgeOpen) void loadKnowledgeBases(); setKnowledgeOpen(!knowledgeOpen); }}
+                className="w-full flex items-center justify-between p-4 cursor-pointer">
+                <div className="flex items-center gap-2">
+                  <BookOpen size={16} style={{ color: 'var(--color-primary)' }} />
+                  <span className="font-medium text-sm">Knowledge Spaces <span className="text-xs font-normal" style={{ color: 'var(--color-text-secondary)' }}>(optional, max 5)</span></span>
+                  {knowledgeConfig.length > 0 && (
+                    <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: 'var(--color-primary)', color: '#fff' }}>
+                      {knowledgeConfig.length}
+                    </span>
+                  )}
+                </div>
+                {knowledgeOpen ? <ChevronDown size={16} style={{ color: 'var(--color-text-secondary)' }} /> : <ChevronRight size={16} style={{ color: 'var(--color-text-secondary)' }} />}
+              </button>
+              {knowledgeOpen && (
+                <div className="px-4 pb-4 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                  <p className="text-xs pt-3 mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+                    Mount company knowledge spaces for in-process search, required-reading pinned rules, and line-level citations in interactive Chat sessions.
+                    {!isPersonalFork && ' Shared published agents can only mount PUBLIC knowledge spaces.'}
+                  </p>
+
+                  {knowledgeConfig.length > 0 && (
+                    <div className="space-y-2 mb-3">
+                      {knowledgeConfig.map(cfg => {
+                        const kb = allKnowledgeBases.find(b => b.id === cfg.knowledge_base_id);
+                        const isPrivateOnShared = !isPersonalFork && kb?.visibility === 'PRIVATE';
+                        return (
+                          <div key={cfg.knowledge_base_id} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm flex-wrap"
+                            style={{ background: 'var(--color-bg)', border: `1px solid ${isPrivateOnShared ? 'var(--color-warning)' : 'var(--color-border)'}` }}>
+                            {kb?.visibility === 'PRIVATE'
+                              ? <Lock size={13} style={{ color: 'var(--color-warning)' }} />
+                              : <Globe size={13} style={{ color: 'var(--color-primary)' }} />}
+                            <span className="font-medium flex-1 min-w-0 truncate" style={{ color: 'var(--color-text)' }}>
+                              {kb?.name || cfg.knowledge_base_id}
+                            </span>
+                            {isPrivateOnShared && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded"
+                                style={{ background: 'var(--color-warning-bg)', color: 'var(--color-warning)' }}>
+                                Private — blocks publish
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleKnowledgePropose(cfg.knowledge_base_id)}
+                              className="text-xs px-2 py-0.5 rounded-full border cursor-pointer shrink-0"
+                              style={{
+                                borderColor: cfg.allow_propose ? 'var(--color-primary)' : 'var(--color-border)',
+                                background: cfg.allow_propose ? 'var(--color-primary-bg)' : 'transparent',
+                                color: cfg.allow_propose ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+                              }}
+                              title="Allow agent to submit partial-patch change proposals (editor approves)"
+                            >
+                              {cfg.allow_propose ? 'Propose: ON' : 'Propose: OFF'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeKnowledgeConfig(cfg.knowledge_base_id)}
+                              className="cursor-pointer rounded flex-shrink-0"
+                              style={{ color: 'var(--color-text-secondary)' }}>
+                              <X size={14} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="relative">
+                    <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-sm" style={inputStyle}>
+                      <Search size={14} style={{ color: 'var(--color-text-secondary)', flexShrink: 0 }} />
+                      <input
+                        value={knowledgeSearch}
+                        disabled={knowledgeConfig.length >= 5}
+                        onChange={e => setKnowledgeSearch(e.target.value)}
+                        onFocus={() => { void loadKnowledgeBases(); setKnowledgeFocused(true); }}
+                        onBlur={() => setKnowledgeFocused(false)}
+                        className="flex-1 bg-transparent outline-none text-sm disabled:opacity-50"
+                        placeholder={knowledgeConfig.length >= 5 ? 'Maximum 5 knowledge spaces mounted' : 'Add knowledge space...'}
+                      />
+                    </div>
+                    {(knowledgeFocused || knowledgeSearch) && knowledgeConfig.length < 5 && (
+                      <div className="absolute z-10 mt-1 w-full rounded-lg border shadow-lg overflow-auto"
+                        onMouseDown={e => e.preventDefault()}
+                        style={{ background: 'var(--color-bg)', borderColor: 'var(--color-border)', maxHeight: '220px' }}>
+                        {allKnowledgeBases
+                          .filter(kb => !knowledgeConfig.some(c => c.knowledge_base_id === kb.id))
+                          .filter(kb => !knowledgeSearch || kb.name.toLowerCase().includes(knowledgeSearch.toLowerCase()))
+                          .map(kb => {
+                            const blocked = isPublishedShared && kb.visibility === 'PRIVATE';
+                            const draftOnlyPrivate = !isPersonalFork && !isPublishedShared && kb.visibility === 'PRIVATE';
+                            return (
+                              <button
+                                key={kb.id}
+                                type="button"
+                                disabled={blocked}
+                                onClick={() => addKnowledgeConfig(kb.id)}
+                                className={`w-full px-3 py-2 text-left text-sm flex items-center gap-2 ${blocked ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer hover:bg-[var(--color-bg-tertiary)]'}`}
+                                style={{ borderBottom: '1px solid var(--color-border)' }}>
+                                {kb.visibility === 'PUBLIC'
+                                  ? <Globe size={13} style={{ color: 'var(--color-primary)' }} />
+                                  : <Lock size={13} style={{ color: draftOnlyPrivate ? 'var(--color-warning)' : 'var(--color-text-secondary)' }} />}
+                                <span className="flex-1 truncate" style={{ color: 'var(--color-text)' }}>{kb.name}</span>
+                                <span className="text-[10px]" style={{ color: draftOnlyPrivate ? 'var(--color-warning)' : 'var(--color-text-secondary)' }}>
+                                  {blocked ? 'PRIVATE (cannot publish)' : draftOnlyPrivate ? 'PRIVATE · draft only' : kb.visibility}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        {allKnowledgeBases.filter(kb => !knowledgeConfig.some(c => c.knowledge_base_id === kb.id)).length === 0 && (
+                          <div className="px-3 py-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                            {allKnowledgeBases.length === 0 ? 'No active knowledge spaces available' : 'All accessible spaces added'}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Response Schema - only for LLM_CALL */}
           {agent.type === 'LLM_CALL' && (
@@ -2936,8 +3112,11 @@ function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; agentTyp
 
 function ApiUsagePanel({ agentId, agentType }: { agentId: string; agentType?: string }) {
   const [copied, setCopied] = useState('');
+  const capabilities = useCapabilities();
+  const kafka = capabilities.asyncKafka;
   const isLlmCall = agentType === 'LLM_CALL';
-  const [tab, setTab] = useState<'call' | 'trigger' | 'session'>(isLlmCall ? 'call' : 'trigger');
+  const targetType = isLlmCall ? 'LLM_CALL' : 'AGENT';
+  const [tab, setTab] = useState<'call' | 'trigger' | 'session' | 'kafka'>(isLlmCall ? 'call' : 'trigger');
   const apiKey = localStorage.getItem('apiKey') || '<YOUR_API_KEY>';
   const baseUrl = window.location.origin;
 
@@ -2947,12 +3126,23 @@ function ApiUsagePanel({ agentId, agentType }: { agentId: string; agentType?: st
   -d '{"input": "Hello, what can you do?"}'
 
 # Response:
-# {"output": "...", "token_usage": {"input": 27, "output": 42}, "run_id": "..."}`;
+# {"status": "COMPLETED", "output": "...", "token_usage": {"input": 27, "output": 42}, "run_id": "..."}`;
 
-  const triggerCurl = `curl -X POST '${baseUrl}/api/runs/agent/${agentId}/trigger' \\
+  const triggerCurl = `# 1. Submit durable async invocation (idempotent by request_id)
+curl -X POST '${baseUrl}/api/async/v1/runs' \\
   -H 'Content-Type: application/json' \\
   -H 'Authorization: Bearer ${apiKey}' \\
-  -d '{"input": "Hello, what can you do?"}'`;
+  -d '{
+    "request_id": "req-001",
+    "target_type": "${targetType}",
+    "target_id": "${agentId}",
+    "input": "Hello, what can you do?",
+    "notify_mode": "POLL_ONLY"
+  }'
+
+# 2. Poll authoritative status & result
+curl '${baseUrl}/api/async/v1/runs/<RUN_ID>' \\
+  -H 'Authorization: Bearer ${apiKey}'`;
 
   const sessionCurl = `# 1. Create session
 SESSION_ID=$(curl -s -X POST '${baseUrl}/api/sessions' \\
@@ -2971,31 +3161,78 @@ curl -X POST "${baseUrl}/api/sessions/$SESSION_ID/messages" \\
   -H 'Authorization: Bearer ${apiKey}' \\
   -d '{"message": "Hello!"}'`;
 
+  const resultTopic = kafka.resultTopic || '<RESULT_TOPIC>';
+  const requestTopic = kafka.requestTopic || '<REQUEST_TOPIC>';
+  const kafkaModeB = kafka.inboundEnabled
+    ? `
+
+# Mode B: Send request directly to Kafka topic (${requestTopic})
+{
+  "schema_version": 1,
+  "command": "SUBMIT",
+  "business_user_id": "<YOUR_BUSINESS_USER_ID>",
+  "request_id": "order-10001-attempt-1",
+  "correlation_id": "order-10001",
+  "target_type": "${targetType}",
+  "target_id": "${agentId}",
+  "input": "Hello, what can you do?"
+}`
+    : '';
+
+  const kafkaSnippet = `# Mode A: Submit via HTTP + receive result on Kafka topic (${resultTopic})
+curl -X POST '${baseUrl}/api/async/v1/runs' \\
+  -H 'Content-Type: application/json' \\
+  -H 'Authorization: Bearer ${apiKey}' \\
+  -d '{
+    "request_id": "order-10001-attempt-1",
+    "correlation_id": "order-10001",
+    "target_type": "${targetType}",
+    "target_id": "${agentId}",
+    "input": "Hello, what can you do?",
+    "notify_mode": "KAFKA"
+  }'${kafkaModeB}
+
+# Consume results from topic: ${resultTopic}
+# Filter records by Kafka Headers (no JSON parse needed):
+#   x-coreai-business-id == "<YOUR_BUSINESS_USER_ID>"
+#   x-coreai-target-id   == "${agentId}"
+# Deduplicate at-least-once deliveries using payload.event_id`;
+
   const handleCopy = (text: string, key: string) => {
     navigator.clipboard.writeText(text);
     setCopied(key);
     setTimeout(() => setCopied(''), 2000);
   };
 
-  const allTabs = [
-    { key: 'call' as const, label: 'Call (Sync)' },
-    { key: 'trigger' as const, label: 'Trigger (Async)' },
-    { key: 'session' as const, label: 'Session (Stream)' },
-  ];
-  const tabs = isLlmCall
-    ? allTabs.filter(t => t.key === 'call')
-    : allTabs.filter(t => t.key !== 'call');
+  const tabs: { key: 'call' | 'trigger' | 'session' | 'kafka'; label: string }[] = isLlmCall
+    ? [
+        { key: 'call', label: 'Call (Sync)' },
+        { key: 'trigger', label: 'Async (HTTP)' },
+        ...(kafka.enabled ? [{ key: 'kafka' as const, label: 'Kafka' }] : []),
+      ]
+    : [
+        { key: 'trigger', label: 'Trigger (Async)' },
+        { key: 'session', label: 'Session (Stream)' },
+        ...(kafka.enabled ? [{ key: 'kafka' as const, label: 'Kafka' }] : []),
+      ];
 
-  const currentCode = tab === 'call' ? callCurl : tab === 'trigger' ? triggerCurl : sessionCurl;
+  const activeTab = tabs.some(t => t.key === tab) ? tab : tabs[0].key;
+  const currentCode = activeTab === 'call'
+    ? callCurl
+    : activeTab === 'trigger'
+      ? triggerCurl
+      : activeTab === 'kafka'
+        ? kafkaSnippet
+        : sessionCurl;
 
   return (
     <div>
       <div className="flex items-center justify-between px-4 py-3">
         <div />
-        <button onClick={() => handleCopy(currentCode, tab)}
+        <button onClick={() => handleCopy(currentCode, activeTab)}
           className="flex items-center gap-1 text-xs px-2 py-1 rounded cursor-pointer"
           style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-tertiary)' }}>
-          {copied === tab ? <><Check size={12} style={{ color: 'var(--color-success)' }} /> Copied</> : <><Copy size={12} /> Copy</>}
+          {copied === activeTab ? <><Check size={12} style={{ color: 'var(--color-success)' }} /> Copied</> : <><Copy size={12} /> Copy</>}
         </button>
       </div>
       <div className="flex border-b" style={{ borderColor: 'var(--color-border)' }}>
@@ -3003,15 +3240,15 @@ curl -X POST "${baseUrl}/api/sessions/$SESSION_ID/messages" \\
           <button key={t.key} onClick={() => setTab(t.key)}
             className="px-4 py-1.5 text-xs font-medium cursor-pointer"
             style={{
-              color: tab === t.key ? 'var(--color-primary)' : 'var(--color-text-secondary)',
-              borderBottom: tab === t.key ? '2px solid var(--color-primary)' : '2px solid transparent',
+              color: activeTab === t.key ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+              borderBottom: activeTab === t.key ? '2px solid var(--color-primary)' : '2px solid transparent',
             }}>
             {t.label}
           </button>
         ))}
       </div>
       <pre className="px-4 py-3 text-xs font-mono overflow-auto whitespace-pre-wrap"
-        style={{ maxHeight: '200px', color: 'var(--color-text-secondary)' }}>
+        style={{ maxHeight: '240px', color: 'var(--color-text-secondary)' }}>
         {currentCode}
       </pre>
     </div>

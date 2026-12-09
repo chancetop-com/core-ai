@@ -11,6 +11,7 @@ import ai.core.server.agenthealth.AgentHealthService;
 import ai.core.server.agenthealth.AgentReferenceTracker;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
+import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.util.IdLists;
 import ai.core.server.user.UserStore;
 import ai.core.server.skill.SkillService;
@@ -115,6 +116,7 @@ public class AgentDefinitionService {
         entity.updatedBy = userId;
 
         requireAccessibleSkills(entity.skillIds, userId);
+        SessionKnowledgeHelper.validateAgentKnowledge(userId, entity.knowledgeConfig);
         agentDefinitionStore.insert(entity);
         notifyCatalogChanged();
         var view = toView(entity);
@@ -132,6 +134,7 @@ public class AgentDefinitionService {
         entity.responseSchema = request.responseSchema;
         entity.sandboxConfig = request.sandboxConfig != null ? AgentViewHelper.fromSandboxConfigView(request.sandboxConfig) : null;
         entity.datasetConfig = AgentViewHelper.toDatasetConfigs(request.datasetConfig);
+        entity.knowledgeConfig = AgentViewHelper.toKnowledgeConfigs(request.knowledgeConfig);
         entity.enableMemory = Boolean.TRUE.equals(request.enableMemory);
     }
 
@@ -313,6 +316,7 @@ public class AgentDefinitionService {
         requireAccessibleSkills(request.skillIds != null ? request.skillIds : entity.skillIds, userId);
 
         AgentUpdateHelper.apply(entity, request, isAdmin(userId));
+        SessionKnowledgeHelper.validateAgentKnowledge(userId, entity.knowledgeConfig);
         entity.updatedAt = ZonedDateTime.now();
         entity.updatedBy = userId;
 
@@ -326,7 +330,6 @@ public class AgentDefinitionService {
         view.health = AgentHealthViewAttachment.health(entity, userId, agentHealthService);
         return view;
     }
-
 
     public AgentDefinitionView publish(String id, String userId) {
         return publishWithOutcome(id, userId, PublishOptions.none()).view();

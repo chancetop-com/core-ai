@@ -1,5 +1,6 @@
 package ai.core.api.server.session;
 
+import ai.core.api.server.agent.AgentKnowledgeConfigView;
 import ai.core.api.server.tool.ToolRefView;
 import core.framework.api.json.Property;
 import core.framework.api.validate.NotNull;
@@ -28,6 +29,9 @@ public class SessionInfo {
 
     @Property(name = "dataset_config")
     public List<DatasetConfigEntry> datasetConfig;
+
+    @Property(name = "knowledge_config")
+    public List<AgentKnowledgeConfigView> knowledgeConfig;
 
     /** durable workspace this session is bound to; null when the session runs in an ephemeral sandbox */
     @Property(name = "workspace_id")

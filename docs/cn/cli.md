@@ -64,6 +64,20 @@ core-ai-cli knowledge read "Engineering Handbook" <doc-id> --version 2 --json
 
 所有读命令均支持 `--json` 输出结构化结果；`grep` 另支持 `--exclude-doc <doc-id>` 排除当前文档（便于查重与内链推荐）。
 
+### 提交局部修改提案（`propose`）
+
+对 `NATIVE` 文档提交 `CREATE` / `APPEND` / `REPLACE_SECTION` 变更提案（禁止整篇覆写，由空间编辑者在 Web UI `Inbox` 审批合入）：
+
+```sh
+# 追加新条款到已有文档
+core-ai-cli knowledge propose "Biz Processes" --mode append --doc /processes/order-refund.md \
+  --base-version 3 --new-text "- 节假日退款顺延至下一工作日" --reason "补充节假日规则"
+
+# 局部精确替换（可用 --old-file / --new-file 从文件读入长文本）
+core-ai-cli knowledge propose "Biz Processes" --mode replace_section --doc <doc-id> \
+  --base-version 3 --heading "Limits" --old-text "30天内退款" --new-text "14天内退款" --reason "更新退款时限"
+```
+
 ### 同步本地文档到知识库（`sync`）
 
 把本地或 Git 仓库里的 Markdown 目录镜像到知识空间，作为只读的 `EXTERNAL` 文档；调用者至少是该空间的 `EDITOR`。

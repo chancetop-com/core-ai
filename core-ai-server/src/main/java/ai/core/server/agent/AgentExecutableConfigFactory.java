@@ -27,6 +27,7 @@ public final class AgentExecutableConfigFactory {
         config.enableMemory = definition.enableMemory;
         config.sandboxConfig = definition.sandboxConfig;
         config.datasetConfig = definition.datasetConfig;
+        config.knowledgeConfig = definition.knowledgeConfig;
         return JSON.fromJSON(AgentPublishedConfig.class, JSON.toJSON(config));
     }
 

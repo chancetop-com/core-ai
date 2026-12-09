@@ -6,6 +6,8 @@ export type KnowledgeRole = 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER';
 export type KnowledgeManagedBy = 'NATIVE' | 'EXTERNAL';
 export type KnowledgeDocStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 export type KnowledgeDocType = 'Process' | 'Guide' | 'Rule' | 'Reference' | 'Decision' | 'Note';
+export type KnowledgeProposalPatchMode = 'CREATE' | 'APPEND' | 'REPLACE_SECTION';
+export type KnowledgeProposalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export const KNOWLEDGE_DOC_TYPES: KnowledgeDocType[] = ['Process', 'Guide', 'Rule', 'Reference', 'Decision', 'Note'];
 
@@ -198,6 +200,51 @@ export interface ReadKnowledgeResponse {
   links?: KnowledgeLinkedDocumentView[];
 }
 
+export interface KnowledgeProposalView {
+  id: string;
+  kb_id: string;
+  patch_mode: KnowledgeProposalPatchMode;
+  target_document_id?: string;
+  target_path: string;
+  base_version?: number;
+  heading_path?: string;
+  old_text?: string;
+  new_text: string;
+  doc_type: string;
+  title?: string;
+  reason: string;
+  evidence_ref?: string;
+  stale_after?: string;
+  status: KnowledgeProposalStatus;
+  proposed_by_user_id: string;
+  session_id?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  review_note?: string;
+  created_at: string;
+}
+
+export interface CreateKnowledgeProposalRequest {
+  patch_mode: KnowledgeProposalPatchMode;
+  target_document_id?: string;
+  target_path?: string;
+  base_version?: number;
+  heading_path?: string;
+  old_text?: string;
+  new_text: string;
+  doc_type?: string;
+  title?: string;
+  reason: string;
+  evidence_ref?: string;
+  stale_after?: string;
+  session_id?: string;
+}
+
+export interface ReviewKnowledgeProposalRequest {
+  review_note?: string;
+  confirm_shrinkage?: boolean;
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: getAuthHeaders(),
@@ -346,4 +393,37 @@ export const knowledgeApi = {
       `/api/knowledge/bases/${encodeURIComponent(kbId)}/read?${qs.toString()}`,
     );
   },
+
+  listProposals: (kbId: string, params?: { status?: KnowledgeProposalStatus; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    const query = qs.toString();
+    return request<{ proposals: KnowledgeProposalView[] }>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/proposals${query ? `?${query}` : ''}`,
+    );
+  },
+
+  getProposal: (kbId: string, proposalId: string) =>
+    request<KnowledgeProposalView>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/proposals/${encodeURIComponent(proposalId)}`,
+    ),
+
+  createProposal: (kbId: string, data: CreateKnowledgeProposalRequest) =>
+    request<KnowledgeProposalView>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/proposals`,
+      { method: 'POST', body: JSON.stringify(data) },
+    ),
+
+  approveProposal: (kbId: string, proposalId: string, data?: ReviewKnowledgeProposalRequest) =>
+    request<KnowledgeProposalView>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/proposals/${encodeURIComponent(proposalId)}/approve`,
+      { method: 'POST', body: JSON.stringify(data ?? {}) },
+    ),
+
+  rejectProposal: (kbId: string, proposalId: string, data?: ReviewKnowledgeProposalRequest) =>
+    request<KnowledgeProposalView>(
+      `/api/knowledge/bases/${encodeURIComponent(kbId)}/proposals/${encodeURIComponent(proposalId)}/reject`,
+      { method: 'POST', body: JSON.stringify(data ?? {}) },
+    ),
 };

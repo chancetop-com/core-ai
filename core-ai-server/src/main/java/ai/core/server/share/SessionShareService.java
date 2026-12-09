@@ -98,6 +98,9 @@ public class SessionShareService {
         int days = request == null || request.expiresInDays == null ? 7 : request.expiresInDays;
         if (!EXPIRY_DAYS.contains(days)) throw new BadRequestException("expiry must be 1, 7 or 30 days");
         var session = requireOwned(sessionId, userId);
+        if (session.knowledgeConfig != null && !session.knowledgeConfig.isEmpty()) {
+            throw new ForbiddenException("sessions with mounted knowledge spaces cannot be shared");
+        }
         requireOwnerPermission(userId, false);
         var existing = shareStore.getBySessionId(sessionId).orElse(null);
         if (active(existing)) return toView(existing);
@@ -163,7 +166,10 @@ public class SessionShareService {
         var share = shareStore.getByToken(token).orElseThrow(SessionShareService::unavailable);
         if (!active(share)) throw unavailable();
         var session = sessionStore.get(share.sessionId).orElseThrow(SessionShareService::unavailable);
-        if (session.deletedAt != null || !Objects.equals(session.userId, share.ownerUserId)) throw unavailable();
+        if (session.deletedAt != null || !Objects.equals(session.userId, share.ownerUserId)
+            || session.knowledgeConfig != null && !session.knowledgeConfig.isEmpty()) {
+            throw unavailable();
+        }
         requireOwnerPermission(share.ownerUserId, true);
         return share;
     }

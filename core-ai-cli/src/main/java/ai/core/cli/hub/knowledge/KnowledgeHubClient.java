@@ -2,8 +2,10 @@ package ai.core.cli.hub.knowledge;
 
 import ai.core.api.server.knowledge.BatchUpsertKnowledgeDocumentsRequest;
 import ai.core.api.server.knowledge.BatchUpsertKnowledgeDocumentsResponse;
+import ai.core.api.server.knowledge.CreateKnowledgeProposalRequest;
 import ai.core.api.server.knowledge.KnowledgeBaseView;
 import ai.core.api.server.knowledge.KnowledgeDocumentSummaryView;
+import ai.core.api.server.knowledge.KnowledgeProposalView;
 import ai.core.api.server.knowledge.ListKnowledgeBasesResponse;
 import ai.core.api.server.knowledge.ListKnowledgeDocumentsResponse;
 import ai.core.api.server.knowledge.ReadKnowledgeResponse;
@@ -81,6 +83,11 @@ public class KnowledgeHubClient {
     public BatchUpsertKnowledgeDocumentsResponse batchUpsert(String kbId, BatchUpsertKnowledgeDocumentsRequest request) {
         var body = apiClient(UPLOAD_TIMEOUT).postRequired("/api/knowledge/bases/" + encode(kbId) + "/documents/batch-upsert", request);
         return JsonUtil.fromJson(BatchUpsertKnowledgeDocumentsResponse.class, body);
+    }
+
+    public KnowledgeProposalView createProposal(String kbId, CreateKnowledgeProposalRequest request) {
+        var body = apiClient(TIMEOUT).postRequired("/api/knowledge/bases/" + encode(kbId) + "/proposals", request);
+        return JsonUtil.fromJson(KnowledgeProposalView.class, body);
     }
 
     public void archive(String kbId, String docId) {

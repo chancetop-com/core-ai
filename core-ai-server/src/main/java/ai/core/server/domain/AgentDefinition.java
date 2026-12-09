@@ -92,6 +92,8 @@ public class AgentDefinition {
 
     public List<AgentDatasetConfig> datasetConfig;
 
+    public List<AgentKnowledgeConfig> knowledgeConfig;
+
     public String forkedFrom;
 
     public ZonedDateTime forkedAt;

@@ -146,6 +146,9 @@ public class AgentDefinitionView {
     @Property(name = "dataset_config")
     public List<AgentDatasetConfigView> datasetConfig;
 
+    @Property(name = "knowledge_config")
+    public List<AgentKnowledgeConfigView> knowledgeConfig;
+
     @Property(name = "favorite")
     public Boolean favorite;
 }

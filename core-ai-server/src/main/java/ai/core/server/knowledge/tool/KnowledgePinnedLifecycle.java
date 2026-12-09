@@ -6,6 +6,7 @@ import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.server.knowledge.KnowledgeChannel;
+import ai.core.server.knowledge.KnowledgeRole;
 import ai.core.server.knowledge.KnowledgeValues;
 import ai.core.server.knowledge.store.PgKnowledgePinnedRow;
 
@@ -71,6 +72,11 @@ public class KnowledgePinnedLifecycle extends AbstractLifecycle {
     }
 
     @Override
+    public boolean inheritInSubagent() {
+        return false;
+    }
+
+    @Override
     public void beforeAgentRun(AtomicReference<String> query, ExecutionContext executionContext) {
         cached.set(null);
     }
@@ -102,9 +108,22 @@ public class KnowledgePinnedLifecycle extends AbstractLifecycle {
             return out.append("\n\nNo knowledge space is currently accessible; tell the user if they ask about company knowledge.").toString();
         }
         out.append("\n\nMounted spaces: ");
+        boolean anyPropose = false;
         for (int i = 0; i < accessible.size(); i++) {
             if (i > 0) out.append(", ");
-            out.append(accessible.get(i).base().name).append(" (id: ").append(accessible.get(i).base().id).append(')');
+            var access = accessible.get(i);
+            var base = access.base();
+            boolean canPropose = scope.canPropose(base.id) && access.role().atLeast(KnowledgeRole.EDITOR);
+            out.append(base.name).append(" (id: ").append(base.id);
+            if (canPropose) {
+                out.append(", propose enabled");
+                anyPropose = true;
+            }
+            out.append(')');
+        }
+        if (anyPropose) {
+            out.append("\n- When the user corrects a fact or asks to record new knowledge in a space with propose enabled, "
+                + "use knowledge_propose (CREATE, APPEND, or REPLACE_SECTION only; never rewrite whole files) and include the returned kb_proposal:<space>:<id> marker in your reply.");
         }
         for (var access : accessible) {
             List<PgKnowledgePinnedRow> pinned;

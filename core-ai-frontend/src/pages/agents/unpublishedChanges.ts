@@ -18,6 +18,7 @@ const FIELD_LABELS: Record<string, string> = {
   enableMemory: 'memory',
   sandboxConfig: 'sandbox config',
   datasetConfig: 'dataset config',
+  knowledgeConfig: 'knowledge spaces',
 };
 
 /** Readable names for the draft fields the server reports as different from the published snapshot. */

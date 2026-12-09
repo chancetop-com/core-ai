@@ -11,7 +11,8 @@ import type { SessionArtifact } from '../../../api/session';
 import type { CardSegment, ChatMessage, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
 import { formatMessageTime, formatMessageTimeFull, getMessageText } from '../utils';
 import { chatSanitizeSchema } from '../markdownSanitizeSchema';
-import { linkifyKnowledgeCitations, parseKnowledgeCitationHref, type KnowledgeCitationRef } from './knowledgeCitations';
+import { extractKnowledgeProposalRefs, linkifyKnowledgeCitations, parseKnowledgeCitationHref, type KnowledgeCitationRef } from './knowledgeCitations';
+import KnowledgeProposalCard from './KnowledgeProposalCard';
 import type { ArtifactSpec } from './artifactTypes';
 import ArtifactCard from './ArtifactCard';
 import AuthedImage from './AuthedImage';
@@ -184,6 +185,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   const hasAttachments = attachments.length > 0;
   const hasRenderableText = textSeg != null && (textSeg.content.trim().length > 0 || generatedVideo != null);
   const msgArtifacts = !readOnly && msg.role === 'agent' ? getMessageArtifacts(msg, sessionArtifacts) : [];
+  const knowledgeProposals = !readOnly && msg.role === 'agent'
+    ? extractKnowledgeProposalRefs(toolsSeg?.tools, textSeg?.content)
+    : [];
 
   // content-visibility: auto skips paint for off-screen elements, but the browser
   // heuristic can incorrectly flag a streaming message as off-screen when its
@@ -249,6 +253,13 @@ export const ChatMessageRow = memo(function ChatMessageRow({
           <div className="mb-3 flex flex-col gap-2">
             {attachNoticeSegs.map((seg, idx) => (
               <SkillAttachNoticeCard key={`${seg.qualifiedName}-${idx}`} segment={seg} />
+            ))}
+          </div>
+        )}
+        {!readOnly && knowledgeProposals.length > 0 && (
+          <div className="mb-3 flex flex-col gap-2">
+            {knowledgeProposals.map(ref => (
+              <KnowledgeProposalCard key={`${ref.kbId}:${ref.proposalId}`} kbId={ref.kbId} proposalId={ref.proposalId} />
             ))}
           </div>
         )}

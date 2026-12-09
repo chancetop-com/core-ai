@@ -1,7 +1,7 @@
 # Core AI Server 知识层（Knowledge Base）V1 技术设计
 
-- **文档版本**：v0.10（2026-12-09，定稿四层渐进披露检索契约 L0–L3：自动摘要 L1 索引、诚实 AND 优先原词 `grep`、阅读时文内互链解析；同步 Phase 1–2 落地状态）
-- **状态**：Tech Design（Phase 1 & Phase 2 已实现，Phase 3 待实施）
+- **文档版本**：v0.11（2026-12-09，完成 Phase 3 提案闭环、Agent 知识库绑定与全量 Fail-Closed 安全防线落地）
+- **状态**：Tech Design（Phase 1–3 已实现，Phase 4 评估洞察与评测待实施）
 - **适用模块**：`core-ai-api`、`core-ai-server-db-migration`、`core-ai-server`、`core-ai-cli`、`core-ai-frontend`
 - **目标读者**：
   - **产品 / 业务 / 评审人**：读 **§0–§4**（约 5 分钟），即可完整理解并向他人复述整套设计与治理方式；
@@ -422,13 +422,13 @@ CREATE INDEX ix_kb_search_logs_time ON knowledge.search_logs (created_at);
    - 接受 `doc_id` 或 `path` + 可选 `version`（支持读 `document_revisions` 历史版）+ `start_line / max_lines`，回显同一 `doc_version` 与带行号正文（单次 ≤ 16,000 字符，附 `next_start_line`）；
    - 自动解析正文里的站内 Markdown 链接（如 `[退款助手](/agents/refund-assistant.md)`）并批量反查返回 `links`（`doc_id`、`path`、`title`），让模型 1 跳追完“流程 → Agent/Skill 手册”；
    - 若为 `EXTERNAL` 镜像文档，外层统一包裹 `[EXTERNAL_UNTRUSTED_CONTENT]` 边界（**同时保护 Server Agent 与拥有本机 Shell 权限的 Codex / AGY / Claude Code**）；非 `WEB` 最新版阅读自动累加 `read_count` 与 `last_read_at`。
-5. **`propose` 契约（Phase 3）**：仅对有写/提议权限的调用者与 `NATIVE` 文档开放（Server Chat 需同时满足挂载配置 `allowPropose = true`；CLI 需空间 `allow_cli_access = true` 且调用者具备 `EDITOR / ADMIN / owner` 或空间显式开启成员提议）；仅支持 `CREATE` / `APPEND` / `REPLACE_SECTION`，**禁止整篇覆写**；审批合入校验 `target_document_id + base_version + status='PUBLISHED'`，且字数缩水 >10% 强制人工二次确认。
+5. **`propose` 契约**：仅对有编辑权（`EDITOR / ADMIN / OWNER`）的调用者与 `NATIVE` 已发布文档开放（Server Chat 需同时满足挂载配置 `allow_propose = true`；CLI 需空间 `allow_cli_access = true`）；仅支持 `CREATE` / `APPEND` / `REPLACE_SECTION`，**禁止整篇覆写**；审批合入校验 `target_document_id + base_version + status='PUBLISHED'`，且字数缩水 >10% 返回 `SHRINKAGE_CONFIRMATION_REQUIRED` 强制人工二次确认。
 6. **`core-ai-cli knowledge` 命令面**（位于 `core-ai-cli/src/main/java/ai/core/cli/hub/knowledge/`，复用 `HubCommandBase`、`HubCredentialResolver`、`HubClient`、`HubRenderer`）：
    - `core-ai-cli knowledge spaces [--json]`：列出有权且 `allow_cli_access = true` 的空间及各空间 `pinned_paths`；
    - `core-ai-cli knowledge ls <space> [--prefix <dir>] [--all] [--json]`；
    - `core-ai-cli knowledge grep <space> "<keywords>" [--prefix <dir>] [--exclude-doc <id>] [--limit 8] [--json]`；
    - `core-ai-cli knowledge read <space> <docId|path> [--version N] [--start-line 1] [--max-lines 200] [--json]`；
-   - `core-ai-cli knowledge propose <space> --mode <create|append|replace_section> ... --reason "..."`（Phase 3）；
+   - `core-ai-cli knowledge propose <space> --mode <create|append|replace_section> ... --reason "..." [--json]`；
    - `core-ai-cli knowledge sync <space> <local-dir> [--prefix /docs/] [--source-url-base <url>] [--prune]`（按文件 SHA-256 增量调用 `batch-upsert` + 单调 `source_version`，供 Git CI 与离线脚本同步 `EXTERNAL` 镜像）。
    - 配一份极薄全局 Skill 给本机 Codex / AGY / Claude Code：查线上实时 Agent / Skill / Dataset 走现成 `core-ai-cli agent / skill / catalog / dataset`，查业务流程与规范走 `core-ai-cli knowledge`。
 7. **版本化引用格式**：`kb:<kbId>:<docId>@v<version>#L<start>-L<end>`（前端按 `docId` 与 `version` 渲染可点击角标并在 Chat 右侧 `KnowledgeCitationDrawer` 高亮原文行号，规避同路径重建歧义）。

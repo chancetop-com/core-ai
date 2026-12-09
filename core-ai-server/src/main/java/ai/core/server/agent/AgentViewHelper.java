@@ -2,6 +2,7 @@ package ai.core.server.agent;
 
 import ai.core.api.server.agent.AgentDatasetConfigView;
 import ai.core.api.server.agent.AgentDefinitionView;
+import ai.core.api.server.agent.AgentKnowledgeConfigView;
 import ai.core.api.server.agent.AgentQualityReceiptView;
 import ai.core.api.server.agent.SandboxConfigView;
 import ai.core.api.server.session.IdName;
@@ -9,6 +10,7 @@ import ai.core.api.server.tool.ToolRefView;
 import ai.core.llm.domain.ReasoningEffort;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.AgentKnowledgeConfig;
 import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.DatasetPermission;
 import ai.core.server.domain.DefinitionType;
@@ -20,6 +22,7 @@ import ai.core.server.util.IdLists;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -92,6 +95,7 @@ final class AgentViewHelper {
         view.updatedAt = entity.updatedAt;
         view.sandboxConfig = toSandboxConfigView(entity.sandboxConfig);
         view.datasetConfig = toDatasetConfigViews(entity.datasetConfig);
+        view.knowledgeConfig = toKnowledgeConfigViews(entity.knowledgeConfig);
         return view;
     }
 
@@ -274,6 +278,30 @@ final class AgentViewHelper {
             view.datasetId = c.datasetId;
             view.permission = c.permission.name();
             view.isOutput = c.isOutput;
+            return view;
+        }).toList();
+    }
+
+    static List<AgentKnowledgeConfig> toKnowledgeConfigs(List<AgentKnowledgeConfigView> views) {
+        if (views == null || views.isEmpty()) return null;
+        var byId = new LinkedHashMap<String, AgentKnowledgeConfig>();
+        for (var v : views) {
+            if (v == null || v.knowledgeBaseId == null || v.knowledgeBaseId.isBlank()) continue;
+            var id = v.knowledgeBaseId.strip();
+            var config = new AgentKnowledgeConfig();
+            config.knowledgeBaseId = id;
+            config.allowPropose = Boolean.TRUE.equals(v.allowPropose);
+            byId.put(id, config);
+        }
+        return byId.isEmpty() ? null : List.copyOf(byId.values());
+    }
+
+    static List<AgentKnowledgeConfigView> toKnowledgeConfigViews(List<AgentKnowledgeConfig> configs) {
+        if (configs == null || configs.isEmpty()) return null;
+        return configs.stream().map(c -> {
+            var view = new AgentKnowledgeConfigView();
+            view.knowledgeBaseId = c.knowledgeBaseId;
+            view.allowPropose = Boolean.TRUE.equals(c.allowPropose);
             return view;
         }).toList();
     }

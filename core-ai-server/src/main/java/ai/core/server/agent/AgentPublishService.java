@@ -8,6 +8,7 @@ import ai.core.server.quality.PublishQualityGate;
 import ai.core.server.quality.QualityGateException;
 import ai.core.server.quality.QualityRunResult;
 import ai.core.server.quality.domain.QualityGateMode;
+import ai.core.server.session.SessionKnowledgeHelper;
 import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
@@ -26,6 +27,7 @@ public class AgentPublishService {
     PublishQualityGate qualityGate;
 
     public AgentPublishResult publish(AgentDefinition entity, String userId, PublishOptions options) {
+        SessionKnowledgeHelper.requireAllPublicForPublish(entity, userId);
         var candidate = qualityGate.buildCandidate(entity);
         if (options.expectedRevision() != null && options.expectedRevision() != candidate.definitionRevision()) {
             throw QualityGateException.stale("Agent 已被修改，请刷新后重新发布。");

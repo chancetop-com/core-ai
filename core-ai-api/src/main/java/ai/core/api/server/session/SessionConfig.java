@@ -1,5 +1,6 @@
 package ai.core.api.server.session;
 
+import ai.core.api.server.agent.AgentKnowledgeConfigView;
 import core.framework.api.json.Property;
 
 import java.util.List;
@@ -46,6 +47,9 @@ public class SessionConfig {
 
     @Property(name = "knowledgeBaseIds")
     public List<String> knowledgeBaseIds;
+
+    @Property(name = "knowledgeConfig")
+    public List<AgentKnowledgeConfigView> knowledgeConfig;
 
     @Property(name = "channelType")
     public String channelType;

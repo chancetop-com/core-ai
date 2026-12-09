@@ -45,7 +45,8 @@ public final class AgentDependencyAccessPolicy {
     public static boolean hasUsablePublishedSubAgent(AgentDefinition definition) {
         return definition != null
             && definition.type == DefinitionType.AGENT
-            && hasUsablePublishedConfig(definition);
+            && hasUsablePublishedConfig(definition)
+            && (definition.publishedConfig.knowledgeConfig == null || definition.publishedConfig.knowledgeConfig.isEmpty());
     }
 
     public static boolean hasUsablePublishedLlmCall(AgentDefinition definition) {

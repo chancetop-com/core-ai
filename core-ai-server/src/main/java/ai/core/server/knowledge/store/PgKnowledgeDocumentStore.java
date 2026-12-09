@@ -79,34 +79,43 @@ public class PgKnowledgeDocumentStore {
 
     public void create(PgKnowledgeDocumentRow row, List<KnowledgeSectionSplitter.Section> sections, String changeNote) {
         try (var transaction = database.beginTransaction()) {
-            database.execute("INSERT INTO " + TABLE + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                            + "?, ?, ?, ?, ?, ?)",
-                    row.id, row.kbId, row.path, row.docType, row.managedBy, row.title, row.summary, row.contentSha256, row.version,
-                    row.sourceVersion, row.sourceUrl, row.sourceRef, row.staleAfter, row.verifiedBy, row.verifiedAt, row.pinned,
-                    row.pinnedPriority, row.status, row.charCount, row.readCount, row.lastReadAt, row.createdBy, row.createdAt,
-                    row.updatedBy, row.updatedAt, row.content);
-            insertRevision(row, changeNote);
-            insertSections(row, sections);
+            createInTransaction(row, sections, changeNote);
             transaction.commit();
         }
     }
 
+    public void createInTransaction(PgKnowledgeDocumentRow row, List<KnowledgeSectionSplitter.Section> sections, String changeNote) {
+        database.execute("INSERT INTO " + TABLE + " (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                        + "?, ?, ?, ?, ?, ?)",
+                row.id, row.kbId, row.path, row.docType, row.managedBy, row.title, row.summary, row.contentSha256, row.version,
+                row.sourceVersion, row.sourceUrl, row.sourceRef, row.staleAfter, row.verifiedBy, row.verifiedAt, row.pinned,
+                row.pinnedPriority, row.status, row.charCount, row.readCount, row.lastReadAt, row.createdBy, row.createdAt,
+                row.updatedBy, row.updatedAt, row.content);
+        insertRevision(row, changeNote);
+        insertSections(row, sections);
+    }
+
     public boolean update(PgKnowledgeDocumentRow row, int expectedVersion, List<KnowledgeSectionSplitter.Section> sections, String changeNote) {
         try (var transaction = database.beginTransaction()) {
-            int updated = database.execute("UPDATE " + TABLE + " SET path = ?, doc_type = ?, title = ?, summary = ?, content = ?, "
-                            + "content_sha256 = ?, version = ?, source_version = ?, source_url = ?, source_ref = ?, stale_after = ?, "
-                            + "pinned = ?, pinned_priority = ?, status = ?, char_count = ?, updated_by = ?, updated_at = ? "
-                            + "WHERE id = ? AND version = ?",
-                    row.path, row.docType, row.title, row.summary, row.content, row.contentSha256, row.version, row.sourceVersion,
-                    row.sourceUrl, row.sourceRef, row.staleAfter, row.pinned, row.pinnedPriority, row.status, row.charCount,
-                    row.updatedBy, row.updatedAt, row.id, expectedVersion);
-            if (updated == 0) return false;
-            insertRevision(row, changeNote);
-            database.execute("DELETE FROM " + SECTIONS + " WHERE document_id = ?", row.id);
-            insertSections(row, sections);
+            if (!updateInTransaction(row, expectedVersion, sections, changeNote)) return false;
             transaction.commit();
             return true;
         }
+    }
+
+    public boolean updateInTransaction(PgKnowledgeDocumentRow row, int expectedVersion, List<KnowledgeSectionSplitter.Section> sections, String changeNote) {
+        int updated = database.execute("UPDATE " + TABLE + " SET path = ?, doc_type = ?, title = ?, summary = ?, content = ?, "
+                        + "content_sha256 = ?, version = ?, source_version = ?, source_url = ?, source_ref = ?, stale_after = ?, "
+                        + "pinned = ?, pinned_priority = ?, status = ?, char_count = ?, updated_by = ?, updated_at = ? "
+                        + "WHERE id = ? AND version = ?",
+                row.path, row.docType, row.title, row.summary, row.content, row.contentSha256, row.version, row.sourceVersion,
+                row.sourceUrl, row.sourceRef, row.staleAfter, row.pinned, row.pinnedPriority, row.status, row.charCount,
+                row.updatedBy, row.updatedAt, row.id, expectedVersion);
+        if (updated == 0) return false;
+        insertRevision(row, changeNote);
+        database.execute("DELETE FROM " + SECTIONS + " WHERE document_id = ?", row.id);
+        insertSections(row, sections);
+        return true;
     }
 
     public void updateVerification(PgKnowledgeDocumentRow row) {

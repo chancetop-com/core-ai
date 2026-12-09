@@ -1,6 +1,7 @@
 package ai.core.server.session;
 
 import ai.core.server.domain.AgentDatasetConfig;
+import ai.core.server.domain.AgentKnowledgeConfig;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.util.IdLists;
@@ -48,6 +49,7 @@ public class SessionRegistry {
         session.loadedSkillIds = new ArrayList<>();
         session.loadedSubAgentIds = new ArrayList<>();
         session.datasetConfig = registration.datasetConfig;
+        session.knowledgeConfig = registration.knowledgeConfig;
         if (workspaceSessionBinder != null) workspaceSessionBinder.bindNewSession(session, workspacePolicy);
         if (chatSessionStore.insertIfAbsent(session)) return session;
         var existing = chatSessionStore.get(registration.sessionId).orElse(null);
@@ -221,5 +223,7 @@ public class SessionRegistry {
     }
 
     public record SessionRegistration(String sessionId, String userId, String agentId, String source,
-                                      String scheduleId, String apiKeyId, List<AgentDatasetConfig> datasetConfig) { }
+                                      String scheduleId, String apiKeyId, List<AgentDatasetConfig> datasetConfig,
+                                      List<AgentKnowledgeConfig> knowledgeConfig) {
+    }
 }

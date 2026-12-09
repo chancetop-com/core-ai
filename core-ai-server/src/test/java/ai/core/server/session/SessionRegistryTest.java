@@ -54,7 +54,7 @@ class SessionRegistryTest {
         datasetConfig.permission = DatasetPermission.WRITE;
         datasetConfig.isOutput = Boolean.TRUE;
         var registration = new SessionRegistry.SessionRegistration(
-                "s-1", "user-1", "agent-1", "a2a", "schedule-1", "key-1", List.of(datasetConfig));
+                "s-1", "user-1", "agent-1", "a2a", "schedule-1", "key-1", List.of(datasetConfig), null);
 
         var created = registry.create(registration);
 
@@ -80,7 +80,7 @@ class SessionRegistryTest {
     void createAcceptsDuplicateOnlyWhenPersistedIdentityMatches() {
         var registry = registry();
         var registration = new SessionRegistry.SessionRegistration(
-                "s-1", "user-1", "agent-1", "chat", null, null, null);
+                "s-1", "user-1", "agent-1", "chat", null, null, null, null);
         var existing = session("s-1", "user-1", "agent-1");
         existing.source = "chat";
         when(store(registry).insertIfAbsent(any(ChatSession.class))).thenReturn(Boolean.FALSE);
@@ -93,7 +93,7 @@ class SessionRegistryTest {
     void createRejectsDuplicateWithDifferentIdentity() {
         var registry = registry();
         var registration = new SessionRegistry.SessionRegistration(
-                "s-1", "user-1", "agent-1", "chat", null, null, null);
+                "s-1", "user-1", "agent-1", "chat", null, null, null, null);
         when(store(registry).insertIfAbsent(any(ChatSession.class))).thenReturn(Boolean.FALSE);
         when(store(registry).get("s-1"))
                 .thenReturn(Optional.of(session("s-1", "another-user", "agent-1")));
@@ -108,7 +108,7 @@ class SessionRegistryTest {
                 .when(store(registry)).insertIfAbsent(any(ChatSession.class));
 
         assertThrows(IllegalStateException.class, () -> registry.create(
-                new SessionRegistry.SessionRegistration("s-1", "user-1", null, "chat", null, null, null)));
+                new SessionRegistry.SessionRegistration("s-1", "user-1", null, "chat", null, null, null, null)));
     }
 
     @Test

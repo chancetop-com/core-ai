@@ -7,8 +7,55 @@ export interface KnowledgeCitationRef {
   endLine?: number;
 }
 
+export interface KnowledgeProposalRef {
+  raw: string;
+  kbId: string;
+  proposalId: string;
+}
+
 const CITATION_EXACT = /^kb:([^:\s]+):([^@\s]+)@v(\d+)(?:#L(\d+)(?:-L(\d+))?)?$/;
 const CITATION_INLINE = /(`)?\b(kb:[A-Za-z0-9._-]+:[A-Za-z0-9._-]+@v\d+(?:#L\d+(?:-L\d+)?)?)\1/g;
+const PROPOSAL_REF_PATTERN = /\bkb_proposal:([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)\b/g;
+
+export function extractKnowledgeProposalRefsFromText(text?: string | null): KnowledgeProposalRef[] {
+  if (!text || !text.includes('kb_proposal:')) return [];
+  const seen = new Set<string>();
+  const refs: KnowledgeProposalRef[] = [];
+  PROPOSAL_REF_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = PROPOSAL_REF_PATTERN.exec(text)) !== null) {
+    const key = `${match[1]}:${match[2]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ raw: match[0], kbId: match[1], proposalId: match[2] });
+  }
+  return refs;
+}
+
+export function extractKnowledgeProposalRefs(
+  tools?: Array<{ name?: string; result?: string | null }>,
+  text?: string | null,
+): KnowledgeProposalRef[] {
+  const seen = new Set<string>();
+  const refs: KnowledgeProposalRef[] = [];
+  const addAll = (items: KnowledgeProposalRef[]) => {
+    for (const item of items) {
+      const key = `${item.kbId}:${item.proposalId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      refs.push(item);
+    }
+  };
+  if (tools) {
+    for (const tool of tools) {
+      if (tool.name === 'knowledge_propose' && tool.result) {
+        addAll(extractKnowledgeProposalRefsFromText(tool.result));
+      }
+    }
+  }
+  addAll(extractKnowledgeProposalRefsFromText(text));
+  return refs;
+}
 
 export function parseKnowledgeCitation(raw: string): KnowledgeCitationRef | null {
   const m = CITATION_EXACT.exec(raw.trim());

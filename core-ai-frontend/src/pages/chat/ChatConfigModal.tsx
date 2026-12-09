@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { X, Search, Check, Loader2, Wrench, Sparkles, Users, Database, BookOpen, Globe, Lock, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { ToolRegistryView, SkillDefinition, AgentDefinition, DatasetView, ApiAppView, ApiServiceView, McpToolInfo, AgentDatasetConfig } from '../../api/client';
+import type { ToolRegistryView, SkillDefinition, AgentDefinition, DatasetView, ApiAppView, ApiServiceView, McpToolInfo, AgentDatasetConfig, AgentKnowledgeConfig } from '../../api/client';
 import { knowledgeApi, type KnowledgeBaseView } from '../../api/knowledge';
 
 type TabKey = 'tools' | 'skills' | 'subagents' | 'dataset' | 'knowledge';
@@ -45,8 +45,9 @@ interface ChatConfigModalProps {
   onUpdateDatasetConfigs: (configs: DatasetConfigDraft[]) => void;
 
   // Knowledge spaces mounted on the chat session
-  selectedKnowledgeIds?: string[];
+  selectedKnowledgeConfigs?: AgentKnowledgeConfig[];
   onToggleKnowledge?: (id: string) => void;
+  onToggleKnowledgePropose?: (id: string) => void;
   knowledgeReadOnly?: boolean;
 
   onClose: () => void;
@@ -83,7 +84,7 @@ export default function ChatConfigModal(props: ChatConfigModalProps) {
     skills: countUniqueIds(props.loadedSkillIds, props.preSkillIds, props.selectedSkillIds),
     subagents: countUniqueIds(props.loadedSubAgentIds, props.preSubAgentIds, props.selectedAgentIds),
     dataset: props.draftDatasetConfigs.length,
-    knowledge: (props.selectedKnowledgeIds ?? []).length,
+    knowledge: (props.selectedKnowledgeConfigs ?? []).length,
   };
 
   return (
@@ -132,8 +133,9 @@ export default function ChatConfigModal(props: ChatConfigModalProps) {
           {activeTab === 'dataset' && <DatasetTab {...props} />}
           {activeTab === 'knowledge' && (
             <KnowledgeTab
-              selectedIds={props.selectedKnowledgeIds ?? []}
+              selectedConfigs={props.selectedKnowledgeConfigs ?? []}
               onToggle={props.onToggleKnowledge}
+              onTogglePropose={props.onToggleKnowledgePropose}
               readOnly={Boolean(props.knowledgeReadOnly)}
             />
           )}
@@ -835,9 +837,10 @@ function ToolCheckItem({ name, description, state, color, onToggle }: {
 
 const MAX_SESSION_KNOWLEDGE_SPACES = 5;
 
-function KnowledgeTab({ selectedIds, onToggle, readOnly }: {
-  selectedIds: string[];
+function KnowledgeTab({ selectedConfigs, onToggle, onTogglePropose, readOnly }: {
+  selectedConfigs: AgentKnowledgeConfig[];
   onToggle?: (id: string) => void;
+  onTogglePropose?: (id: string) => void;
   readOnly: boolean;
 }) {
   const [bases, setBases] = useState<KnowledgeBaseView[]>([]);
@@ -860,7 +863,7 @@ function KnowledgeTab({ selectedIds, onToggle, readOnly }: {
     return () => { active = false; };
   }, []);
 
-  const selectedSet = new Set(selectedIds);
+  const selectedMap = new Map(selectedConfigs.map(c => [c.knowledge_base_id, c]));
   const filtered = bases.filter(b => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -905,23 +908,24 @@ function KnowledgeTab({ selectedIds, onToggle, readOnly }: {
       ) : (
         <div className="rounded-lg border divide-y" style={{ borderColor: 'var(--color-border)' }}>
           {filtered.map(base => {
-            const checked = selectedSet.has(base.id);
-            const atLimit = !checked && selectedIds.length >= MAX_SESSION_KNOWLEDGE_SPACES;
+            const cfg = selectedMap.get(base.id);
+            const checked = Boolean(cfg);
+            const atLimit = !checked && selectedConfigs.length >= MAX_SESSION_KNOWLEDGE_SPACES;
             const disabled = readOnly || atLimit || !onToggle;
             return (
-              <label
+              <div
                 key={base.id}
-                className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${disabled ? 'opacity-60' : 'cursor-pointer hover:bg-[var(--color-bg-tertiary)]'}`}
+                className={`flex items-start gap-2.5 px-3 py-2.5 text-xs ${disabled ? 'opacity-60' : 'hover:bg-[var(--color-bg-tertiary)]'}`}
               >
                 <input
                   type="checkbox"
                   checked={checked}
                   disabled={disabled}
                   onChange={() => onToggle?.(base.id)}
-                  className="mt-0.5"
+                  className="mt-0.5 cursor-pointer"
                 />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
+                <div className="flex-1 min-w-0 cursor-pointer" onClick={() => !disabled && onToggle?.(base.id)}>
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     {base.visibility === 'PUBLIC'
                       ? <Globe size={12} style={{ color: 'var(--color-primary)' }} />
                       : <Lock size={12} style={{ color: 'var(--color-text-secondary)' }} />}
@@ -939,7 +943,23 @@ function KnowledgeTab({ selectedIds, onToggle, readOnly }: {
                     </div>
                   )}
                 </div>
-              </label>
+                {checked && (
+                  <button
+                    type="button"
+                    disabled={readOnly || !onTogglePropose}
+                    onClick={() => onTogglePropose?.(base.id)}
+                    title="Allow the agent to submit partial-patch change proposals to this space (requires editor approval)"
+                    className="shrink-0 px-2 py-0.5 rounded-full text-[10px] border cursor-pointer disabled:opacity-60"
+                    style={{
+                      borderColor: cfg?.allow_propose ? 'var(--color-primary)' : 'var(--color-border)',
+                      background: cfg?.allow_propose ? 'var(--color-primary-bg)' : 'transparent',
+                      color: cfg?.allow_propose ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+                    }}
+                  >
+                    {cfg?.allow_propose ? 'Propose: ON' : 'Propose: OFF'}
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>

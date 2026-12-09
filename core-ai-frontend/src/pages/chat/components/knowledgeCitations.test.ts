@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildKnowledgeCitationHref,
+  extractKnowledgeProposalRefs,
   linkifyKnowledgeCitations,
   parseKnowledgeCitation,
   parseKnowledgeCitationHref,
@@ -45,5 +46,19 @@ describe('knowledgeCitations', () => {
     expect(output).toContain('[kb · v7 L8-10](/knowledge/kb-1?doc=doc-9&version=7&start=8&end=10)');
     expect(output).toContain('[kb · v3](/knowledge/kb-1?doc=doc-2&version=3)');
     expect(output).toContain('```txt\nkb:kb-1:doc-9@v7#L8-L10\n```');
+  });
+
+  it('extracts and deduplicates proposal refs from knowledge_propose tool results and reply text', () => {
+    const refs = extractKnowledgeProposalRefs(
+      [
+        { name: 'knowledge_propose', result: 'proposal_ref: kb_proposal:kb-1:prop-a\nmode: APPEND' },
+        { name: 'knowledge_read', result: 'kb_proposal:kb-1:ignored-from-read' },
+      ],
+      'I submitted kb_proposal:kb-1:prop-a and also kb_proposal:kb-2:prop-b for your review.',
+    );
+    expect(refs).toEqual([
+      { raw: 'kb_proposal:kb-1:prop-a', kbId: 'kb-1', proposalId: 'prop-a' },
+      { raw: 'kb_proposal:kb-2:prop-b', kbId: 'kb-2', proposalId: 'prop-b' },
+    ]);
   });
 });

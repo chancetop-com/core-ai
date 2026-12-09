@@ -92,6 +92,7 @@ public class SessionCreateHelper {
         snapshot.tools = published != null ? published.tools : agent.tools;
         snapshot.skillIds = published != null ? published.skillIds : agent.skillIds;
         snapshot.datasetConfig = published != null ? published.datasetConfig : agent.datasetConfig;
+        snapshot.knowledgeConfig = published != null ? published.knowledgeConfig : agent.knowledgeConfig;
         snapshot.sandboxConfig = published != null ? published.sandboxConfig : agent.sandboxConfig;
         return snapshot;
     }

@@ -255,6 +255,7 @@ export interface SessionInfo {
   loaded_skill_ids?: string[];
   loaded_sub_agent_ids?: string[];
   dataset_config?: { dataset_id: string; permission: string; is_output?: boolean }[];
+  knowledge_config?: { knowledge_base_id: string; allow_propose?: boolean }[];
 }
 
 export interface SessionStatusResponse {

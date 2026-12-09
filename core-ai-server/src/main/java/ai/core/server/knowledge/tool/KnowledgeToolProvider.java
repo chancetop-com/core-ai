@@ -22,6 +22,9 @@ public class KnowledgeToolProvider implements ToolProvider {
         map.put(KnowledgeGrepTool.TOOL_NAME, KnowledgeGrepTool.create(scope));
         map.put(KnowledgeReadTool.TOOL_NAME, KnowledgeReadTool.create(scope));
         map.put(KnowledgeLsTool.TOOL_NAME, KnowledgeLsTool.create(scope));
+        if (!scope.proposeKbIds().isEmpty()) {
+            map.put(KnowledgeProposeTool.TOOL_NAME, KnowledgeProposeTool.create(scope));
+        }
         tools = Map.copyOf(map);
     }
 
@@ -43,5 +46,10 @@ public class KnowledgeToolProvider implements ToolProvider {
     @Override
     public Map<String, ToolCall> provide() {
         return tools;
+    }
+
+    @Override
+    public boolean inheritInSubagent() {
+        return false;
     }
 }

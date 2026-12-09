@@ -510,6 +510,12 @@
     "allDeclaredFields": true
   },
   {
+    "name": "ai.core.cli.hub.knowledge.KnowledgeProposeCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
     "name": "ai.core.cli.hub.knowledge.KnowledgeSyncCommand",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,

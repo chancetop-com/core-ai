@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Document reads and writes inside a knowledge space: NATIVE documents are edited directly by editors with revisions,
@@ -90,8 +91,16 @@ public class KnowledgeDocumentService {
     }
 
     public PgKnowledgeDocumentRow create(String userId, String kbId, CreateDocument request, KnowledgeChannel channel) {
+        return createInternal(userId, kbId, request, SOURCE_MANUAL, channel, true);
+    }
+
+    PgKnowledgeDocumentRow createInTransaction(String userId, String kbId, CreateDocument request, String sourceRef, KnowledgeChannel channel) {
+        return createInternal(userId, kbId, request, sourceRef, channel, false);
+    }
+
+    private PgKnowledgeDocumentRow createInternal(String userId, String kbId, CreateDocument request, String sourceRef, KnowledgeChannel channel, boolean openTx) {
         var access = baseService.requireWritable(userId, kbId, KnowledgeRole.EDITOR, channel);
-        if (Boolean.TRUE.equals(request.pinned())) requirePinning(access.role());
+        if (Boolean.TRUE.equals(request.pinned())) requirePinning(access.role(), true);
         var path = path(request.path());
         var content = content(request.content());
         requireQuota(kbId, 1, contentBytes(content));
@@ -105,7 +114,7 @@ public class KnowledgeDocumentService {
         row.title = title(request.title(), content, path);
         row.summary = KnowledgeValues.extractSummary(request.summary(), content);
         row.version = 1;
-        row.sourceRef = SOURCE_MANUAL;
+        row.sourceRef = sourceRef != null ? sourceRef : SOURCE_MANUAL;
         row.staleAfter = request.staleAfter() != null ? request.staleAfter() : defaultStaleAfter(access.base().defaultStaleDays);
         row.pinned = Boolean.TRUE.equals(request.pinned());
         row.pinnedPriority = request.pinnedPriority() != null ? request.pinnedPriority() : 100;
@@ -115,7 +124,9 @@ public class KnowledgeDocumentService {
         row.createdAt = now;
         applyContent(row, content, userId, now);
         try {
-            documentStore.create(row, KnowledgeSectionSplitter.split(row.title, content), request.changeNote());
+            var sections = KnowledgeSectionSplitter.split(row.title, content);
+            if (openTx) documentStore.create(row, sections, request.changeNote());
+            else documentStore.createInTransaction(row, sections, request.changeNote());
         } catch (UncheckedSQLException e) {
             throw duplicatePath(e, path);
         }
@@ -123,12 +134,21 @@ public class KnowledgeDocumentService {
     }
 
     public PgKnowledgeDocumentRow update(String userId, String kbId, String docId, UpdateDocument request, KnowledgeChannel channel) {
-        var access = baseService.requireWritable(userId, kbId, KnowledgeRole.EDITOR, channel);
-        var doc = document(kbId, docId);
+        return updateInternal(new UpdateCall(userId, kbId, docId, request, SOURCE_MANUAL, channel, true));
+    }
+
+    PgKnowledgeDocumentRow updateInTransaction(String userId, String kbId, String docId, UpdateDocument request, String sourceRef, KnowledgeChannel channel) {
+        return updateInternal(new UpdateCall(userId, kbId, docId, request, sourceRef, channel, false));
+    }
+
+    private PgKnowledgeDocumentRow updateInternal(UpdateCall call) {
+        var request = call.request();
+        var access = baseService.requireWritable(call.userId(), call.kbId(), KnowledgeRole.EDITOR, call.channel());
+        var doc = document(call.kbId(), call.docId());
         if (KnowledgeValues.MANAGED_EXTERNAL.equals(doc.managedBy)) {
-            throw new ConflictException("EXTERNAL documents are read-only, update the source and sync again, id=" + docId);
+            throw new ConflictException("EXTERNAL documents are read-only, update the source and sync again, id=" + call.docId());
         }
-        if (KnowledgeValues.DOC_ARCHIVED.equals(doc.status)) throw new ConflictException("document is archived, id=" + docId);
+        if (KnowledgeValues.DOC_ARCHIVED.equals(doc.status)) throw new ConflictException("document is archived, id=" + call.docId());
         if (!Objects.equals(request.baseVersion(), doc.version)) {
             throw new ConflictException("document was changed by someone else, base_version=" + request.baseVersion() + ", current=" + doc.version);
         }
@@ -148,22 +168,23 @@ public class KnowledgeDocumentService {
         var content = request.content() != null ? content(request.content()) : doc.content;
         if (request.content() != null) {
             long delta = contentBytes(content) - contentBytes(doc.content);
-            if (delta > 0) requireQuota(kbId, 0, delta);
+            if (delta > 0) requireQuota(call.kbId(), 0, delta);
         }
         if (request.title() != null) doc.title = title(request.title(), content, doc.path);
-        if (request.summary() == null && (doc.summary == null || doc.summary.isBlank())) {
-            doc.summary = KnowledgeValues.extractSummary(null, content);
-        }
+        if (request.summary() == null && (doc.summary == null || doc.summary.isBlank())) doc.summary = KnowledgeValues.extractSummary(null, content);
         doc.version = expectedVersion + 1;
-        doc.sourceRef = SOURCE_MANUAL;
-        applyContent(doc, content, userId, now);
+        doc.sourceRef = call.sourceRef() != null ? call.sourceRef() : SOURCE_MANUAL;
+        applyContent(doc, content, call.userId(), now);
         boolean updated;
         try {
-            updated = documentStore.update(doc, expectedVersion, KnowledgeSectionSplitter.split(doc.title, content), request.changeNote());
+            var sections = KnowledgeSectionSplitter.split(doc.title, content);
+            updated = call.openTx()
+                    ? documentStore.update(doc, expectedVersion, sections, request.changeNote())
+                    : documentStore.updateInTransaction(doc, expectedVersion, sections, request.changeNote());
         } catch (UncheckedSQLException e) {
             throw duplicatePath(e, doc.path);
         }
-        if (!updated) throw new ConflictException("document was changed by someone else, id=" + docId);
+        if (!updated) throw new ConflictException("document was changed by someone else, id=" + call.docId());
         return doc;
     }
 
@@ -317,10 +338,6 @@ public class KnowledgeDocumentService {
         }
     }
 
-    private void requirePinning(KnowledgeRole role) {
-        requirePinning(role, true);
-    }
-
     private void requirePinning(KnowledgeRole role, boolean pinChange) {
         if (pinChange && !role.atLeast(KnowledgeRole.ADMIN)) throw new ForbiddenException("only space admins can pin documents");
     }
@@ -338,32 +355,24 @@ public class KnowledgeDocumentService {
     }
 
     private String path(String raw) {
-        try {
-            return KnowledgeValues.normalizePath(raw);
-        } catch (IllegalArgumentException e) {
-            throw new BadRequestException(e.getMessage(), "BAD_REQUEST", e);
-        }
+        return badRequest(() -> KnowledgeValues.normalizePath(raw));
     }
 
     private String prefix(String raw) {
-        try {
-            return KnowledgeValues.normalizePrefix(raw);
-        } catch (IllegalArgumentException e) {
-            throw new BadRequestException(e.getMessage(), "BAD_REQUEST", e);
-        }
+        return badRequest(() -> KnowledgeValues.normalizePrefix(raw));
     }
 
     private String docType(String raw) {
-        try {
-            return KnowledgeValues.docType(raw);
-        } catch (IllegalArgumentException e) {
-            throw new BadRequestException(e.getMessage(), "BAD_REQUEST", e);
-        }
+        return badRequest(() -> KnowledgeValues.docType(raw));
     }
 
     private String status(String raw) {
+        return badRequest(() -> KnowledgeValues.editableStatus(raw));
+    }
+
+    private String badRequest(Supplier<String> supplier) {
         try {
-            return KnowledgeValues.editableStatus(raw);
+            return supplier.get();
         } catch (IllegalArgumentException e) {
             throw new BadRequestException(e.getMessage(), "BAD_REQUEST", e);
         }
@@ -384,41 +393,29 @@ public class KnowledgeDocumentService {
         return e;
     }
 
-    public enum BatchOutcomeType {
-        CREATED, UPDATED, UNCHANGED, SKIPPED_STALE, REJECTED
-    }
-
-    public record DocumentRead(PgKnowledgeDocumentRow document, PgKnowledgeRevisionRow revision) {
-    }
-
+    public enum BatchOutcomeType { CREATED, UPDATED, UNCHANGED, SKIPPED_STALE, REJECTED }
+    public record DocumentRead(PgKnowledgeDocumentRow document, PgKnowledgeRevisionRow revision) { }
     public record CreateDocument(String path, String title, String summary, String content, String docType, String status,
-                                 LocalDate staleAfter, Boolean pinned, Integer pinnedPriority, String changeNote) {
-    }
-
+                                 LocalDate staleAfter, Boolean pinned, Integer pinnedPriority, String changeNote) { }
     public record UpdateDocument(Integer baseVersion, String path, String title, String summary, String content, String docType,
                                  String status, LocalDate staleAfter, Boolean clearStaleAfter, Boolean pinned, Integer pinnedPriority,
-                                 String changeNote) {
-    }
-
+                                 String changeNote) { }
     public record BatchItem(String path, String title, String summary, String content, String docType, String sourceUrl,
-                            Long sourceVersion) {
-    }
-
+                            Long sourceVersion) { }
     public record BatchOutcome(String path, String documentId, BatchOutcomeType type, Integer version, String message) {
         static BatchOutcome rejected(String path, String message) {
             return new BatchOutcome(path, null, BatchOutcomeType.REJECTED, null, message);
         }
     }
-
     public record BatchResult(List<BatchOutcome> outcomes) {
         public int count(BatchOutcomeType type) {
             int total = 0;
-            for (var outcome : outcomes) {
-                if (outcome.type() == type) total++;
-            }
+            for (var outcome : outcomes) if (outcome.type() == type) total++;
             return total;
         }
     }
+    private record UpdateCall(String userId, String kbId, String docId, UpdateDocument request, String sourceRef,
+                              KnowledgeChannel channel, boolean openTx) { }
 
     private static final class BatchContext {
         final String userId;

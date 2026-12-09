@@ -121,6 +121,9 @@ public class WorkflowPrivateAgentSafetyValidator {
         if (config.datasetConfig != null && !config.datasetConfig.isEmpty()) {
             errors.add("node " + nodeId + " private agent snapshot contains dataset access");
         }
+        if (config.knowledgeConfig != null && !config.knowledgeConfig.isEmpty()) {
+            errors.add("node " + nodeId + " agent snapshot mounts knowledge spaces, which are not supported in workflows");
+        }
         if (Boolean.TRUE.equals(config.enableMemory)) {
             errors.add("node " + nodeId + " private agent snapshot enables memory");
         }
@@ -181,6 +184,8 @@ public class WorkflowPrivateAgentSafetyValidator {
             errors.add("node " + nodeId + " agent snapshot contains a mutable system prompt reference");
         } else if (hasUnavailableSubAgent(config)) {
             errors.add("node " + nodeId + " private agent snapshot requires unavailable sub-agents");
+        } else if (config.knowledgeConfig != null && !config.knowledgeConfig.isEmpty()) {
+            errors.add("node " + nodeId + " agent snapshot mounts knowledge spaces, which are not supported in workflows");
         } else if (config.tools != null
                    && config.tools.stream().anyMatch(AgentDependencyAccessPolicy::isLlmCallRef)) {
             errors.add("node " + nodeId

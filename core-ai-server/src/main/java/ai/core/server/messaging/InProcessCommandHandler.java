@@ -14,6 +14,7 @@ import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandboxhub.SandboxHubCommands;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.ChatMessageService;
+import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.tool.LoadedToolRefNames;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.util.IdLists;
@@ -141,6 +142,7 @@ public class InProcessCommandHandler {
 
         LOGGER.info("handleSendMessage: looking up session sessionId={}", command.sessionId());
         var session = sessionManager.getSession(command.sessionId(), null, command.userId());
+        SessionKnowledgeHelper.requireSessionNotSealed(command.userId(), chatMessageService.getSessionMeta(command.sessionId()));
 
         // upload pending files carried in command payload (cross-pod safe)
         var pendingFilesRaw = (List<Map<String, Object>>) payload.get("pendingFiles");
@@ -198,6 +200,7 @@ public class InProcessCommandHandler {
         }
         try {
             var session = sessionManager.getSession(command.sessionId(), null, command.userId());
+            if (chatMessageService != null) SessionKnowledgeHelper.requireSessionNotSealed(command.userId(), chatMessageService.getSessionMeta(command.sessionId()));
             session.notifyTask(taskId, status, toolName, notification);
             ownershipRegistry.renew(command.sessionId());
             LOGGER.info("async task notification injected, taskId={}, sessionId={}, status={}", taskId, command.sessionId(), status);

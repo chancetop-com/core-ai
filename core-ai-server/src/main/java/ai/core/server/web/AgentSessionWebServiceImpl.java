@@ -172,6 +172,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
         apiUserQuotaService.checkQuota(userId);
+        if (chatMessageService != null) SessionKnowledgeHelper.requireSessionNotSealed(userId, chatMessageService.getSessionMeta(sessionId));
         var pendingFiles = AttachmentMessageHelper.collectPendingFiles(sessionId, request);
         var multimodalAttachments = AttachmentMessageHelper.collectMultimodalAttachments(request);
         var message = AttachmentMessageHelper.buildMessageWithAttachments(request);
@@ -186,6 +187,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         var userId = AuthContext.userId(webContext);
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
+        if (chatMessageService != null) SessionKnowledgeHelper.requireSessionNotSealed(userId, chatMessageService.getSessionMeta(sessionId));
         var command = SessionCommand.approveToolCall(sessionId, userId, request.callId, request.decision);
         commandPublisher.publish(command);
     }
@@ -195,7 +197,6 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         var userId = AuthContext.userId(webContext);
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
-
         var meta = readableSessionMeta(sessionId, userId, true);
         var response = new SessionInfo();
         response.id = sessionId;
@@ -218,6 +219,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
                 return entry;
             }).toList();
         }
+        response.knowledgeConfig = SessionKnowledgeHelper.toViews(meta.knowledgeConfig);
         return response;
     }
 

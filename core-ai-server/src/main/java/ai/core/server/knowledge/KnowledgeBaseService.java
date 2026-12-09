@@ -1,5 +1,8 @@
 package ai.core.server.knowledge;
 
+import ai.core.server.agent.AgentDefinitionQuery;
+import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.domain.AgentStatus;
 import ai.core.server.knowledge.store.PgKnowledgeBaseRow;
 import ai.core.server.knowledge.store.PgKnowledgeBaseStore;
 import ai.core.server.knowledge.store.PgKnowledgeMemberRow;
@@ -31,6 +34,11 @@ public class KnowledgeBaseService {
     KnowledgeAccessPolicy accessPolicy;
     @Inject
     PermissionService permissionService;
+    AgentDefinitionStore agentDefinitionStore;
+
+    public void agentDefinitionStore(AgentDefinitionStore store) {
+        this.agentDefinitionStore = store;
+    }
 
     public Access create(String userId, CreateBase request) {
         accessPolicy.requireInternalUser(userId);
@@ -88,7 +96,14 @@ public class KnowledgeBaseService {
         var row = access.base();
         if (request.name() != null) row.name = name(request.name());
         if (request.description() != null) row.description = request.description();
-        if (request.visibility() != null) row.visibility = KnowledgeValues.visibility(request.visibility());
+        if (request.visibility() != null) {
+            var nextVisibility = KnowledgeValues.visibility(request.visibility());
+            if (KnowledgeValues.VISIBILITY_PUBLIC.equals(row.visibility)
+                && KnowledgeValues.VISIBILITY_PRIVATE.equals(nextVisibility)) {
+                requireNoPublishedAgentReferences(kbId);
+            }
+            row.visibility = nextVisibility;
+        }
         if (request.allowCliAccess() != null) row.allowCliAccess = request.allowCliAccess();
         if (request.pinnedBudget() != null) row.pinnedBudget = pinnedBudget(request.pinnedBudget(), row.pinnedBudget);
         if (request.defaultStaleDays() != null) row.defaultStaleDays = request.defaultStaleDays() == 0 ? null : staleDays(request.defaultStaleDays());
@@ -166,6 +181,26 @@ public class KnowledgeBaseService {
         var required = userId.equals(memberId) ? KnowledgeRole.VIEWER : KnowledgeRole.ADMIN;
         get(userId, kbId, required, channel);
         baseStore.deleteMember(kbId, memberId);
+    }
+
+    private void requireNoPublishedAgentReferences(String kbId) {
+        if (agentDefinitionStore == null) return;
+        var query = new AgentDefinitionQuery();
+        query.status = AgentStatus.PUBLISHED.name();
+        query.forkedFromIsNull = Boolean.TRUE;
+        query.excludeSystemPrompt = true;
+        query.limit = null;
+        var referencing = new ArrayList<String>();
+        for (var agent : agentDefinitionStore.find(query)) {
+            var configs = agent.publishedConfig != null ? agent.publishedConfig.knowledgeConfig : agent.knowledgeConfig;
+            if (configs != null && configs.stream().anyMatch(c -> c != null && kbId.equals(c.knowledgeBaseId))) {
+                referencing.add(agent.name != null ? agent.name : agent.id);
+            }
+        }
+        if (!referencing.isEmpty()) {
+            throw new ConflictException("cannot change visibility to PRIVATE while published agents mount this space: "
+                + String.join(", ", referencing));
+        }
     }
 
     private void requireInternalTarget(String targetUserId) {

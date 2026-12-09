@@ -161,6 +161,8 @@ public class AgentSessionManager {
         var toolRegistry = datasetHelper().buildSessionToolRegistry(effectiveConfig, sessionId, scheduledTaskStore);
         var knowledgeScope = SessionKnowledgeHelper.attachTools(toolRegistry, effectiveConfig, userId, sessionId, null);
         var sessionDatasetConfig = datasetHelper().sessionDatasetConfig(effectiveConfig);
+        var sessionKnowledgeConfig = SessionKnowledgeHelper.resolveFromConfig(effectiveConfig);
+        SessionKnowledgeHelper.validateSessionMount(userId, source, sessionKnowledgeConfig);
         var extraVars = datasetHelper().buildExtraVars(effectiveConfig, sessionDatasetConfig);
         var agent = subAgentManager().buildAgent(new SessionSubAgentManager.BuildAgentParams(
                 effectiveConfig, toolRegistry, context, null, extraVars, null,
@@ -171,8 +173,7 @@ public class AgentSessionManager {
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
         SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher));
         claimForStartup(sessionId, userId);
-        var registration = new SessionRegistry.SessionRegistration(
-                sessionId, userId, null, source, null, apiKeyId, sessionDatasetConfig);
+        var registration = new SessionRegistry.SessionRegistration(sessionId, userId, null, source, null, apiKeyId, sessionDatasetConfig, sessionKnowledgeConfig.isEmpty() ? null : sessionKnowledgeConfig);
         var sandbox = SessionStartupSteps.registerAndRun(registration, sessionRegistry, () -> abortStartup(sessionId, userId),
                 () -> sandboxService.createSessionSandbox(null, sessionId, userId, session::dispatchEvent));
         if (sandbox != null) context.sandbox(sandbox);
@@ -199,12 +200,12 @@ public class AgentSessionManager {
             if (overrides.systemPrompt != null) config.systemPrompt = overrides.systemPrompt;
             if (overrides.maxTurns != null) config.maxTurns = overrides.maxTurns;
             if (overrides.channelType != null) config.channelType = overrides.channelType;
-            if (overrides.knowledgeBaseIds != null) config.knowledgeBaseIds = overrides.knowledgeBaseIds;
         }
         var sessionId = UUID.randomUUID().toString();
         var datasetConfig = sessionAgentHelper.resolveDatasetConfig(executableDefinition, config, overrides);
-        var registration = new SessionRegistry.SessionRegistration(
-                sessionId, userId, executableDefinition.id, source, null, apiKeyId, datasetConfig);
+        var knowledgeConfig = SessionKnowledgeHelper.mergeSessionKnowledge(executableDefinition, config, overrides);
+        SessionKnowledgeHelper.validateSessionMount(userId, source, knowledgeConfig);
+        var registration = new SessionRegistry.SessionRegistration(sessionId, userId, executableDefinition.id, source, null, apiKeyId, datasetConfig, knowledgeConfig.isEmpty() ? null : knowledgeConfig);
         claimForStartup(sessionId, userId);
         var buildResult = SessionStartupSteps.registerAndRun(registration, WorkspacePolicy.of(executableDefinition.sandboxConfig, sandboxService),
                 sessionRegistry, () -> abortStartup(sessionId, userId), () -> buildAgentForDefinition(executableDefinition, sessionId, userId, config, datasetConfig));
@@ -335,10 +336,9 @@ public class AgentSessionManager {
     }
     public InProcessAgentSession getSessionForAgentCaller(String sessionId, String agentId, String callerUserId) {
         requireSessionOwner(sessionId, callerUserId);
+        SessionKnowledgeHelper.requireNoKnowledgeOnSession(sessionRegistry.get(sessionId));
         String sessionAgentId = sessionRegistry.requireAgentId(sessionId);
-        if (agentId == null || agentId.isBlank() || !agentId.equals(sessionAgentId)) {
-            throw new ForbiddenException("session is unavailable");
-        }
+        if (agentId == null || agentId.isBlank() || !agentId.equals(sessionAgentId)) throw new ForbiddenException("session is unavailable");
         return getSession(sessionId);
     }
     public void requireSessionOwner(String sessionId, String callerUserId) {

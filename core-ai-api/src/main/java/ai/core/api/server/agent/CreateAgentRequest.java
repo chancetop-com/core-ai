@@ -75,6 +75,9 @@ public class CreateAgentRequest {
     @Property(name = "dataset_config")
     public List<AgentDatasetConfigView> datasetConfig;
 
+    @Property(name = "knowledge_config")
+    public List<AgentKnowledgeConfigView> knowledgeConfig;
+
     @Property(name = "system_default")
     public Boolean systemDefault;
 }

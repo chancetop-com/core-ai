@@ -84,6 +84,7 @@ final class SessionAgentSnapshotSecurity {
         snapshot.tools = published != null ? published.tools : definition.tools;
         snapshot.skillIds = published != null ? published.skillIds : definition.skillIds;
         snapshot.datasetConfig = published != null ? published.datasetConfig : definition.datasetConfig;
+        snapshot.knowledgeConfig = published != null ? published.knowledgeConfig : definition.knowledgeConfig;
         snapshot.sandboxConfig = published != null ? published.sandboxConfig : definition.sandboxConfig;
         return snapshot;
     }

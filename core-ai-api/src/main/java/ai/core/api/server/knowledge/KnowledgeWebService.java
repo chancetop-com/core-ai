@@ -92,4 +92,26 @@ public interface KnowledgeWebService {
     @GET
     @Path("/api/knowledge/bases/:kbId/read")
     ReadKnowledgeResponse read(@PathParam("kbId") String kbId, ReadKnowledgeRequest request);
+
+    @GET
+    @Path("/api/knowledge/bases/:kbId/proposals")
+    ListKnowledgeProposalsResponse listProposals(@PathParam("kbId") String kbId, ListKnowledgeProposalsRequest request);
+
+    @GET
+    @Path("/api/knowledge/bases/:kbId/proposals/:proposalId")
+    KnowledgeProposalView getProposal(@PathParam("kbId") String kbId, @PathParam("proposalId") String proposalId);
+
+    @POST
+    @Path("/api/knowledge/bases/:kbId/proposals")
+    KnowledgeProposalView createProposal(@PathParam("kbId") String kbId, CreateKnowledgeProposalRequest request);
+
+    @POST
+    @Path("/api/knowledge/bases/:kbId/proposals/:proposalId/approve")
+    KnowledgeProposalView approveProposal(@PathParam("kbId") String kbId, @PathParam("proposalId") String proposalId,
+                                          ReviewKnowledgeProposalRequest request);
+
+    @POST
+    @Path("/api/knowledge/bases/:kbId/proposals/:proposalId/reject")
+    KnowledgeProposalView rejectProposal(@PathParam("kbId") String kbId, @PathParam("proposalId") String proposalId,
+                                         ReviewKnowledgeProposalRequest request);
 }

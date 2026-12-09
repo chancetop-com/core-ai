@@ -43,6 +43,8 @@ public class ChatSession {
     // dataset config snapshot applied when the session was created
     public List<AgentDatasetConfig> datasetConfig;
 
+    public List<AgentKnowledgeConfig> knowledgeConfig;
+
     // opt-in per session (chat header switch): notify the owner on their channel when a turn
     // of this session takes longer than their configured threshold
     public Boolean notifyOnComplete;

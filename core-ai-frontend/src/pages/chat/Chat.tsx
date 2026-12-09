@@ -8,7 +8,7 @@ import { useCapabilities } from '../../api/capabilities';
 import { useAuth } from '../../api/auth';
 import type { SseEvent, SseTextChunkEvent, SseReasoningChunkEvent, SseToolStartEvent, SseToolResultEvent, SseToolApprovalRequestEvent, SseTurnCompleteEvent, SsePlanUpdateEvent, SseEnvironmentOutputChunkEvent, SseCompressionEvent, SseErrorEvent, SseStatusChangeEvent, SseSandboxEvent, SseTaskStatusEvent, SseCustomEvent, ChatSessionSummary, SessionArtifact, SessionFeedback } from '../../api/session';
 import { api } from '../../api/client';
-import type { AgentDefinition, NotificationSettings, ToolRegistryView, SkillDefinition, ToolRef } from '../../api/client';
+import type { AgentDefinition, AgentKnowledgeConfig, NotificationSettings, ToolRegistryView, SkillDefinition, ToolRef } from '../../api/client';
 import type { IdName } from '../../api/session';
 import ResourcePicker from './ResourcePicker';
 import ChatConfigModal, { type DatasetConfigDraft } from './ChatConfigModal';
@@ -168,7 +168,7 @@ export default function Chat() {
   const [selectedAgentIds, setSelectedAgentIds] = useState<Set<string>>(new Set());
   // Dataset config draft for session-level override
   const [draftDatasetConfigs, setDraftDatasetConfigs] = useState<DatasetConfigDraft[]>([]);
-  const [draftKnowledgeIds, setDraftKnowledgeIds] = useState<string[]>([]);
+  const [draftKnowledgeConfigs, setDraftKnowledgeConfigs] = useState<AgentKnowledgeConfig[]>([]);
   const [activeKnowledgeCitation, setActiveKnowledgeCitation] = useState<KnowledgeCitationRef | null>(null);
   const [datasets, setDatasets] = useState<{ id: string; name: string }[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -512,6 +512,15 @@ export default function Chat() {
     } else {
       setDraftDatasetConfigs([]);
     }
+    const kbConfig = agent.knowledge_config;
+    if (kbConfig && kbConfig.length > 0) {
+      setDraftKnowledgeConfigs(kbConfig.map(c => ({
+        knowledge_base_id: c.knowledge_base_id,
+        allow_propose: Boolean(c.allow_propose),
+      })));
+    } else {
+      setDraftKnowledgeConfigs([]);
+    }
   }, [agents, selectedAgentId, sessionId]);
 
   const [sidebarRefreshKey, setSidebarRefreshKey] = useState(0);
@@ -553,7 +562,7 @@ export default function Chat() {
     setLoadedNames(new Map());
     setWorkspaceChip(null);
     setDraftDatasetConfigs([]);
-    setDraftKnowledgeIds([]);
+    setDraftKnowledgeConfigs([]);
     setNotifyOnComplete(Boolean(session.notify_on_complete));
     setShowConfigModal(false);
     setShowSkillPicker(false);
@@ -608,6 +617,18 @@ export default function Chat() {
         })));
       } else if (sessionAgent?.dataset_config && sessionAgent.dataset_config.length > 0) {
         setDraftDatasetConfigs(sessionAgent.dataset_config.map(c => ({ ...c, _key: crypto.randomUUID() })));
+      }
+      const snapshotKnowledgeConfig = sessionInfo?.knowledge_config;
+      if (snapshotKnowledgeConfig && snapshotKnowledgeConfig.length > 0) {
+        setDraftKnowledgeConfigs(snapshotKnowledgeConfig.map(c => ({
+          knowledge_base_id: c.knowledge_base_id,
+          allow_propose: Boolean(c.allow_propose),
+        })));
+      } else if (sessionAgent?.knowledge_config && sessionAgent.knowledge_config.length > 0) {
+        setDraftKnowledgeConfigs(sessionAgent.knowledge_config.map(c => ({
+          knowledge_base_id: c.knowledge_base_id,
+          allow_propose: Boolean(c.allow_propose),
+        })));
       }
       const hydrated = historyToChatMessages(res.messages || []);
       // A trailing user message means the agent reply may not be persisted yet. Keep
@@ -1710,7 +1731,15 @@ export default function Chat() {
     const preSkillIdsArr = Array.from(preSkillIds);
     const preSubAgentIdsArr = Array.from(preSubAgentIds);
     const res = await sessionApi.create(selectedAgentId, {
-      config: draftKnowledgeIds.length > 0 ? { knowledgeBaseIds: draftKnowledgeIds } : undefined,
+      config: draftKnowledgeConfigs.length > 0
+        ? {
+          knowledgeBaseIds: draftKnowledgeConfigs.map(c => c.knowledge_base_id),
+          knowledgeConfig: draftKnowledgeConfigs.map(c => ({
+            knowledge_base_id: c.knowledge_base_id,
+            allow_propose: Boolean(c.allow_propose),
+          })),
+        }
+        : undefined,
       tools: preToolIdsArr.length > 0 ? preToolIdsArr : undefined,
       skill_ids: preSkillIdsArr.length > 0 ? preSkillIdsArr : undefined,
       sub_agent_ids: preSubAgentIdsArr.length > 0 ? preSubAgentIdsArr : undefined,
@@ -1757,7 +1786,7 @@ export default function Chat() {
     setPreSubAgentIds(new Set());
 
     return id;
-  }, [availableTools, draftDatasetConfigs, draftKnowledgeIds, preSkillIds, preSubAgentIds, preToolIds, promoteOptimisticSession, selectedAgentId, sessionId, showToast, syncUrlToSession]);
+  }, [availableTools, draftDatasetConfigs, draftKnowledgeConfigs, preSkillIds, preSubAgentIds, preToolIds, promoteOptimisticSession, selectedAgentId, sessionId, showToast, syncUrlToSession]);
 
   const handleSend = useCallback(async (text: string, attachments: ComposerAttachment[]) => {
     if ((!text && attachments.length === 0) || !selectedAgentId) return;
@@ -1907,7 +1936,7 @@ export default function Chat() {
     setLoadedNames(new Map());
     setWorkspaceChip(null);
     setDraftDatasetConfigs([]);
-    setDraftKnowledgeIds([]);
+    setDraftKnowledgeConfigs([]);
     setNotifyOnComplete(false);
     setShowConfigModal(false);
     setShowSkillPicker(false);
@@ -2464,8 +2493,13 @@ export default function Chat() {
           onLoadAgents={loadSelectedAgents}
           draftDatasetConfigs={draftDatasetConfigs}
           onUpdateDatasetConfigs={setDraftDatasetConfigs}
-          selectedKnowledgeIds={draftKnowledgeIds}
-          onToggleKnowledge={id => setDraftKnowledgeIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
+          selectedKnowledgeConfigs={draftKnowledgeConfigs}
+          onToggleKnowledge={id => setDraftKnowledgeConfigs(prev => prev.some(x => x.knowledge_base_id === id)
+            ? prev.filter(x => x.knowledge_base_id !== id)
+            : [...prev, { knowledge_base_id: id, allow_propose: false }])}
+          onToggleKnowledgePropose={id => setDraftKnowledgeConfigs(prev => prev.map(x => x.knowledge_base_id === id
+            ? { ...x, allow_propose: !x.allow_propose }
+            : x))}
           knowledgeReadOnly={Boolean(sessionId)}
           onClose={() => setShowConfigModal(false)}
         />

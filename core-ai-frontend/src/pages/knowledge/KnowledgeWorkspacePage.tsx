@@ -121,6 +121,7 @@ export default function KnowledgeWorkspacePage() {
   const [allBases, setAllBases] = useState<KnowledgeBaseView[]>([]);
   const [base, setBase] = useState<KnowledgeBaseView | null>(null);
   const [documents, setDocuments] = useState<KnowledgeDocumentSummaryView[]>([]);
+  const [pendingProposalCount, setPendingProposalCount] = useState(0);
   const [loadingSpace, setLoadingSpace] = useState(true);
   const [spaceError, setSpaceError] = useState('');
 
@@ -177,14 +178,16 @@ export default function KnowledgeWorkspacePage() {
     setLoadingSpace(true);
     setSpaceError('');
     try {
-      const [baseRes, docsRes, listRes] = await Promise.all([
+      const [baseRes, docsRes, listRes, proposalsRes] = await Promise.all([
         knowledgeApi.getBase(kbId),
         knowledgeApi.listDocuments(kbId),
         knowledgeApi.listBases().catch(() => ({ bases: [] as KnowledgeBaseView[] })),
+        knowledgeApi.listProposals(kbId, { status: 'PENDING', limit: 100 }).catch(() => ({ proposals: [] })),
       ]);
       setBase(baseRes);
       setDocuments(docsRes.documents || []);
       setAllBases(listRes.bases || []);
+      setPendingProposalCount((proposalsRes.proposals || []).length);
     } catch (err) {
       setSpaceError(err instanceof Error ? err.message : 'Failed to load knowledge space');
       setBase(null);
@@ -839,10 +842,10 @@ export default function KnowledgeWorkspacePage() {
               }}
             >
               <span className="flex items-center gap-2"><Inbox size={14} /> Inbox</span>
-              {spaceHealth.staleDocs.length > 0 && (
+              {(spaceHealth.staleDocs.length + pendingProposalCount) > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold"
                   style={{ background: 'var(--color-warning-bg)', color: 'var(--color-warning)' }}>
-                  {spaceHealth.staleDocs.length}
+                  {spaceHealth.staleDocs.length + pendingProposalCount}
                 </span>
               )}
             </button>
@@ -881,14 +884,23 @@ export default function KnowledgeWorkspacePage() {
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex overflow-hidden">
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          {activeView === 'inbox' && (
+          {activeView === 'inbox' && kbId && (
             <div className="flex-1 overflow-y-auto">
               <KnowledgeInboxPanel
+                kbId={kbId}
                 documents={documents}
                 canEdit={canEdit}
                 onOpenDoc={openDocument}
                 onVerifyDoc={handleVerifyDoc}
                 onArchiveDoc={handleArchiveDoc}
+                onPendingCountChange={setPendingProposalCount}
+                onProposalApproved={async docId => {
+                  await refreshDocList();
+                  if (docId && activeDoc?.id === docId) {
+                    const fresh = await knowledgeApi.getDocument(kbId, docId);
+                    setActiveDoc(fresh);
+                  }
+                }}
               />
             </div>
           )}

@@ -75,4 +75,8 @@ public interface ToolProvider {
     default RefreshPolicy refreshPolicy() {
         return RefreshPolicy.EVERY_TURN;
     }
+
+    default boolean inheritInSubagent() {
+        return true;
+    }
 }

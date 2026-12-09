@@ -716,8 +716,14 @@ export interface AgentDefinition {
   skills?: { id: string; name: string }[];
   sandbox_config?: SandboxConfig;
   dataset_config?: AgentDatasetConfig[];
+  knowledge_config?: AgentKnowledgeConfig[];
   enable_memory?: boolean;
   favorite?: boolean;
+}
+
+export interface AgentKnowledgeConfig {
+  knowledge_base_id: string;
+  allow_propose?: boolean;
 }
 
 export interface AgentSkillRef {

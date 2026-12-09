@@ -20,6 +20,8 @@ import ai.core.session.BackgroundTaskManager;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameters;
 import ai.core.tool.ToolCallResult;
+import ai.core.tool.registry.ToolProvider;
+import ai.core.tool.registry.ToolRegistry;
 
 import java.util.List;
 import java.util.Map;
@@ -64,7 +66,22 @@ public class TaskTool extends ToolCall {
      */
     static List<AbstractLifecycle> inheritedLifecycles(List<AbstractLifecycle> parent) {
         if (parent == null) return List.of();
-        return parent.stream().filter(lifecycle -> !(lifecycle instanceof CompressionLifecycle)).toList();
+        return parent.stream()
+                .filter(lifecycle -> !(lifecycle instanceof CompressionLifecycle) && lifecycle.inheritInSubagent())
+                .toList();
+    }
+
+    static ToolRegistry inheritedToolRegistry(ToolRegistry parent) {
+        if (parent == null) return null;
+        var providers = parent.providers().values();
+        boolean allInheritable = providers.stream().allMatch(ToolProvider::inheritInSubagent);
+        if (allInheritable) return parent;
+        var filtered = new ToolRegistry();
+        filtered.excludeTools(parent.excludedToolNames());
+        for (var provider : providers) {
+            if (provider.inheritInSubagent()) filtered.registerProvider(provider);
+        }
+        return filtered;
     }
 
     @Override
@@ -317,7 +334,7 @@ public class TaskTool extends ToolCall {
         subContext.setTokenCostCallback(context.getTokenCostCallback());
         subContext.setSubAgentConfigs(context.getSubAgentConfigs());
         subContext.setSubagentModelResolver(context.getSubagentModelResolver());
-        subContext.setToolRegistry(context.getToolRegistry());
+        subContext.setToolRegistry(inheritedToolRegistry(context.getToolRegistry()));
         subContext.setAgentProfileRegistry(context.getAgentProfileRegistry());
         return subContext;
     }

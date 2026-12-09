@@ -38,6 +38,7 @@ final class AgentUpdateHelper {
         if (request.skillIds != null) entity.skillIds = IdLists.cleanOrNull(request.skillIds);
         if (request.sandboxConfig != null) entity.sandboxConfig = AgentViewHelper.fromSandboxConfigView(request.sandboxConfig);
         if (request.datasetConfig != null) entity.datasetConfig = AgentViewHelper.toDatasetConfigs(request.datasetConfig);
+        if (request.knowledgeConfig != null) entity.knowledgeConfig = AgentViewHelper.toKnowledgeConfigs(request.knowledgeConfig);
         if (request.enableMemory != null) entity.enableMemory = request.enableMemory;
         if (request.systemDefault != null) {
             if (Boolean.TRUE.equals(request.systemDefault) && !admin) {

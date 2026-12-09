@@ -17,6 +17,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * author: lim chen
  */
 public abstract class AbstractLifecycle {
+    public boolean inheritInSubagent() {
+        return true;
+    }
+
     public void beforeAgentBuild(AgentBuilder agentBuilder) {
 
     }
