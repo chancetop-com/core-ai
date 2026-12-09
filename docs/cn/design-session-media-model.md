@@ -186,7 +186,7 @@
 
 ### 3.5 框架与部署约束
 
-- core-ng DTO / entity 不允许 `Object` 字段；`MediaRef` 必须用具体类型。新增 enum 值需要 `@Property(name=...)`（view/DTO）或 `@MongoEnumValue`（entity），两者不能混用。
+- core-ng DTO / entity 不允许 `Object` 字段；`MediaRef` 必须用具体类型。新增 enum 值需要 `@Property(name=...)`（view/DTO）或 `@DBEnumValue`（entity），两者不能混用。
 - `core-ai` 不能依赖 `core-ai-server` 的 object storage；store 抽象必须在 core，实现由各端注入。
 - Server 的 `SessionAttachmentRef` 已有 `sessionId` / `userId` / `container` / `blobName` / `contentType` / `sizeBytes` / `kind`，可复用为 BLOB ref 的元数据（`SessionAttachmentRef.java:12-56`）。
 - `ObjectStorageService` 已提供上传、下载、签名 URL、`head`、`delete`（`ObjectStorageService.java:15-51`）。

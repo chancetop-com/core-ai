@@ -46,7 +46,7 @@ ai.core.flow
   - v1 不作为 server workflow runtime
 
 core-ai-server workflow
-  - Mongo 持久化
+  - PostgreSQL 持久化
   - 发布快照
   - run / node-run 状态机
   - Webhook / API / Schedule 入口
@@ -144,7 +144,7 @@ Existing Services
   - SandboxService
   - Trace ingest / SpanType.FLOW
 
-Mongo
+PostgreSQL
   - workflows
   - workflow_published_versions
   - workflow_runs
@@ -160,7 +160,7 @@ v1 建议新增独立 `workflow_schedules`，结构可以参考 `agent_schedules
 
 ### 6.1 WorkflowDefinition
 
-Mongo collection: `workflows`
+PostgreSQL 表: `workflows`
 
 | 字段 | 说明 |
 |------|------|
@@ -189,7 +189,7 @@ Mongo collection: `workflows`
 
 ### 6.2 WorkflowPublishedVersion
 
-Mongo collection: `workflow_published_versions`
+PostgreSQL 表: `workflow_published_versions`
 
 `WorkflowPublishedVersion` 是 Workflow 历史运行的权威配置来源。它解决两个问题：
 
@@ -318,7 +318,7 @@ IF 节点的条件统一放在出边上。`IF` node config 不再保存 target �
 
 ### 6.5 WorkflowRun
 
-Mongo collection: `workflow_runs`
+PostgreSQL 表: `workflow_runs`
 
 | 字段 | 说明 |
 |------|------|
@@ -360,7 +360,7 @@ v1 不引入 `WAITING_FOR_HUMAN`。如果未来做人审节点，再单独扩展
 
 ### 6.6 WorkflowNodeRun
 
-Mongo collection: `workflow_node_runs`
+PostgreSQL 表: `workflow_node_runs`
 
 | 字段 | 说明 |
 |------|------|
@@ -692,7 +692,7 @@ v1 不承诺完整 Temporal / Durable Functions 级别能力，但必须避免�
 恢复规则：
 
 - 如果 server 进程重启，`WorkflowRecoveryJob` 扫描 `RUNNING` 且 `claim_until < now` 的 WorkflowRun。
-- 恢复 worker 必须先用 Mongo CAS 更新 `owner_id`、`claim_token`、`claim_until`，认领成功后才能继续执行。
+- 恢复 worker 必须先用 PostgreSQL CAS 更新 `owner_id`、`claim_token`、`claim_until`，认领成功后才能继续执行。
 - 已 `COMPLETED` 的 node-run 不重新执行，直接从 `output_snapshot` 恢复变量。
 - 如果某节点停留在 `RUNNING`，且没有完成 output snapshot：
   - 纯计算节点可以按 retry policy 重试。
@@ -990,7 +990,7 @@ Graph preview
   - `WorkflowNodeRun`
   - `WorkflowSchedule`
 - 新增 API request / response。
-- 注册 Mongo collection。
+- 新增 PostgreSQL 表迁移与 Store 绑定。
 - 实现 CRUD、validate、publish。
 - 发布时创建不可变 `WorkflowPublishedVersion`。
 - 发布时捕获 Agent published config 副本和 Tool 引用摘要。
@@ -1161,7 +1161,7 @@ v1 解决：
 建议从下面的最小闭环开始：
 
 1. 在 `core-ai-api` 定义 Workflow request / response 和 web service 接口。
-2. 在 `core-ai-server` 新增 domain 和 Mongo collection 注册，包括 `workflow_published_versions`。
+2. 在 `core-ai-server` 新增 domain 与 PostgreSQL Store 绑定，包括 `workflow_published_versions`。
 3. 实现 `WorkflowDefinitionService.create/update/get/list/delete`。
 4. 实现 `WorkflowValidationService`。
 5. 实现 `WorkflowPublishService.publish()`，生成 `WorkflowPublishedConfig`。

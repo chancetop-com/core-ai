@@ -1,7 +1,7 @@
 # Tech Design：本地 Session 持久化的崩溃一致性与多写者治理
 
 > 状态：**评审修订稿 v4**（2026-10-30，三轮评审意见已吸收，见 §10、§11、§12）
-> 范围：core-ai-cli 与 core-ai-desktop 共用的本地 session 文件（`~/.core-ai/sessions/<workspace>/`），含主快照 `.data`、subagent 线程文件、`titles.json`、`models.json`、`~/.core-ai/app-server/staging/`。**不含** server 端 MongoDB 持久化。
+> 范围：core-ai-cli 与 core-ai-desktop 共用的本地 session 文件（`~/.core-ai/sessions/<workspace>/`），含主快照 `.data`、subagent 线程文件、`titles.json`、`models.json`、`~/.core-ai/app-server/staging/`。**不含** server 端 PostgreSQL 持久化。
 > 代码核实：`FileSessionPersistence`、`Node`、`AgentPersistence`、`TurnPersistence`、`InProcessAgentSession`、`AgentInterruptionHandler`、`CustomEventEmitter`、`EngineSession`、`EngineSessionRegistry`、`SessionTitleStore`、`SessionModelStore`、`PathUtils`、`CliAppHelper`、`CliApp`、`AgentSessionRunner`、`AgentSessionRunnerCommandHandler`、`AcpAgentRunner`、`AcpSlashCommandHandler`、`SubagentThreadRegistry`、`AppServer`、`MediaSettingsApi`、`FileScheduledTaskStore`、`HelperConfigStore`、desktop `ChannelBridge`、`app.ts`
 > 关联（以下文档暂未纳入本站）：design-cli-session-history-context.md、design-subagent-thread.md、design-desktop-session-surfaces.md、design-session-custom-events.md
 > 复现与证据（均在仓库内）：`core-ai/src/test/java/ai/core/session/SessionSnapshotCrashConsistencyTest.java`、`TornWriteProbe.java` + `TornWriteProbeTest.java`（`CORE_AI_PROBE=true` 门控）、`core-ai-cli/src/test/java/ai/core/cli/utils/PathUtilsTest.java`、`CliAppHelperTest.defaultSessionIdIsUniqueForTwoSessionsCreatedInTheSameSecond`

@@ -139,6 +139,6 @@ reasoning_effort/response_format/messages）→ 应用该模型自己的配置 �
 
 1. `/api/gateway/v1/chat/completions`、`/responses` 外部代理还没有复用这条链（它们自己处理 SSE 透传和 trace，需要单独的重放安全设计）。
 2. 媒体模型（image/video）的故障切换未实现；fallback 字段目前只被 chat/agent 链路消费。
-3. 冷却状态是进程内的，多副本不共享；如需集群级熔断，可把 `GatewayModelFailover` 的健康表迁到 Redis/Mongo。
+3. 冷却状态是进程内的，多副本不共享；如需集群级熔断，可把 `GatewayModelFailover` 的健康表迁到 Redis/PostgreSQL。
 4. 没有主动健康检查/预热；只有真实请求失败才触发切换。
 5. 一次故障切换仍可能先消耗主模型的完整上游超时（默认至少 600s 的 reasoning timeout）；冷却只能避免后续请求重复付这个成本。若需要更快切换，可后续给 fallback 链加“首包超时”或异步探测。

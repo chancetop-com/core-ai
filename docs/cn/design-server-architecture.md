@@ -101,10 +101,10 @@ core-ai Agent 执行
 │  └─────────────┬───────────────────────────────────────────────────┘ │
 │                │                                                      │
 │  ┌─────────────▼───────────────────────────────────────────────────┐ │
-│  │                    数据层 (MongoDB)                               │ │
+│  │                    数据层 (PostgreSQL)                            │ │
 │  │                                                                   │ │
 │  │  users │ agents │ agent_runs │ agent_schedules │ tool_registries │ │
-│  │  files │ traces │ spans │ prompt_templates │ schema_versions     │ │
+│  │  files │ traces │ spans │ prompt_templates                       │ │
 │  └─────────────────────────────────────────────────────────────────┘ │
 │                                                                       │
 │  ┌─────────────────────────────────────────────────────────────────┐ │
@@ -214,7 +214,7 @@ PromptTemplate (独立版本管理)               │
 ```
 AgentSchedulerJob (每 1 分钟)
     │
-    │  MongoDB 原子更新：认领 next_run_at <= now 的调度
+    │  PostgreSQL 原子更新：认领 next_run_at <= now 的调度
     │  (分布式锁 — 只有一个副本能成功)
     │
     ▼
@@ -318,7 +318,7 @@ OTLPIngestService
     │    - 所有 span → insert Span 记录
     │
     ▼
-MongoDB: traces + spans 集合
+PostgreSQL: traces + spans 表
 ```
 
 ## 6. 认证模型
@@ -332,7 +332,7 @@ MongoDB: traces + spans 集合
               ▼                              ▼
     Azure AD (企业)                  API Key (编程)
     X-Auth-Request-Email            Authorization: Bearer coreai_xxx
-    首次登录自动创建用户              在 MongoDB 中验证 key
+    首次登录自动创建用户              在 PostgreSQL 中验证 key
                                     检查 user.status == active
               │                              │
               └──────────────┬───────────────┘
@@ -354,18 +354,19 @@ MongoDB: traces + spans 集合
 AgentScheduler.evaluate()
     │
     ▼
-MongoDB 原子更新：
-    filter:  { _id: scheduleId, next_run_at: { $lte: now } }
-    update:  { $set: { next_run_at: <下次 cron 时间> } }
+PostgreSQL 原子更新：
+    UPDATE app.agent_schedules
+       SET next_run_at = <下次 cron 时间>
+     WHERE id = :scheduleId AND next_run_at <= :now
     │
     │  只有一个副本能成功（比较并交换）
-    │  失败者得到 updateCount == 0，静默跳过
+    │  失败者得到 updated == 0，静默跳过
     │
     ▼
 成功者继续触发 AgentRunner
 ```
 
-此模式无需外部协调（无 ZooKeeper、无 Redis 锁）。MongoDB 的原子 `findOneAndUpdate` 提供分布式互斥。
+此模式无需外部协调（无 ZooKeeper、无 Redis 锁）。PostgreSQL 的条件 `UPDATE` 原子行锁提供分布式互斥。
 
 ## 8. 工具解析
 
@@ -408,8 +409,11 @@ MCP 服务器由管理员注册，启动时加载，通过 `McpClientManager` �
 
 | 属性 | 默认值 | 说明 |
 |------|--------|------|
-| `sys.http.port` | 8080 | HTTP 服务端口 |
-| `sys.mongo.uri` | (必填) | MongoDB 连接字符串 |
+| `sys.http.listen` | 8080 | HTTP 服务端口 |
+| `sys.store.mode` | pg | 存储模式（仅支持 `pg`） |
+| `sys.db.url` | (必填) | PostgreSQL JDBC 连接串 |
+| `sys.db.user` | core_ai | PostgreSQL 用户名 |
+| `sys.db.password` | core_ai | PostgreSQL 密码 |
 | `sys.admin.email` | admin@example.com | 初始管理员邮箱 |
 | `sys.admin.password` | admin | 初始管理员密码 |
 | `sys.admin.name` | Admin | 初始管理员显示名 |
@@ -441,17 +445,16 @@ MCP 服务器由管理员注册，启动时加载，通过 `McpClientManager` �
 | OTLP 批量大小 | 512 spans | TelemetryConfig |
 | OTLP 批量延迟 | 1 秒 | TelemetryConfig |
 
-## 11. 数据库集合
+## 11. 数据库表
 
-| 集合 | 说明 | 关键索引 |
-|------|------|----------|
-| `users` | 用户账户 | `api_key` (唯一, 稀疏) |
+| 表 | 说明 | 关键索引 |
+|----|------|----------|
+| `users` | 用户账户 | `api_key` (唯一, 部分索引) |
 | `agents` | Agent 定义 | `user_id` |
 | `agent_runs` | 执行记录 | `agent_id`, `status`, `started_at` |
 | `agent_schedules` | Cron 调度 | `agent_id`, `next_run_at` |
 | `tool_registries` | 工具/MCP 注册 | — |
 | `files` | 文件元数据 | `user_id` |
-| `schema_versions` | 迁移追踪 | — |
 | `traces` | Trace 记录 | `trace_id` (唯一), `session_id`, `created_at` |
 | `spans` | Span 记录 | `trace_id`, `span_id` (唯一), `parent_span_id` |
 | `prompt_templates` | Prompt 版本 | `name`, `status`, `created_at` |
@@ -463,7 +466,10 @@ MCP 服务器由管理员注册，启动时加载，通过 `McpClientManager` �
 ```bash
 # 配置
 cat > sys.properties << 'EOF'
-sys.mongo.uri=mongodb://localhost:27017/core-ai
+sys.store.mode=pg
+sys.db.url=jdbc:postgresql://localhost:5432/core_ai
+sys.db.user=core_ai
+sys.db.password=core_ai
 EOF
 
 cat > agent.properties << 'EOF'
@@ -478,7 +484,7 @@ EOF
 
 ### Kubernetes (多副本)
 
-- 副本共享 MongoDB — 调度使用原子锁，无重复触发
+- 副本共享 PostgreSQL — 调度使用原子条件更新，无重复触发
 - 会话存储在内存中 — 客户端必须重连到同一副本（sticky session），或交互式会话使用单副本
 - 无状态 API 请求（运行、Agent、工具）可在任意副本间工作
 

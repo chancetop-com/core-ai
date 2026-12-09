@@ -35,7 +35,7 @@ Java Mock Agent 不发送模型请求，不需要真实凭据：
 
 ## 3. 接入自己的测试环境
 
-已有团队 Server 时，用管理员提供的地址[登录 CLI](cli.md#连接-server)。独立模型需要自己的兼容 API base 和可用模型。自行部署前，检查 MongoDB、Redis、数据卷和沙箱配置，按 [Server 上手](server.md) 逐步准备。
+已有团队 Server 时，用管理员提供的地址[登录 CLI](cli.md#连接-server)。独立模型需要自己的兼容 API base 和可用模型。自行部署前，检查 PostgreSQL、Redis、数据卷和沙箱配置，按 [Server 上手](server.md) 逐步准备。
 
 联网登录、Server 启动、真实模型请求及 Windows 实机操作均未在本次验证。参数以代码为依据，预期结果与实测记录分开说明。
 

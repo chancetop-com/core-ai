@@ -947,7 +947,7 @@ OPEN 仅表示未获得用户决定，不表示缺少建议。用户若授权按
 | C21 | Replay 是直接 completionStream / 固定内存执行；skill eval 只验证 manifest 不执行 | `core-ai-server/src/main/java/ai/core/server/replay/service/ReplayExecutor.java:49`；`core-ai-server/src/main/java/ai/core/server/skill/quality/SkillEvalDatasetValidator.java:16` | 不复用为正式 Agent 批量评估 engine |
 | C22 | Sandbox filesystem snapshot 是 best-effort，恢复可退化为空环境 | `core-ai-server/src/main/java/ai/core/server/sandbox/snapshot/SandboxSnapshotService.java:18`；`core-ai-server/src/main/java/ai/core/server/sandbox/SandboxService.java:239` | 正式 fixture reset 必须严格成功，不以空目录假成功 |
 
-core-ng 的 DTO / Mongo entity 类型约束与 binding / collection 规范同时依据本仓库 `AGENTS.md`，属于实现要求；内部已有动态 Map 不代表新 WebService DTO 可以任意使用 Object。
+core-ng 的 DTO / 数据库 entity 类型约束与 binding 规范同时依据本仓库 `AGENTS.md`，属于实现要求；内部已有动态 Map 不代表新 WebService DTO 可以任意使用 Object。
 
 ### B.3 参考资料
 

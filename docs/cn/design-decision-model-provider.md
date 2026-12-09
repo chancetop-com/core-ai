@@ -220,7 +220,7 @@ agent 工具 decide(...)            server 内部服务（P1）
 ### 3.5 计价与可观测
 
 - 定价复用模型行字段：`inputPricePer1MTokens`（0.042）、`outputPricePer1MTokens`（0 = 免费）；`pricing_source=manual`。两者价格一致（$0.042/M，输出免费）。
-- trace：P1 新增 `SpanType.DECISION`（+ `SpanTypeView` mirror，注意 `@MongoEnumValue`/`@Property` 双枚举约定），或独立 `DecisionTrace`（仿 `MediaGenerationTrace`）；attributes：`gen_ai.request.model`、providerId、输入 tokens、cost、`user.id`/`session.id`。P0 至少记录 usage（含 `elapsed`，若 vendor 返回）。
+- trace：P1 新增 `SpanType.DECISION`（+ `SpanTypeView` mirror，注意 `@DBEnumValue`/`@Property` 双枚举约定），或独立 `DecisionTrace`（仿 `MediaGenerationTrace`）；attributes：`gen_ai.request.model`、providerId、输入 tokens、cost、`user.id`/`session.id`。P0 至少记录 usage（含 `elapsed`，若 vendor 返回）。
 - 归属（P1）：媒体靠 `ContextualMediaProvider(owner)` 把 `MediaJobOwner(userId, sessionId, runId)` 带进 `GatewayMediaProvider` 才能按用户/会话归属 job（见 `SessionContextBuilder` / `AgentRunBuilder` 的 `instanceof GatewayMediaProvider` 分支）；决策若要按 `user.id`/`session.id` 落 trace，同样需要一个 per-context owner 包装（或在 `DecideTool` 显式把 userId/sessionId 传给 provider）。P0 只 log usage 则可不做。
 
 ### 3.6 默认模型与解析链（P1）
@@ -249,7 +249,7 @@ agent 工具 decide(...)            server 内部服务（P1）
 | 14 | server | `session/SessionContextBuilder.java` + `run/AgentRunBuilder.java` 装配 `decisionProvider` | ~15 行 |
 | 15 | 测试 | adapter 单测（本地 `com.sun.net.httpserver.HttpServer` stub，照 `OpenAIImageMediaProviderTest`；含三 profile 的请求断言 + 应答规范化）+ `decisionProtocol` 按 type 兜底 + 路由 endpoint 过滤 + `DecideTool` + `ExecutionContext` 装配 | ~250 行 |
 
-集合：复用 `gateway_provider` / `gateway_model`，**无需新增 Mongo 集合与迁移**（新增 `decision_protocol` 字段对存量文档为 null，天然兼容）。**注册方式**：前端 gateway 表单已提供 `decisionProtocol` / `defaultDecisionModel` 字段与模型表单的 `decision` endpointType；也可继续用裸 API 注册（`POST /api/gateway/providers` / `POST /api/gateway/models`），`decisionProtocol` 可省略（按 `type` 兜底）。
+存储：复用 PostgreSQL `gateway_providers` / `gateway_models` 表，**无需新增表迁移**（新增 `decisionProtocol` 字段对存量 JSONB 记录为 null，天然兼容）。**注册方式**：前端 gateway 表单已提供 `decisionProtocol` / `defaultDecisionModel` 字段与模型表单的 `decision` endpointType；也可继续用裸 API 注册（`POST /api/gateway/providers` / `POST /api/gateway/models`），`decisionProtocol` 可省略（按 `type` 兜底）。
 
 ---
 
@@ -396,7 +396,7 @@ agent 工具 decide(...)            server 内部服务（P1）
 
 ### 8.5 上报与展示面（P1）
 
-- **落库**：新集合 `command_guard_findings`（必须在 `ServerApp.registerMongo` 注册，且**新增查询字段必须配套索引迁移**——notablescan 环境否则 291）。字段：`id / user_id / session_id / run_id? / agent_name / tool / command(截断 ≤4KB) / category / category_probability / confidence / severity? / model / action(reported|blocked) / created_at`；索引 `(created_at desc)`、`(user_id, created_at desc)`、`(severity, created_at desc)`。
+- **落库**：新表 `app.command_guard_findings`（通过 Flyway 迁移建表与索引）。字段：`id / user_id / session_id / run_id? / agent_name / tool / command(截断 ≤4KB) / category / category_probability / confidence / severity? / model / action(reported|blocked) / created_at`；索引 `(created_at desc)`、`(user_id, created_at desc)`、`(severity, created_at desc)`。
 - **会话内即时提示（best-effort）**：turn 内用 `CustomEventEmitter` 发一个 `command_guard` 事件 + 通用卡片；turn 已结束时 emit 会被拒（正常，忽略即可）。
 - **管理面展示 = 既有 `Cost Alerts` 页**（**仅改显示名**为 `Alerts`，复合告警台），页内两个顶层分区：
   - **Cost alerts**：现有内容原样保留（`Rules` / `Alert History` 两个子 tab + 规则编辑器，`CostAlertAdminWebService` 不动）；
@@ -431,7 +431,7 @@ agent 工具 decide(...)            server 内部服务（P1）
 | 2 | server | 新增 `security/CommandGuardService`（判定 + 分级 + 阈值门控） |
 | 3 | server | 新增 `security/CommandGuardFinding`（entity）+ repository |
 | 4 | server | 新增有界执行器 + 去重 / 限流 |
-| 5 | server | `ServerApp.registerMongo` 注册集合 + SchemaMigration 建索引 |
+| 5 | server | 新增 Flyway 迁移建表与索引 + 绑定 PostgreSQL Store |
 | 6 | server | `SystemSettings` / `SystemSettingsService` 加 6 字段 + getter + 校验 |
 | 7 | core-ai-api | `SystemSettingsRequest` / `SystemSettingsView` 加字段 |
 | 8 | server + 前端 | 告警台（§8.5）：`Cost Alerts` 页**仅改显示名**为 `Alerts`（导航 label + 页内标题；路由 `/settings/cost-alerts` 与目录保持不变）+ 新增 `Security alerts` 分区；新 `SecurityAlertAdminWebService`（`GET /api/admin/security-alerts` + `POST .../:id/false-positive`） |
@@ -439,7 +439,7 @@ agent 工具 decide(...)            server 内部服务（P1）
 
 > P2 额外：`CancelReason.SECURITY_GUARD`、会话 quarantine 与解封、block 模式端到端。
 
-> ⚠️ 与 §4 不同：本节**需要新增 Mongo 集合与索引迁移**（§4 的决策接入不需要）。
+> ⚠️ 与 §4 不同：本节**需要新增 PostgreSQL 表与索引迁移**（§4 的决策接入不需要）。
 
 ### 8.9 验证
 

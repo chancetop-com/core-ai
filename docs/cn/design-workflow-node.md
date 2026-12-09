@@ -133,7 +133,7 @@ public interface WorkflowRunGateway {
 | `NodeOutcome` | + `Suspended(childRunId)` 变体 |
 | `WorkflowExecutor`(新) | submit 子 run + 返回 Suspended,不阻塞 |
 | `WorkflowRunGateway`(新) | `submitChildRun` / `cancelSubtree`(无 awaitResult) |
-| `MongoWorkflowRunGateway`(新) | 从内嵌快照建子 WorkflowRun、写 parent 链接、级联取消 |
+| `StoreWorkflowRunGateway`(新) | 从内嵌快照建子 WorkflowRun、写 parent 链接、级联取消 |
 | `WorkflowRun`(域) | + `parentRunId` / `parentNodeId` / `depth` |
 | `WorkflowRunner` | 子 run finalization 处:终态回调唤醒父(结算父 node-run + PAUSED→PENDING) |
 | `NodeExecutorRegistry` | 注册 WORKFLOW → `WorkflowExecutor` |
@@ -141,7 +141,7 @@ public interface WorkflowRunGateway {
 | 迁移 | `workflow_runs` 加 `parentRunId` 索引 |
 | 前端 | WORKFLOW 节点类型 + 子 workflow 选择器 +(M2)映射表单 + run 树下钻 + "有新版本"提示 |
 
-> 约束:Java 文件不超过 500 行;新增 executor/gateway 体量小,符合;`MongoWorkflowRunGateway` 注意拆分以免超限。
+> 约束:Java 文件不超过 500 行;新增 executor/gateway 体量小,符合;`StoreWorkflowRunGateway` 注意拆分以免超限。
 
 ## 10. 测试策略
 

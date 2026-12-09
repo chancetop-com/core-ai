@@ -25,7 +25,7 @@ Service Layer
     └── PromptService             Prompt template management
     │
     ▼
-MongoDB (persistence) + SSE (real-time events)
+PostgreSQL (persistence) + SSE (real-time events)
 ```
 
 ## Quick Start
@@ -33,15 +33,18 @@ MongoDB (persistence) + SSE (real-time events)
 ### Prerequisites
 
 - Java 25+
-- MongoDB
+- PostgreSQL 16+
 
 ### Configuration
 
 Create `sys.properties`:
 
 ```properties
-sys.http.port=8080
-sys.mongo.uri=mongodb://localhost:27017/core-ai
+sys.http.listen=8080
+sys.store.mode=pg
+sys.db.url=jdbc:postgresql://localhost:5432/core_ai
+sys.db.user=core_ai
+sys.db.password=core_ai
 ```
 
 Create `agent.properties`:
@@ -297,17 +300,16 @@ Set `useLangfusePath=false` in `TelemetryConfig` when targeting this server dire
 
 ## Database
 
-MongoDB collections:
+PostgreSQL tables (managed via Flyway migrations in `core-ai-server-db-migration`, under schema `app`):
 
-| Collection | Description |
-|------------|-------------|
+| Table | Description |
+|-------|-------------|
 | `users` | User accounts |
 | `agents` | Agent definitions |
 | `agent_runs` | Execution records with transcripts |
 | `agent_schedules` | Cron schedules |
 | `tool_registries` | Tool/MCP server registry |
 | `files` | File metadata |
-| `schema_versions` | Migration tracking |
 | `traces` | Trace records |
 | `spans` | Span records (tree structure) |
 | `prompt_templates` | Prompt template versions |

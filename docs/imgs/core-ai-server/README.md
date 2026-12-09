@@ -1,6 +1,6 @@
 # Core AI Server
 
-Server manages Agent definitions, tools, skills and datasets, with Web, REST and SSE entry points. It depends on MongoDB, Redis and the Java framework. Model providers and sandbox infrastructure are configured separately.
+Server manages Agent definitions, tools, skills and datasets, with Web, REST and SSE entry points. It depends on PostgreSQL, Redis and the Java framework. Model providers and sandbox infrastructure are configured separately.
 
 ## Start with the guide
 

@@ -41,8 +41,6 @@ CREATE INDEX IF NOT EXISTS traces_provider_started_idx ON app.traces (provider_i
 CREATE INDEX IF NOT EXISTS spans_provider_started_idx ON app.spans (provider_id, started_at DESC);
 ```
 
-Mongo 存储使用实体字段 `provider_id`，无需额外迁移。
-
 ## 4. 运行时链路
 
 ```
@@ -51,9 +49,9 @@ GatewayLLMProvider / GatewayAgentTrace
 IngestService / OTLPIngestService
         ├─ Span.providerId
         └─ TraceIdentity.backfillProvider(traceId, providerId)  (仅当 trace 为空)
-PgTraceStore / PgSpanStore / Mongo stores
-        └─ provider_id 列/字段
-Analytics (PgTraceAnalytics / Mongo analytics)
+PgTraceStore / PgSpanStore
+        └─ provider_id 列
+Analytics (PgTraceAnalytics)
         └─ COALESCE(provider_id, CASE model ... END)
 ModelPricingService
         └─ listByProviderId(providerId) → modelId 匹配 → 该行价格；否则回退 alias

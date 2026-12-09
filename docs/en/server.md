@@ -15,7 +15,7 @@ These steps depend on identity, models, quota and service configuration. Server 
 
 | Route | Requirements | Instructions |
 | --- | --- | --- |
-| Container | Docker / Compose, MongoDB 7, Redis 7 | [Compose file](https://github.com/chancetop-com/core-ai/blob/master/docker-compose.local.yml) |
+| Container | Docker / Compose, PostgreSQL 16, Redis 7 | [Compose file](https://github.com/chancetop-com/core-ai/blob/master/docker-compose.local.yml) |
 | Source | Java 25, Wrapper 9.3.0, frontend build tooling | [Server source notes](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/README.md) |
 
 `docker-compose.local.yml` uses external volumes and enables Docker sandboxing. Copy it and provide your own administrator, models, callback URL and test ports. For a basic service, set `SYS_SANDBOX_PROVIDER=none` in the configuration. Pin a confirmed image version; `latest` is not equivalent to a source commit.
@@ -25,4 +25,4 @@ These steps depend on identity, models, quota and service configuration. Server 
 - [CLI login](cli.md#连接-server): discover authorized resources before calling their schemas.
 - REST/SSE: event streaming uses **PUT** with query parameter **`agent-session-id`**.
 - Tools and workflows: validate a minimal flow before adding capabilities.
-- Deployment checks: volumes, Mongo, Redis, models and sandbox.
+- Deployment checks: volumes, PostgreSQL, Redis, models and sandbox.

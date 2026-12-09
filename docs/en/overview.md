@@ -36,7 +36,7 @@ The desktop app and the CLI run one engine and share sessions and `~/.core-ai` c
 
 ## Environment and versions {#环境与版本}
 
-Source baseline: `e1afa9fa`, CLI 2.0.21, framework 1.4.0-SNAPSHOT, public API 1.3.0-SNAPSHOT. Source builds require **Java 25** and **Gradle Wrapper 9.3.0**. Native CLI releases include a runtime. Server also needs MongoDB and Redis; other infrastructure depends on enabled features.
+Source baseline: `e1afa9fa`, CLI 2.0.21, framework 1.4.0-SNAPSHOT, public API 1.3.0-SNAPSHOT. Source builds require **Java 25** and **Gradle Wrapper 9.3.0**. Native CLI releases include a runtime. Server also needs PostgreSQL and Redis; other infrastructure depends on enabled features.
 
 A SNAPSHOT constant does not establish Maven publication. Use same-checkout project dependencies or artifacts confirmed by your team. Check the source and `--help` for your actual release.
 

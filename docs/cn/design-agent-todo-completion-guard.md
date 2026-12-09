@@ -84,7 +84,7 @@
 
 1. **准确识别“忘更新 Todo / 半途停机”并自动纠偏**：在启用决策模型且存在未完成 `write_todos` 时，自动识别模型是否遗漏收尾或中途停机，并在同一 Turn 内自动注入提醒驱动模型完成收尾或继续执行。
 2. **严格保护人工介入边界**：当 Agent 在等待用户确认、澄清、选择方案或汇报外部阻塞时，保持安静停机，把控制权交给用户。
-3. **零用户界面噪音、零数据库 Schema 变更**：不产生伪造的用户聊天消息气泡，不提前触发会话完成通知，不新增 MongoDB/PostgreSQL 表或迁移脚本。
+3. **零用户界面噪音、零数据库 Schema 变更**：不产生伪造的用户聊天消息气泡，不提前触发会话完成通知，不新增 PostgreSQL 表或迁移脚本。
 4. **有界开销与绝对安全（Fail-Open + Anti-Loop）**：无未完成 Todo 或无决策模型时**零额外请求**；触发检查时单次延迟控制在百毫秒级（硬上限 `5s`）、单次成本 `< $0.0001`；任何异常或死循环倾向均安全退回正常结束。
 
 ### 3.2 非目标
@@ -373,7 +373,7 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 | `core-ai-server` | `ai.core.server.gateway.GatewayDecisionProvider`（修改） | 实现 `isAvailable()` 委托 `routingEngine.hasDecisionModel()` |
 | `core-ai-cli` | `ai.core.cli.decision.DecisionSupport`（修改） | 结合 `DecisionModelCatalog` 快照状态增强 `provider` 的可用性判断 |
 
-> **数据库与 API 兼容性**：无任何 MongoDB / PostgreSQL 迁移，无任何前后端 REST / SSE 协议变更。
+> **数据库与 API 兼容性**：无任何 PostgreSQL 迁移，无任何前后端 REST / SSE 协议变更。
 
 ---
 

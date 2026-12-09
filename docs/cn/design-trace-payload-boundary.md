@@ -17,7 +17,7 @@
 1. **Trace 是旁路观测，不是主数据。** 它必须能在“不改变被观测路径内存曲线”的前提下保留可诊断性；当前实现把完整 `request.messages`（含 data URI）序列化进 span，观测本身成了放大器。
 2. **P2 的拷贝链是四段**：`LLMTracer.buildInputJson` 生成巨型 String → span attribute 持有 → `LocalSpanProcessor` 转 protobuf 再复制 → `TracePayloadStore` 在入库阶段正则重建。压缩发生在最后一段，前面的拷贝已经发生。
 3. **正确边界：在 span attribute 产生之前就把图片变成引用。** 如果 `Message` 已经是 `IMAGE_REF`（Design A），`LLMTracer` 直接序列化 ref metadata；legacy data URI 通过 `TracePayloadSink` 在序列化时存入 payload store，span 里只留 `coreai-image://<sha256>`。
-4. **`TracePayloadSink` 必须是 core 侧 SPI**：core 的 tracer 不能依赖 server 的 Mongo store；Server 实现复用 `TracePayloadStore`，CLI 实现可落本地/随 trace 上传，或返回 null 让 span 记录 placeholder。
+4. **`TracePayloadSink` 必须是 core 侧 SPI**：core 的 tracer 不能依赖 server 的持久化 store；Server 实现复用 `TracePayloadStore`，CLI 实现可落本地/随 trace 上传，或返回 null 让 span 记录 placeholder。
 5. **必须有硬上限**：单 span attribute（建议 256 KB）和单 trace payload（建议 8 MB）都要有上限；超过时截断并标记 `truncated`，而不是继续分配。
 6. **payload store 保持 trace-scoped**：现有 `trace_payload_blobs` 以 `traceId:sha256` 为主键，trace 归档时删除；A1 的 ref 不需要新的全局媒体库，但需要和 `SessionMediaStore` 的 TTL 对齐，避免 trace 还在、图已经没了。
 7. **CLI 跨端是独立问题**：CLI 的 ref 指向本地文件，Server 无法解析；要么在 trace 上传时附带受上限约束的 bytes，要么明确显示 placeholder。不能假装 ref 在 Server 可解析。
@@ -124,7 +124,7 @@
 
 ### 3.4 存储与生命周期
 
-- `TracePayloadBlob` 是 Mongo collection `trace_payload_blobs`，主键 `traceId:sha256(dataUrl)`，保存原 data URL 字符串（`TracePayloadBlob.java:15-33`）。
+- `TracePayloadBlob` 存储在 PostgreSQL 表 `app.trace_payloads`，主键 `traceId:sha256(dataUrl)`，保存原 data URL 字符串（`TracePayloadBlob.java:15-33`）。
 - `TracePayloadRepository` 按 trace 查询/删除（`TracePayloadRepository.java:13-24`）。
 - trace 归档时先 `payloadStore.hydrate(trace, true)` / `hydrate(page, true)`，把引用还原成原图再写归档；归档后 `deleteForTraces` 删除 payload（`TraceArchiveService.java:142-155`、`:161-190`）。
 - 查看详情时 `TraceService.getWithPayload` / `span()` 调 `payloadStore.hydrate(..., false)`，把图内联回 JSON（`TraceService.java:241-258`）。
@@ -352,7 +352,7 @@ Span 自身增加 `coreai.trace.payload_mode`（`ref` / `inline` / `truncated` /
 |---|---|---|
 | trace 图片细节丢失 | 调试体验下降 | B0 只截断超限；B1 保留 ref + 按需查看 |
 | sink 延迟 | 阻塞 LLM 调用 | sink 异步/有界；失败返回 null；不进入主路径 |
-| trace 存储增长 | Mongo 成本 | 单 trace/单对象上限；归档删除；TTL |
+| trace 存储增长 | 数据库存储成本 | 单 trace/单对象上限；归档删除；TTL |
 | CLI 跨端不可解析 | 用户看到破图 | U1 上传或 U2 明确标记 |
 | 旧 client 仍发大图 | 入库仍有大对象 | Compactor 超限 placeholder；Q5 字节预算 |
 | 详情 hydrate 过大 | 前端/网络放大 | `MAX_HYDRATE_BYTES` + media endpoint |

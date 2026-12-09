@@ -85,7 +85,7 @@ void advance(WorkflowRun run) {
     WorkflowGraph graph = versions.load(run.versionId);           // sha256-verified
     Map<NodeRef, Future<?>> inflight = new ConcurrentHashMap<>();
     while (true) {
-        if (isCancelled(run.id)) { stopInflight(inflight); return; }   // cancel via Mongo status, not the futures map
+        if (isCancelled(run.id)) { stopInflight(inflight); return; }   // cancel via PostgreSQL status, not the futures map
         Frontier f = planner.plan(graph, RunState.of(run, nodeRuns.byRun(run.id)));   // PURE
         // Completion = frontier EXHAUSTED (no ready, no skip) AND nothing in flight. NOT "a sink completed":
         // under parallel fan-out an early END can complete while sibling branches still have ready work, so
@@ -133,7 +133,7 @@ void advance(WorkflowRun run) {
 
 > 综合稿曾提议在 run 文档上额外存一份派生的 `edge_state` map 做"O(1) resume"。**本设计去掉它。**
 >
-> 理由：whole-run 单 pod 驱动时，planner 在**内存里增量重算**，正常推进根本不碰 Mongo；只有恢复时才从 Mongo 重 fold 一次，而恢复罕见、且 node-run 是终态事实，重 fold 只是对 node-run 集合扫一遍（O(节点)，不是 O(事件)）。那份持久缓存是过早优化，还引入"分歧时以谁为准"的第二副本。**去掉后，状态真相只剩 node-run 一处。** 若将来 resume 延迟真成瓶颈，再加这层缓存，不影响其它设计。
+> 理由：whole-run 单 pod 驱动时，planner 在**内存里增量重算**，正常推进根本不碰 PostgreSQL；只有恢复时才从 PostgreSQL 重 fold 一次，而恢复罕见、且 node-run 是终态事实，重 fold 只是对 node-run 表扫一遍（O(节点)，不是 O(事件)）。那份持久缓存是过早优化，还引入"分歧时以谁为准"的第二副本。**去掉后，状态真相只剩 node-run 一处。** 若将来 resume 延迟真成瓶颈，再加这层缓存，不影响其它设计。
 
 ### 3.2 WorkflowDefinition（草稿）→ WorkflowPublishedVersion（不可变）
 
@@ -291,10 +291,10 @@ public class WorkflowNodeRun {
 
 ```java
 public enum NodeRunStatus {                       // distinct from RunStatus, which lacks SKIPPED/FAILED_RETRYABLE
-    @MongoEnumValue("RUNNING") RUNNING,
-    @MongoEnumValue("COMPLETED") COMPLETED,
-    @MongoEnumValue("SKIPPED") SKIPPED,
-    @MongoEnumValue("FAILED_RETRYABLE") FAILED_RETRYABLE
+    RUNNING,
+    COMPLETED,
+    SKIPPED,
+    FAILED_RETRYABLE
     // WAITING reserved for deferred human-input — checkpoint infra already supports it
 }
 ```
@@ -321,7 +321,7 @@ if (claimed == 0) return;                                     // another replica
 ```
 
 - **独立 heartbeat**：专用定时线程每 `LEASE_SECONDS/3` 续 `lease_until`，条件仅为 `claimed_by == workerId`——**绝不**挂在节点完成上，否则一个慢 AGENT/LOOP 节点会触发误抢占。
-- **跨副本 cancel** = Mongo 里置 `status=CANCELLED`；`advance` 每个 `plan` tick 检查；**不**碰进程内 `runningFutures` map（遵守已知约束）。
+- **跨副本 cancel** = PostgreSQL 里置 `status=CANCELLED`；`advance` 每个 `plan` tick 检查；**不**碰进程内 `runningFutures` map（遵守已知约束）。
 
 ### 3.6 恢复算法——没有恢复代码（re-fold）
 
@@ -447,7 +447,7 @@ return s == RunStatus.COMPLETED ? new Normal(collect(child)) : new Fail(child.er
 - **为什么 AGENT 和 LLM 都走子运行**：统一观测（各自 `traceId`/transcript/token usage，两层 trace 用 `child_run_id` 串）、统一恢复、统一 cancel。`AgentRunner` 本就同时支持两种 `DefinitionType`，零额外成本。
 - **"call agent 的 API"= 调 run 入口契约**，不必是真 HTTP。单体内是进程内同契约调用（与 `POST /api/agents/{id}/runs` 同契约），零 HTTP 开销；将来 agent 运行时拆成独立服务，这里换远程调用即可，契约不变。
 - **await 套进现有循环**：这就是个"较慢的 `runNode`"，复用 §2.3 的 `inflight` + `awaitAnyCompletion`，不需要新机制。代价：等待期间占 workflow 池一个线程（阻塞在 I/O 等待，便宜）。
-- **cancel / timeout**：转发 `AgentRunner.cancel(child_run_id)`（同 pod 内存生效；跨 pod 经 Mongo `status=CANCELLED`）。
+- **cancel / timeout**：转发 `AgentRunner.cancel(child_run_id)`（同 pod 内存生效；跨 pod 经 PostgreSQL `status=CANCELLED`）。
 - **恢复**：AGENT/LLM 是非幂等节点，其"副作用"= 起了一个子运行。崩溃在飞 → 标 `FAILED_RETRYABLE`，子 `AgentRun` 变 stale；手动 retry = `attempt+1` 起一个新子运行。
 - **快照**：传进 `run()` 的是从 `version.agentSnapshots` 嵌入的 `AgentPublishedConfig` 快照构造的 transient definition，**不读 agent 当前草稿**——防版本漂移。
 
@@ -470,9 +470,9 @@ return s == RunStatus.COMPLETED ? new Normal(collect(child)) : new Fail(child.er
 
 ### 5.3 Agent 产物（artifact）交给下游
 
-> **实现状态：L1 + L2 已落地。** `ArtifactRef`（domain）/ `AgentRunResult.artifacts` / `MongoAgentRunGateway` 映射 / `NodeOutcome.Normal.artifacts` / `WorkflowNodeRun.artifacts` / `VariablePool` 的 `nodes.<id>.artifacts` 通道 + List 下标 / `OutputComposer.composeArtifacts` + AGGREGATOR 并集 / `WorkflowRunner.collectArtifacts` → `WorkflowRun.artifacts` / 前端 `ArtifactView` + 变量选择器 + RunTrace 下载链接，均已实现并有测试。L3 不做（见下三决策）。**→ 2026-06 修订：入向消费与 END 交付物两处决策被 §5.3.2 推翻/收紧，以 §5.3.2 为准。**
+> **实现状态：L1 + L2 已落地。** `ArtifactRef`（domain）/ `AgentRunResult.artifacts` / `StoreAgentRunGateway` 映射 / `NodeOutcome.Normal.artifacts` / `WorkflowNodeRun.artifacts` / `VariablePool` 的 `nodes.<id>.artifacts` 通道 + List 下标 / `OutputComposer.composeArtifacts` + AGGREGATOR 并集 / `WorkflowRunner.collectArtifacts` → `WorkflowRun.artifacts` / 前端 `ArtifactView` + 变量选择器 + RunTrace 下载链接，均已实现并有测试。L3 不做（见下三决策）。**→ 2026-06 修订：入向消费与 END 交付物两处决策被 §5.3.2 推翻/收紧，以 §5.3.2 为准。**
 
-**断点（现状）**：artifact 产出链已完整——agent 在沙箱生成文件 → `submit_artifacts` → `FileService.upload` 得 `file_id` → 组 `AgentRunArtifact`(file_id/file_name/content_type/size/source_path/title/description) → append 到**子 `AgentRun.artifacts`**。但 workflow 层断了：`MongoAgentRunGateway.awaitResult` 手握整个 `child` 却只 `return child.output`；`AgentRunResult` 只带 (completed/output/error)；于是 `NodeOutcome.Normal(output)` → `WorkflowNodeRun.output`（String）→ 池只有 `nodes.<id>.output`。**artifact 从未被抬到节点层，下游不可见。** 要交给下游，本质是补这条「抬升 + 暴露」链路。
+**断点（现状）**：artifact 产出链已完整——agent 在沙箱生成文件 → `submit_artifacts` → `FileService.upload` 得 `file_id` → 组 `AgentRunArtifact`(file_id/file_name/content_type/size/source_path/title/description) → append 到**子 `AgentRun.artifacts`**。但 workflow 层断了：`StoreAgentRunGateway.awaitResult` 手握整个 `child` 却只 `return child.output`；`AgentRunResult` 只带 (completed/output/error)；于是 `NodeOutcome.Normal(output)` → `WorkflowNodeRun.output`（String）→ 池只有 `nodes.<id>.output`。**artifact 从未被抬到节点层，下游不可见。** 要交给下游，本质是补这条「抬升 + 暴露」链路。
 
 **模型决策（对齐 §4 / §5.2）**：文件以**引用**进池、不进沙箱 FS——这正是 §4 `VarType.FILE` 走 `FileRecord`、§5.2「数据含文件只走池」的落地。给 AGENT 输出开**独立 `nodes.<id>.artifacts` 通道**，而非把 output 改成 `{text,artifacts}` 信封：保 <code v-pre>{{ nodes.x.output }}</code> = 文本回复的现有契约不破，且与 agent 自身 (reply 文本 / artifact list) 的天然二分对称，并能泛化给将来产文件的 HTTP/CODE。绝不把字节塞进池。
 
@@ -568,7 +568,7 @@ class VariablePool {
 
 - **staging 集合 = 显式引用闭包**：发布期 `SelectorScanner` 已扫描 input 模板中的 `nodes.*.artifacts` 选择器（支配校验同款扫描），运行期把这些选择器命中的 `ArtifactRef` 作为 staging 集。**不引用不搬**——意图由 wiring 表达，集合有界且确定。引用粒度细化规则：引用**整数组/整对象/`.path` 字段** → stage；仅引用 `.url`/元数据字段 → 不 stage（意图是转发链接，非本地消费）。
 - **路径约定**：`/tmp/inputs/<sourceNodeId>/<fileName>`——按源节点分目录防同名冲突；路径是纯函数（不依赖沙箱已存在），故渲染 prompt 时即可算出，无需等沙箱就绪。
-- **渲染形态**：`nodes.<id>.artifacts` 在**有沙箱的消费方**上下文渲染时，每个 artifact 对象注入 `"path"` 字段（`url` 等保留）。`path` 是 per-consumer 瞬态字段，**不落库**——`ArtifactRef`/Mongo 形态不变。
+- **渲染形态**：`nodes.<id>.artifacts` 在**有沙箱的消费方**上下文渲染时，每个 artifact 对象注入 `"path"` 字段（`url` 等保留）。`path` 是 per-consumer 瞬态字段，**不落库**——`ArtifactRef`/PostgreSQL 形态不变。
 - **消费方矩阵更新**：
 
   | 消费方 | v2 行为 | 原决策处置 |
@@ -580,7 +580,7 @@ class VariablePool {
   | END / AGGREGATOR / IF | JVM 内纯计算，无沙箱无 staging | 不变 |
 
 - **失败语义**：staging 失败 = 节点失败（`retryable=true`，走 `RetryingNodeExecutor`）——确定性失败优于 agent 缺文件半瞎跑。
-- **尺寸护栏**：staging 经 server 中转字节；当前 FileService = Mongo base64，本身有 16MB/doc 上限，v2 不引入新瓶颈。预留每节点 staging 总量上限配置（超限 fail-fast 并提示改走 url 转发），FileService 将来换 blob 存储时该护栏才真正承压。
+- **尺寸护栏**：staging 经 server 中转字节；预留每节点 staging 总量上限配置（超限 fail-fast 并提示改走 url 转发），在对象存储承载大文件场景下提供明确上限保护。
 - **出向不变**：agent 产文件仍走 `submit_artifacts` → `FileService.upload` → `ArtifactRef` 抬升；staging 只管**入向**。两条方向合起来：**平台负责字节的进出，池只走引用**——§5.2 原则未破，反而更彻底（消费方连 fetch 都不用做了）。
 
 #### B. END 交付物（出口修订）
@@ -679,8 +679,8 @@ Graph、日志、planner、executor、恢复、CAS **逐字节相同**。模式�
 | `WorkflowDefinition` / `WorkflowPublishedVersion` / `WorkflowDefinitionService.publish()` | `AgentDefinition` / `AgentPublishedConfig` / `AgentDefinitionService.publish()` | 不可变快照 + sha256；嵌入 Agent 的 `AgentPublishedConfig` 快照（无 agent_id 漂移） |
 | `WorkflowRun`（status + lease） | `AgentRun`（status） + `AgentSchedule.nextRunAt`（CAS 字段） | `RunStatus` 逐字复用；`lease_until` CAS == `next_run_at` CAS |
 | `WorkflowNodeRun`（+ 唯一索引） | `Span`（唯一索引、catch-11000 竞态安全插入） | `(run_id,node_id,scope_path_key)` 唯一 == `span_id` 去重 |
-| `NodeRunStatus` | （无——`RunStatus` 缺 SKIPPED/FAILED_RETRYABLE） | 新枚举，`@MongoEnumValue` 约定 |
-| `WorkflowRunner.advance()` + 进程内池 | `AgentRunner.run()` + `executorService`/`runningFutures` | CompletableFuture 后台；status 经 `collection.replace`；cancel 经 Mongo 状态 |
+| `NodeRunStatus` | （无——`RunStatus` 缺 SKIPPED/FAILED_RETRYABLE） | 新枚举 |
+| `WorkflowRunner.advance()` + 进程内池 | `AgentRunner.run()` + `executorService`/`runningFutures` | CompletableFuture 后台；status 经 Store 更新；cancel 经 PostgreSQL 状态 |
 | `WorkflowRunnerJob`（认领+心跳+清扫） | `AgentSchedulerJob` + `AgentScheduler.processSchedule` | `schedule().fixedRate(...)`；CAS on `lease_until`；`updated==0` 退出 |
 | `Planner.plan`（纯 fold） | （无——新纯核，约 200 行） | 零 mock 单测 |
 | `NodeExecutor` 注册分发 | `ToolRefResolver` 按 `ToolSourceType` 分发 | `Map<NodeType, NodeExecutor>` 在 module 绑定 |
@@ -691,7 +691,7 @@ Graph、日志、planner、executor、恢复、CAS **逐字节相同**。模式�
 | `RunWorkflowAction`（TriggerAction） | `RunAgentAction` | `TriggerAction.execute(trigger, payload)` |
 | `WorkflowController`（run/publish/share/history） | `TriggerController` + agent 控制器 | `http().route()`，secret 校验 |
 | `ChatSession.conversationVars` | `ChatSession.artifacts` / `loadedTools` | 搭现有 session 持久化 |
-| Mongo 注册 | `ServerApp.registerMongo()` | `mongo.collection(WorkflowRun.class)` 等 |
+| PostgreSQL Store 绑定 | `WorkflowStoreModule` | `PgWorkflowRunStore` 等 |
 | Job/executor 绑定 | `ServerModule` | 绑 executor + `schedule().fixedRate` |
 
 熟悉 `AgentRunner` + `AgentScheduler` 的人读这套，是一份结构性影印件。

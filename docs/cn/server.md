@@ -15,7 +15,7 @@
 
 | 路线 | 环境要求 | 下一步 |
 | --- | --- | --- |
-| 容器 | Docker / Compose、MongoDB 7、Redis 7 | [Compose 文件](https://github.com/chancetop-com/core-ai/blob/master/docker-compose.local.yml) |
+| 容器 | Docker / Compose、PostgreSQL 16、Redis 7 | [Compose 文件](https://github.com/chancetop-com/core-ai/blob/master/docker-compose.local.yml) |
 | 源码 | Java 25、Wrapper 9.3.0，前端构建工具 | [Server 源码说明](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/README.md) |
 
 `docker-compose.local.yml` 使用 external 数据卷并启用 Docker 沙箱。先复制配置，改成自己的管理员、模型、回连地址和测试端口；基础体验可在配置中设置 `SYS_SANDBOX_PROVIDER=none`。镜像版本需另行固定，不能把 `latest` 等同于源码 commit。
@@ -25,4 +25,4 @@
 - [CLI 连接 Server](cli.md#连接-server)：登录后先发现可见资源，再按 schema 调用。
 - REST 与 SSE：事件流使用 **PUT** 与 query 参数 **`agent-session-id`**。
 - 工具、技能与工作流：配置最小流程，再增加能力。
-- 部署排查：数据卷、Mongo、Redis、模型和沙箱检查。
+- 部署排查：数据卷、PostgreSQL、Redis、模型和沙箱检查。

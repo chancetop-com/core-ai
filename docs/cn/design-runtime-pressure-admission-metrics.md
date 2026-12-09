@@ -155,7 +155,7 @@ P9 的根因是**把第一个当成了第三个**：85% 的瞬时 `heapUsed` 可
 
 ### 3.5 约束
 
-- `RuntimeSample` 是 core-ng Mongo entity：不能有 `Object`/primitive；新增字段要有 `@Field`，集合已注册。
+- `RuntimeSample` 是持久化实体（PostgreSQL）：不能有 `Object`/primitive。
 - `PgRuntimeSampleStore` 是手写 SQL；新增列要同步 INSERT/SELECT/params/row mapping。
 - `RuntimeSeriesView` / `RuntimePodView` 是 WebService DTO：enum 需要 `@Property`，字段名即前端契约。
 - 多副本时钟可能轻微漂移；按分钟对齐要允许 ±5s 容差，或以 `collected_at` 为准。

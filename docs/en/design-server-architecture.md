@@ -103,10 +103,10 @@ No custom exporter, no proprietary protocol. If the user prefers Langfuse or Jae
 │  └─────────────┬───────────────────────────────────────────────────┘ │
 │                │                                                      │
 │  ┌─────────────▼───────────────────────────────────────────────────┐ │
-│  │                    Data Layer (MongoDB)                           │ │
+│  │                    Data Layer (PostgreSQL)                        │ │
 │  │                                                                   │ │
 │  │  users │ agents │ agent_runs │ agent_schedules │ tool_registries │ │
-│  │  files │ traces │ spans │ prompt_templates │ schema_versions     │ │
+│  │  files │ traces │ spans │ prompt_templates                       │ │
 │  └─────────────────────────────────────────────────────────────────┘ │
 │                                                                       │
 │  ┌─────────────────────────────────────────────────────────────────┐ │
@@ -216,7 +216,7 @@ PromptTemplate (independent versioning)    │
 ```
 AgentSchedulerJob (every 1 min)
     │
-    │  MongoDB atomic update: claim schedule where next_run_at <= now
+    │  PostgreSQL atomic update: claim schedule where next_run_at <= now
     │  (distributed lock — only one replica wins)
     │
     ▼
@@ -320,7 +320,7 @@ OTLPIngestService
     │    - All spans → insert Span record
     │
     ▼
-MongoDB: traces + spans collections
+PostgreSQL: traces + spans tables
 ```
 
 ## 6. Authentication Model
@@ -334,7 +334,7 @@ MongoDB: traces + spans collections
               ▼                              ▼
     Azure AD (Enterprise)           API Key (Programmatic)
     X-Auth-Request-Email            Authorization: Bearer coreai_xxx
-    Auto-create user                Validate key in MongoDB
+    Auto-create user                Validate key in PostgreSQL
     on first login                  Check user.status == active
               │                              │
               └──────────────┬───────────────┘
@@ -356,18 +356,19 @@ The scheduler runs in every server replica. To prevent duplicate triggers:
 AgentScheduler.evaluate()
     │
     ▼
-MongoDB atomic update:
-    filter:  { _id: scheduleId, next_run_at: { $lte: now } }
-    update:  { $set: { next_run_at: <next cron time> } }
+PostgreSQL atomic update:
+    UPDATE app.agent_schedules
+       SET next_run_at = <next cron time>
+     WHERE id = :scheduleId AND next_run_at <= :now
     │
     │  Only one replica succeeds (compare-and-set)
-    │  Losers get updateCount == 0, skip silently
+    │  Losers get updated == 0, skip silently
     │
     ▼
 Winner proceeds to trigger AgentRunner
 ```
 
-This pattern requires no external coordination (no ZooKeeper, no Redis lock). MongoDB's atomic `findOneAndUpdate` provides the distributed mutex.
+This pattern requires no external coordination (no ZooKeeper, no Redis lock). PostgreSQL's conditional `UPDATE` provides the distributed mutex.
 
 ## 8. Tool Resolution
 
@@ -410,8 +411,11 @@ MCP servers are registered by admins, loaded on startup, and shared across all a
 
 | Property | Default | Description |
 |----------|---------|-------------|
-| `sys.http.port` | 8080 | HTTP server port |
-| `sys.mongo.uri` | (required) | MongoDB connection string |
+| `sys.http.listen` | 8080 | HTTP server port |
+| `sys.store.mode` | pg | Storage mode (`pg` only) |
+| `sys.db.url` | (required) | PostgreSQL JDBC URL |
+| `sys.db.user` | core_ai | PostgreSQL user |
+| `sys.db.password` | core_ai | PostgreSQL password |
 | `sys.admin.email` | admin@example.com | Initial admin email |
 | `sys.admin.password` | admin | Initial admin password |
 | `sys.admin.name` | Admin | Initial admin display name |
@@ -443,17 +447,16 @@ MCP servers are registered by admins, loaded on startup, and shared across all a
 | OTLP batch size | 512 spans | TelemetryConfig |
 | OTLP batch delay | 1 second | TelemetryConfig |
 
-## 11. Database Collections
+## 11. Database Tables
 
-| Collection | Description | Key Indexes |
-|------------|-------------|-------------|
-| `users` | User accounts | `api_key` (unique, sparse) |
+| Table | Description | Key Indexes |
+|-------|-------------|-------------|
+| `users` | User accounts | `api_key` (unique, partial) |
 | `agents` | Agent definitions | `user_id` |
 | `agent_runs` | Execution records | `agent_id`, `status`, `started_at` |
 | `agent_schedules` | Cron schedules | `agent_id`, `next_run_at` |
 | `tool_registries` | Tool/MCP registry | — |
 | `files` | File metadata | `user_id` |
-| `schema_versions` | Migration tracking | — |
 | `traces` | Trace records | `trace_id` (unique), `session_id`, `created_at` |
 | `spans` | Span records | `trace_id`, `span_id` (unique), `parent_span_id` |
 | `prompt_templates` | Prompt versions | `name`, `status`, `created_at` |
@@ -465,7 +468,10 @@ MCP servers are registered by admins, loaded on startup, and shared across all a
 ```bash
 # Configure
 cat > sys.properties << 'EOF'
-sys.mongo.uri=mongodb://localhost:27017/core-ai
+sys.store.mode=pg
+sys.db.url=jdbc:postgresql://localhost:5432/core_ai
+sys.db.user=core_ai
+sys.db.password=core_ai
 EOF
 
 cat > agent.properties << 'EOF'
@@ -480,7 +486,7 @@ EOF
 
 ### Kubernetes (Multi-Replica)
 
-- Replicas share MongoDB — scheduling uses atomic locking, no duplicate triggers.
+- Replicas share PostgreSQL — scheduling uses atomic conditional updates, no duplicate triggers.
 - Sessions are in-memory — clients must reconnect to the same replica (sticky session) or use a single replica for interactive sessions.
 - Stateless API requests (runs, agents, tools) work across any replica.
 

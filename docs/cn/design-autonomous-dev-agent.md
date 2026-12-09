@@ -447,7 +447,7 @@ System Prompt 保持结构化与可执行（约 2–3 KB，避免把大段静态
    - **Step 1 — 消化 Tech Design**：完整阅读设计文档（仓库路径或 `/workspace/attachments/<sessionId>/...`），列出目标、非目标、受影响模块、待确认歧义点；若存在阻塞级设计缺口或未拍板 U 项，先向用户澄清再动代码。
    - **Step 2 — 制定实施计划**：用 `write_todos` 拆分有序步骤，必要时派只读子代理 `code-explorer` 摸清调用链与约束；对大改动先向用户呈现简洁计划（或在用户指示「直接实施」时直接进入编码）。
    - **Step 3 — 分支准备**：调 `require_github_installation_token` 确保凭据新鲜，`git fetch origin`，基于 `origin/master` 创建分支 `autodev/<short-slug>`（续跑时复用既有分支）。
-   - **Step 4 — 迭代编码**：严格遵守 `/workspace/repo/AGENTS.md` 的代码风格与 core-ng 强约束（禁止 `Object`/`Map<String,Object>`/BSON Document 在 entity/DTO、entity 禁止原生类型、枚举 `@MongoEnumValue` 与 `@Property` 严格分离、新增 `.java` 纳入 git、类级英文 Javadoc 无行内冗余注释、避免全限定名）。每完成一个逻辑子任务做一次本地小提交。
+   - **Step 4 — 迭代编码**：严格遵守 `/workspace/repo/AGENTS.md` 的代码风格与 core-ng 强约束（禁止 `Object`/`Map<String,Object>` 在数据库实体/DTO、数据库实体/视图禁止原生类型、枚举 `@DBEnumValue` 与 `@Property` 严格分离、新增 `.java` 纳入 git、类级英文 Javadoc 无行内冗余注释、避免全限定名）。每完成一个逻辑子任务做一次本地小提交。
    - **Step 5 — 分层验证**：先跑最小受影响单测（`--tests`），再跑完整受影响模块门禁（Checkstyle + PMD + SpotBugs + 全部单测 / 前端 build+lint+vitest / Go vet+test）。预计超 2 分钟的命令一律走 `run_in_background=true` + 日志重定向 + `async_task_output(poll)`。
    - **Step 6 — 独立自查**：检查 `git diff origin/master...HEAD` 与 `git status`，可派只读子代理 `code-reviewer` 审查边界条件、core-ng 约束、是否误改 `VERSION` / 无关文件 / 泄露密钥。
    - **Step 7 — 提交与创建 PR**：确认 token 有效（>50 分钟则重新申请），`git push -u origin autodev/<short-slug>`，按 `chancetop-github-workflow` 规范使用 `gh pr create --draft`（或按用户要求非 draft，见 U4）提交 PR，更新 `/workspace/.core-ai/NOTES.md`。

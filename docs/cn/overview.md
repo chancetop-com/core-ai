@@ -37,7 +37,7 @@ Core AI 由桌面客户端、团队服务、命令行和 Java 框架组成。四
 
 ## 环境与版本
 
-当前文档以 `e1afa9fa` 源码为基线：CLI 2.0.21，框架 1.4.0-SNAPSHOT，公共 API 1.3.0-SNAPSHOT。Java 源码需要 **25**，Wrapper 为 **Gradle 9.3.0**；原生 CLI 发布包自带运行时。Server 还需要 MongoDB 和 Redis，其他服务按功能准备。
+当前文档以 `e1afa9fa` 源码为基线：CLI 2.0.21，框架 1.4.0-SNAPSHOT，公共 API 1.3.0-SNAPSHOT。Java 源码需要 **25**，Wrapper 为 **Gradle 9.3.0**；原生 CLI 发布包自带运行时。Server 还需要 PostgreSQL 和 Redis，其他服务按功能准备。
 
 版本常量不代表 SNAPSHOT 已发布到 Maven。优先使用同 checkout 的 project 依赖，或团队确认的实际制品。其他 release 先检查对应源码、资产架构及 `--help`。
 

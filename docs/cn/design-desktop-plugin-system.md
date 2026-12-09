@@ -293,7 +293,7 @@ v0.5：一级导航 **Plugins** 承载本地包管理、Server registry 与 work
 - 权限：`plugin.view` 给默认 user；`plugin.manage` 仅 admin（发布可执行包在来源认证/签名落地前不放开）。
 - `POST` 请求只收 `manifest + download_url + sha256 + size + vendor/homepage`；id/name/version/required/optional/components 全部从 manifest 派生，避免 registry 与包不一致。
 - 校验：coreai schemaVersion=1、id 小写命名空间、能力白名单、sha256 64 hex、size ≤256MB、URL 必须 http(s)。
-- 存储：Mongo `plugins` collection 与 PG `app.plugins` 双实现，跟随 `sys.store.mode`；PG migration `V43__plugins.sql`。
+- 存储：PostgreSQL `app.plugins` 表；Flyway migration `V43__plugins.sql`。
 - Desktop：主进程用当前登录的 `auth.json` 调 registry；下载只发同源 Authorization，校验 sha256/size 后才交给 `PluginHost.installZip`；包仍 installed-disabled，需用户授权激活。
 
 
@@ -1010,7 +1010,7 @@ P0 是上线前加固与设计 spike，不要求先把所有功能拆完。P1 �
 | Engine 接入 | 仅把 active + `engine.skills` granted 的 skills 目录通过 `CORE_AI_PLUGIN_SKILL_ROOTS` 注入；Java 再校验路径必须位于托管 store 内 | `PluginHost.ts`、`PluginSkillRoots.java`、`CliAgent.skillConfig` |
 | IPC | 独立 `plugins:*` / `workspace:*` handler，验证 main window 顶层 frame，返回 typed envelope；不向插件暴露 engine 全量 bridge | `main.ts`、`preload.ts` |
 | UI 扩展点 | 一级导航 **Plugins**（本地包 + Server registry + trust 入口）、Settings → Plugins 摘要与跳转、受限 workspace banner；宿主声明式 Dock tab、Settings 字段、Composer 插入动作；插件不可注入脚本/DOM | `renderer/pluginView.ts`、`app.ts` |
-| Server registry | `GET/POST/DELETE /api/plugins`；manifest 派生 id/version/能力/构件；sha256/size/URL 校验；`plugin.view` 默认 user、`plugin.manage` admin；Mongo `plugins` + PG `app.plugins`（V43） | `core-ai-api/.../PluginRegistryWebService.java`、`core-ai-server/.../plugin/*`、`V43__plugins.sql`、`PermissionCodes` |
+| Server registry | `GET/POST/DELETE /api/plugins`；manifest 派生 id/version/能力/构件；sha256/size/URL 校验；`plugin.view` 默认 user、`plugin.manage` admin；PG `app.plugins`（V43） | `core-ai-api/.../PluginRegistryWebService.java`、`core-ai-server/.../plugin/*`、`V43__plugins.sql`、`PermissionCodes` |
 | Registry client | 主进程用 active auth 调 registry；下载只对同源发 Authorization，边下边算 sha256，校验 size/digest 后才 `installZip`；临时文件清理 | `core-ai-desktop/src/main/plugins/registryClient.ts`、`main.ts`、`preload.ts` |
 | Author SDK | `sdk/core-ai-plugin`（与 `sdk/core-ai-session` 同级）：TS 类型、JSON Schema、`definePlugin`、本地 `validateManifest`；非运行时桥 | `sdk/core-ai-plugin/` |
 | 插件页面（P2c 首期） | `contributes.pages`、`ui.pages`、左侧页面导航、实例 `WebContentsView`、`coreai-plugin-page://`/`coreai-plugin-asset://`、固定 preload bridge、每次调用重新校验 grant、插件变更关闭页面 | `pluginManifest.ts`、`PluginPageHost.ts`、`PluginPageProtocol.ts`、`pluginPagePaths.ts`、`pluginPagePreload.ts`、`app.ts`、`styles.css` |
