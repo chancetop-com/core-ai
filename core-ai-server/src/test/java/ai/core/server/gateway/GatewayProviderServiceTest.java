@@ -127,6 +127,23 @@ class GatewayProviderServiceTest {
     }
 
     @Test
+    void normalizesTheGeminiDecisionProtocol() {
+        var service = serviceWithUser(admin("admin-1"));
+        var request = new GatewayProviderRequest();
+        request.name = "google-decision";
+        request.type = "gemini";
+        request.baseUrl = "https://generativelanguage.googleapis.com";
+        request.apiKey = "decision-key";
+        request.decisionProtocol = "gemini_decisions";
+        request.defaultDecisionModel = "gemini-decision-1";
+
+        var view = service.create(request, "admin-1");
+
+        assertEquals("GEMINI_DECISIONS", view.decisionProtocol);
+        assertEquals("gemini-decision-1", view.defaultDecisionModel);
+    }
+
+    @Test
     void createTreatsBlankProtocolsAsAutomatic() {
         var service = serviceWithUser(admin("admin-1"));
         var request = new GatewayProviderRequest();

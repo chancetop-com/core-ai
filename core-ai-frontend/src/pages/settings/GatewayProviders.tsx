@@ -42,6 +42,7 @@ const DECISION_PROTOCOLS = [
   { value: 'AZURE_FOUNDRY_DECISION', label: 'Azure AI Foundry (api-key)' },
   { value: 'SYSTEMONE', label: 'System One / TypeSafe (Bearer)' },
   { value: 'OPENROUTER_DECISIONS', label: 'OpenRouter Decisions (Bearer)' },
+  { value: 'GEMINI_DECISIONS', label: 'Gemini Decisions (x-goog-api-key)' },
 ];
 
 const ENDPOINT_TYPES = [

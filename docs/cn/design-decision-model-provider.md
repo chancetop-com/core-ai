@@ -472,3 +472,24 @@ agent 工具 decide(...)            server 内部服务（P1）
 - TypeSafe AI《System One》概念页：https://docs.typesafe.ai/concepts/system-one
 - Jev vs Microsoft-Decision-1 规格对照（含 OpenRouter Decisions API 说明）：https://systemonemodels.org/compare/jev-vs-microsoft-decision-1/
 - Microsoft-Decision-1 规格/限制（System One Models）：https://systemonemodels.org/models/microsoft-decision-1/
+
+---
+
+## 追加（2026-12-09）：Gemini Decisions 直连 profile（`GEMINI_DECISIONS`）
+
+Google AI Studio 的 Decisions API 与 System One **不是同一 wire 契约**，因此不复用 `SystemOneDecisionProvider` 的 body 构造，新增 `ai.core.decision.GeminiDecisionProvider`（复用其 `post(...)` 发送与应答规范化路径）。
+
+| 项 | System One（MS / Jev / OpenRouter） | Gemini Decisions |
+| --- | --- | --- |
+| 端点 | `/providers/microsoft/v1/systemone`、`/v1/systemone`、`/api/alpha/decisions` | `POST https://generativelanguage.googleapis.com/v1beta/decisions` |
+| 认证头 | `api-key` / `Authorization: Bearer` | `x-goog-api-key` |
+| 状态字段 | `state` | `input` |
+| noul criteria | `{"yes": "...", "no": "..."}` | `{"true_description": "...", "false_description": "..."}`（`yes`/`no` 直接报 `Unknown parameter`） |
+| question id | 任意字符串 | 必须匹配 `[A-Za-z0-9_-]{1,64}`（适配器 sanitize 后应答还原原 key） |
+| usage | `input_tokens` / `output_tokens` | `total_input_tokens` / `total_output_tokens` |
+| 应答 `model` | 有 | 无 |
+
+- 注册：`type=gemini` + `decisionProtocol=GEMINI_DECISIONS` + `baseUrl=https://generativelanguage.googleapis.com`（若 baseUrl 带 `/v1beta` 后缀由工厂剥掉）+ AI Studio apiKey；模型 `modelId=gemini-decision-1`、`upstreamModel=gemini-decision-1`、`endpointTypes=["decision"]`。
+- 规格：输入上限 262,144 tokens、输出 0 tokens、最多 1000 个问题、`noul`/`choice`/`score`（choice 选项与 score 档位 2–255）、计价 $0.10 / 1M input、output $0；**不支持 `box`**（core 现有决策类型里也没有）。
+- 注意：Vertex AI（`aiplatform.googleapis.com`）**不提供** Decisions API，必须用 AI Studio key；key 有 region 限制（曾出现 `User location is not supported for the API use.`）。
+- 备选零代码路径：OpenRouter `POST https://openrouter.ai/api/alpha/decisions` + `google/gemini-decision-1`，走既有 `OPENROUTER_DECISIONS` profile。

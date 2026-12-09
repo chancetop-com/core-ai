@@ -19,6 +19,8 @@ class DecisionProviderAdapterFactoryTest {
         assertEquals("Authorization", DecisionProviderAdapterFactory.credentialHeader("SYSTEMONE"));
         assertEquals("/api/alpha/decisions", DecisionProviderAdapterFactory.path("OPENROUTER_DECISIONS"));
         assertEquals("Authorization", DecisionProviderAdapterFactory.credentialHeader("OPENROUTER_DECISIONS"));
+        assertEquals("/v1beta/decisions", DecisionProviderAdapterFactory.path("GEMINI_DECISIONS"));
+        assertEquals("x-goog-api-key", DecisionProviderAdapterFactory.credentialHeader("GEMINI_DECISIONS"));
     }
 
     @Test
@@ -45,6 +47,16 @@ class DecisionProviderAdapterFactoryTest {
 
         provider.baseUrl = "https://fbruatai.services.ai.azure.com";
         assertEquals("https://fbruatai.services.ai.azure.com", DecisionProviderAdapterFactory.baseUrl(provider, "AZURE_FOUNDRY_DECISION"));
+    }
+
+    @Test
+    void stripsTheGeminiApiVersionFromTheBaseUrl() {
+        var provider = provider("gemini");
+        provider.baseUrl = "https://generativelanguage.googleapis.com/v1beta";
+        assertEquals("https://generativelanguage.googleapis.com", DecisionProviderAdapterFactory.baseUrl(provider, "GEMINI_DECISIONS"));
+
+        provider.baseUrl = "https://generativelanguage.googleapis.com";
+        assertEquals("https://generativelanguage.googleapis.com", DecisionProviderAdapterFactory.baseUrl(provider, "GEMINI_DECISIONS"));
     }
 
     private GatewayProviderConfig provider(String type) {

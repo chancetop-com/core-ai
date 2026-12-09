@@ -16,7 +16,8 @@ import java.util.Map;
 /**
  * System One decision API adapter. Microsoft-Decision-1, Jev and the OpenRouter Decisions API share the
  * same {@code state + questions -> answers} wire contract; only the full request path and the credential
- * header differ, so one adapter plus a per-vendor profile covers all of them.
+ * header differ, so one adapter plus a per-vendor profile covers all of them. Vendors that rename the
+ * request fields extend this class instead — see {@link GeminiDecisionProvider}.
  *
  * @author stephen
  */
@@ -67,11 +68,16 @@ public class SystemOneDecisionProvider implements DecisionProvider {
 
     @Override
     public DecisionResponse decide(DecisionRequest request, DecisionOptions options) {
+        return post(body(request), options);
+    }
+
+    /** Sends one already-built request body and normalizes the vendor response. */
+    DecisionResponse post(Map<String, Object> body, DecisionOptions options) {
         var httpRequest = new HTTPRequest(HTTPMethod.POST, endpoint);
         httpRequest.headers.put("Content-Type", ContentType.APPLICATION_JSON.toString());
         applyOptions(httpRequest, options);
         setHeaders(httpRequest);
-        httpRequest.body(JsonUtil.toJson(body(request)).getBytes(StandardCharsets.UTF_8), ContentType.APPLICATION_JSON);
+        httpRequest.body(JsonUtil.toJson(body).getBytes(StandardCharsets.UTF_8), ContentType.APPLICATION_JSON);
 
         var response = client.execute(httpRequest);
         if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -213,7 +219,7 @@ public class SystemOneDecisionProvider implements DecisionProvider {
         return null;
     }
 
-    private DecisionUsage usage(Object value) {
+    DecisionUsage usage(Object value) {
         if (!(value instanceof Map<?, ?> usage)) return null;
         return new DecisionUsage(intValue(usage.get("input_tokens")), intValue(usage.get("output_tokens")));
     }

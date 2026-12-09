@@ -403,7 +403,7 @@ public class GatewayProviderService {
         if (value == null) return null;
         value = value.toUpperCase(Locale.ROOT);
         return switch (value) {
-            case "AZURE_FOUNDRY_DECISION", "SYSTEMONE", "OPENROUTER_DECISIONS" -> value;
+            case "AZURE_FOUNDRY_DECISION", "SYSTEMONE", "OPENROUTER_DECISIONS", "GEMINI_DECISIONS" -> value;
             default -> throw new BadRequestException("unsupported decision protocol: " + decisionProtocol);
         };
     }
