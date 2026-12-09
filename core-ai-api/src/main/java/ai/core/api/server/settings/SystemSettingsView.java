@@ -129,6 +129,15 @@ public class SystemSettingsView {
     @Property(name = "desktop_direct_conversation_agents")
     public List<String> desktopDirectConversationAgents;
 
+    @Property(name = "decision_multimodal_enabled")
+    public Boolean decisionMultimodalEnabled;
+
+    @Property(name = "decision_multimodal_allowed_uri_hosts")
+    public String decisionMultimodalAllowedUriHosts;
+
+    @Property(name = "decision_audit_full_media_path")
+    public Boolean decisionAuditFullMediaPath;
+
     @Property(name = "created_by")
     public String createdBy;
 

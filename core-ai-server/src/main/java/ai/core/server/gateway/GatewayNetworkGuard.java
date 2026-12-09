@@ -1,10 +1,14 @@
 package ai.core.server.gateway;
 
+import ai.core.decision.DecisionInputParser;
 import core.framework.web.exception.BadRequestException;
 
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Function;
 
 final class GatewayNetworkGuard {
     static void validateHttpUrlSyntax(String url) {
@@ -33,6 +37,59 @@ final class GatewayNetworkGuard {
         } catch (UnknownHostException e) {
             throw new BadRequestException("gateway provider host cannot be resolved: " + host, "BAD_REQUEST", e);
         }
+    }
+
+    static void validatePublicMediaUri(String rawUri, Set<String> allowedHosts) {
+        validatePublicMediaUri(rawUri, allowedHosts, null);
+    }
+
+    static void validatePublicMediaUri(String rawUri, Set<String> allowedHosts,
+                                       Function<String, InetAddress[]> dnsResolver) {
+        URI uri;
+        try {
+            uri = DecisionInputParser.validateUriSchemeAndSource(rawUri);
+        } catch (DecisionInputParser.InvalidInputException e) {
+            throw new BadRequestException(e.getMessage(), e.code(), e);
+        }
+        var host = uri.getHost().toLowerCase(Locale.ROOT);
+        if (allowedHosts != null && !allowedHosts.isEmpty() && !matchesAllowedHost(host, allowedHosts)) {
+            throw new BadRequestException("media uri host is not in the allowed host list", "FORBIDDEN_MEDIA_URI");
+        }
+        InetAddress[] addresses = resolveAddresses(host, dnsResolver);
+        for (var address : addresses) {
+            if (isBlocked(address)) {
+                throw new BadRequestException("media uri resolves to a private or blocked network address", "FORBIDDEN_MEDIA_URI");
+            }
+        }
+    }
+
+    private static InetAddress[] resolveAddresses(String host, Function<String, InetAddress[]> dnsResolver) {
+        if (dnsResolver != null) {
+            var resolved = dnsResolver.apply(host);
+            if (resolved == null || resolved.length == 0) {
+                throw new BadRequestException("media uri host cannot be resolved: " + host, "FORBIDDEN_MEDIA_URI");
+            }
+            return resolved;
+        }
+        try {
+            return InetAddress.getAllByName(host);
+        } catch (UnknownHostException e) {
+            throw new BadRequestException("media uri host cannot be resolved: " + host, "FORBIDDEN_MEDIA_URI", e);
+        }
+    }
+
+    private static boolean matchesAllowedHost(String host, Set<String> allowedHosts) {
+        for (var entry : allowedHosts) {
+            var normalized = entry.trim().toLowerCase(Locale.ROOT);
+            if (normalized.isEmpty()) continue;
+            if (normalized.startsWith("*.")) {
+                var suffix = normalized.substring(1);
+                if (host.endsWith(suffix) && host.length() > suffix.length()) return true;
+            } else if (host.equals(normalized)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static URI parse(String url) {

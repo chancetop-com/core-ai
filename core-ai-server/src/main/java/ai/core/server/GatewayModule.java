@@ -17,6 +17,7 @@ import ai.core.server.gateway.GatewayCallAuditService;
 import ai.core.server.gateway.GatewayChatCompletionsChannelListener;
 import ai.core.server.gateway.GatewayChatCompletionsSseEvent;
 import ai.core.server.gateway.GatewayDecisionController;
+import ai.core.server.gateway.GatewayDecisionInputGuard;
 import ai.core.server.gateway.GatewayDecisionProvider;
 import ai.core.server.gateway.GatewayImageController;
 import ai.core.server.gateway.GatewayLLMProvider;
@@ -204,6 +205,7 @@ public class GatewayModule extends Module {
         http().route(HTTPMethod.POST, "/api/gateway/v1/videos", gatewayVideoController::generate);
         http().route(HTTPMethod.GET, "/api/gateway/v1/videos/:id", gatewayVideoController::status);
         http().route(HTTPMethod.GET, "/api/gateway/v1/videos/:id/content", gatewayVideoController::content);
+        bind(GatewayDecisionInputGuard.class);
         http().route(HTTPMethod.POST, "/api/gateway/v1/decisions", bind(GatewayDecisionController.class)::decide);
         var registry = bean(SseEndpointRegistry.class);
         registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class,

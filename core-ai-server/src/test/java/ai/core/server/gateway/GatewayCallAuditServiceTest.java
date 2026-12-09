@@ -1,5 +1,6 @@
 package ai.core.server.gateway;
 
+import ai.core.decision.DecisionInputBlock;
 import ai.core.decision.DecisionQuestion;
 import ai.core.decision.DecisionRequest;
 import ai.core.media.domain.ImageData;
@@ -7,8 +8,10 @@ import ai.core.media.domain.ImageGenerationRequest;
 import ai.core.media.domain.ImageGenerationResponse;
 import ai.core.media.domain.Usage;
 import ai.core.server.audio.VoiceCloningErrors;
+import ai.core.server.domain.SystemSettings;
 import ai.core.server.domain.User;
 import ai.core.server.hub.HubCallAuditService;
+import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.user.UserStore;
 import ai.core.server.web.auth.AuthContext;
 import core.framework.util.StopWatch;
@@ -95,6 +98,28 @@ class GatewayCallAuditServiceTest {
 
         assertThat(arguments).contains("\"state_bytes\":26", "\"questions\":{\"urgent\":\"noul\"}");
         assertThat(arguments).doesNotContain("very upset");
+    }
+
+    @Test
+    void decisionArgumentsSummarizeInputBlocksWithHashedPathByDefaultAndFullPathWhenEnabled() {
+        var decision = DecisionRequest.ofInputs("gemini-decision-1", List.of(
+                new DecisionInputBlock.Text("confidential note"),
+                new DecisionInputBlock.Video("https://cdn.example.com/secret-case-99/clip.mp4?sig=token123", null, "video/mp4", null, null)),
+                List.of(DecisionQuestion.noul("urgent", "?", null)));
+
+        var hashed = service.decisionArguments(decision);
+        assertThat(hashed).doesNotContain("state_bytes", "confidential note", "secret-case-99", "token123");
+        assertThat(hashed).contains("\"input_mode\":\"blocks\"", "\"block_count\":2", "https://cdn.example.com/#", ".mp4");
+
+        var settings = new SystemSettings();
+        settings.decisionAuditFullMediaPath = Boolean.TRUE;
+        var settingsService = mock(SystemSettingsService.class);
+        when(settingsService.current()).thenReturn(settings);
+        service.systemSettingsService = settingsService;
+
+        var full = service.decisionArguments(decision);
+        assertThat(full).contains("https://cdn.example.com/secret-case-99/clip.mp4");
+        assertThat(full).doesNotContain("token123");
     }
 
     @Test

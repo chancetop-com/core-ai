@@ -1,5 +1,7 @@
 package ai.core.server.gateway;
 
+import ai.core.decision.DecisionInputBlock;
+import ai.core.decision.DecisionInputParser;
 import ai.core.decision.DecisionRequest;
 import ai.core.decision.DecisionResponse;
 import ai.core.decision.DecisionUsage;
@@ -8,6 +10,7 @@ import ai.core.media.domain.ImageGenerationResponse;
 import ai.core.media.domain.Usage;
 import ai.core.media.domain.VideoGenerationRequest;
 import ai.core.server.hub.HubCallAuditService;
+import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.user.UserStore;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.utils.JsonUtil;
@@ -26,7 +29,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -42,6 +47,7 @@ import java.util.concurrent.TimeUnit;
 public class GatewayCallAuditService {
     private static final Logger LOGGER = LoggerFactory.getLogger(GatewayCallAuditService.class);
     private static final String CLIENT_HEADER = "X-Core-AI-Client";
+    private static final int MAX_AUDIT_MEDIA_URIS = 4;
 
     @Inject
     HubCallAuditService auditService;
@@ -49,6 +55,8 @@ public class GatewayCallAuditService {
     UserStore userStore;
     @Inject
     WebContext webContext;
+    @Inject
+    SystemSettingsService systemSettingsService;
 
     /**
      * @return the inserted audit row id, or null when the caller cannot be attributed or the write failed
@@ -115,17 +123,42 @@ public class GatewayCallAuditService {
         return JsonUtil.toJson(args);
     }
 
-    /** Question names/types plus the state size; the state content itself is never written to the audit row. */
+    /** Question names/types plus state size or sanitized multimodal block summary; content/query strings are never written. */
     public String decisionArguments(DecisionRequest request) {
         var args = new LinkedHashMap<String, Object>();
         args.put("model", request.model());
-        args.put("state_bytes", request.state().getBytes(StandardCharsets.UTF_8).length);
+        if (request.state() != null) {
+            args.put("state_bytes", request.state().getBytes(StandardCharsets.UTF_8).length);
+        } else if (request.hasInputs()) {
+            putInputBlockSummary(args, request);
+        }
         var questions = new LinkedHashMap<String, String>();
         for (var question : request.questions()) {
             questions.put(question.name(), question.type() == null ? null : question.type().value());
         }
         args.put("questions", questions);
         return JsonUtil.toJson(args);
+    }
+
+    private void putInputBlockSummary(Map<String, Object> args, DecisionRequest request) {
+        args.put("input_mode", "blocks");
+        args.put("block_count", request.inputs().size());
+        var byType = new LinkedHashMap<String, Integer>();
+        var mediaUris = new ArrayList<String>();
+        int textBytes = 0;
+        var settings = systemSettingsService == null ? null : systemSettingsService.current();
+        boolean fullPath = settings != null && Boolean.TRUE.equals(settings.decisionAuditFullMediaPath);
+        for (var block : request.inputs()) {
+            byType.merge(block.type(), 1, Integer::sum);
+            if (block instanceof DecisionInputBlock.Text text) {
+                textBytes += text.text().getBytes(StandardCharsets.UTF_8).length;
+            } else if (block.uri() != null && mediaUris.size() < MAX_AUDIT_MEDIA_URIS) {
+                mediaUris.add(DecisionInputParser.summarizeMediaUriForAudit(block.uri(), fullPath));
+            }
+        }
+        args.put("blocks_by_type", byType);
+        if (textBytes > 0) args.put("text_bytes", textBytes);
+        if (!mediaUris.isEmpty()) args.put("media_uris", mediaUris);
     }
 
     /** Size of the returned image payloads; base64 text is ASCII, so its char count is its UTF-8 byte count. */

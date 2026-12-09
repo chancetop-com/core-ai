@@ -64,25 +64,23 @@ public class SystemSettingsService {
             entity.id = SETTINGS_ID;
             entity.createdBy = userId;
             entity.createdAt = now;
-            applyModels(entity, models);
-            applyIntegrations(entity, request);
-            applySkillRepoSync(entity, request);
-            DesktopConversationPolicy.apply(entity, request);
-            TraceArchiveSettings.apply(entity, request);
-            entity.updatedBy = userId;
-            entity.updatedAt = now;
+            applyAll(entity, models, request, userId, now);
             systemSettingsStore.insert(entity);
         } else {
-            applyModels(entity, models);
-            applyIntegrations(entity, request);
-            applySkillRepoSync(entity, request);
-            DesktopConversationPolicy.apply(entity, request);
-            TraceArchiveSettings.apply(entity, request);
-            entity.updatedBy = userId;
-            entity.updatedAt = now;
+            applyAll(entity, models, request, userId, now);
             systemSettingsStore.replace(entity);
         }
         return toView(entity);
+    }
+
+    private void applyAll(SystemSettings entity, NormalizedSettings models, SystemSettingsRequest request, String userId, ZonedDateTime now) {
+        applyModels(entity, models);
+        applyIntegrations(entity, request);
+        applySkillRepoSync(entity, request);
+        DesktopConversationPolicy.apply(entity, request);
+        TraceArchiveSettings.apply(entity, request);
+        entity.updatedBy = userId;
+        entity.updatedAt = now;
     }
 
     private NormalizedSettings normalizeAndValidate(SystemSettingsRequest request) {
@@ -124,9 +122,7 @@ public class SystemSettingsService {
     }
 
     private void applyIntegrations(SystemSettings entity, SystemSettingsRequest request) {
-        if (request.sandboxSnapshotEnabled != null) {
-            entity.sandboxSnapshotEnabled = request.sandboxSnapshotEnabled;
-        }
+        if (request.sandboxSnapshotEnabled != null) entity.sandboxSnapshotEnabled = request.sandboxSnapshotEnabled;
         // null clears the override, so the deployment default applies again
         entity.sandboxAttachmentMaxBytes = request.sandboxAttachmentMaxBytes;
         entity.storageProvider = normalizeModel(request.storageProvider);
@@ -149,15 +145,14 @@ public class SystemSettingsService {
         if (request.githubAppPrivateKey != null && !request.githubAppPrivateKey.isBlank()) {
             entity.githubAppPrivateKey = secretProtector.protect(request.githubAppPrivateKey.trim());
         }
+        if (request.decisionMultimodalEnabled != null) entity.decisionMultimodalEnabled = request.decisionMultimodalEnabled;
+        entity.decisionMultimodalAllowedUriHosts = normalizeModel(request.decisionMultimodalAllowedUriHosts);
+        if (request.decisionAuditFullMediaPath != null) entity.decisionAuditFullMediaPath = request.decisionAuditFullMediaPath;
     }
 
     private void applySkillRepoSync(SystemSettings entity, SystemSettingsRequest request) {
-        if (request.skillRepoSyncEnabled != null) {
-            entity.skillRepoSyncEnabled = request.skillRepoSyncEnabled;
-        }
-        if (request.skillRepoSyncIntervalMinutes != null) {
-            entity.skillRepoSyncIntervalMinutes = request.skillRepoSyncIntervalMinutes;
-        }
+        if (request.skillRepoSyncEnabled != null) entity.skillRepoSyncEnabled = request.skillRepoSyncEnabled;
+        if (request.skillRepoSyncIntervalMinutes != null) entity.skillRepoSyncIntervalMinutes = request.skillRepoSyncIntervalMinutes;
     }
 
     public String desktopDirectConversationMode() {
@@ -259,6 +254,10 @@ public class SystemSettingsService {
     public boolean sandboxSnapshotEnabled() {
         var entity = entity();
         return entity != null && Boolean.TRUE.equals(entity.sandboxSnapshotEnabled);
+    }
+
+    public SystemSettings current() {
+        return entity();
     }
 
     /** Scheduled repo sync is on unless explicitly disabled; legacy documents without the field keep it on. */
@@ -366,22 +365,19 @@ public class SystemSettingsService {
     }
 
     private void validateMemoryExtractionModel(String model) {
-        if (model == null) return;
-        if (!isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT)) {
+        if (model != null && !isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT)) {
             throw new BadRequestException("memoryExtractionModel must be an enabled chat gateway model (chat.completions or responses) routable in the agent plane: " + model);
         }
     }
 
     private void validateChatModel(String model) {
-        if (model == null) return;
-        if (!isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT)) {
+        if (model != null && !isRoutableChatModelInPlane(model, GatewayTrafficPlane.AGENT)) {
             throw new BadRequestException("llm model must be an enabled chat gateway model (chat.completions or responses) routable in the agent plane: " + model);
         }
     }
 
     private void validateModelExists(String model, String field) {
-        if (model == null) return;
-        if (!gatewayModelStore.existsEnabledModel(model)) {
+        if (model != null && !gatewayModelStore.existsEnabledModel(model)) {
             throw new BadRequestException(field + " must be an enabled gateway model: " + model);
         }
     }
@@ -422,11 +418,18 @@ public class SystemSettingsService {
         view.hasGithubAppPrivateKey = entity != null && entity.githubAppPrivateKey != null;
         view.desktopDirectConversationMode = DesktopConversationPolicy.mode(entity);
         view.desktopDirectConversationAgents = DesktopConversationPolicy.agents(entity);
+        populateDecisionSettingsView(view, entity);
         view.createdBy = entity == null ? null : entity.createdBy;
         view.updatedBy = entity == null ? null : entity.updatedBy;
         view.createdAt = entity == null ? null : entity.createdAt;
         view.updatedAt = entity == null ? null : entity.updatedAt;
         return view;
+    }
+
+    private void populateDecisionSettingsView(SystemSettingsView view, SystemSettings entity) {
+        view.decisionMultimodalEnabled = entity != null && Boolean.TRUE.equals(entity.decisionMultimodalEnabled);
+        view.decisionMultimodalAllowedUriHosts = entity == null ? null : normalizeModel(entity.decisionMultimodalAllowedUriHosts);
+        view.decisionAuditFullMediaPath = entity != null && Boolean.TRUE.equals(entity.decisionAuditFullMediaPath);
     }
 
     private void requireAdmin(String userId) {
@@ -441,9 +444,7 @@ public class SystemSettingsService {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private record NormalizedSettings(String memoryExtractionModel, String llmModel,
-                                       String captionImageModel, String summarizePdfModel, String imageGenerationModel,
-                                       String videoGenerationModel, String videoUnderstandingModel,
-                                       String speechTranscriptionModel, String speechSynthesisModel) {
-    }
+    private record NormalizedSettings(String memoryExtractionModel, String llmModel, String captionImageModel,
+                                      String summarizePdfModel, String imageGenerationModel, String videoGenerationModel,
+                                      String videoUnderstandingModel, String speechTranscriptionModel, String speechSynthesisModel) { }
 }

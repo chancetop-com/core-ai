@@ -60,6 +60,9 @@ public class GatewayModelView {
     @Property(name = "supportsVideo")
     public Boolean supportsVideo;
 
+    @Property(name = "supportsAudio")
+    public Boolean supportsAudio;
+
     @Property(name = "supportsFile")
     public Boolean supportsFile;
 

@@ -111,6 +111,12 @@ public class SystemSettings {
 
     public Integer runtimeSpanIngestQueueCapacity;
 
+    public Boolean decisionMultimodalEnabled;
+
+    public String decisionMultimodalAllowedUriHosts;
+
+    public Boolean decisionAuditFullMediaPath;
+
     public String createdBy;
 
     public String updatedBy;

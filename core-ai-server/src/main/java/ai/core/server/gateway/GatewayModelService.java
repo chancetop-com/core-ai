@@ -264,6 +264,7 @@ public class GatewayModelService {
         if (specified(request, "supportsTools", create)) entity.supportsTools = request.supportsTools;
         if (specified(request, "supportsVision", create)) entity.supportsVision = request.supportsVision;
         if (specified(request, "supportsVideo", create)) entity.supportsVideo = request.supportsVideo;
+        if (specified(request, "supportsAudio", create)) entity.supportsAudio = request.supportsAudio;
         if (specified(request, "supportsFile", create)) entity.supportsFile = request.supportsFile;
         if (specified(request, "responseFormat", create)) entity.responseFormat = normalizeResponseFormat(request.responseFormat);
         if (specified(request, "reasoningEfforts", create)) entity.reasoningEfforts = normalizeReasoningEfforts(request.reasoningEfforts);
@@ -395,6 +396,7 @@ public class GatewayModelService {
         view.supportsTools = entity.supportsTools;
         view.supportsVision = entity.supportsVision;
         view.supportsVideo = entity.supportsVideo;
+        view.supportsAudio = entity.supportsAudio;
         view.supportsFile = entity.supportsFile;
         view.responseFormat = entity.responseFormat;
         view.reasoningEfforts = entity.reasoningEfforts;

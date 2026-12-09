@@ -15,7 +15,9 @@ import java.util.List;
 final class GatewayDecisionToolEnhancer {
     static List<ToolCall> enhance(List<ToolCall> tools, GatewayRoutingEngine routingEngine) {
         if (tools.stream().noneMatch(DecideTool.class::isInstance)) return tools;
-        var description = DecideTool.buildDescription(routingEngine.decisionModelHints());
+        var hints = routingEngine.decisionModelHints();
+        var defaultTextModel = hints.isEmpty() ? null : hints.getFirst().modelId();
+        var description = DecideTool.buildDescription(hints, defaultTextModel);
         return tools.stream()
                 .map(tool -> tool instanceof DecideTool ? DecideTool.builder().description(description).build() : tool)
                 .toList();

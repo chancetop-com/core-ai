@@ -22,6 +22,7 @@ public class HubDecisionModelService {
             view.displayName = hint.displayName();
             view.providerName = hint.providerName();
             view.upstreamModel = hint.upstreamModel();
+            view.inputModalities = hint.inputModalities();
             return view;
         }).toList();
         return response;

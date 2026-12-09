@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiPredicate;
 
 import static ai.core.server.gateway.GatewayRouteSupport.defaultModel;
@@ -100,6 +101,14 @@ public class GatewayRoutingEngine {
 
     GatewayRoute route(String requestedModel, GatewayEndpointType endpoint) {
         return routeSnapshot(snapshot(), requestedModel, endpoint);
+    }
+
+    GatewayRoute routeDecision(String requestedModel, Set<String> requiredModalities) {
+        boolean requiresMedia = requiredModalities != null && requiredModalities.stream().anyMatch(m -> !"text".equals(m));
+        if (hasText(requestedModel) || !requiresMedia) return route(requestedModel, GatewayEndpointType.DECISION);
+        var snapshot = snapshot();
+        if (snapshot.providers.isEmpty()) throw new BadRequestException("no enabled gateway providers configured");
+        return DecisionModelCapabilities.selectCapableRoute(registeredModels(snapshot, GatewayEndpointType.DECISION), requiredModalities);
     }
 
     GatewayRoute routeSnapshot(Snapshot snapshot, String requestedModel, GatewayEndpointType endpoint) {
@@ -212,7 +221,8 @@ public class GatewayRoutingEngine {
         var hints = new LinkedHashMap<String, DecisionModelHint>();
         for (var route : registeredModels(snapshot(), GatewayEndpointType.DECISION)) {
             hints.putIfAbsent(route.model.modelId, new DecisionModelHint(route.model.modelId, route.model.displayName,
-                    route.provider.name, route.model.upstreamModel));
+                    route.provider.name, route.model.upstreamModel,
+                    DecisionModelCapabilities.supportedModalities(route.provider, route.model)));
         }
         return List.copyOf(hints.values());
     }

@@ -10,6 +10,7 @@ import core.framework.web.exception.BadRequestException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -22,6 +23,7 @@ import java.util.concurrent.ConcurrentMap;
 public class GatewayDecisionProvider implements DecisionProvider {
     private static final Logger LOGGER = LoggerFactory.getLogger(GatewayDecisionProvider.class);
     private static final int MAX_CACHED_UPSTREAM_PROVIDERS = 32;
+    private static final long MULTIMODAL_MIN_TIMEOUT_SECONDS = 180L;
 
     private final GatewayRoutingEngine routingEngine;
     private final GatewaySecretProtector secretProtector;
@@ -54,9 +56,17 @@ public class GatewayDecisionProvider implements DecisionProvider {
         if (!routingEngine.hasEnabledProviders()) {
             throw new BadRequestException("no enabled gateway providers configured for decision");
         }
-        var resolved = routingEngine.route(request.model(), GatewayEndpointType.DECISION);
+        var requiredModalities = request.requiredModalities();
+        var resolved = routingEngine.routeDecision(request.model(), requiredModalities);
+        var unsupported = DecisionModelCapabilities.firstUnsupportedModality(resolved.provider(), resolved.model(), requiredModalities);
+        if (unsupported != null) {
+            var displayModel = request.model() != null && !request.model().isBlank() ? request.model() : resolved.upstreamModel();
+            throw new BadRequestException("decision model '" + displayModel + "' does not support " + unsupported
+                    + " input; use a multimodal decision model such as gemini-decision-1", "MULTIMODAL_NOT_SUPPORTED");
+        }
         var upstream = upstreamProvider(resolved.provider());
-        var response = upstream.decide(request.withModel(resolved.upstreamModel()), options);
+        var effectiveOptions = effectiveOptions(request, resolved.provider(), options);
+        var response = upstream.decide(request.withModel(resolved.upstreamModel()), effectiveOptions);
         if (response.usage() != null) {
             LOGGER.debug("decision call, model={}, provider={}, upstreamModel={}, inputTokens={}, outputTokens={}",
                     request.model(), resolved.provider().name, resolved.upstreamModel(),
@@ -67,6 +77,17 @@ public class GatewayDecisionProvider implements DecisionProvider {
         }
         return response.withRoute(new DecisionRoute(resolved.provider().id,
             resolved.upstreamModel(), resolved.fingerprint(request.model())));
+    }
+
+    private DecisionOptions effectiveOptions(DecisionRequest request, GatewayProviderConfig provider, DecisionOptions options) {
+        if (!request.hasMediaBlocks() || options != null && options.timeout() != null) {
+            return options == null ? DecisionOptions.none() : options;
+        }
+        long timeoutSeconds = MULTIMODAL_MIN_TIMEOUT_SECONDS;
+        if (provider != null && provider.timeoutSeconds != null && provider.timeoutSeconds > timeoutSeconds) {
+            timeoutSeconds = provider.timeoutSeconds;
+        }
+        return new DecisionOptions(Duration.ofSeconds(timeoutSeconds), options == null ? null : options.connectTimeout());
     }
 
     private DecisionProvider upstreamProvider(GatewayProviderConfig provider) {

@@ -1,7 +1,13 @@
 package ai.core.server.gateway;
 
+import ai.core.decision.DecisionAnswer;
+import ai.core.decision.DecisionInputBlock;
+import ai.core.decision.DecisionOptions;
+import ai.core.decision.DecisionProvider;
 import ai.core.decision.DecisionQuestion;
 import ai.core.decision.DecisionRequest;
+import ai.core.decision.DecisionResponse;
+import ai.core.decision.DecisionType;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.utils.JsonUtil;
@@ -16,12 +22,14 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -102,6 +110,131 @@ class GatewayDecisionProviderTest {
         assertTrue(gateway.isAvailable());
     }
 
+    @Test
+    void autoRoutesMultimodalToCapableGeminiModelAndRejectsExplicitTextOnlyModel() {
+        var azure = provider();
+        var google = geminiProvider();
+        var azureModel = model("decision-1", "Decision-1");
+        azureModel.priority = 100L;
+        var geminiModel = geminiModel("gemini-decision-1", "gemini-decision-1", 200L);
+
+        var engine = routingEngine(List.of(azure, google), List.of(azureModel, geminiModel));
+        var gateway = new GatewayDecisionProvider(engine, new GatewaySecretProtector("test-secret"));
+
+        gateway.decide(new DecisionRequest(null, "plain text", List.of(DecisionQuestion.noul("q", "?", null))));
+        assertEquals("/providers/microsoft/v1/systemone", lastPath.get());
+
+        var videoRequest = DecisionRequest.ofInputs(null, List.of(
+                new DecisionInputBlock.Video("https://cdn.example.com/a.mp4", null, "video/mp4", "low", null)),
+                List.of(DecisionQuestion.noul("q", "?", null)));
+        gateway.decide(videoRequest);
+        assertEquals("/v1beta/decisions", lastPath.get());
+        assertEquals("gemini-decision-1", body().get("model"));
+
+        lastPath.set(null);
+        var mismatch = assertThrows(BadRequestException.class, () -> gateway.decide(videoRequest.withModel("decision-1")));
+        assertEquals("MULTIMODAL_NOT_SUPPORTED", mismatch.errorCode());
+        assertNull(lastPath.get(), "upstream must not be called on explicit capability mismatch");
+    }
+
+    @Test
+    void explicitFalseModelCapabilityOverridesSeedMetadata() {
+        var google = geminiProvider();
+        var geminiModel = geminiModel("gemini-decision-1", "gemini-decision-1", 100L);
+        geminiModel.supportsVideo = Boolean.FALSE;
+        var engine = routingEngine(List.of(google), List.of(geminiModel));
+        var gateway = new GatewayDecisionProvider(engine, new GatewaySecretProtector("test-secret"));
+
+        var videoRequest = DecisionRequest.ofInputs("gemini-decision-1", List.of(
+                new DecisionInputBlock.Video("https://cdn.example.com/a.mp4", null, "video/mp4", null, null)),
+                List.of(DecisionQuestion.noul("q", "?", null)));
+        var error = assertThrows(BadRequestException.class, () -> gateway.decide(videoRequest));
+        assertEquals("MULTIMODAL_NOT_SUPPORTED", error.errorCode());
+    }
+
+    @Test
+    void handlesLegacyProviderRouteWithoutModelRowSafely() {
+        var legacyProvider = geminiProvider();
+        legacyProvider.defaultDecisionModel = "gemini-decision-1";
+        var engine = routingEngine(List.of(legacyProvider), List.of());
+        var gateway = new GatewayDecisionProvider(engine, new GatewaySecretProtector("test-secret"));
+
+        gateway.decide(new DecisionRequest(null, "text ping", List.of(DecisionQuestion.noul("q", "?", null))));
+        assertEquals("/v1beta/decisions", lastPath.get());
+
+        var videoRequest = DecisionRequest.ofInputs(null, List.of(
+                new DecisionInputBlock.Video("https://cdn.example.com/a.mp4", null, "video/mp4", null, null)),
+                List.of(DecisionQuestion.noul("q", "?", null)));
+        var omittedModelError = assertThrows(BadRequestException.class, () -> gateway.decide(videoRequest));
+        assertEquals("MULTIMODAL_NOT_SUPPORTED", omittedModelError.errorCode());
+
+        var explicitModelError = assertThrows(BadRequestException.class, () -> gateway.decide(videoRequest.withModel("gemini-decision-1")));
+        assertEquals("MULTIMODAL_NOT_SUPPORTED", explicitModelError.errorCode());
+    }
+
+    @Test
+    void applies180sTimeoutFloorForHttpMultimodalPathAndRespectsLargerProviderTimeout() {
+        var capturedOptions = new AtomicReference<DecisionOptions>();
+        var capturingFactory = new DecisionProviderAdapterFactory() {
+            @Override
+            public DecisionProvider create(GatewayProviderConfig provider, String apiKey) {
+                return new CapturingProvider(capturedOptions);
+            }
+        };
+
+        var google = geminiProvider();
+        var geminiModel = geminiModel("gemini-decision-1", "gemini-decision-1", 100L);
+        var engine = routingEngine(List.of(google), List.of(geminiModel));
+        var gateway = new GatewayDecisionProvider(engine, new GatewaySecretProtector("test-secret"), capturingFactory);
+
+        var textRequest = new DecisionRequest("gemini-decision-1", "text", List.of(DecisionQuestion.noul("q", "?", null)));
+        gateway.decide(textRequest);
+        assertNull(capturedOptions.get().timeout());
+
+        var videoRequest = DecisionRequest.ofInputs("gemini-decision-1", List.of(
+                new DecisionInputBlock.Video("https://cdn.example.com/a.mp4", null, "video/mp4", null, null)),
+                List.of(DecisionQuestion.noul("q", "?", null)));
+        gateway.decide(videoRequest);
+        assertEquals(Duration.ofSeconds(180), capturedOptions.get().timeout());
+
+        google.timeoutSeconds = 240L;
+        engine.invalidate();
+        gateway.decide(videoRequest);
+        assertEquals(Duration.ofSeconds(240), capturedOptions.get().timeout());
+    }
+
+    private GatewayRoutingEngine routingEngine(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models) {
+        var engine = new GatewayRoutingEngine();
+        engine.providerStore = GatewayStoreTestSupport.providerStore(providers);
+        engine.modelStore = GatewayStoreTestSupport.modelStore(models);
+        return engine;
+    }
+
+    private GatewayProviderConfig geminiProvider() {
+        var provider = new GatewayProviderConfig();
+        provider.id = "provider-gemini";
+        provider.name = "google-decision";
+        provider.type = "gemini";
+        provider.baseUrl = baseUrl();
+        provider.apiKey = "google-key";
+        provider.decisionProtocol = "GEMINI_DECISIONS";
+        provider.allowPrivateNetwork = Boolean.TRUE;
+        provider.enabled = Boolean.TRUE;
+        return provider;
+    }
+
+    private GatewayModelConfig geminiModel(String modelId, String upstreamModel, long priority) {
+        var model = new GatewayModelConfig();
+        model.id = "model-" + modelId;
+        model.modelId = modelId;
+        model.providerId = "provider-gemini";
+        model.upstreamModel = upstreamModel;
+        model.endpointTypes = List.of("decision");
+        model.enabled = Boolean.TRUE;
+        model.priority = priority;
+        return model;
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> body() {
         return (Map<String, Object>) JsonUtil.fromJson(Map.class, lastRequest.get());
@@ -141,5 +274,20 @@ class GatewayDecisionProviderTest {
 
     private String baseUrl() {
         return "http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + server.getAddress().getPort();
+    }
+
+    private record CapturingProvider(AtomicReference<DecisionOptions> capturedOptions) implements DecisionProvider {
+        @Override
+        public DecisionResponse decide(DecisionRequest request) {
+            return decide(request, DecisionOptions.none());
+        }
+
+        @Override
+        public DecisionResponse decide(DecisionRequest request, DecisionOptions options) {
+            capturedOptions.set(options);
+            return new DecisionResponse(
+                    Map.of("q", new DecisionAnswer("q", DecisionType.NOUL, 0.9, null, null, null, null, null)),
+                    request.model(), null);
+        }
     }
 }

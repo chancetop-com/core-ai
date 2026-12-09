@@ -39,6 +39,8 @@ public class GatewayModelConfig {
 
     public Boolean supportsVideo;
 
+    public Boolean supportsAudio;
+
     public Boolean supportsFile;
 
     // response_format type the model accepts: null/"json_schema" = structured outputs, "json_object" = JSON mode only
