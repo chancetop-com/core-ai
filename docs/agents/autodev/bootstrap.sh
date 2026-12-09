@@ -74,9 +74,9 @@ cat >> /workspace/AGENTS.md <<'GUIDE'
 
 ## Core-ng & Code Style Must-Follows
 - Also read `/workspace/repo/AGENTS.md` (and `/workspace/repo/docs/skills/core-ai-cli-manual/SKILL.md` when touching CLI/Hub).
-- No `Object`, `Map<String, Object>`, or `org.bson.Document` in core-ng entities or WebService DTOs (`Map<String, String>` is OK; use JSON `String` + `JsonUtil` for dynamic payloads).
-- Mongo entities: no primitive types (`Boolean`/`Integer`/`Long`/`Double` only); fields with default values require `@NotNull`; `MongoCollection<?>` fields require `@Inject`.
-- Enums: `@MongoEnumValue` (entity) and `@Property` (DTO/view) are mutually exclusive; mirror enums when needed in both layers.
+- No `Object` or `Map<String, Object>` in core-ng database entities/views or WebService DTOs (`Map<String, String>` is OK; use JSON `String` + `JsonUtil` for dynamic payloads).
+- Database entities/views: no primitive types (`Boolean`/`Integer`/`Long`/`Double` only); fields with default values require `@NotNull`.
+- Enums: `@DBEnumValue` (database entity) and `@Property` (DTO/view) are mutually exclusive; mirror enums when needed in both layers.
 - Comments: English only, class-level Javadoc only; always import classes (no inline FQNs); keep new `.java` files under git.
 
 ## Long Commands & Checkpoints
