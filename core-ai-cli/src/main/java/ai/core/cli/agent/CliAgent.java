@@ -35,11 +35,13 @@ import ai.core.cli.a2a.RemoteAgentToolProvider;
 import ai.core.cli.helper.HelperAgentToolProvider;
 import ai.core.cli.helper.HelperEntry;
 import ai.core.cli.helper.HelperService;
+import ai.core.cli.hub.HubCredentialResolver;
 import ai.core.cli.hub.skill.CliSkillIdentityResolver;
 import ai.core.cli.hub.skill.CliSkillTelemetryUploader;
 import ai.core.cli.hub.skill.SkillHubClient;
 import ai.core.cli.subagent.FileSubagentOutputSinkFactory;
 import ai.core.cli.task.FileTodoStoreFactory;
+import ai.core.cli.tool.HubVideoUnderstandingService;
 import ai.core.cli.trace.HttpTraceUploader;
 import ai.core.cli.trace.PlatformTraceGate;
 import ai.core.cli.trace.TraceCollectorLifecycle;
@@ -65,6 +67,7 @@ import ai.core.tool.tools.GenerateVideoTool;
 import ai.core.tool.tools.GetVideoStatusTool;
 import ai.core.tool.tools.MediaModelHint;
 import ai.core.tool.tools.TranscribeAudioTool;
+import ai.core.tool.tools.UnderstandVideoTool;
 import ai.core.utils.SystemUtil;
 
 import java.nio.file.Files;
@@ -148,9 +151,9 @@ public class CliAgent {
         return new SkillTelemetryWiring(uploader, resolver);
     }
 
-    private static ToolRegistry buildToolRegistry(Config config,
-                                                  AuthConfig auth, DecisionSupport decisionSupport,
-                                                  SkillToolProvider skillProvider) {
+    static ToolRegistry buildToolRegistry(Config config,
+                                          AuthConfig auth, DecisionSupport decisionSupport,
+                                          SkillToolProvider skillProvider) {
         var toolRegistry = ToolRegistryFactory.create(buildFactoryContext(config));
         toolRegistry.registerProvider(new McpToolProvider());
         toolRegistry.registerProvider(skillProvider);
@@ -169,6 +172,10 @@ public class CliAgent {
         if (auth != null && auth.serverUrl() != null && auth.apiKey() != null) {
             toolRegistry.registerProvider(ListToolProvider.of(List.of(TranscribeAudioTool.builder(
                     new SpeechClient(auth.serverUrl(), auth.apiKey(), auth.insecure())).build())));
+            var videoUnderstanding = videoUnderstandingTool(auth);
+            if (videoUnderstanding != null) {
+                toolRegistry.registerProvider(ListToolProvider.of(List.of(videoUnderstanding)));
+            }
         }
         toolRegistry.registerProvider(buildRemoteAgentProvider(config));
         var helperProvider = buildHelperProvider(config, toolRegistry);
@@ -183,6 +190,22 @@ public class CliAgent {
         var defaultModel = decisionSupport.defaultModel();
         if (defaultModel != null) description += "\n\nDefault decision model for this session: " + defaultModel;
         return DecideTool.builder().description(description).build();
+    }
+
+    /**
+     * The server owns the Gemini file cache and model routing, so video understanding is login-gated like
+     * transcribe_audio. A CLI or desktop turn carries a video as a plain file reference (never a video
+     * attachment), which is why the tool also accepts a local path or an http(s) URL.
+     */
+    static ToolCall videoUnderstandingTool(AuthConfig auth) {
+        if (auth == null || auth.serverUrl() == null || auth.apiKey() == null) return null;
+        var credentials = new HubCredentialResolver.HubCredentials(auth.serverUrl(), auth.apiKey(), auth.insecure());
+        var tool = UnderstandVideoTool.builder(new HubVideoUnderstandingService(credentials)).build();
+        tool.setDescription(tool.getDescription()
+                + "\nOutside a sandbox attachment_reference_id may also be a local video file path or an http(s) URL."
+                + " When the message references a video file on disk, pass that path here for any question about the"
+                + " video instead of inspecting it with shell commands or read_file.");
+        return tool;
     }
 
     private static void configureExecutionContext(Agent agent, Config config, AuthConfig auth,
