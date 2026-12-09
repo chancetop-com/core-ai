@@ -215,9 +215,7 @@ public final class LocalToolRuntime {
                     new SpeechClient(auth.serverUrl(), auth.apiKey(), auth.insecure())).build());
         }
         if (decisionSupport.available()) {
-            var description = DecideTool.buildDescription(decisionSupport.models());
-            var defaultModel = decisionSupport.defaultModel();
-            if (defaultModel != null) description += "\n\nDefault decision model for this session: " + defaultModel;
+            var description = DecideTool.buildDescription(decisionSupport.models(), decisionSupport.defaultModel());
             add(builtins, DecideTool.builder().description(description).build());
         }
         if (credentials != null) {

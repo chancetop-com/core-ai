@@ -61,6 +61,10 @@ class LocalToolRuntimeTest {
         assertTrue(runtime.tool("understand_video").orElseThrow().description().contains("local video file path"));
         assertEquals(720, runtime.tool("generate_image").orElseThrow().timeoutSeconds());
         assertEquals(120, runtime.tool("generate_video").orElseThrow().timeoutSeconds());
+        var decide = runtime.tool("decide").orElseThrow();
+        assertEquals(180, decide.timeoutSeconds());
+        assertTrue(decide.inputSchema().contains("\"input\""));
+        assertTrue(decide.description().contains("image/audio/video/document"));
     }
 
     @Test

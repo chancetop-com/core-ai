@@ -29,10 +29,12 @@ class DecisionModelCatalogTest {
 
         catalog.ensureLoaded(1_000);
 
-        assertEquals(List.of("decision-1", "jev"), ids(catalog.models()));
+        assertEquals(List.of("decision-1", "gemini-decision-1"), ids(catalog.models()));
         assertEquals("decision-1", catalog.defaultModel());
         assertEquals("Decision-1", catalog.models().getFirst().upstreamModel());
         assertEquals("azure-uat", catalog.models().getFirst().providerName());
+        assertEquals(List.of("text"), catalog.models().getFirst().inputModalities());
+        assertEquals(List.of("text", "image", "audio", "video", "document"), catalog.models().get(1).inputModalities());
     }
 
     @Test
@@ -62,17 +64,20 @@ class DecisionModelCatalogTest {
     private ListHubDecisionModelsResponse response() {
         var response = new ListHubDecisionModelsResponse();
         response.models = List.of(
-                model("decision-1", "Decision-1", "azure-uat", "Microsoft Decision 1"),
-                model("jev", "jev-latest", "typesafe", null));
+                model("decision-1", "Decision-1", "azure-uat", "Microsoft Decision 1", null),
+                model("gemini-decision-1", "gemini-decision-1", "google-decision", "Gemini Decision 1",
+                        List.of("text", "image", "audio", "video", "document")));
         return response;
     }
 
-    private HubDecisionModelView model(String modelId, String upstreamModel, String providerName, String displayName) {
+    private HubDecisionModelView model(String modelId, String upstreamModel, String providerName,
+                                       String displayName, List<String> inputModalities) {
         var view = new HubDecisionModelView();
         view.modelId = modelId;
         view.upstreamModel = upstreamModel;
         view.providerName = providerName;
         view.displayName = displayName;
+        view.inputModalities = inputModalities;
         return view;
     }
 

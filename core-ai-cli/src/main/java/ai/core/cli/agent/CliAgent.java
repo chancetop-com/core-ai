@@ -185,10 +185,8 @@ public class CliAgent {
         return toolRegistry;
     }
 
-    private static ToolCall decideTool(DecisionSupport decisionSupport) {
-        var description = DecideTool.buildDescription(decisionSupport.models());
-        var defaultModel = decisionSupport.defaultModel();
-        if (defaultModel != null) description += "\n\nDefault decision model for this session: " + defaultModel;
+    static ToolCall decideTool(DecisionSupport decisionSupport) {
+        var description = DecideTool.buildDescription(decisionSupport.models(), decisionSupport.defaultModel());
         return DecideTool.builder().description(description).build();
     }
 

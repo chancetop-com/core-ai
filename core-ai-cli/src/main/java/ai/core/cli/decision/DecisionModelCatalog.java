@@ -134,7 +134,8 @@ public class DecisionModelCatalog {
         var hints = new ArrayList<DecisionModelHint>(models.size());
         for (var model : models) {
             if (model.modelId != null) {
-                hints.add(new DecisionModelHint(model.modelId, model.displayName, model.providerName, model.upstreamModel));
+                hints.add(new DecisionModelHint(model.modelId, model.displayName, model.providerName,
+                        model.upstreamModel, model.inputModalities));
             }
         }
         return List.copyOf(hints);
