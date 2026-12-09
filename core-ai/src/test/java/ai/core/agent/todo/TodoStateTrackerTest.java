@@ -7,6 +7,7 @@ import ai.core.llm.domain.RoleType;
 import ai.core.tool.tools.TodoStore;
 import ai.core.tool.tools.WriteTodoTaskTool;
 import ai.core.tool.tools.WriteTodosTool;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -129,6 +130,7 @@ class TodoStateTrackerTest {
         private int seq;
 
         @Override
+        @SuppressFBWarnings("CFS_CONFUSING_FUNCTION_SEMANTICS")
         public WriteTodoTaskTool.TaskEntity create(WriteTodoTaskTool.TaskEntity task) {
             var id = String.valueOf(++seq);
             task.id = id;

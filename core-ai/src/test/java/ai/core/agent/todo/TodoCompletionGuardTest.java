@@ -31,6 +31,7 @@ import ai.core.tool.tools.TodoStore;
 import ai.core.tool.tools.WriteTodoTaskTool;
 import ai.core.tool.tools.WriteTodosTool;
 import ai.core.utils.JsonUtil;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
 import io.opentelemetry.sdk.trace.SdkTracerProvider;
@@ -351,7 +352,7 @@ class TodoCompletionGuardTest {
         var tool = WriteTodosTool.self();
         asyncManager.registerTool(tool);
         var fc = FunctionCall.of("bg-1", "function", WriteTodosTool.WT_TOOL_NAME, "{}");
-        var pending = ToolCallResult.pending("st-123", "Async task submitted").withStats("sandboxTask", true);
+        var pending = ToolCallResult.pending("st-123", "Async task submitted").withStats("sandboxTask", Boolean.TRUE);
         asyncManager.storeTask(new ToolCallAsyncTask("st-123", tool, fc, pending), "s-async");
 
         var llm = new MockLLMProvider();
@@ -419,6 +420,7 @@ class TodoCompletionGuardTest {
         private int seq;
 
         @Override
+        @SuppressFBWarnings("CFS_CONFUSING_FUNCTION_SEMANTICS")
         public WriteTodoTaskTool.TaskEntity create(WriteTodoTaskTool.TaskEntity task) {
             var id = String.valueOf(++seq);
             task.id = id;
