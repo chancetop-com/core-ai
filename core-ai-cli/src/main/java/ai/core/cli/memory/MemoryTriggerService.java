@@ -36,8 +36,6 @@ public final class MemoryTriggerService {
     private static final int EXTRACTION_MAX_TURNS = 20;
     private static final int IDLE_CHECK_INTERVAL_SECONDS = 30;
     private static final float EXTRACTION_TEMPERATURE = 0.3f;
-    // Approximates provider prompt-cache TTL; rewriting the system prompt after this idle window avoids extra cache-write cost.
-    static final long MEMORY_REFRESH_TTL_SECONDS = 480;
 
     private static final ThreadLocal<Boolean> EXTRACTION_THREAD = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
@@ -67,6 +65,7 @@ public final class MemoryTriggerService {
 
     private final Path workspace;
     private final MdMemoryProvider memoryProvider;
+    private final MemoryRefreshPolicy refreshPolicy;
     private final MemoryLockFileProcessor lockProcessor;
     private final MemoryMaintenanceService maintenance;
     private final MemoryActivityPublisher activity = new MemoryActivityPublisher();
@@ -79,6 +78,7 @@ public final class MemoryTriggerService {
     MemoryTriggerService(Path workspace) {
         this.workspace = workspace.toAbsolutePath();
         this.memoryProvider = new MdMemoryProvider(this.workspace);
+        this.refreshPolicy = new MemoryRefreshPolicy(this, this.memoryProvider);
         this.lockProcessor = new MemoryLockFileProcessor(this.workspace, this.memoryProvider);
         this.maintenance = new MemoryMaintenanceService(this.workspace, this::anyLiveAgent, this::markAllAgentsDirty);
     }
@@ -94,7 +94,8 @@ public final class MemoryTriggerService {
 
     public void init(Agent agent) {
         var state = state(agent);
-        state.loadedMemoryFingerprint.compareAndSet(null, MemorySectionManager.fingerprint(memoryProvider.load()));
+        state.loadedMemoryFingerprint.compareAndSet(null,
+                MemorySectionManager.fingerprint(MemorySectionManager.memoriesBlock(memoryProvider.load())));
         // every build creates a fresh agent (and compression), so the listener must be attached per
         // agent, not only for the first one
         attachCompressionListener(agent);
@@ -267,40 +268,23 @@ public final class MemoryTriggerService {
     }
 
     void markAllAgentsDirty() {
-        for (Agent agent : liveAgents()) {
-            var state = state(agent);
-            if (!state.modelRequested.get() && !state.agentBusy.get()) {
-                applyFreshMemory(agent, state, "maintenance-cold");
-            } else {
-                state.memoryDirty.set(true);
-            }
-        }
+        refreshPolicy.markAllDirty();
     }
 
     void refreshMemoryIfDue(Agent agent) {
-        refreshMemoryIfDue(agent, Instant.now());
+        refreshPolicy.refreshIfDue(agent);
     }
 
     void refreshMemoryIfDue(Agent agent, Instant now) {
-        var state = existingState(agent);
-        if (state == null || !state.memoryDirty.get()) return;
-        long elapsedMs = now.toEpochMilli() - state.lastModelRequestEpochMs.get();
-        if (elapsedMs < MEMORY_REFRESH_TTL_SECONDS * 1000L && state.modelRequested.get()) return;
-        applyFreshMemory(agent, state, "ttl-idle");
+        refreshPolicy.refreshIfDue(agent, now);
+    }
+
+    void reconcileLoadedMemory(Agent agent) {
+        refreshPolicy.reconcileLoaded(agent);
     }
 
     boolean applyFreshMemory(Agent agent, AgentMemoryState state, String reason) {
-        String fresh = memoryProvider.load();
-        String fp = MemorySectionManager.fingerprint(fresh);
-        if (fp.equals(state.loadedMemoryFingerprint.get())) {
-            state.memoryDirty.set(false);
-            return false;
-        }
-        MemorySectionManager.applyAgentMemorySection(agent, fresh);
-        state.loadedMemoryFingerprint.set(fp);
-        state.memoryDirty.set(false);
-        LOGGER.debug("Memory section applied (reason={}, chars={})", reason, fresh.length());
-        return true;
+        return refreshPolicy.apply(agent, state, reason);
     }
 
     public List<ToolCall> buildMemoryTools(Agent agent) {
@@ -330,13 +314,13 @@ public final class MemoryTriggerService {
         }
     }
 
-    private AgentMemoryState existingState(Agent agent) {
+    AgentMemoryState existingState(Agent agent) {
         synchronized (agentStates) {
             return agentStates.get(agent);
         }
     }
 
-    private List<Agent> liveAgents() {
+    List<Agent> liveAgents() {
         synchronized (agentStates) {
             return new ArrayList<>(agentStates.keySet());
         }

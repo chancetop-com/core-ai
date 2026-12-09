@@ -3,6 +3,7 @@ package ai.core.cli.memory;
 import ai.core.agent.Agent;
 import ai.core.llm.domain.Content;
 import ai.core.llm.domain.Message;
+import ai.core.llm.domain.RoleType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,7 +45,7 @@ public final class MemorySectionManager {
     }
 
     public static void applyAgentMemorySection(Agent agent, String content) {
-        String replacement = "<memories>\n" + (content.isBlank() ? "(empty)" : content) + "\n</memories>";
+        String replacement = memoriesBlock(content);
         // the memories section is injected as a prompt section, so it lives in the literal appendix
         String current = agent.getSystemPromptAppendix();
         if (current != null) {
@@ -54,6 +55,24 @@ public final class MemorySectionManager {
             updateSystemMessage(agent.getMessages(), replacement);
         }
         LOGGER.debug("Memory section reloaded in system prompt");
+    }
+
+    static String memoriesBlock(String content) {
+        return "<memories>\n" + (content.isBlank() ? "(empty)" : content) + "\n</memories>";
+    }
+
+    /**
+     * The memories section already sent in the system message, or {@code null} when the session has no
+     * system message yet (a brand-new session builds it from the current appendix) or memory is off.
+     */
+    static String currentMemoriesSection(Agent agent) {
+        if (agent.getMessages().isEmpty()) return null;
+        var first = agent.getMessages().getFirst();
+        if (first.role != RoleType.SYSTEM || first.content == null || first.content.isEmpty()) return null;
+        String text = first.content.getFirst().text;
+        if (text == null) return null;
+        var matcher = MEMORIES_SECTION.matcher(text);
+        return matcher.find() ? matcher.group() : null;
     }
 
     // memory content is user data and may contain '$' (e.g. mongo operators), which would otherwise

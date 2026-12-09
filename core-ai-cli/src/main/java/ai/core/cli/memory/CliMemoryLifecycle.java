@@ -47,6 +47,7 @@ public class CliMemoryLifecycle extends AbstractLifecycle {
     public void beforeAgentRun(AtomicReference<String> query, ExecutionContext executionContext) {
         service.onAgentStart(agent);
         service.onUserActivity(agent);
+        service.reconcileLoadedMemory(agent);
         service.refreshMemoryIfDue(agent);
     }
 

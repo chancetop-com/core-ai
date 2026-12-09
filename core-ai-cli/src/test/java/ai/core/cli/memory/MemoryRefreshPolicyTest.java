@@ -85,14 +85,14 @@ class MemoryRefreshPolicyTest {
         String originalAppendix = agent.getSystemPromptAppendix();
 
         service.refreshMemoryIfDue(agent,
-                Instant.ofEpochMilli(lastReq + MemoryTriggerService.MEMORY_REFRESH_TTL_SECONDS * 1000L - 1));
+                Instant.ofEpochMilli(lastReq + MemoryRefreshPolicy.MEMORY_REFRESH_TTL_SECONDS * 1000L - 1));
 
         assertTrue(state.memoryDirty.get());
         assertSame(originalSystemText, agent.getMessages().getFirst().content.getFirst().text);
         assertSame(originalAppendix, agent.getSystemPromptAppendix());
 
         service.refreshMemoryIfDue(agent,
-                Instant.ofEpochMilli(lastReq + MemoryTriggerService.MEMORY_REFRESH_TTL_SECONDS * 1000L + 1));
+                Instant.ofEpochMilli(lastReq + MemoryRefreshPolicy.MEMORY_REFRESH_TTL_SECONDS * 1000L + 1));
 
         assertFalse(state.memoryDirty.get());
         assertTrue(agent.getMessages().getFirst().content.getFirst().text.contains("fresh after ttl"));
@@ -196,6 +196,39 @@ class MemoryRefreshPolicyTest {
                 "STARTED must not rewrite systemPromptAppendix");
         assertTrue(agent.getMessages().getFirst().content.getFirst().text.contains("post-compression memory"));
         assertTrue(agent.getSystemPromptAppendix().contains("post-compression memory"));
+    }
+
+    @Test
+    void resumedSessionRefreshesStaleSystemMessageOnTheFirstTurn() throws IOException {
+        var workspace = tempDir.resolve("ws-resume-stale");
+        initWorkspaceMemory(workspace, "memory written while the session was closed");
+        var service = new MemoryTriggerService(workspace);
+        var agent = agentWithSystemMemory("resumed-stale", "memory persisted with the session");
+        service.init(agent);
+        service.awaitLockProcessing();
+
+        service.reconcileLoadedMemory(agent);
+        service.refreshMemoryIfDue(agent);
+
+        assertTrue(agent.getMessages().getFirst().content.getFirst().text
+                .contains("memory written while the session was closed"));
+    }
+
+    @Test
+    void resumedSessionKeepsTheSystemMessageWhenItAlreadyMatchesDisk() throws IOException {
+        var workspace = tempDir.resolve("ws-resume-fresh");
+        initWorkspaceMemory(workspace, "memory persisted with the session");
+        var persisted = new MdMemoryProvider(workspace).load();
+        var service = new MemoryTriggerService(workspace);
+        var agent = agentWithSystemMemory("resumed-fresh", persisted);
+        service.init(agent);
+        service.awaitLockProcessing();
+        String originalSystemText = agent.getMessages().getFirst().content.getFirst().text;
+
+        service.reconcileLoadedMemory(agent);
+        service.refreshMemoryIfDue(agent);
+
+        assertSame(originalSystemText, agent.getMessages().getFirst().content.getFirst().text);
     }
 
     private void initWorkspaceMemory(Path workspace, String content) throws IOException {
