@@ -16,8 +16,8 @@ interface NavItem {
   children?: { to: string; icon?: React.ComponentType<{ size: number; className?: string }>; label: string; show: boolean; permission?: string }[];
 }
 
-const REGISTRY_PATHS = ['/agents', '/workflows', '/system-prompts', '/triggers', '/mcp', '/api-tools', '/skills', '/plugins', '/datasets', '/reports', '/quality', '/runs'];
-const REGISTRY_PERMISSIONS = ['agent.view', 'workflow.view', 'prompt.view', 'trigger.view', 'mcp.view', 'apitool.view', 'skill.view', 'plugin.view', 'dataset.view', 'agent.quality.manage'];
+const REGISTRY_PATHS = ['/agents', '/workflows', '/system-prompts', '/triggers', '/mcp', '/api-tools', '/skills', '/knowledge', '/plugins', '/datasets', '/reports', '/quality', '/runs'];
+const REGISTRY_PERMISSIONS = ['agent.view', 'workflow.view', 'prompt.view', 'trigger.view', 'mcp.view', 'apitool.view', 'skill.view', 'knowledge.view', 'plugin.view', 'dataset.view', 'agent.quality.manage'];
 
 function isRegistryPath(pathname: string): boolean {
   return REGISTRY_PATHS.some(path => pathname === path || pathname.startsWith(`${path}/`));
@@ -51,6 +51,7 @@ export default function Layout() {
       '/mcp': 'MCP',
       '/api-tools': 'API Tools',
       '/skills': 'Skills',
+      '/knowledge': 'Knowledge',
       '/plugins': 'Plugins',
       '/datasets': 'Datasets',
       '/datasets/reports': 'Reports',
@@ -78,6 +79,7 @@ export default function Layout() {
       || (path.startsWith('/agents/') ? 'Agent Detail' : null)
       || (path.startsWith('/skills/marketplace/') ? 'Marketplace Repo' : null)
       || (path.startsWith('/skills/') ? 'Skill Detail' : null)
+      || (path.startsWith('/knowledge/') ? 'Knowledge Space' : null)
       || (path.startsWith('/traces/') ? 'Trace Detail' : null)
       || (path.startsWith('/runs/') ? 'Run Detail' : null)
       || (path.startsWith('/system-prompts/') ? 'System Prompt' : null)

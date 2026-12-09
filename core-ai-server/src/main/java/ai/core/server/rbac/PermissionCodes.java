@@ -85,6 +85,8 @@ public final class PermissionCodes {
     // and reading the consent statement are not implied by chat.use. Listing, showing and synthesizing
     // with an already created profile only need chat.use.
     public static final String SPEECH_VOICE_MANAGE = "speech.voice.manage";
+    public static final String KNOWLEDGE_VIEW = "knowledge.view";
+    public static final String KNOWLEDGE_MANAGE = "knowledge.manage";
 
     /** Complete catalog, used for role config validation and admin UI checkboxes. */
     public static final List<String> ALL = List.of(
@@ -104,7 +106,8 @@ public final class PermissionCodes {
             EXPERIMENT_VIEW, EXPERIMENT_REPLAY, MEDIA_COMPARE, AGENT_COMPARE, NOTIFICATION_VIEW,
             EVALUATION_VIEW, EVALUATION_MANAGE, EVALUATION_RUN, EVALUATION_ORACLE_VIEW, EVALUATION_EXPORT,
             GATEWAY_VIEW, GATEWAY_MANAGE, SYSTEM_MANAGE, SANDBOX_SNAPSHOT_MANAGE, COSTALERT_MANAGE,
-            USER_MANAGE, ANALYTICS_VIEW, RBAC_MANAGE, SPEECH_VOICE_MANAGE);
+            USER_MANAGE, ANALYTICS_VIEW, RBAC_MANAGE, SPEECH_VOICE_MANAGE,
+            KNOWLEDGE_VIEW, KNOWLEDGE_MANAGE);
 
     private PermissionCodes() {
     }

@@ -1,7 +1,7 @@
 # Core AI Server 知识层（Knowledge Base）V1 技术设计
 
-- **文档版本**：v0.7（2026-12-08，最终收敛版：通用知识底座 + Server 进程内工具 + `core-ai-cli knowledge` 统一本地/CI 接入，砍掉 MCP 层与资产静态双写）
-- **状态**：Tech Design（定稿，待启动 Step 0 检索验证探针）
+- **文档版本**：v0.9（2026-12-09，定稿 UI 架构与评估指标展示：留在 `Registry` 下并自动收起图标栏、单工作区原地所见即所得/源码切换编辑、双层知识评估漏斗与诊断面板、Chat/Agent 闭环嵌入）
+- **状态**：Tech Design（定稿，Phase 1 实施中）
 - **适用模块**：`core-ai-api`、`core-ai-server-db-migration`、`core-ai-server`、`core-ai-cli`、`core-ai-frontend`
 - **目标读者**：
   - **产品 / 业务 / 评审人**：读 **§0–§4**（约 5 分钟），即可完整理解并向他人复述整套设计与治理方式；
@@ -14,7 +14,7 @@
 ### 0.1 30 秒口述版
 
 > 我们不是在造一个重型向量 RAG 平台，也不是在造“另一个飞书文档”，而是在 `core-ai-server` 上做一层**公司级通用的、极薄的 Markdown 知识底座**。  
-> 它按主题/业务/团队/客户隔离成「知识空间」，只存数据库注册表里没有的语义知识——**业务端到端流程、跨 Agent/Skill 组合指南、架构规范、客户品牌红线与站内内容快照**。为了避免双写烂尾，支持**真相源分治**：研发/流程文档继续留在 Git 写并走 Git PR，合入后用 `core-ai-cli knowledge sync` 同步为只读镜像（`EXTERNAL`）；非研发运营高频改的业务/客户文档直接在平台里维护（`NATIVE`）。  
+> 它按主题/业务/团队/客户隔离成「知识空间」，核心装三类东西：**公司的业务逻辑（端到端业务流程、环节分工、业务规则与口径）**、**`core-ai-server` 上每个 Agent / Skill 的用途手册（解决哪段业务、什么时候用、上下游怎么接、有什么坑）**，以及研发规范、客户品牌红线与站内内容快照。用途手册只写注册表里没有的“业务语义”，版本、工具、权限等实时状态仍以 `core-ai-cli agent / skill / catalog` 查到的注册表为准，不复制。为了避免双写烂尾，支持**真相源分治**：研发/流程文档继续留在 Git 写并走 Git PR，合入后用 `core-ai-cli knowledge sync` 同步为只读镜像（`EXTERNAL`）；非研发运营高频改的业务/客户文档直接在平台里维护（`NATIVE`）。  
 > 消费端极度统一：**线上 `core-ai-server` Chat Agent** 在进程内直调 4 个工具（0 Sandbox Pod、红线常驻）；**员工个人 PC 上的 Codex / Antigravity (AGY) / Claude Code** 不额外造 MCP 服务器，而是直接复用平台现成的 **`core-ai-cli`**（查知识走 `core-ai-cli knowledge`，查线上实时 Agent/Skill 走现成的 `core-ai-cli agent / skill / catalog`）。  
 > V1 复用现有 PostgreSQL 16 原生词法检索；开工前先拿真实语料做 DeepSeek 探针验证上限，再分阶段落地，根据实测数据决定 V2 要不要加向量。
 
@@ -29,10 +29,12 @@ flowchart LR
 
     subgraph KB["core-ai-server 通用知识底座 (PostgreSQL 16 · 7 张表)"]
         E["EXTERNAL 只读区 (Git / 官网同步镜像)"]
-        N["NATIVE 活文档区 (业务流程 / 指南 / 品牌红线 / 判例)"]
+        N["NATIVE 活文档区 (业务流程 / Agent·Skill 用途手册 / 品牌红线 / 判例)"]
         P["Pinned 必读红线 (Server 每轮动态注入 / CLI 显式列出)"]
         PR["Proposals 提案箱 (局部 Patch/追加 -> 人审批 CAS 合入)"]
     end
+
+    REG["core-ai-server 注册表 (Agent / Skill 实时元数据：版本 · 工具 · 权限 · 状态)"]
 
     subgraph Consumers["双端统一消费 (零新增协议层)"]
         A1["core-ai-server Chat Agent (主力 DeepSeek · 进程内 0 Pod)"]
@@ -43,12 +45,14 @@ flowchart LR
     I2 -->|"Editor 直接修改留修订"| N
     E & N -->|"PG SQL 排序检索 (按页去重)"| A1
     E & N -->|"REST API + 个人 auth.json (受 allow_cli_access 管控)"| A2
+    N -.->|"手册按 agent / skill 名称关联"| REG
+    REG -.->|"实时状态查注册表, 不复制"| A2
     P -->|"常驻/引导必读"| A1 & A2
     A1 & A2 -->|"propose (仅局部补丁)"| PR
     PR -->|"人点 Approve (CAS 合并)"| N
 ```
 
-### 0.3 别人一定会问的 5 个问题（标准回答）
+### 0.3 别人一定会问的 6 个问题（标准回答）
 
 1. **和平台已有的 `Skill`、`Dataset`、`Memory` 有什么区别？`Knowledge` 和 `Skill` 怎么转化？**
 
@@ -57,7 +61,7 @@ flowchart LR
 | **Skill** | **程序包（怎么干活）** | 带 `Use when`、步骤 `workflow`、工具声明与 7 维 Eval 的跨业务标准能力 | 重质量门禁、低频打磨、跨业务复用，像“代码/函数库” |
 | **Dataset** | **台账（数是多少）** | 业务报表、投放 ROAS、转化指标（结构化数据表） | 需要 SQL 聚合与统计看板，文本仓干不了 |
 | **Memory** | **个人笔记（我记得你）** | 某员工的个人偏好与局部记忆（私有、被动沉淀、无审批） | 不能承担跨团队共享、合规审计与即时撤权 |
-| **Knowledge** | **共享事实与流程仓（是什么、怎么跑）** | 业务流程、跨 Agent 组合指南、工程规范、品牌红线与站内内容快照 | 共享、高频变化、零 Eval 门槛即改即生效、可版本溯源和撤权 |
+| **Knowledge** | **共享事实与流程仓（是什么、怎么跑、该用谁）** | 业务流程与规则、Agent/Skill 用途手册、工程规范、品牌红线与站内内容快照 | 共享、高频变化、零 Eval 门槛即改即生效、可版本溯源和撤权 |
 
 > **Knowledge 与 Skill 的关系与转化飞轮**：  
 > - **运行时是乘法**：`Agent = Skill（怎么干活的程序） × Knowledge（对谁干活的事实与业务上下文）`。Skill 的 `workflow` 可显式编排“先查哪类 Knowledge 再执行”。  
@@ -80,16 +84,62 @@ flowchart LR
 5. **为什么人类直接编辑，而 Agent 走 Proposal 审批？**  
    让运营改一句也走 PR 太重；让 Agent 自动写主库会造成幻觉自循环和目录失控。**有编辑权的人直接改 `NATIVE` 文档（自动留修订）；Agent 只能提局部修改提案（Proposal），人点一下 Approve 即时全公司生效**。
 
+6. **为什么不用 LLM Wiki 的方式（让 LLM 自己写和维护整个知识库）？**  
+   [LLM Wiki](../en/llm-wiki.md) 的做法是：原始资料只读，中间的 Wiki 页面完全由 LLM 编写，每来一份新资料就改写相关的十几个页面，人只负责挑资料、提问题。我们**借了它的形式**：Markdown 载体、不上向量库、Agent 用 `ls / grep / read` 自己翻资料、目录与流水账（`list_spaces` / `ls`、修订历史与检索日志）、定期体检（三栏看板、零命中词榜）、把好答案写回（`propose`）。个人层的 CLI / Desktop Memory 本身就是 LLM Wiki 的做法。  
+   **只在一点上不跟：主文档不交给 LLM 写**，人或 Git 是真相源，LLM 只能提局部补丁、人批准才合入。原因：
+   - **场景不同**：LLM Wiki 是一个人盯着每次修改；我们是多团队、多客户共用，线上 Agent 直接读这些文档干活，多数修改没人在旁边看。
+   - **存的是规定而不是笔记**：品牌禁语、业务规则、Agent 适用边界写错就是线上事故；LLM 改写综合页会悄悄漂移，还会读着自己写的页面继续推导，错误不断累积。
+   - **主力模型撑不住整页重写**：DeepSeek-flash 单次只读 16K 字符，整页改写容易截断、丢内容，所以只允许追加和局部替换。
+   - **每条内容要有负责人**：流程归业务负责人、手册归 Agent / Skill 负责人，LLM 写的综合页说不清“这条是谁定的”。
+   - **跨资料融合会破坏隔离与删除**：把客户 A 的信息揉进共享总结页，空间隔离失效，客户退租时衍生页面也删不干净；我们坚持“一篇文档一个来源、按空间隔离、级联删除”。
+   - **资料本身已经整理好**：Git 规范、业务流程、用途手册本身就是“Wiki”，再让 LLM 编一层等于造双份真相源；千页站点每次同步都改十几页，成本高、修改多到审不过来。
+
+   LLM Wiki 的做法会放在不影响权威内容的地方接入：V1.1 会话提炼任务按它的方式提炼知识，但产出一律进提案箱；需要时可设单独的 `/synthesis/` 区放 AI 生成的跨文档总结，明确标注“仅供参考”，不能设为必读红线；个人 Memory 里成熟的笔记再通过提案升到团队知识库。
+
+### 0.4 知识库里放什么（内容地图）
+
+知识库不是什么都装，它装的是**注册表和代码里读不出来、但人和 Agent 做事必须知道的“业务语义”**：
+
+| 内容类型 | 回答什么问题 | 建议路径（`doc_type`） | 真相源与维护人 | 典型消费者 |
+|---|---|---|---|---|
+| **业务流程与业务规则** | 某项业务端到端怎么跑？每个环节谁负责、由哪个 Agent/Skill 承担？口径、审批、例外怎么定？ | `/processes/<业务线>/<流程>.md`（`Process`）、`/rules/`（`Rule`） | 业务负责人在平台直接维护（`NATIVE`）；和代码一起演进的流程放 Git，CI `sync` 成 `EXTERNAL` | 两端都用：Server 业务 Agent 按流程执行，PC 端研发/PM 查流程做需求 |
+| **Agent 用途手册** | 这个 Agent 解决哪段业务？什么时候该用、什么时候不该用？吃什么输入、产出什么？上下游接谁？有哪些已知坑？ | `/agents/<agent-name>.md`（`Guide`） | Agent 的 owner 维护（`NATIVE`，或随 Agent 配置仓 Git 同步） | 选型与复用：“退款这一步该调哪个 Agent？” |
+| **Skill 用途手册** | 这个 Skill 提供什么能力？适用于哪些业务场景？被哪些 Agent 挂载？对应流程里哪个环节？ | `/skills/<skill-name>.md`（`Guide`） | Skill 作者维护 | 写新 Agent 时找可复用能力，避免重复造 Skill |
+| **研发规范与架构决策** | 服务怎么约定？为什么这么设计？怎么排障？ | `/eng/`、`/adr/`（`Reference` / `Decision`） | 留在 Git，CI `sync` | 主要是 PC 端 Codex / AGY / Claude Code |
+| **客户 / 品牌事实与站点快照** | 品牌红线是什么？各门店差异？站内已有哪些页面？ | `/brand/`、`/locations/`、`/site/` | 运营维护或离线脚本 `sync`；放私有空间，默认关闭 CLI | 主要是 Server 业务 Agent |
+
+**三条约定，让业务逻辑和 Agent/Skill 连成一张图：**
+
+1. **用途进知识库，状态查注册表**：手册只写注册表里没有的东西（业务用途、选型理由、组合方式、坑）；版本、挂载的工具、权限、发布状态、是否在线，一律以 `core-ai-cli agent show` / `skill show` / `catalog` 和平台注册表实时结果为准，**不复制、不手抄**。手册头部写明 `agent:` / `skill:` 注册名，人和 Agent 都能据此联查。
+2. **流程与能力双向链接**：流程文档在每个环节注明“由哪个 Agent / Skill 承担”并链接到对应手册；手册反过来写明“所属流程”。这样既能从业务找到能力（“这个流程每一步用什么”），也能从能力反查业务（“改这个 Skill 会影响哪些流程”）。
+3. **跟着可见性放空间**：`PUBLIC` 的 Agent/Skill 手册和公司级流程放公共空间（如 `platform-guide`、`biz-processes`）；团队私有 Agent 的手册放团队私有空间，避免通过知识库泄露私有资产的存在。
+
+用途手册模板（保持短小，宁可一页说清楚）：
+
+```markdown
+# <Agent 名称> 用途手册
+- agent: <注册名>　owner: <负责人>　所属流程: /processes/order/refund.md
+
+## 解决什么业务问题
+## 什么时候用 / 什么时候不要用
+## 输入与产出
+## 上下游（前接谁、后接谁）
+## 已知限制与踩坑
+```
+
+> 典型查询链路：PC 端问“订单退款这一步该用哪个 Agent？” → `knowledge grep` 命中 `/processes/order/refund.md` → 顺着链接读 `/agents/refund-assistant.md` 了解用途和坑 → `core-ai-cli agent show refund-assistant` 确认它当前在线、版本和权限。
+
 ---
 
 ## 1. 三个典型场景：系统到底怎么用
 
 ### 场景 A：研发 / PM 用个人 PC（Codex / AGY / Claude Code）查业务流程与平台玩法
-1. 研发规范与业务端到端流程文档真相源留在 Git 仓库，合并 `main` 后 CI 执行 `core-ai-cli knowledge sync biz-processes ./docs/processes` 增量同步进只读区；跨 Agent 组合实践与避坑指南放在 `NATIVE` 区由团队直接维护。
-2. 研发在本机跑过一次 `core-ai-cli --login`，在 Codex / AGY / Claude Code 里提问：“订单履约流程怎么走的？线上哪些 Agent 和 Skill 可以直接复用？”
-   - 本地 Agent 调现成的 `core-ai-cli agent search` / `skill search` / `catalog` 拿实时资产清单；
-   - 再调 `core-ai-cli knowledge grep biz-processes "订单 履约"` + `read` 拿最新业务流程与组合指南；
-   - 若排查发现 `NATIVE` 指南有遗漏，可调 `core-ai-cli knowledge propose` 提局部补丁（审批后生效）；若发现 Git 同步文档有误，直接改 Git 提 PR 走原生代码评审。
+1. 公司业务流程放在公共空间 `biz-processes`：和代码一起演进的流程留在 Git，合并 `main` 后 CI 执行 `core-ai-cli knowledge sync biz-processes ./docs/processes` 同步进只读区；业务方维护的流程和 Agent/Skill 用途手册（`/agents/`、`/skills/`）放在 `NATIVE` 区直接编辑。
+2. 研发在本机跑过一次 `core-ai-cli --login`，在 Codex / AGY / Claude Code 里提问：“订单履约流程怎么走的？每一步线上有哪些 Agent 和 Skill 可以直接复用？”
+   - 本地 Agent 调 `core-ai-cli knowledge grep biz-processes "订单 履约"` + `read` 拿到流程文档，流程每个环节标注了负责的 Agent/Skill；
+   - 顺着链接读 `/agents/<name>.md`、`/skills/<name>.md`，了解每个能力的用途、适用边界和已知坑；
+   - 再调现成的 `core-ai-cli agent show` / `skill show` / `catalog` 确认这些 Agent/Skill 当前在线、版本和权限（实时状态以注册表为准）；
+   - 若发现手册或流程有遗漏，可调 `core-ai-cli knowledge propose` 提局部补丁（审批后生效）；若发现 Git 同步文档有误，直接改 Git 提 PR 走原生代码评审。
 
 ### 场景 B：多门店 / 品牌真相库（Server Chat 防幻觉、防违禁语、顺手纠偏）
 1. 运营为客户 Acme 建私有空间 `client-acme`（默认关闭 `allow_cli_access`，高敏数据仅限 `core-ai-server` 进程内受控会话访问），把相关 AM/运营加进 `kb_members`。
@@ -107,7 +157,7 @@ flowchart LR
 1. **Space（知识空间）**：按业务线、研发团队或客户隔离的容器。可见性为 `PRIVATE` / `PUBLIC`，通过成员表协作，带 `allow_cli_access` 开关（控制是否允许个人 PC CLI 读取，保护高敏私有库）、可选默认保质期天数（`default_stale_days`），支持彻底物理硬删。
 2. **Document（Markdown 文档）**：带规范路径、版本号、通用类型（`Process / Guide / Rule / Reference / Decision / Note`）与可选保质期（`stale_after`）。只分两类来源：
    - `EXTERNAL`：Git CI 或离线脚本同步的只读镜像（如仓库 `docs/`、官网快照）；
-   - `NATIVE`：系统内维护的活文档（非研发维护的业务流程、品牌红线、团队判例），`owner / EDITOR` 可直接改，Agent 可提提案。
+   - `NATIVE`：系统内维护的活文档（非研发维护的业务流程、Agent/Skill 用途手册、品牌红线、团队判例），`owner / EDITOR` 可直接改，Agent 可提提案。
 3. **Pinned（必读红线）**：仅空间 `Owner / ADMIN` 可标记的必读已发布文档（受 `pinned_budget` 硬上限防滥用）。Server Chat 每轮动态注入；CLI `spaces` 命令显式列出 `pinned_paths`。
 4. **Proposal（Agent 变更提案）**：独立于主文档的 PR 表，绑定不可变 `document_id` 与基线版本。只允许新增、追加或局部段落补丁（禁整篇覆写防截断删库），由人审批 CAS 合入。
 5. **一套核心操作，两种形态暴露**：
@@ -132,18 +182,40 @@ flowchart LR
    - **三栏健康看板（`documents`）**：高频 Top 榜（跨业务高频复现的指南评估**晋升为 Skill**）/ 已过期队列（确认未过时点一下**「确认有效 Verify」**即刷新 `verified_at` 并顺延保质期，无需伪造编辑）/ 30 天未读僵尸榜（合并或归档清噪音）；
    - **人员离职 & 客户退租**：禁用账号或移出 `kb_members` → Web、Server 旧会话封存、PC `core-ai-cli` **三端秒级同时失效**；客户退租走「归档 → 管理员级联物理硬删」。
 
+### 3.4 前端交互架构与知识评估指标展示
+
+为了不把知识库做成信息孤岛或重型 Confluence 仿品，前端收敛为**「1 个单屏工作区 + 2 个业务嵌入点」**：
+
+1. **导航定位（留在 `Registry` 下，不增顶层菜单，避免多栏挤压）**：
+   - 入口放在 `Registry › Knowledge`（`/knowledge`），保持现有顶层导航精简；
+   - 位于空间总览（`/knowledge`）时 `Registry` 侧栏完整展开；**进入具体空间（`/knowledge/:kbId/...`）后，`Registry` 侧栏自动收起为 `48px` 图标栏**（可随时一键展开），释放完整阅读与写作宽度。
+2. **统一文档工作区（读与写合一，零空仪表盘阻挡）**：
+   - **左栏（目录与轻治理）**：顶部空间切换器（下拉秒切或回空间总览）+ 搜索框（支持本空间/全部空间与 `⌘K`）+ 目录树（仅对 📌 必读、🔗 Git 只读、🟡 过期打极简标）+ 底部三个轻量入口（`待处理`、`评估与洞察`、`空间设置`）。
+   - **右栏（原地读与写，方案 A）**：取消常驻右栏与独立编辑页；默认居中舒适阅读，标题下按需显示一行式 `Agent/Skill` 注册表实时状态条与一行式文档评估摘要，点「编辑」原地切换为**所见即所得富文本 Markdown 编辑器**（底层仍存纯 Markdown，粘贴飞书/网页自动转 Markdown，支持 `@` 插入 Agent/Skill/文档链接，角落随时一键切「Markdown 源码」视图）；历史版本与单篇评估按需从右侧抽屉滑出，路径自动生成并折叠至文档属性。
+3. **双层知识库评估指标展示（回答“哪些被用了”与“是否提升了质量”）**：
+   - **单篇微观（文档抽屉）**：单篇文档（按版本 `doc@vN`）的 **L1 曝光 → L2 深读 → L3 采纳引用 → L4 人工点击核验** 四级漏斗、关联会话赞/踩与下一轮用户纠偏率、抽样 LLM 归因（`grounded` / `used` / `helpful`）、反向引用流程与差评会话直达链接。
+   - **空间宏观（左栏 `评估与洞察`）**：
+     - 四级使用漏斗与核心健康卡片（零命中率、引用好评/纠偏率、抽样归因、Knowledge Papercuts 摩擦事件：`ZERO_HIT_LOOP` / `READ_WITHOUT_CITE` / `STALE_CITED` / `PINNED_OVERFLOW`）；
+     - **可操作问题诊断表**：自动分桶标出**毒文档（高引用高差评）**、**过期仍被引用**、**高曝光低采纳噪声文档**、**30 天零曝光僵尸文档**与**候选晋升 Skill 的跨业务高频文档**，每行直接配修复动作；
+     - **知识盲区榜**（`search_logs` 高频零命中查询词，区分 `Chat`/`CLI`，支持一键从盲区词建文档）；
+     - **严格因果评测区**（直接联动现有 `Evaluations` 配对回放与 `Agent Comparison` 盲测胜率，避免线上选择偏差导致的辛普森悖论）。
+   - **数据演进**：零命中盲区、过期复核与深读计数复用 `V71__knowledge.sql`（`search_logs` + `documents`）；完整四级漏斗、赞踩归因与 Papercuts 在 Phase 4 增补轻量按天聚合表 `knowledge.doc_usage_daily`（复用 `app.skill_runtime_stats` 模式）。
+4. **两个核心业务嵌入点**：
+   - **Chat 对话内**：复用 `ResourcePicker` 挂载空间；点击引用角标在右侧滑出原文核验抽屉（复用 `ArtifactDrawer` 形态，高亮行号并计入 L4 核验）；Agent 发起 `knowledge_propose` 时在对话流内直接渲染 Diff 审批卡，有权限成员当场批准合入。
+   - **AgentEditor 内**：与 Tools / Skills / Datasets 同级挂载知识空间，公开 Agent 前置置灰/禁选私有空间。
+
 ---
 
 ## 4. V1 范围裁剪（做与不做）
 
 | 维度 | V1 明确要做 | V1 明确砍掉（推至 V1.1 / V2） |
 |---|---|---|
-| **内容接入** | UI 直接编辑 + **粘贴自动转 Markdown**；`batch-upsert` 纯 JSON 批量接口（带 `source_version` 防回滚）+ **`core-ai-cli knowledge sync`**（覆盖 Git CI 与官网快照同步） | 平台 Agent/Skill 静态复制镜像（改由 `core-ai-cli agent/skill/catalog` 实时查）、在线爬虫/SSRF、ZIP 解压、PDF/DOCX 转换、异步导入队列、OKF Frontmatter 双向解析 |
+| **内容接入** | UI 直接编辑 + **粘贴自动转 Markdown**；`batch-upsert` 纯 JSON 批量接口（带 `source_version` 防回滚）+ **`core-ai-cli knowledge sync`**（覆盖 Git CI 与官网快照同步）；**业务流程与 Agent/Skill 用途手册**按 §0.4 的路径约定人工维护，手册按注册名关联注册表 | 平台 Agent/Skill 元数据的静态复制镜像（版本/工具/权限改由 `core-ai-cli agent/skill/catalog` 实时查）、在线爬虫/SSRF、ZIP 解压、PDF/DOCX 转换、异步导入队列、OKF Frontmatter 双向解析 |
 | **消费入口** | **Server 进程内 4 工具**（交互式 Chat Agent，0 Pod）+ **`core-ai-cli knowledge`**（覆盖 Codex / AGY / Claude Code 与 CI，复用 `HubCredentialResolver`） | HTTP MCP Server（V2 仅在需接入无 Shell 纯云端客户端时再薄包）；Run / Schedule / Webhook / Workflow / SubAgent / Hub / 公开分享（V1 遇知识挂载显式 Fail-Closed）；外部 `api` 用户（`ctk_/cmk_`）访问 |
 | **协作与审批** | `owner / EDITOR` 直编 `NATIVE` 立即生效（留修订）+ 一键「确认有效 Verify」；`proposals` 专供局部 Patch/追加 | 人类改一句也要走审批、`CONFLICT_ALERT` 状态机、后台定时 Distiller、自动把 Knowledge 转成 Skill |
 | **检索与工具** | PG 原生 `tsvector` + 独立词表 `ILIKE` SQL 内排序 + **按页去重**；明确「具体路径优先覆盖通则」 | 向量/Embedding/Rerank、正则模式、`mode(terms\|phrase)` 冗余开关、`attributes` 复杂过滤 |
 | **权限与安全** | `kb_members` + `allow_cli_access` 高敏空间隔离 + 空间硬删；每轮/每次 CLI 请求实时鉴权（仅认内部用户）；**撤权封存旧会话**；`EXTERNAL` 防注入包裹（保护 Server 与本地 Shell Agent） | 文档级 ACL、企业用户组同步 |
-| **度量与前端** | `search_logs`（区分 `server_chat` / `cli`）+ `documents` 轻量计数；极简 4 视图（空间大厅 / 健康首页含零命中词榜 / 文档树编辑 / 提案审批） | 独立 `doc_usage_daily` 遥测表与刷盘任务、成员管理复杂 UI（V1 先留 API）、独立检索测试台、复杂 Diff 编辑器 |
+| **度量与前端** | `search_logs`（区分 `server_chat` / `cli`）+ `documents` 轻量计数 + Phase 4 按天聚合表 `doc_usage_daily`（L1→L4 漏斗与 Papercuts）；`Registry` 下自动收起图标栏的单屏工作区（原地所见即所得/源码切换、待处理、评估与洞察、空间设置）+ Chat 引用抽屉/内联审批 + AgentEditor 绑定 | 独立检索测试台、复杂通用三方合并编辑器、多维度自定义 BI 拖拽报表 |
 
 ---
 
@@ -160,10 +232,10 @@ flowchart LR
 
 | 阶段 | 核心交付 | 验收与硬闸门 |
 |---|---|---|
-| **Phase 1：数据底座、CRUD 与同步** | `V71__knowledge.sql` 建表与权限（`hasInternalPermission` + `kb_members` + `allow_cli_access` + 硬删 + 移交 Owner）；文档 CRUD / 修订 / 一键 Verify / 路径规范化 / `NATIVE & EXTERNAL` / `batch-upsert`（含 `source_version`）；`core-ai-cli knowledge sync`；前端空间、文档树与粘贴转 Markdown 编辑 | 能用 CLI 一条命令把 Git `docs/` 或 1,000 页快照同步入库，编辑留修订，乱序快照不回滚，硬删彻底级联清除 |
+| **Phase 1：数据底座、CRUD 与同步** | `V71__knowledge.sql` 建表与权限（`hasInternalPermission` + `kb_members` + `allow_cli_access` + 硬删 + 移交 Owner）；文档 CRUD / 修订 / 一键 Verify / 路径规范化 / `NATIVE & EXTERNAL` / `batch-upsert`（含 `source_version`）；`core-ai-cli knowledge sync`；前端 `Registry` 下空间总览、自动收起图标栏的两栏工作区、所见即所得/源码切换编辑、历史版本抽屉、空间设置与基础健康信号 | 能用 CLI 一条命令把 Git `docs/` 或 1,000 页快照同步入库，编辑留修订，乱序快照不回滚，硬删彻底级联清除 |
 | **Phase 2：检索、Server 工具与 CLI 查读闭环** | `KnowledgeSearchTerms` + SQL 排序检索（按页去重与超时）+ 精确行号引用；接通 Server Chat 进程内工具（含动态 `Pinned`）与 **`core-ai-cli knowledge spaces / ls / grep / read`**（支持 `--json`）；**1,000 页并发压测（1 vCPU CNPG P95）** | **Go/No-Go 闸门**：DeepSeek 与本机 Codex/AGY/CC 均能自主查对文档并给出准确引用；若词法召回远不达标，先暂停 `proposals` 优先攻检索 |
 | **Phase 3：提案闭环与全量安全防线** | `knowledge_propose`（Server Chat 与 `core-ai-cli knowledge propose` 共用，仅局部 Patch/追加）+ 审批 CAS 合入；全量 Fail-Closed 拦截（发布硬校验、撤权封存旧会话、`allow_cli_access` 隔离、`EXTERNAL` 防注入包裹、`AgentRunner` / `Workflow` / `SubAgent` / `TaskTool` / `SessionShare`）；前端提案审批与 Chat 引用跳转 | 跨用户越权、撤权防复述、高敏空间拒 CLI、外部 `api` 用户拒访、ABA 提案防错改、16K 截断防删库、禁分享测试全绿 |
-| **Phase 4：治理看板与评测定型** | 空间管理首页（三栏健康看板 + 本周高频零命中词榜，区分 `server_chat`/`cli`）；以 **DeepSeek** 为主基线跑冻结金标配对回放（无知识 vs 词法工具 vs 工具+pinned vs 离线向量对照）+ 盲测（`AgentComparison`） | 产出真实评测对比报告，客观决定 V2 是否及在哪些空间加向量 |
+| **Phase 4：评估洞察与评测定型** | 增补按天聚合表 `knowledge.doc_usage_daily` 与 Papercuts 采集；前端「评估与洞察」面板（L1→L4 四级漏斗、问题文档诊断、零命中盲区榜、单篇文档评估抽屉、联动 `Evaluations`/`AgentComparison`）；以 **DeepSeek** 为主基线跑冻结金标配对回放（无知识 vs 词法工具 vs 工具+pinned vs 离线向量对照）+ 盲测 | 产出真实评测对比报告，客观决定 V2 是否及在哪些空间加向量 |
 
 ---
 
@@ -375,12 +447,12 @@ CREATE INDEX ix_kb_search_logs_time ON knowledge.search_logs (created_at);
   - 边界加固：`AgentPublishService`、`SessionRestoreHelper`、`WorkflowPrivateAgentSafetyValidator`、`AgentRunner`、`SubAgentAssembler`、`SessionShareService`、`TaskTool`、`AgentPortService`、`AgentViewHelper`、`PermissionCodes`（`KNOWLEDGE_VIEW` / `KNOWLEDGE_MANAGE`）
 - `core-ai-cli`：
   - `ai.core.cli.hub.knowledge.*`（`KnowledgeCommand` / `Spaces` / `Ls` / `Grep` / `Read` / `Propose` / `Sync` / `KnowledgeHubClient` / `KnowledgeRenderer`，注册至主 CLI 子命令）
-- `core-ai-frontend`：`RegistryLayout.tsx`、`App.tsx`、`Layout.tsx`、`pages/knowledge/`（空间大厅、健康首页含零命中词榜、文档树编辑含一键 Verify、提案审批）、`AgentEditor.tsx`、`ChatMessagesPanel.tsx` + `markdownSanitizeSchema.ts`
+- `core-ai-frontend`：`SectionLayout.tsx`（可折叠图标栏）、`RegistryLayout.tsx`、`App.tsx`、`Layout.tsx`、`api/knowledge.ts`、`pages/knowledge/`（空间总览、统一文档工作区含所见即所得/源码切换、待处理队列、评估与洞察面板、空间设置）、`AgentEditor.tsx`、`ChatMessagesPanel.tsx` + `markdownSanitizeSchema.ts`
 
 ---
 
 ## 附录：演进与历史备忘
 
-- **V1.1**：开放 Workflow / Runner / SubAgent / Sandbox `--session` CLI 收敛（复用 `KnowledgePrincipal`）、后台定时 Distiller 离线提炼进 Proposal Inbox、**人审辅助「Knowledge → Skill 草案晋升（Promote to Skill）」**、OKF Frontmatter 导出。
+- **V1.1**：开放 Workflow / Runner / SubAgent / Sandbox `--session` CLI 收敛（复用 `KnowledgePrincipal`）、后台定时 Distiller 离线提炼进 Proposal Inbox、**人审辅助「Knowledge → Skill 草案晋升（Promote to Skill）」**、OKF Frontmatter 导出；**Agent/Skill 用途手册保鲜**：发布 Agent/Skill 时提示 owner 补写或更新手册（可用注册表元数据生成草案，走 Proposal 由 owner 确认），并定期核对手册里的 `agent:` / `skill:` 是否仍存在，下线的自动标 `[STALE]`。
 - **V2**：按 Phase 4 DeepSeek 配对评测数据，仅在同义召回存在稳定缺口的空间补齐 Gateway Embeddings/Rerank 并在 `knowledge.sections` 增加 `embedding halfvec(N)` 列；如确需接入无 Shell 的纯云端客户端，再按需薄包一层 MCP 转发；按需引入 Docling 解析复杂 PDF。
 - **独立历史风险备忘（非本设计范围）**：核对源码发现现有 `AgentSessionWebServiceImpl.java:134-136` 对客户端传入 `datasetConfigs` 未做权限校验，且 `SessionDatasetHelper.java:130-132` 对会话级 `datasetId` 授予 `FULL`，建议单独排查加固。

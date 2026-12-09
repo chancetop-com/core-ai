@@ -1,5 +1,6 @@
-import { BarChart3, Bot, Calendar, Database, FileText, Key, Network, Puzzle, Radio, ShieldCheck, Sparkles, Webhook, Workflow, Wrench, Zap } from 'lucide-react';
-import { Navigate } from 'react-router-dom';
+import { useState } from 'react';
+import { BarChart3, BookOpen, Bot, Calendar, Database, FileText, Key, Network, Puzzle, Radio, ShieldCheck, Sparkles, Webhook, Workflow, Wrench, Zap } from 'lucide-react';
+import { Navigate, useLocation } from 'react-router-dom';
 import SectionLayout, { type SectionNavItem } from '../../components/SectionLayout';
 import { useCapabilities } from '../../api/capabilities';
 import { useAuth } from '../../api/auth';
@@ -29,6 +30,7 @@ function useRegistryNavItems(): SectionNavItem[] {
       ],
     },
     { to: '/skills', icon: Sparkles, label: 'Skills', show: can('skill.view') },
+    { to: '/knowledge', icon: BookOpen, label: 'Knowledge', show: can('knowledge.view') },
     {
       to: '/datasets', end: true, icon: Database, label: 'Datasets', show: can('dataset.view'), children: [
         { to: '/datasets/reports', icon: BarChart3, label: 'Reports', show: caps.datasetReports && can('report.view') },
@@ -56,5 +58,18 @@ export function RegistryHome() {
 }
 
 export default function RegistryLayout() {
-  return <SectionLayout title="Registry" items={useRegistryNavItems()} />;
+  const { pathname } = useLocation();
+  const inKnowledgeSpace = /^\/knowledge\/[^/]+/.test(pathname);
+  const [override, setOverride] = useState<{ inSpace: boolean; collapsed: boolean } | null>(null);
+
+  const collapsed = override && override.inSpace === inKnowledgeSpace ? override.collapsed : inKnowledgeSpace;
+
+  return (
+    <SectionLayout
+      title="Registry"
+      items={useRegistryNavItems()}
+      collapsed={collapsed}
+      onToggleCollapse={() => setOverride({ inSpace: inKnowledgeSpace, collapsed: !collapsed })}
+    />
+  );
 }

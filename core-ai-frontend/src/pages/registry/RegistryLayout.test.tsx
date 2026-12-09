@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -50,6 +51,7 @@ describe('Registry sub navigation', () => {
       ['MCP Servers', '/mcp'],
       ['API Tools', '/api-tools'],
       ['Skills', '/skills'],
+      ['Knowledge', '/knowledge'],
       ['Datasets', '/datasets'],
       ['Reports', '/datasets/reports'],
       ['Plugins', '/plugins'],
@@ -77,5 +79,20 @@ describe('Registry sub navigation', () => {
       </MemoryRouter>,
     ));
     expect(screen.getByText('workflow list')).toBeTruthy();
+  });
+
+  it('auto-collapses Registry sidebar into an icon rail inside a Knowledge space and allows expanding', async () => {
+    mockedUser.current = admin;
+    render(withCapabilities(
+      <MemoryRouter initialEntries={['/knowledge/kb-123']}>
+        <RegistryLayout />
+      </MemoryRouter>,
+    ));
+
+    const sidebar = screen.getByTestId('section-sidebar');
+    expect(sidebar.getAttribute('data-collapsed')).toBe('true');
+
+    await userEvent.click(screen.getByLabelText('Expand Registry'));
+    expect(sidebar.getAttribute('data-collapsed')).toBe('false');
   });
 });

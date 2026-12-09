@@ -248,6 +248,7 @@ public class ServerApp extends App {
     }
     private void loadDatasetModules() {
         load(new DatasetModule());
+        load(new KnowledgeModule());
         load(new ReportModule());
     }
     private void loadTransportModules() {

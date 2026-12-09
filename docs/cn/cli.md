@@ -39,6 +39,18 @@ core-ai-cli mcp search echo --json
 
 根命令没有 `--server`，Hub 子命令仍支持它。精确参数位置看对应 help；共享截图和命令历史中不要包含实际 key。
 
+## 同步文档到知识库
+
+把本地或 Git 仓库里的 Markdown 目录镜像到知识空间，作为只读的 `EXTERNAL` 文档（设计见 [design-knowledge-base.md](design-knowledge-base.md)）。空间必须开启 `allow_cli_access`，调用者至少是该空间的 `EDITOR`。
+
+```sh
+core-ai-cli knowledge sync "Engineering Handbook" ./docs/cn --prefix /eng/ \
+  --source-url-base https://github.com/org/repo/blob/main/docs/cn/ \
+  --source-version "$(git log -1 --format=%ct)" --source-ref "git:$(git rev-parse --short HEAD)" --prune
+```
+
+内容未变的文件在服务端是空操作，适合每次 CI 构建都跑；`--source-version` 必须单调递增，比已入库版本旧的内容会被跳过而不是回滚。`--prune` 只归档前缀下本地已删除的 `EXTERNAL` 文档，本地一个文件都没扫到时拒绝执行。先用 `--dry-run` 查看将要发生的变化。
+
 ## 独立模型与工作区
 
 独立模型配置在 `~/.core-ai/agent.properties`，工作区 `.core-ai/agent.properties` 可覆盖全局。provider 属性与初始化条件由实际配置项决定。

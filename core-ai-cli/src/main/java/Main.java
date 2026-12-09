@@ -8,6 +8,7 @@ import ai.core.cli.hub.agent.AgentCommand;
 import ai.core.cli.hub.apitool.ApiToolCommand;
 import ai.core.cli.hub.catalog.CatalogCommand;
 import ai.core.cli.hub.dataset.DatasetCommand;
+import ai.core.cli.hub.knowledge.KnowledgeCommand;
 import ai.core.cli.hub.model.ModelCommand;
 import ai.core.cli.hub.plugin.PluginCommand;
 import ai.core.cli.hub.report.ReportCommand;
@@ -34,7 +35,7 @@ import java.util.concurrent.Callable;
 @Command(name = "core-ai-cli", versionProvider = VersionProvider.class, description = "Core-AI CLI agent",
         subcommands = {McpCommand.class, SkillCommand.class, ApiToolCommand.class, AgentCommand.class, ModelCommand.class,
             ReportCommand.class, DatasetCommand.class, PluginCommand.class, CatalogCommand.class, ToolCommand.class,
-            SpeechCommand.class, AppServerCommand.class})
+            SpeechCommand.class, AppServerCommand.class, KnowledgeCommand.class})
 public class Main implements Callable<Integer> {
     public static void main(String[] args) {
         initSlf4j();
