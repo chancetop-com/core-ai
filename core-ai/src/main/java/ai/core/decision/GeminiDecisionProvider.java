@@ -83,8 +83,9 @@ public class GeminiDecisionProvider extends SystemOneDecisionProvider {
     }
 
     /**
-     * Google names the two noul descriptions; any other label pair (e.g. {@code yes} / {@code no}) is
-     * rejected upstream, so it is dropped and the question is answered from its instructions alone.
+     * Google names the two noul descriptions, and rejects any other label (a bare {@code yes} / {@code no}
+     * pair fails with an unknown parameter error), so the labels System One callers use are mapped onto
+     * Google's names and labels that carry no such meaning are dropped.
      */
     private Map<String, String> noulCriteria(Map<String, String> criteria) {
         if (criteria == null || criteria.isEmpty()) return null;
@@ -92,8 +93,8 @@ public class GeminiDecisionProvider extends SystemOneDecisionProvider {
         for (var entry : criteria.entrySet()) {
             var key = entry.getKey();
             if (TRUE_DESCRIPTION.equals(key) || FALSE_DESCRIPTION.equals(key)) mapped.put(key, entry.getValue());
-            else if ("true".equalsIgnoreCase(key)) mapped.put(TRUE_DESCRIPTION, entry.getValue());
-            else if ("false".equalsIgnoreCase(key)) mapped.put(FALSE_DESCRIPTION, entry.getValue());
+            else if ("true".equalsIgnoreCase(key) || "yes".equalsIgnoreCase(key)) mapped.put(TRUE_DESCRIPTION, entry.getValue());
+            else if ("false".equalsIgnoreCase(key) || "no".equalsIgnoreCase(key)) mapped.put(FALSE_DESCRIPTION, entry.getValue());
         }
         return mapped.isEmpty() ? null : mapped;
     }

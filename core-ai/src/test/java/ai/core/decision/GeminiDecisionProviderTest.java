@@ -99,11 +99,24 @@ class GeminiDecisionProviderTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void dropsNoulCriteriaGoogleCannotName() {
+    void mapsYesNoCriteriaOntoTheNamesGoogleAccepts() {
         var provider = provider();
 
         provider.decide(new DecisionRequest("gemini-decision-1", "ping", List.of(
                 DecisionQuestion.noul("q", "Is this a test?", Map.of("yes", "it is", "no", "it is not")))));
+
+        var question = (Map<String, Object>) ((Map<String, Object>) body().get("questions")).get("q");
+        assertEquals(Map.of("true_description", "it is", "false_description", "it is not"), question.get("criteria"));
+        assertEquals("Is this a test?", question.get("instructions"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dropsNoulCriteriaGoogleCannotName() {
+        var provider = provider();
+
+        provider.decide(new DecisionRequest("gemini-decision-1", "ping", List.of(
+                DecisionQuestion.noul("q", "Is this a test?", Map.of("maybe", "it depends")))));
 
         var question = (Map<String, Object>) ((Map<String, Object>) body().get("questions")).get("q");
         assertNull(question.get("criteria"));
