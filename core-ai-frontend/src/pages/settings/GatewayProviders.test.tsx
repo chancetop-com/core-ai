@@ -187,6 +187,51 @@ describe('Gateway model context window', () => {
   });
 });
 
+describe('Gateway provider models panel', () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockLoad();
+  });
+
+  it('lists the models configured under a provider from its row action', async () => {
+    render(<GatewayProviders />);
+    const betaRow = (await screen.findByText('Beta')).closest('tr') as HTMLElement;
+    await userEvent.click(within(betaRow).getByTitle('View models (1)'));
+
+    expect(await screen.findByText('model-beta')).toBeTruthy();
+    expect(screen.getByText('aaa-official')).toBeTruthy();
+    expect(screen.queryByText('model-gamma')).toBeNull();
+  });
+
+  it('opens the model list for a provider right after it is created', async () => {
+    const created: GatewayProvider = {
+      id: 'p-new',
+      name: 'New Provider',
+      type: 'openai-compatible',
+      baseUrl: 'https://new.example.com',
+    };
+    vi.spyOn(api.gateway, 'listProviders')
+      .mockResolvedValueOnce({ providers })
+      .mockResolvedValueOnce({ providers: [...providers, created] });
+    const createProvider = vi.spyOn(api.gateway, 'createProvider').mockResolvedValue(created);
+
+    render(<GatewayProviders />);
+    await screen.findByText('Alpha');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Provider' }));
+    await userEvent.type(screen.getByLabelText('Name'), 'New Provider');
+    await userEvent.clear(screen.getByLabelText('Base URL'));
+    await userEvent.type(screen.getByLabelText('Base URL'), 'https://new.example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Models · New Provider')).toBeTruthy();
+    expect(createProvider).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'New Provider',
+      baseUrl: 'https://new.example.com',
+    }));
+  });
+});
+
 describe('Gateway traffic routing console', () => {
   beforeEach(() => {
     sessionStorage.clear();

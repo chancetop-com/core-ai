@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpDown, Ban, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, KeyRound, Pencil, PlugZap, Plus, Power, RefreshCw, Save, Star, Trash2, X } from 'lucide-react';
+import { ArrowUpDown, Ban, Boxes, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, KeyRound, Pencil, PlugZap, Plus, Power, RefreshCw, Save, Star, Trash2, X } from 'lucide-react';
 import { api, type GatewayDiscoveredModel, type GatewayModel, type GatewayModelRequest, type GatewayOverflowStats, type GatewayProvider, type GatewayProviderRequest, type GatewayRoutingPolicy } from '../../api/client';
 import { useListState } from '../../hooks/useListState';
 import { GatewayOverflowBanner, GatewayTrafficRouting } from './GatewayTrafficRouting';
@@ -242,6 +242,7 @@ export default function GatewayProviders() {
   const [discoveryProviderId, setDiscoveryProviderId] = useState('');
   const [discoveredModels, setDiscoveredModels] = useState<GatewayDiscoveredModel[]>([]);
   const [selectedDiscoveredModels, setSelectedDiscoveredModels] = useState<Set<string>>(new Set());
+  const [providerModelsPanelId, setProviderModelsPanelId] = useState<string | null>(null);
   const [providerForm, setProviderForm] = useState<ProviderFormState>(emptyProviderForm);
   const [modelForm, setModelForm] = useState<ModelFormState>(emptyModelForm);
   const [modalityBaseline, setModalityBaseline] = useState<{ supportsVision: string; supportsFile: string; supportsReasoningEffort: string } | null>(null);
@@ -265,6 +266,14 @@ export default function GatewayProviders() {
     providers.forEach(provider => map.set(provider.id, provider));
     return map;
   }, [providers]);
+
+  const modelCountByProvider = useMemo(() => {
+    const counts = new Map<string, number>();
+    models.forEach(model => counts.set(model.providerId, (counts.get(model.providerId) ?? 0) + 1));
+    return counts;
+  }, [models]);
+
+  const providerModelsPanelProvider = providerModelsPanelId ? providerById.get(providerModelsPanelId) : undefined;
 
   const sortedModels = useMemo(
     () => sortGatewayModels(models, modelSort, providerById),
@@ -488,13 +497,12 @@ export default function GatewayProviders() {
           : null,
       };
       if (providerForm.creditUsdRate !== '') payload.creditUsdRate = Number(providerForm.creditUsdRate);
-      if (providerForm.id) {
-        await api.gateway.updateProvider(providerForm.id, payload);
-      } else {
-        await api.gateway.createProvider(payload);
-      }
+      const saved = providerForm.id
+        ? await api.gateway.updateProvider(providerForm.id, payload)
+        : await api.gateway.createProvider(payload);
       setProviderPanelOpen(false);
       await load();
+      if (!providerForm.id) setProviderModelsPanelId(saved.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save gateway provider');
     } finally {
@@ -684,6 +692,31 @@ export default function GatewayProviders() {
     if (providerId) void discoverModels(providerId);
   };
 
+  const openProviderModels = (providerId: string) => {
+    setProviderModelsPanelId(providerId);
+  };
+
+  const syncProviderModels = (providerId: string) => {
+    setProviderModelsPanelId(null);
+    setDiscoveryProviderId(providerId);
+    setDiscoveredModels([]);
+    setSelectedDiscoveredModels(new Set());
+    setDiscoveryPanelOpen(true);
+    void discoverModels(providerId);
+  };
+
+  const addModelForProvider = (providerId: string) => {
+    setProviderModelsPanelId(null);
+    setModelForm({ ...emptyModelForm, providerId });
+    setModalityBaseline({ supportsVision: '', supportsFile: '', supportsReasoningEffort: '' });
+    setModelPanelOpen(true);
+  };
+
+  const editModelFromProviderPanel = (model: GatewayModel) => {
+    setProviderModelsPanelId(null);
+    openEditModel(model);
+  };
+
   const toggleDiscoveredModel = (modelId: string, checked: boolean) => {
     setSelectedDiscoveredModels(current => {
       const next = new Set(current);
@@ -836,7 +869,9 @@ export default function GatewayProviders() {
               providers,
               loading,
               testingId,
+              modelCountByProvider,
               testProvider,
+              openProviderModels,
               openEditProvider,
               removeProvider,
             })}
@@ -897,6 +932,15 @@ export default function GatewayProviders() {
         save: saveModel,
       })}
 
+      {providerModelsPanelProvider && renderProviderModelsPanel({
+        provider: providerModelsPanelProvider,
+        models: models.filter(model => model.providerId === providerModelsPanelProvider.id),
+        sync: syncProviderModels,
+        addModel: addModelForProvider,
+        editModel: editModelFromProviderPanel,
+        close: () => setProviderModelsPanelId(null),
+      })}
+
       {discoveryPanelOpen && renderDiscoverModelsPanel({
         providers,
         providerId: discoveryProviderId,
@@ -919,11 +963,13 @@ function renderProvidersTable(props: {
   providers: GatewayProvider[];
   loading: boolean;
   testingId: string | null;
+  modelCountByProvider: Map<string, number>;
   testProvider: (provider: GatewayProvider) => void;
+  openProviderModels: (providerId: string) => void;
   openEditProvider: (provider: GatewayProvider) => void;
   removeProvider: (provider: GatewayProvider) => void;
 }) {
-  const { providers, loading, testingId, testProvider, openEditProvider, removeProvider } = props;
+  const { providers, loading, testingId, modelCountByProvider, testProvider, openProviderModels, openEditProvider, removeProvider } = props;
   return (
     <div className="rounded-lg border overflow-x-auto" style={{ borderColor: 'var(--color-border)' }}>
       <table className="w-full text-sm">
@@ -998,6 +1044,11 @@ function renderProvidersTable(props: {
               </td>
               <td className="px-3 py-3">
                 <div className="flex items-center justify-end gap-1">
+                  <IconButton
+                    title={`View models (${modelCountByProvider.get(provider.id) ?? 0})`}
+                    onClick={() => openProviderModels(provider.id)}>
+                    <Boxes size={15} />
+                  </IconButton>
                   <IconButton title="Test" onClick={() => testProvider(provider)} disabled={testingId === provider.id}>
                     <RefreshCw size={15} className={testingId === provider.id ? 'animate-spin' : ''} />
                   </IconButton>
@@ -1717,6 +1768,106 @@ function renderModelPanel(props: {
         </div>
 
         <PanelActions close={close} save={save} saving={saving} disabled={!form.modelId || !form.providerId || !form.upstreamModel} />
+      </div>
+    </Panel>
+  );
+}
+
+function renderProviderModelsPanel(props: {
+  provider: GatewayProvider;
+  models: GatewayModel[];
+  sync: (providerId: string) => void;
+  addModel: (providerId: string) => void;
+  editModel: (model: GatewayModel) => void;
+  close: () => void;
+}) {
+  const { provider, models, sync, addModel, editModel, close } = props;
+  const bindings = Object.entries(provider.modelBindings || {});
+  return (
+    <Panel title={`Models · ${provider.name}`} close={close}>
+      <div className="p-5 space-y-4">
+        <div className="rounded-lg border p-3 text-xs space-y-1" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)' }}>
+          <div><span className="font-mono">{provider.type}</span> · <span className="font-mono">{provider.baseUrl}</span></div>
+          <div>
+            {models.length} configured model{models.length === 1 ? '' : 's'}
+            {provider.modelManagementMode === 'BINDINGS' && ` · ${bindings.length} binding${bindings.length === 1 ? '' : 's'}`}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => sync(provider.id)}
+            className="inline-flex items-center gap-2 h-9 px-3 rounded-lg text-sm font-medium cursor-pointer"
+            style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+            <RefreshCw size={15} />
+            Sync from upstream
+          </button>
+          <button
+            onClick={() => addModel(provider.id)}
+            className="inline-flex items-center gap-2 h-9 px-3 rounded-lg text-sm font-medium cursor-pointer"
+            style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+            <Plus size={15} />
+            Add model
+          </button>
+        </div>
+
+        <div className="rounded-lg border overflow-x-auto" style={{ borderColor: 'var(--color-border)' }}>
+          <table className="w-full text-sm">
+            <thead style={{ background: 'var(--color-bg-secondary)' }}>
+              <tr className="text-left" style={{ color: 'var(--color-text-secondary)' }}>
+                <th className="px-3 py-2 font-medium">Alias</th>
+                <th className="px-3 py-2 font-medium">Official Model</th>
+                <th className="px-3 py-2 font-medium">Endpoints</th>
+                <th className="px-3 py-2 font-medium">Status</th>
+                <th className="px-3 py-2 font-medium text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {models.length === 0 ? (
+                <EmptyRow colSpan={5}>No models configured under this provider</EmptyRow>
+              ) : models.map(model => (
+                <tr key={model.id} className="border-t" style={{ borderColor: 'var(--color-border)', opacity: model.enabled === false ? 0.55 : 1 }}>
+                  <td className="px-3 py-2">
+                    <div className="font-mono font-medium">{model.modelId}</div>
+                    {model.displayName && <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>{model.displayName}</div>}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-xs">{model.upstreamModel}</td>
+                  <td className="px-3 py-2">{(model.endpointTypes || []).map(labelEndpoint).join(', ') || '-'}</td>
+                  <td className="px-3 py-2 text-xs">
+                    {model.enabled === false
+                      ? <span style={{ color: 'var(--color-warning)' }}>disabled</span>
+                      : <span style={{ color: 'var(--color-success)' }}>enabled</span>}
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center justify-end">
+                      <IconButton title="Edit" onClick={() => editModel(model)}>
+                        <Pencil size={15} />
+                      </IconButton>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {provider.modelManagementMode === 'BINDINGS' && bindings.length > 0 && (
+          <div className="text-xs space-y-1" style={{ color: 'var(--color-text-secondary)' }}>
+            <div className="font-medium" style={{ color: 'var(--color-text)' }}>Model bindings</div>
+            {bindings.map(([modelId, upstreamModel]) => (
+              <div key={modelId} className="font-mono">{modelId} → {upstreamModel}</div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex justify-end pt-2">
+          <button
+            onClick={close}
+            className="px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
+            style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+            Close
+          </button>
+        </div>
       </div>
     </Panel>
   );
