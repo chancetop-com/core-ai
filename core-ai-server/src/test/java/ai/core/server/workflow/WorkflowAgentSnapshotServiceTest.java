@@ -9,7 +9,7 @@ import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
 import ai.core.server.skill.SkillService;
-import ai.core.server.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowGraph;
 import ai.core.skill.SkillMetadata;
 import core.framework.json.JSON;
 import core.framework.web.exception.ForbiddenException;

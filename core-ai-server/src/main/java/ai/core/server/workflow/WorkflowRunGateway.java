@@ -1,7 +1,7 @@
 package ai.core.server.workflow;
 
 import ai.core.server.domain.WorkflowRun;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowNode;
 
 /**
  * Seam between a WORKFLOW node and the workflow run subsystem: start a DECOUPLED child WorkflowRun and link it

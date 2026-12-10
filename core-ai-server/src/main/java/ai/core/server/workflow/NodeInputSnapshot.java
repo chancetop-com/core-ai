@@ -1,6 +1,6 @@
 package ai.core.server.workflow;
 
-import ai.core.server.workflow.engine.WorkflowEdge;
+import ai.core.workflow.engine.WorkflowEdge;
 import core.framework.json.JSON;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 

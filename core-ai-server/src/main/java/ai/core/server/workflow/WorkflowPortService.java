@@ -6,8 +6,8 @@ import ai.core.api.server.workflow.ExportWorkflowResponse;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.WorkflowDefinition;
-import ai.core.server.workflow.engine.WorkflowGraph;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowNode;
 import core.framework.inject.Inject;
 import core.framework.json.JSON;
 

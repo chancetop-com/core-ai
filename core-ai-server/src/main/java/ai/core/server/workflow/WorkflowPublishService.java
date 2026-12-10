@@ -5,8 +5,8 @@ import ai.core.server.domain.WorkflowDefinitionStatus;
 import ai.core.server.domain.WorkflowPublishedVersion;
 import ai.core.server.domain.WorkflowVersionStatus;
 import ai.core.server.domain.WorkflowVisibility;
-import ai.core.server.workflow.engine.WorkflowGraph;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowNode;
 
 
 import core.framework.inject.Inject;

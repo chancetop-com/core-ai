@@ -1,8 +1,8 @@
 package ai.core.server.workflow;
 
 import ai.core.server.domain.WorkflowNodeRun;
-import ai.core.server.workflow.engine.NodeFact;
-import ai.core.server.workflow.engine.RunState;
+import ai.core.workflow.engine.NodeFact;
+import ai.core.workflow.engine.RunState;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

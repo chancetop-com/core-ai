@@ -2,7 +2,7 @@ package ai.core.server.workflow;
 
 import ai.core.server.domain.WorkflowPublishedVersion;
 import ai.core.server.domain.WorkflowVersionStatus;
-import ai.core.server.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowGraph;
 import core.framework.inject.Inject;
 
 /**

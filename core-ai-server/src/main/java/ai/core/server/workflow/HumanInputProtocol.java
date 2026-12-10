@@ -3,7 +3,7 @@ package ai.core.server.workflow;
 import ai.core.api.server.workflow.PendingInputFieldView;
 import ai.core.api.server.workflow.PendingInputView;
 import ai.core.server.domain.WorkflowNodeRun;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowNode;
 import core.framework.json.JSON;
 import core.framework.web.exception.BadRequestException;
 

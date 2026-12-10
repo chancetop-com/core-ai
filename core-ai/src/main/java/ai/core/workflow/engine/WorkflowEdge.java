@@ -1,4 +1,4 @@
-package ai.core.server.workflow.engine;
+package ai.core.workflow.engine;
 
 /**
  * A directed edge. A BRANCH node names the chosen edges by {@code id}; all other control flow is derived

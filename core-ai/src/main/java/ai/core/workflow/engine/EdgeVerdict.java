@@ -1,4 +1,4 @@
-package ai.core.server.workflow.engine;
+package ai.core.workflow.engine;
 
 /**
  * Derived liveness of an edge during a run. Never persisted as independent state: the planner computes it

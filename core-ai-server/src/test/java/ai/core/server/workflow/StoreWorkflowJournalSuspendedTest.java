@@ -2,7 +2,7 @@ package ai.core.server.workflow;
 
 import ai.core.server.domain.NodeRunStatus;
 import ai.core.server.domain.WorkflowRun;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

@@ -1,4 +1,4 @@
-package ai.core.server.workflow.engine;
+package ai.core.workflow.engine;
 
 /**
  * How a completed node decided its out-edges. NORMAL activates all out-edges (parallel fan-out);

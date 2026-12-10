@@ -20,7 +20,7 @@ import ai.core.server.run.AgentRunner;
 import ai.core.server.run.WorkflowRunContext;
 import ai.core.server.run.WorkflowTraceContext;
 import ai.core.server.sandbox.StagedFile;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowNode;
 import core.framework.inject.Inject;
 import core.framework.json.JSON;
 

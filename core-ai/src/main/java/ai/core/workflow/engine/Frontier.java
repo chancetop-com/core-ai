@@ -1,4 +1,4 @@
-package ai.core.server.workflow.engine;
+package ai.core.workflow.engine;
 
 import java.util.Map;
 import java.util.Set;

@@ -2,8 +2,8 @@ package ai.core.server.workflow;
 
 import ai.core.server.domain.ScopeFrame;
 import ai.core.server.domain.WorkflowRun;
-import ai.core.server.workflow.engine.WorkflowGraph;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowNode;
 
 import java.util.List;
 

@@ -3,8 +3,8 @@ package ai.core.server.workflow.executor;
 import ai.core.server.domain.ArtifactRef;
 import ai.core.server.workflow.ArtifactStaging;
 import ai.core.server.workflow.NodeContext;
-import ai.core.server.workflow.engine.WorkflowEdge;
-import ai.core.server.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowEdge;
+import ai.core.workflow.engine.WorkflowGraph;
 import core.framework.json.JSON;
 
 import java.util.ArrayDeque;

@@ -1,6 +1,6 @@
 package ai.core.server.workflow;
 
-import ai.core.server.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowGraph;
 
 /**
  * Loads the immutable, sha256-pinned graph for a published workflow version. The implementation (reading

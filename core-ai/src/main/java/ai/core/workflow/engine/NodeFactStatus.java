@@ -1,4 +1,4 @@
-package ai.core.server.workflow.engine;
+package ai.core.workflow.engine;
 
 /**
  * The planner's view of a node-run. This is the framework-free projection the pure planner folds; the

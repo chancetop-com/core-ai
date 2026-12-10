@@ -1,6 +1,6 @@
 package ai.core.server.workflow;
 
-import ai.core.server.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowGraph;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

@@ -1,8 +1,8 @@
 package ai.core.server.workflow;
 
-import ai.core.server.workflow.engine.WorkflowEdge;
-import ai.core.server.workflow.engine.WorkflowGraph;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowEdge;
+import ai.core.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowNode;
 import core.framework.json.JSON;
 
 import java.util.ArrayList;

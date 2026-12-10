@@ -9,7 +9,7 @@ import ai.core.server.workflow.NodeContext;
 import ai.core.server.workflow.NodeExecutor;
 import ai.core.server.workflow.NodeOutcome;
 import ai.core.server.workflow.StartedAgentRun;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowNode;
 
 import java.util.List;
 

@@ -1,9 +1,9 @@
 package ai.core.server.workflow;
 
-import ai.core.server.workflow.engine.DominatorValidator;
-import ai.core.server.workflow.engine.GraphValidator;
-import ai.core.server.workflow.engine.WorkflowGraph;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.DominatorValidator;
+import ai.core.workflow.engine.GraphValidator;
+import ai.core.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowNode;
 
 import java.util.ArrayList;
 import java.util.Arrays;

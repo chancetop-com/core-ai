@@ -5,7 +5,7 @@ import ai.core.server.domain.TriggerType;
 import ai.core.server.domain.WorkflowPublishedVersion;
 import ai.core.server.domain.WorkflowVersionStatus;
 import ai.core.server.domain.WorkflowRun;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowNode;
 
 
 import core.framework.inject.Inject;

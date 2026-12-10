@@ -4,8 +4,8 @@ import ai.core.server.domain.WorkflowRun;
 import ai.core.server.workflow.NodeContext;
 import ai.core.server.workflow.NodeOutcome;
 import ai.core.server.workflow.VariablePool;
-import ai.core.server.workflow.engine.WorkflowGraph;
-import ai.core.server.workflow.engine.WorkflowNode;
+import ai.core.workflow.engine.WorkflowGraph;
+import ai.core.workflow.engine.WorkflowNode;
 import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
 
