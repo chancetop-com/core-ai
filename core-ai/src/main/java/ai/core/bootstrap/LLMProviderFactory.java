@@ -57,7 +57,7 @@ public final class LLMProviderFactory {
         var config = new LLMProviderConfig(null, 0.7d, "text-embedding-3-large");
         applyProviderProperties(props, config, "llm");
         if (config.getModel() == null) {
-            config.setModel("deepseek/deepseek-v4-flash");
+            config.setModel("deepseek-flash");
         }
         if (config.getMultiModalModel() == null) {
             config.setMultiModalModel("azure/responses/gpt-5-mini");

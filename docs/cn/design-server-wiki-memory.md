@@ -814,7 +814,7 @@ stateDiagram-v2
 | ID | 未决问题 | 本设计默认建议 | 拍板方 |
 |---|---|---|---|
 | **U1** | **非 Owner 调用共享自定义 Agent 时，`USER` 全局记忆与 `AGENT` 记忆的读写策略**：是否允许非 Owner 读取自己的 `USER` 全局记忆？是否需要“协作者可写入共享 Agent Wiki”的模式？ | 首版：`AGENT` 只读、`USER` 仅读调用者本人（API `ctk_` 子用户关闭）；协作者写共享库放后续版本 | 产品 + 架构 |
-| **U2** | **服务端 Wiki 抽取默认模型选型**：继续沿用现有 `deepseek/deepseek-v4-flash`（`D:/core-ai/core-ai-server/src/main/java/ai/core/server/memory/AgentMemoryConsolidationJob.java:62`），还是为主力 Wiki 抽取指定工具调用更稳的模型（或跟随 Agent 主模型）？ | 建议在 Phase 2 前用 20 个真实对话样本实测 `deepseek-v4-flash` 与候选模型在 `wiki_read`/`wiki_edit` 工具调用上的成功率（`W1`）与单次成本（`W9`）后再定默认模型 | 架构 |
+| **U2** | **服务端 Wiki 抽取默认模型选型**：继续沿用现有 `deepseek-flash`（`D:/core-ai/core-ai-server/src/main/java/ai/core/server/memory/AgentMemoryConsolidationJob.java:62`），还是为主力 Wiki 抽取指定工具调用更稳的模型（或跟随 Agent 主模型）？ | 建议在 Phase 2 前用 20 个真实对话样本实测 `deepseek-v4-flash` 与候选模型在 `wiki_read`/`wiki_edit` 工具调用上的成功率（`W1`）与单次成本（`W9`）后再定默认模型 | 架构 |
 | **U3** | **后台抽取与 Curator 的 Token/Cost 计费归属**：是否计入用户的 `ApiUserQuotaService` 配额？ | 建议：`EXPLICIT`（用户主动要求记住）计入用户配额；后台自动抽取与 Curator 默认归入平台系统预算（`sys.memory.wiki.billUserQuota=false`），同时在 Trace/Analytics 按 `userId`/`agentId` 完整可见 | 产品 + 商业化 |
 | **U4** | **主 Agent 是否开放 `wiki_delete`**：用户明确说“忘掉我之前说的 X”时，是让主 Agent 调 `wiki_delete` 软删除，还是仅用 `wiki_edit` 划除/标记过期？ | 建议首版主 Agent 仅用 `wiki_edit` 修正或清空该条目，不开放 `wiki_delete`；若产品强调“一键彻底遗忘”体验，再开放带 `reason` 的软删除 | 产品 |
 | **U5** | **普通自建 Agent 是否允许写 `USER` 全局记忆**：除 Personal Assistant 外，普通用户自建 Agent（如自主开发 Agent）默认能否调用 `save_user_memory` 写跨 Agent 全局偏好？ | 建议默认只读 `USER` 全局记忆，仅 Personal Assistant 或显式勾选开关的 Agent 可写，避免专用工具型 Agent 污染全局记忆 | 产品 |

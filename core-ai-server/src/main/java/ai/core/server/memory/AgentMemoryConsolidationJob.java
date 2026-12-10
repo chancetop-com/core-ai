@@ -59,7 +59,7 @@ public class AgentMemoryConsolidationJob implements Job {
     private static final int MESSAGE_LOOKBACK_SECONDS = 5;
     private static final int MESSAGE_LOOKAHEAD_SECONDS = 30;
     private static final int PROCESSING_TIMEOUT_SECONDS = 55;
-    public static final String DEFAULT_EXTRACTION_MODEL = "deepseek/deepseek-v4-flash";
+    public static final String DEFAULT_EXTRACTION_MODEL = "deepseek-flash";
 
     @Inject
     LLMProviders llmProviders;
