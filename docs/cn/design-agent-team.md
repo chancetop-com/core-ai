@@ -4,15 +4,15 @@
 
 | 字段 | 内容 |
 |---|---|
-| 文档版本 | v0.2 |
-| 创建日期 | 2026-12-09 |
-| 状态 | DRAFT v0.2（D1–D8 用户已于 2026-12-09 拍板，见 §10.1；主 agent 二次评审已于 2026-12-09 通过。用户随后追加三项方向（§10.2）：D3 改为新增一等公民事件、DAG 执行底座 D9 与 Specialist 会话模型 D10；**D9 已于 2026-12-09 拍板**（`cli-20261209-205102-s3cq`：Plan 执行须能在 CLI 本地跑 → `workflow/engine` 纯核搬入 `core-ai`，`TeamPlanExecutor` 留 `ai.core.agent.team.plan`，详见 §10.2 与 §10.4），D10 / D11 / D12 待拍板；并追加**退回重规划**硬要求（§10.3）→ 其余各项仍需 v0.3 修订轮后再次评审，通过前不得进入实现） |
+| 文档版本 | v0.3 |
+| 创建日期 | 2026-12-09（v0.3 修订：2026-12-10） |
+| 状态 | DRAFT v0.3（D1–D8 与 D9-B′ 用户已于 2026-12-09 拍板，见 §10.1 / §10.4；D3 改为一等公民事件、D10–D12 与 §10.3 replan 要求、§11.1 三次评审意见 R-13–R-19 已于本版 v0.3 全部落地，并新增 D13–D17 待用户拍板；等待主 agent 复核与用户最终确认，确认前保持 `DRAFT` 不进入实现） |
 | 作者 | core-ai 架构师 |
 | 适用模块 | `core-ai`、`core-ai-api`、`core-ai-server`、`core-ai-server-db-migration`、`core-ai-cli`、`core-ai-frontend` |
 | 关联设计 | [design-subagent-model-selection.md](design-subagent-model-selection.md)、[design-agent-async-wait-barrier.md](design-agent-async-wait-barrier.md)、[design-agent-mid-turn-steering.md](design-agent-mid-turn-steering.md)、[design-a2a-remote-agent-tool.md](design-a2a-remote-agent-tool.md)、[design-session-transcript.md](design-session-transcript.md)、[design-agent-evaluation.md](design-agent-evaluation.md)、[design-decision-multimodal-input.md](design-decision-multimodal-input.md)；关联调研：[analysis-deepseek-super-agent-vs-core-ai.md](analysis-deepseek-super-agent-vs-core-ai.md)（§1.5 实测基线来源） |
 | 排版约定 | 全文中文引用统一使用「」；代码与结构示例中的字符串字面量以单引号表示，实际线上 JSON 传输遵守 RFC 8259 标准 |
 
-> 一句话架构立场：**将 Agent Team 收敛为「受控的中心化咨询（Consultation）+ 跨 Turn 持久化用户审批的确定性计划执行器（Plan Executor）」。按用户 2026-12-09 拍板（§10.1 D6），P0 以专用工具 `consult_specialist` + 现有 `EventType.CUSTOM` 通道交付「团队配置 + 可靠咨询检测/SSE + 正文白名单 `@handle` 展示 + 单层顺序 Plan 提案与审批执行」，P1 在同一 `TeamPlanExecutor` 上扩展「并发波次（`parallel_group`）与显式依赖（`depends_on`）DAG 调度」及等预算离线对照评测，坚决不做无边界自由群聊与失控并行写冲突。**
+> 一句话架构立场：**将 Agent Team 收敛为「受控的中心化咨询（Consultation）+ 跨 Turn 持久化审批、带权限边界与产物可验证性的确定性计划执行器（Plan Executor）」。按用户拍板（§10.1 D6、§10.2 D3 改、§10.4 D9-B′），P0 基于 `ai.core.workflow.engine` 纯核与新增一等公民事件（`EventType.TEAM_CONSULTATION`、`EventType.TEAM_PLAN`）交付「团队配置 + 咨询检测/SSE + 正文白名单 `@handle` + 单层顺序 Plan 提案审批执行（含步骤授权边界、Step Artifact 可读性校验、退回重规划与 `STALE` 失效传播、崩溃 `INTERRUPTED` 及非阻塞验收对照清单）」；P1 在同一 `TeamPlanExecutor` 上解锁「并发波次（`parallel_group`）+ 显式 `depends_on` DAG + 写冲突约束」与离线对照评测，坚决不做无边界自由群聊、无权限收窄的执行委派与失控并发写入。**
 
 ---
 
@@ -108,7 +108,7 @@
 2. **明确「成本换稳定性」的量化警戒线**：双层架构将 p50 从 20.4 min 降至 12.4 min（约 −39%），但代价是读缓存 token 从 6.1 M 升至 23.2 M（约 **3.8×**）。这为 §5.5-4 的硬准入阈值「Token 成本倍率 ≤ 4×」提供了实证锚点——超出 4× 说明编排开销已失控。
 3. **减少编排者反复重读上下文是控本关键**：关闭订阅直通后，p50 几乎不变（12.4→12.6 min），但 Router 侧读缓存 token 暴涨 37%（23.2→31.8 M）。对应到本设计，Plan 获批后直接交由确定性 `TeamPlanExecutor` 逐波次/逐步推进，**Commander 不在每步之间反复重读上下文重新决策**，以更低实现成本取得同类控本收益。
 
-**有意不采纳的设计取舍**：本设计不引入全局 LLM Router 单点、不隐藏一等公民 `Session`、也不做 Thread 订阅式长驻 Specialist；每次咨询启动独立 Specialist 实例，跨步骤衔接由 Plan 与截断后的 Step Artifact 承载。这一取舍牺牲了「同一专家长期连续记忆」，换取多租户审计清晰、可重放与费用边界可控。
+**有意不采纳的设计取舍**：本设计不引入全局 LLM Router 单点、不隐藏一等公民 `Session`、也不做 Thread 订阅式长驻后台事件监听；在 Specialist 会话模型上按 D10（推荐 A）做两路分离——**咨询阶段**复用会话内 `SubagentThread`（`ContextPolicy.SESSION`，受线程级 token 上限与显式 reset 约束）以保留同轮/跨轮的咨询衔接，**Plan 执行阶段**则每次步骤新起隔离执行体（Server 走独立 child `AgentRun`，CLI 走隔离 `Agent` 实例），步骤间严格通过可验证的 Step Artifact 衔接，以换取并发安全、可审计与费用边界可控（服务端当前 `SubagentThread` 仅内存态的源码事实见 §3.1 与 §5.1-5）。
 
 ---
 
@@ -174,7 +174,8 @@
 
 1. **只做中心化分层（Hub-and-Spoke），不做对等群聊（Group Chat）**：所有对外交互、提案、汇总归口 Commander；P0 严格禁止 Specialist 之间互相调用（`maxDepth = 1`）。
 2. **明确分离两阶段**：**阶段一（咨询与提案）**由 Commander 自主决定是否调用 `consult_specialist`（纯收集/评估，鼓励只读）；**阶段二（批准后执行）**由运行时确定性 DAG 调度器按批准的 Plan 驱动 Specialist 执行，不把复杂依赖调度留给模型自由发挥。
-3. **按用户 2026-12-09 拍板的折中节奏（§10.1 D6）收敛 P0 范围**：**P0 交付「可组织的 Team + 可靠咨询监测/SSE + 正文 `@handle` + 单层顺序 Plan 提案与跨 Turn 持久化审批执行」**（先跑通 R1–R6 的完整产品闭环，含 Flyway `V73`/`V74`），把「并发波次（`parallel_group`）与 `depends_on` 显式依赖调度」及离线对照评测放入 **P1**，把「团队记忆、动态中途换团、多级嵌套、可视化画布拖拽」踢出近期范围。这样既避免首版缺失提案审批闭环，又把并发 DAG 调度复杂度延后到下一批次独立收敛。
+3. **按用户 2026-12-09 拍板的折中节奏（§10.1 D6、§10.2 D3 改、§10.4 D9-B′）收敛 P0 范围**：**P0 交付「可组织的 Team + 一等公民强类型 SSE 事件 + 可靠咨询监测 + 正文 `@handle` + 单层顺序 Plan 提案审批执行（含步骤授权边界、Artifact 可读性校验、退回重规划与 `STALE` 语义、非阻塞验收对照清单）」**（跑通 R1–R6 闭环，含 Flyway `V73`/`V74`），把「并发波次（`parallel_group`）+ `depends_on` DAG + 写冲突约束」及离线对照评测放入 **P1**，把「团队记忆、动态中途换团、多级嵌套、可视化画布拖拽、阻塞式交互验收、周期性跨天任务」放入 **P2** 或直接排除。
+4. **一次性 Plan 与周期性 / 跨天任务的边界宣言（回应 R-18）**：Agent Team 的 Plan 只负责**当前会话内的一次性有界目标**（从提案到交付终结，生命周期绑定会话）。凡是「需要按 cron 反复执行、跨天保留各轮独立巡检记录、原对话归档后仍继续运行」的工作，**明确不归 P0/P1 的一次性 Plan 承载**（也不误用 `SessionScheduler` 往可能已归档的会话灌消息），而归入 **P2**——将验证成熟的 Plan 导出为静态 `Workflow` 并衔接服务端既有定时调度体系（详见 §4.1-6 与决策 D17）。
 
 ---
 
@@ -191,15 +192,15 @@
 | **状态机** | 节点状态枚举 | `core-ai/src/main/java/ai/core/agent/NodeStatus.java:6-13` | 含 `INITED`、`RUNNING`、`WAITING_FOR_USER_INPUT`、`WAITING_FOR_ASYNC_TASK`、`COMPLETED`、`FAILED`。 |
 | **身份与配置** | Profile 与服务端定义 | `core-ai/src/main/java/ai/core/agent/profile/AgentProfile.java:11-23`<br>`core-ai/src/main/java/ai/core/agent/profile/AgentProfileRegistry.java:19-67`<br>`core-ai-server/src/main/java/ai/core/server/domain/AgentDefinition.java:12-100` | `AgentProfile` 为纯内存配置（CLI 侧）；`AgentDefinition` 为 Server 持久化实体，已含 `subAgentIds`（`:57`）、`publishedConfig`（`:79`）、`definitionRevision`（`:33`）、`qualityReceipt`（`:35`）。无任何 Team 相关字段。 |
 | **现有子代理 1：`TaskTool`** | 通用子代理分派工具 | `core-ai/src/main/java/ai/core/tool/tools/TaskTool.java:35-406` | `TOOL_NAME = 'task'`，超时 30 分钟（`:107-109`）；`buildSubContext`（`:310-340`）为每次调用构造**独立 `ExecutionContext`**，继承 `runBudget.childScope()`（`:325`）、`parentCallId`（`:324`）、`inheritedLifecycles`（`:67-72`）与 `inheritedToolRegistry`（`:74-85`）；通过 `SubagentThread`（`SubagentThread.java:34,119-121`）的 `AtomicBoolean running` CAS 门控防止同线程并发续跑。 |
-| **现有子代理 2：`SubAgentToolCall`** | 常驻子 Agent 工具 | `core-ai/src/main/java/ai/core/tool/tools/SubAgentToolCall.java:33-250`<br>`core-ai-server/src/main/java/ai/core/server/agent/SubAgentAssembler.java:97-145`<br>`core-ai-server/src/main/java/ai/core/server/session/SessionSubAgentManager.java:68-95` | Server 通过 `SubAgentAssembler.lazySubAgentTool` 把已发布 `AgentDefinition` 懒加载包装为 `SubAgentToolCall`（`SubagentThreadKind.AGENT_TOOL`）。**关键隐患**：`SubAgentToolCall.startAndAwait`（`:118-147`）**原地修改传入父 `context` 的 `runBudget` 与 `cancellationToken`**，并发调用多个 `SubAgentToolCall` 会产生严重竞态！ |
+| **现有子代理 2：`SubAgentToolCall` 与线程持久化现状** | 常驻子 Agent 工具与服务端持久化 Provider | `core-ai/src/main/java/ai/core/tool/tools/SubAgentToolCall.java:33-250`<br>`core-ai-server/src/main/java/ai/core/server/agent/SubAgentAssembler.java:97-145,245-246`<br>`core-ai-server/src/main/java/ai/core/server/session/SessionSubAgentManager.java:68-95`<br>`core-ai/src/main/java/ai/core/bootstrap/AgentBootstrap.java:89-108`<br>`core-ai/src/main/java/ai/core/persistence/PersistenceProviders.java:10-28`<br>`core-ai/src/main/java/ai/core/agent/subagent/SubagentThreadRegistry.java:108-228` | Server 通过 `SubAgentAssembler.lazySubAgentTool` 把已发布 `AgentDefinition` 懒加载包装为 `SubAgentToolCall`（`SubagentThreadKind.AGENT_TOOL`）。**两处关键源码现实**：① `SubAgentToolCall.startAndAwait`（`:118-147`）**原地修改传入父 `context` 的 `runBudget` 与 `cancellationToken`**，并发调用会产生竞态；② `SubAgentAssembler.java:245-246` 调用 `persistenceProviders.getDefaultPersistenceProvider()`，而 `AgentBootstrap.java:89-108` 从未调用 `setDefaultPersistenceProviderType(...)`，导致 `PersistenceProviders.java:18-20` 恒返回 **`null`**；因此服务端 `SubagentThreadRegistry` 的 `persist`/`persistAll`/`evictIfNeeded`/`ensureIndexLoaded`（`:108-228`）全部为 no-op，**服务端 `SubagentThread` 当前纯内存存活，无法跨 Pod 重建恢复**（决定 D10 边界）。 |
 | **工具并发编排** | `ToolOrchestration` 并发语义 | `core-ai/src/main/java/ai/core/tool/ToolOrchestration.java:31-189` | 默认最大并发 10（`:32`）；仅同 `concurrencyGroup` 且 `isConcurrencySafe=true` 且非 `RuntimeWaitTool` 才并发。**关键约束**：`runBatchConcurrently`（`:137-189`）使用共享 `AtomicBoolean errored`（`:139`），任一工具失败后同批后续工具直接被 `Skipped`（`:172-174`）——属于 fail-fast，不适合容忍部分失败的多专家咨询/Plan 并发。 |
 | **现有 `@mention`** | 用户侧句首提及 | `core-ai/src/main/java/ai/core/agent/atmention/AtMentionParser.java:16-43`<br>`core-ai/src/main/java/ai/core/agent/Agent.java:136-152`<br>`core-ai/src/main/java/ai/core/agent/SyntheticMessageFactory.java:32-50` | 仅匹配**整条用户消息开头**的 `^@([\w-]+)\s+(.+)$`，查 `AgentProfileRegistry` 后在第一轮伪造一个 `task` tool call。**不处理 Assistant 正文，也不接 Server `AgentDefinition`。** |
 | **计划与 TODO** | `WriteTodosTool` 与 `PlanUpdateLifecycle` | `core-ai/src/main/java/ai/core/tool/tools/WriteTodosTool.java:14-100`<br>`core-ai/src/main/java/ai/core/tool/tools/WriteTodoTaskTool.java:18-33`<br>`core-ai/src/main/java/ai/core/agent/lifecycle/PlanUpdateLifecycle.java:21-83` | `PlanUpdateLifecycle` 仅在 `afterTool` 拦截 `write_todos` 并反解析出扁平 `TodoItem(content, status)`；无 specialist、无依赖、无审批；V2 `WriteTodoTaskTool`（`task_create/update`）虽有 `blocks/blockedBy`，但面向本地文件且未接 `PlanUpdateLifecycle`。 |
-| **工具级审批** | `PermissionGate` 与 Server 权限配置 | `core-ai/src/main/java/ai/core/session/PermissionGate.java:17-72`<br>`core-ai/src/main/java/ai/core/session/ServerPermissionLifecycle.java:108-204`<br>`core-ai-server/src/main/java/ai/core/server/session/AgentSessionManager.java:172`<br>`core-ai-server/src/main/java/ai/core/server/web/AgentSessionWebServiceImpl.java:186-193`<br>`core-ai-server/src/main/java/ai/core/server/messaging/InProcessCommandHandler.java:221-229` | 核实四大硬制约：① Server 创建会话时传 `autoApproveAll = true`（`AgentSessionManager.java:172`），导致 `ServerPermissionLifecycle.java:179` 直接跳过审批；② `PermissionGate.respond` 收到 `DENY` 时**直接调用 `parentToken.cancel()` 强杀整轮 Turn**（`PermissionGate.java:68-70`）；③ 纯内存 `CompletableFuture` 且 300s 超时（`ServerPermissionLifecycle.java:133`），Pod 重启即失联；④ `AgentSessionWebServiceImpl.approve` 与 `handleApproveTool` **未校验审批人是否等于 `session.userId`**。 |
-| **事件与 SSE** | 契约、桥接与多 Pod 编解码 | `core-ai-api/src/main/java/ai/core/api/server/session/EventType.java:8-45`<br>`core-ai-api/src/main/java/ai/core/api/server/session/TextChunkEvent.java:9-29`<br>`core-ai-api/src/main/java/ai/core/api/server/session/TurnCompleteEvent.java:9-54`<br>`core-ai-api/src/main/java/ai/core/api/server/session/AgentEventListener.java:6-61`<br>`core-ai-server/src/main/java/ai/core/server/web/sse/SseEventBridge.java:45-241`<br>`core-ai-server/src/main/java/ai/core/server/messaging/SseEventCodec.java:17-40`<br>`core-ai-server/src/main/java/ai/core/server/messaging/SseEventHelper.java:29-89`<br>`core-ai-server/src/main/java/ai/core/server/session/SessionEventListenerWiring.java:16-40` | `EventType` 现有 **18** 个 `@Property` 枚举值；`SseEventHelper.EVENT_CLASSES`（`:54-72`）仅映射 **17** 项，`AGENT_WAIT` 未映射 → 多 Pod 转发时被 `SseEventCodec.fromJson`（`:29-31`）静默丢弃（属既有缺陷，见 §9.2；注：同文件 `TYPE_MAP` `:32-49` 为 **16** 项属正常结构，因 `REASONING_COMPLETE` 与 `REASONING_CHUNK` 共用 `SseReasoningChunkEvent` 类）。`TextChunkEvent` 只有 `sessionId`/`chunk`、**无 `turnId`**；`ExecutionContext`（`:74-75,308-328`）无 `turnId` 也无事件派发方法。`CustomEvent`（`EventType.CUSTOM`）已完整贯通 `SseEventBridge.java:233-240`、`SseEventHelper.java:48,71` 与 `SessionCustomEventEmitter.java:20-60`（单事件 256KB / 单轮 1MB 预算，经 `CustomEventEmitter.CONTEXT_KEY` 获取，见 `SendCustomEventTool.java:39-43`）。 |
-| **历史与流式消费** | Server 持久化与三端消费 | `core-ai-server/src/main/java/ai/core/server/session/ChatMessageService.java:243-368`<br>`core-ai-frontend/src/api/session.ts:32-158,313-366`<br>`core-ai-frontend/src/pages/chat/Chat.tsx:964-1441`<br>`core-ai-frontend/src/pages/chat/utils.ts:36-85,213-250`<br>`core-ai-frontend/src/pages/chat/components/ChatMessagesPanel.tsx:307-314,523-549`<br>`core-ai-frontend/src/pages/chat/components/knowledgeCitations.ts:118-151`<br>`core-ai-frontend/src/pages/chat/markdownSanitizeSchema.ts:33-41`<br>`core-ai-cli/src/main/java/ai/core/cli/listener/BaseEventListener.java:39-310`<br>`core-ai-cli/src/main/java/ai/core/cli/appserver/EventBridge.java:36-158`<br>`core-ai-server/src/main/java/ai/core/server/channel/ChannelDispatcher.java:21-166`<br>`core-ai-server/src/main/java/ai/core/server/channel/ChannelEventBridge.java:17-97` | `ChatMessageService` 已持久化 `CustomEvent` 到 `ChatMessage.events`（`:336-343`），前端 `utils.ts:77-80` 重载可还原；前端 `Chat.tsx:964-1441` 对未知 `event.type` 静默忽略，对未知 `CUSTOM.name` 若带 `card` 可自动按通用富卡片渲染，无 `card` 则静默忽略（`utils.ts:213-250`）。**已核实前端 Markdown 行内扩展点**：`ChatMessagesPanel.tsx:307-314` 使用 `ReactMarkdown`（流式阶段走 `remarkGfm`，非流式阶段叠加 `rehypeRaw + rehypeSanitize`），在送入前经 `linkifyKnowledgeCitations`（`knowledgeCitations.ts:118-151`）把特定文本转为相对链接 `/knowledge/...`，再由 `agentMarkdownComponents.a`（`ChatMessagesPanel.tsx:523-549`）拦截渲染为内联交互徽章，且无需改 `chatSanitizeSchema`。`BaseEventListener` 与 `ChannelEventBridge` 对未覆写事件走 `AgentEventListener` 默认空实现。 |
+| **工具级审批与子代理放行** | `PermissionGate` 与 `ServerPermissionLifecycle` | `core-ai/src/main/java/ai/core/session/PermissionGate.java:17-72`<br>`core-ai/src/main/java/ai/core/session/ServerPermissionLifecycle.java:108-204`<br>`core-ai/src/main/java/ai/core/session/InProcessAgentSession.java:236-241`<br>`core-ai-server/src/main/java/ai/core/server/session/AgentSessionManager.java:172`<br>`core-ai-server/src/main/java/ai/core/server/web/AgentSessionWebServiceImpl.java:186-193`<br>`core-ai-server/src/main/java/ai/core/server/messaging/InProcessCommandHandler.java:221-229` | 核实五大硬制约：① Server 创建会话传 `autoApproveAll = true`（`AgentSessionManager.java:172`），导致 `ServerPermissionLifecycle.java:179` 跳过审批；② **`ServerPermissionLifecycle.java:180` 对 `executionContext.isSubagent()` 无条件直接返回 `true`**（哪怕在 CLI `autoApproveAll=false` 也不走 `permissionStore`）——因此 R-13 步骤授权边界绝不能依赖 `ServerPermissionLifecycle`；③ `PermissionGate.respond` 收到 `DENY` 直接 `parentToken.cancel()` 强杀整轮 Turn（`PermissionGate.java:68-70`），且 `ToolCallDeniedException` 会在 `InProcessAgentSession.java:236-241` 终止整轮会话；④ 纯内存 `CompletableFuture` 300s 超时且 Pod 重启即丢；⑤ `AgentSessionWebServiceImpl.approve` 与 `handleApproveTool` 未校验审批人是否等于 `session.userId`。 |
+| **事件与 SSE** | 契约、桥接、派发与多 Pod 编解码 | `core-ai-api/src/main/java/ai/core/api/server/session/EventType.java:8-45`<br>`core-ai-api/src/main/java/ai/core/api/server/session/TextChunkEvent.java:9-29`<br>`core-ai-api/src/main/java/ai/core/api/server/session/TurnCompleteEvent.java:9-54`<br>`core-ai-api/src/main/java/ai/core/api/server/session/AgentEventListener.java:6-61`<br>`core-ai/src/main/java/ai/core/session/SessionEventDispatcher.java:30-53`<br>`core-ai/src/main/java/ai/core/tool/wait/WaitEventListener.java:1-14`<br>`core-ai/src/main/java/ai/core/agent/ExecutionContext.java:74-88,308-328`<br>`core-ai-server/src/main/java/ai/core/server/web/sse/SseEventBridge.java:45-241`<br>`core-ai-server/src/main/java/ai/core/server/messaging/SseEventCodec.java:17-40`<br>`core-ai-server/src/main/java/ai/core/server/messaging/SseEventHelper.java:29-89`<br>`core-ai-server/src/main/java/ai/core/server/session/SessionEventListenerWiring.java:16-40` | `EventType` 现有 **18** 个 `@Property` 枚举值；`SseEventHelper.EVENT_CLASSES`（`:54-72`）仅映射 **17** 项，`AGENT_WAIT` 未映射 → 多 Pod 转发时被 `SseEventCodec.fromJson`（`:29-31`）静默丢弃（属既有缺陷，见 §9.2；`TYPE_MAP` `:32-49` 为 16 项因 `REASONING_COMPLETE` 与 `REASONING_CHUNK` 共用 `SseReasoningChunkEvent` 属正常）。`SessionEventDispatcher.java:30-53` 用 `switch` 派发且含 `default -> {}`，新增一等公民 `AgentEvent` 漏写分支会静默丢失。`ExecutionContext` 无通用 `dispatch`，但已有 `WaitEventListener`（`ExecutionContext.java:88`，由 `InProcessAgentSession.java:126` 绑为 `this::dispatch`），可供 `core-ai` 团队工具镜像发射一等公民事件。`TextChunkEvent` 仅含 `sessionId`/`chunk`、无 `turnId`。 |
+| **历史、落盘与三端消费** | Server 持久化、CLI Transcript 与前端 | `core-ai-server/src/main/java/ai/core/server/domain/ChatMessage.java:9-102`<br>`core-ai-server/src/main/java/ai/core/server/session/ChatMessageService.java:243-368`<br>`core-ai-server/src/main/java/ai/core/server/web/SessionHistoryHelper.java:17-158`<br>`core-ai/src/main/java/ai/core/session/transcript/TranscriptRecorder.java:228-317`<br>`core-ai-frontend/src/api/session.ts:32-158,313-366`<br>`core-ai-frontend/src/pages/chat/Chat.tsx:964-1441`<br>`core-ai-frontend/src/pages/chat/utils.ts:36-85,213-250`<br>`core-ai-frontend/src/pages/chat/components/ChatMessagesPanel.tsx:307-314,523-549`<br>`core-ai-frontend/src/pages/chat/components/knowledgeCitations.ts:118-151`<br>`core-ai-frontend/src/pages/chat/markdownSanitizeSchema.ts:33-41`<br>`core-ai-cli/src/main/java/ai/core/cli/listener/BaseEventListener.java:39-310`<br>`core-ai-cli/src/main/java/ai/core/cli/appserver/EventBridge.java:36-158`<br>`core-ai-server/src/main/java/ai/core/server/channel/ChannelDispatcher.java:21-166`<br>`core-ai-server/src/main/java/ai/core/server/channel/ChannelEventBridge.java:17-97` | `ChatMessage.java:9-102`、`ChatMessageService.java:266-368` 与 `SessionHistoryHelper.java:32-60` 当前仅显式持久化 `thinking`/`tools`/`sandbox`/`compression`/`events(CustomEvent)`，新增一等公民 `EventType` 必须显式增补字段与映射；`TranscriptRecorder.java:228-317` 与 `EventBridge.java:36-158` 亦须显式覆写，否则 CLI/Desktop 重载丢失团队事件。前端 `Chat.tsx:964-1441` 对未知 `event.type` 静默忽略；已核实 Markdown 行内扩展点：`ChatMessagesPanel.tsx:307-314,523-549` + `knowledgeCitations.ts:118-151` 通过预处理转相对链接再由 `agentMarkdownComponents.a` 拦截渲染，无需改 `chatSanitizeSchema`。`BaseEventListener` 与 `ChannelEventBridge` 对未覆写事件走 `AgentEventListener` 默认空实现。 |
 | **会话与存储** | PG + Flyway 与会话重建 | `core-ai-server/src/main/java/ai/core/server/domain/ChatSession.java:9-68`<br>`core-ai-server/src/main/java/ai/core/server/domain/AgentStatus.java:6-9`<br>`core-ai-server/src/main/java/ai/core/server/session/PgChatSessionStore.java:22-180`<br>`core-ai-server/src/main/java/ai/core/server/session/SessionState.java:17-71`<br>`core-ai-server/src/main/java/ai/core/server/session/SessionRebuildManager.java:129-250`<br>`core-ai-server/src/main/java/ai/core/server/SessionModule.java:51-100`<br>`core-ai-server-db-migration/src/main/resources/db/migration/` | 存储已全面迁移至 PostgreSQL（`app.chat_sessions` 同步热列 + `data jsonb`）；PG 领域枚举为**无注解裸枚举**（如 `AgentStatus.java:6-9`，全仓不存在 `@DBEnumValue`）。Flyway 最新脚本为 **`V72__async_invocations_and_kafka.sql`**，下一个可用版本为 **`V73`**；模块已拆分为 `SessionModule` 等细粒度 `core-ng` Module（而非单一 `ServerModule`）。`TurnDriver`（`TurnDriver.java:16-128`）在单虚拟线程串行执行会话 Turn。 |
-| **预算与追踪** | `RunBudget`、`BudgetLedger` 与 `AgentTracer` | `core-ai/src/main/java/ai/core/agent/budget/BudgetLedger.java:12-81`<br>`core-ai/src/main/java/ai/core/agent/budget/TokenBudget.java:14-39,52-59,101-118`<br>`core-ai/src/main/java/ai/core/agent/budget/CostBudget.java:12-44,66-78`<br>`core-ai/src/main/java/ai/core/agent/budget/RunBudget.java:19-250`<br>`core-ai/src/main/java/ai/core/telemetry/AgentTracer.java:23-120`<br>`core-ai/src/main/java/ai/core/agent/AgentTurnTracing.java:14-39`<br>`core-ai/src/main/java/ai/core/flow/Flow.java:26-160` | `TokenBudget` 的 `reserveTokens` 与 `CostBudget` 的 `reserveMicros` 是显式构造参数（默认比率会被 `DEFAULT_MAX_RESERVE_TOKENS = 16_000` / `DEFAULT_MAX_RESERVE_MICROS = 500_000` 截顶），`softRemainingTokens() = remainingTokens() - reserveTokens`（`TokenBudget.java:101-103`）；`RunBudget.childScope()` 仅把 `subagentView` 置 `true`（`RunBudget.java:90-92,171`）以读取 soft 剩余，必须先显式配置预留量才生效。`BudgetLevel` 实际枚举值为 `NORMAL / CONSERVE / URGENT / FINAL / EXPIRED`。`AgentTracer` 按 OTel 嵌套 `agent.turn` / `tool` Span；`Flow` 为纯单路径递归执行（`Flow.java:134-145`），不支持并行分叉汇合。 |
+| **预算、追踪、DAG 纯核与产物/调度底座** | `RunBudget`、`AgentTracer`、`workflow.engine`、`ArtifactStaging` 与调度器 | `core-ai/src/main/java/ai/core/agent/budget/BudgetLedger.java:12-81`<br>`core-ai/src/main/java/ai/core/agent/budget/TokenBudget.java:14-39,52-59,101-118`<br>`core-ai/src/main/java/ai/core/agent/budget/CostBudget.java:12-44,66-78`<br>`core-ai/src/main/java/ai/core/agent/budget/RunBudget.java:19-250`<br>`core-ai/src/main/java/ai/core/telemetry/AgentTracer.java:23-120`<br>`core-ai/src/main/java/ai/core/workflow/engine/GraphValidator.java:19,34-36`<br>`core-ai/src/main/java/ai/core/workflow/engine/NodeFactStatus.java:10-16`<br>`core-ai/src/test/java/ai/core/workflow/engine/WorkflowEnginePurityTest.java:29-42`<br>`core-ai/src/main/java/ai/core/tool/ToolResultFileSaver.java:54-66`<br>`core-ai-server/src/main/java/ai/core/server/workflow/ArtifactStaging.java:27-154`<br>`core-ai-server/src/main/java/ai/core/server/domain/ArtifactRef.java:15-55`<br>`core-ai-server/src/main/java/ai/core/server/sandbox/StagedFile.java:4`<br>`core-ai-server/src/main/java/ai/core/server/workflow/StoreAgentRunGateway.java:102`<br>`core-ai-server/src/main/java/ai/core/server/domain/AgentRun.java:11-52`<br>`core-ai-server/src/main/java/ai/core/server/schedule/AgentScheduler.java:26-95`<br>`core-ai-server/src/main/java/ai/core/server/schedule/SessionScheduler.java:24-64` | ① `TokenBudget`/`CostBudget` 预留量须显式构造（默认截顶 `16_000` / `500_000`），`BudgetLevel` 为 `NORMAL/CONSERVE/URGENT/FINAL/EXPIRED`。② **原 `ai.core.flow` 包已于 2026-12-10 删除**（commit `0a7284ab9`）；`ai.core.workflow.engine` 12 类纯核已于同日搬入 `core-ai`（`1934b59e1` + `a2916fbb3`），`WorkflowEnginePurityTest.java:29-42` 禁 IO/server 导入及 `version`/`lease`/`session`/`approval` 字段名；**`GraphValidator.java:19` 的 `NODE_ID = [A-Za-z_][A-Za-z0-9_]*` 不允许 `-` 与数字开头**，`NodeFactStatus` 仅有 4 态。③ `ToolResultFileSaver.java:54-66` 写失败静默退回内联文本且非 sandbox 写本地相对路径；Server 侧已有 `ArtifactRef` + `ArtifactStaging`（`/tmp/inputs/<srcNodeId>/<fileName>`）+ `StagedFile` 可物化到下游 `AgentRun` sandbox（`StoreAgentRunGateway.java:102`）。④ `AgentRun.java:11-52` 无 `sessionId`/resume 字段。⑤ Server 已有 `AgentScheduler`（独立 `AgentRun`、CAS `claim`、脱离会话存活）与 `SessionScheduler`（发 `SEND_MESSAGE` 回原会话）。 |
 
 ### 3.2 未核实项显式标注
 
@@ -253,15 +254,30 @@ Team 明确划分为三层，职责不混叠：
     3. 提及格式约定（正文引用或提及团队专家时统一写作 `@handle`）；
     4. 复杂度缩放与提案规则（简单单步无需拉团；多步/有副作用任务先通过 `propose_team_plan` 提交结构化计划待用户批准；P0 支持单层顺序步骤，P1 开放 `parallel_group` 与 `depends_on`）。
 
-#### 5) 与 `Flow`（`ai.core.flow.Flow`）的边界对比（Q5）
+#### 5) 与服务端静态 `Workflow`（及已退役的 `ai.core.flow`）的边界对比（Q5，回应 R-19）
 
-| 对比维度 | `Flow`（`Flow.java:26-160`） | `AgentTeam`（本设计） |
+> **源码同步说明**：原 `ai.core.flow` 包（`Flow.java`）已于 2026-12-10 在提交 `0a7284ab9`（`refactor(flow): remove the unused ai.core.flow orchestration package`）中彻底删除，不再作为对照物。本节改与仓内当前真实运行的静态编排体系——服务端 `Workflow`（`ai.core.server.workflow`）对比，并明确两者与已搬入 `core-ai` 的 `ai.core.workflow.engine` 纯核（D9-B′）的边界。
+
+| 对比维度 | 服务端静态 `Workflow`（`WorkflowDefinitionService` / `WorkflowRunService`） | `AgentTeam`（本设计） |
 |---|---|---|
-| **拓扑定义时机** | 设计/配置期静态编排好全部节点与边 | 运行时由 Commander 根据具体 query 动态决定咨询谁、是否出 Plan、Plan DAG 长什么样 |
-| **执行形态** | 源码核实 `Flow.java:134-145` 为**单路径递归状态机**（多条出边时用 `selectNextNodeByEdgeValue` 择一跳转），无并行分叉汇合 | 支持多专家并发咨询与用户批准后的 DAG 顺序/并发/菱形依赖执行 |
-| **人类介入** | 仅支持单节点 `WAITING_FOR_USER_INPUT` 暂停 | 内置「咨询 → 提案 → 跨 Turn 持久化用户审批/打回修改 → 确定性执行」完整协作协议 |
-| **定位边界** | 固定 SOP、高频重复、低方差的自动化流水线 | 开放式复杂问题、需要动态研判与人工拍板的多专业协作 |
-| **演进关系** | **互不替代**；P2 可支持将验证成功的 Team Plan 导出为静态 Workflow 模板 | 不复用 `Flow` 引擎承载动态 Plan，避免强行扭曲单路径状态机 |
+| **拓扑定义时机** | 设计/发布期静态编排并钉死已发布版本（`WorkflowRunService.java:85-112`），节点快照内嵌于版本（`StoreAgentRunGateway.java:148-161`） | 运行时由 Commander 根据具体 query 咨询后动态产出 Plan，支持审批与退回重规划（`version + 1`） |
+| **共享底座** | 与 Team Plan 共同复用 `core-ai` 内零 IO 的 `ai.core.workflow.engine` 纯核（`Planner` / `GraphValidator` / `Frontier` / `RunState`） | 同左；但 `TeamPlanExecutor` 独立于 `WorkflowAdvancer`，可在 CLI 本地无 Server 运行（D9-B′） |
+| **人类介入与会话绑定** | 仅支持节点级 `HUMAN_INPUT` 暂停；运行事件不进入 Chat Session SSE（`WorkflowRunner.java:122,296,309`） | 强绑定会话流：内置「咨询 → 提案 → 跨 Turn 持久化审批/重规划 → 确定性执行 → 交付验收对照」完整协议 |
+| **定位边界** | 固定 SOP、高频重复、跨天周期性、低方差的自动化流水线 | 开放式复杂问题、需要动态研判、权限边界收窄与人工拍板的一次性多专业协作 |
+| **演进关系** | **互不替代**；P2 支持将验证成熟的 Team Plan 导出为静态 `Workflow` 模板承载周期性任务（见下节） | 绝不把运行时 Plan 强塞成 `WorkflowRun`（避免发布版本锁死与双 UI 割裂） |
+
+#### 6) 一次性 Plan 与周期性 / 跨天任务的判据（回应 R-18）
+
+用户实际使用 Team 时常见两类截然不同的工作：一类是「在当前对话里明确目标、审批后一次做完交付」，另一类是「每日巡检、周报汇总、跨天追踪进度的周期性任务」。两者在生命周期、记录隔离与归档行为上有本质差异，必须先划清判据再谈实现：
+
+| 判断维度 | 一次性 Plan（归属 Agent Team，P0/P1） | 周期性 / 跨天持续任务（明确移出 P0/P1，归 P2 桥接） |
+|---|---|---|
+| **触发与次数** | 当前会话内由 Commander 动态提案，审批后执行 1 次（含最多 `maxReplans=2` 次修订） | 按 Cron / Webhook / 外部事件反复执行，可能持续数周或数月 |
+| **生命周期与会话归档** | 强绑定单个 `ChatSession`；会话归档或关闭即终结 | **必须脱离原会话存活**——原对话归档后仍按计划继续执行 |
+| **运行记录与进度保留** | 单份 `app.team_plans` 记录 + `execution_state` | **每轮执行必须有独立的 Run 记录**（独立状态、耗时、产物与失败归因），并支持跨轮次对比上次巡检进度 |
+| **推荐承载底座** | `AgentTeam` + `TeamPlanExecutor`（`app.team_plans`） | **不另造一套 Team 专用定时器，亦不复用 `SessionScheduler`**（`SessionScheduler.java:61-62` 仅往原会话发 `SEND_MESSAGE`，会话归档或重建失败即丢触发）；**P2 路径**：通过「将成熟 Plan 导出为静态 `Workflow`（`WorkflowDefinitionService`）」，衔接服务端既有脱会话调度模型（参考 `AgentScheduler.java:64-95` 的 CAS `claim` + `ConcurrencyPolicy.SKIP` + 独立 Run 记录机制，在 `Workflow` 触发侧挂接 `TriggerType.SCHEDULE`，每轮生成独立 `WorkflowRun`） |
+
+**反方审视与范围收缩（R-18）**：在 P0/P1 强行把定时调度、跨天进度账本与原会话归档解耦塞进 `app.team_plans`，会直接复制一套半成品 `Workflow` + `AgentScheduler`，造成两套调度器与两套 Run 视图的维护灾难。因此 **P0/P1 明确只服务「会话内一次性 Plan」**（Commander 提示词明确告知用户「周期性定时任务暂不支持在 Team Plan 内自动循环」），P2 再做「Plan → 静态 `Workflow` 导出 + 定时触发桥接」（详见决策 **D17**）。
 
 ---
 
@@ -279,31 +295,39 @@ sequenceDiagram
     U->>S: Send user query
     S->>C: Start Turn 1 with TeamRuntimeContext
     C->>T: Tool call consult_specialist(handle, question)
-    T-->>U: SSE CUSTOM team.consultation started
-    T->>SP: Run isolated subContext and fresh Agent
+    T-->>U: SSE TEAM_CONSULTATION phase=started
+    T->>SP: Run isolated subContext on SubagentThread (SESSION policy)
     SP-->>T: Specialist answer and token usage
-    T-->>U: SSE CUSTOM team.consultation completed
+    T-->>U: SSE TEAM_CONSULTATION phase=completed
     T-->>C: Structured consultation ToolCallResult
 
-    Note over C,U: P0 includes sequential Plan proposal, approval and execution; P1 adds parallel_group and depends_on DAG
+    Note over C,U: P0 includes sequential Plan with scope, artifact check, replan and acceptance summary; P1 adds parallel_group, depends_on and write-conflict lock
 
-    C->>T: Tool call propose_team_plan(steps)
+    C->>T: Tool call propose_team_plan(steps with authorization_scope)
     T->>DB: Persist team_plans status AWAITING_APPROVAL
-    T-->>U: SSE CUSTOM team.plan_proposal with fallback card
+    T-->>U: SSE TEAM_PLAN kind=PROPOSED
     T-->>C: Return proposal_submitted
     C-->>U: Stream summary mentioning @handle and Turn 1 IDLE
 
     U->>S: POST plan decision APPROVE with plan_hash
     S->>DB: CAS AWAITING_APPROVAL to APPROVED
-    S->>T: Trigger Turn 2 deterministic PlanExecutor
-    loop P0 sequential wave (size 1) / P1 parallel DAG wave
-        T->>SP: Dispatch ready steps (P0 serial / P1 semaphore)
-        T-->>U: SSE CUSTOM team.plan_step running and completed
-        SP-->>T: Step output summary and artifacts
-        T->>DB: Update step status and checkpoint
+    S->>T: Trigger Turn 2 deterministic TeamPlanExecutor
+    loop P0 sequential wave (size 1) / P1 parallel DAG wave with ResourceLock
+        T->>T: Verify upstream StepArtifactRef readability (no silent fallback)
+        T->>SP: Dispatch isolated child AgentRun with TeamStepAuthorizationLifecycle
+        T-->>U: SSE TEAM_PLAN kind=STEP_STARTED and STEP_COMPLETED
+        alt Step calls escalate_for_replan or scope violation with ESCALATE_TO_REPLAN
+            SP-->>T: NEEDS_REPLAN(reason, discovered_facts, suggested_options)
+            T->>DB: Mark affected completed steps STALE and plan PAUSED_NEEDS_REPLAN
+            T-->>U: SSE TEAM_PLAN kind=PAUSED_NEEDS_REPLAN
+            T->>S: notifyTask wake Commander for version+1 DRAFT (never auto-redispatch)
+        else Normal step completion
+            SP-->>T: Step summary, verified artifacts and write verification evidence
+            T->>DB: Update step status and checkpoint
+        end
     end
-    T->>C: Inject aggregated step artifacts for final synthesis
-    C-->>U: Stream final answer mentioning @handle and Turn 2 COMPLETE
+    T->>C: Inject PlanAcceptancePackage and step results for final synthesis
+    C-->>U: Stream final answer with acceptance checklist, @handle and Turn 2 COMPLETE
 ```
 
 ---
@@ -321,32 +345,56 @@ sequenceDiagram
    - `teamSnapshot` 随 `ChatSession` JSONB 写入既有 `data` 列（无需额外大表关联即可重建）。
 3. **`app.team_plans`（P0，`V74__team_plans.sql`）**：持久化计划与审批权威表
    - 主键 `id VARCHAR(64)`
-   - 强类型列：`session_id`、`team_id`、`user_id`、`plan_hash VARCHAR(64)`、`version INT`、`status`（`AWAITING_APPROVAL` / `APPROVED` / `EXECUTING` / `PAUSED` / `COMPLETED` / `PARTIALLY_FAILED` / `FAILED` / `REJECTED` / `CANCELLED`）、`approved_by`、`approved_at`、`decision_comment`、`created_at`、`updated_at`
-   - 文档列：`plan_spec JSONB`（冻结后的步骤定义，P0 使用线性顺序列表，P1 直接在同一 Schema 上启用 `parallel_group` 与 `depends_on` 无需改表）、`execution_state JSONB`（每步状态、开始/结束时间、输出摘要、错误码、Artifact 引用、Token/Cost 统计）。
+   - 强类型列：`session_id`、`team_id`、`user_id`、`plan_hash VARCHAR(64)`、`version INT`、`status VARCHAR(32)`（`AWAITING_APPROVAL` / `APPROVED` / `EXECUTING` / `PAUSED` / `PAUSED_NEEDS_REPLAN` / `INTERRUPTED` / `COMPLETED` / `PARTIALLY_FAILED` / `FAILED` / `REJECTED` / `CANCELLED` / `SUPERSEDED` / `EXPIRED`；P2 交互验收可零改表启用 `AWAITING_ACCEPTANCE` / `ACCEPTED` / `RETURNED_FOR_REVISION`）、`replan_count INT NOT NULL DEFAULT 0`、`last_replan_reason VARCHAR(64)`、`superseded_by_plan_id VARCHAR(64)`、`approved_by`、`approved_at`、`decision_comment`、`created_at`、`updated_at`
+   - 文档列：`plan_spec JSONB`（冻结后的步骤定义，含 `authorization_scope`、`verify_after_write`、`carried_over_steps`、`rerun_steps`，P1 在同一 Schema 上启用 `parallel_group`、`depends_on` 与 `resource_claims`，无需改表）、`execution_state JSONB`（每步状态含 `NEEDS_REPLAN`/`STALE`/`INTERRUPTED`、开始/结束时间、输出摘要、错误码、强类型 `artifact_refs`、写后回读证据、Token/Cost 统计与 `acceptance_package`）。
+
+> **迁移影响评估（V73 / V74）**：R-13 至 R-18 及 D11/D12 新增的状态与字段全部被吸收进 `V74__team_plans.sql` 的强类型标量列（`replan_count`、`last_replan_reason`、`superseded_by_plan_id`）与 `plan_spec`/`execution_state` JSONB，**不新增第三张表，P1/P2 亦无需破坏性改表**。
 
 ---
 
-### 4.4 事件契约总览（核心决策 D3：P0–P1 复用 `EventType.CUSTOM`）
+### 4.4 事件契约总览（核心决策 D3（改）：新增一等公民 `EventType`，回应 R-19）
 
-**为什么 P0–P1 不新增一等公民 `EventType`，而是复用 `EventType.CUSTOM`（`CustomEvent`）**：
+按用户 2026-12-09 追加决策 **D3（改）**（§10.2）：**Team 事件必须作为强类型一等公民 `EventType` 建模，不复用 `EventType.CUSTOM` 字符串命名空间**；同时，正文 `@handle` 检测（`TeamMentionScanner`）**不再做成 SSE 事件**，仅作服务端内部指标与审计日志（前端本地白名单预处理为唯一显示源）。
 
-| 评判维度 | 新增一等公民 `EventType` | **复用 `EventType.CUSTOM`（用户已拍板 D3=A）** |
-|---|---|---|
-| **改动面** | 需同步改 8+ 处：`EventType`、`AgentEvent` 子类、`Sse*Event`、`AgentEventListener`、`SessionEventDispatcher`、`SseEventBridge`、`SseEventHelper`、`ChatMessage` 持久化、`Chat.tsx`、`EventBridge` | **仅新增事件载荷构造器与消费端按 `name` 分发**；通道、桥接、序列化、跨 Pod 转发全量复用 |
-| **多 Pod 滚动升级安全性** | **高风险**：核实 `SseEventCodec.java:29-31` 对未知 `EventType` 抛异常返回 `null` 静默丢事件，新旧 Pod 混部期间跨 Pod 转发会丢事件 | **100% 安全**：`EventType.CUSTOM` 已存在于老 Pod 的 `SseEventHelper.EVENT_CLASSES`（`:71`） |
-| **历史重载一致性** | 需改 `ChatMessage` 实体、历史 API DTO 与前端恢复逻辑 | **零改造自动持久化**：`ChatMessageService.java:336-343` 已自动保存 `CustomEvent`，前端 `utils.ts:77-80` 自动还原 |
-| **老客户端降级** | 老前端 `switch` 忽略；无降级展示 | 带标准 `card` 字段（`SendCustomEventTool.java:24-28`）时，老前端无需发版即可渲染通用卡片；无 `card` 时安全静默 |
-| **事件发射机制与载荷预算** | 需新增派发路径 | **严格复用既有 `CustomEventEmitter`**：团队工具与执行器统一从 `context.getCustomVariables().get(CustomEventEmitter.CONTEXT_KEY)` 取 emitter 发事件（与 `SendCustomEventTool.java:39-43` 完全同源，不另造旁路）。严格遵守 `SessionCustomEventEmitter.java:22-23` 配额上限（单事件 ≤ 256KB、单轮 ≤ 1MB）：所有 `team.*` 事件中的 `question_preview` / `summary_preview` 强制截断至 ≤ 1KB，保证单事件 < 4KB，即使 20 步计划单轮总计亦 < 80KB，不会挤占或耗尽 1MB 轮预算。 |
+#### 1) 两个一等公民事件契约（遵守 `core-ng` 禁 `Object`/`Map<String, Object>` 约束）
 
-**标准自定义事件命名空间（统一 `schema_version: 1`，均携带 `team_id`）**：
-
-| `CustomEvent.name` | 阶段 | 关键 `data` 字段（JSON 文本） | 是否附通用 `card` |
+| 一等公民 `EventType`（`@Property` 值） | Domain Event / SSE DTO（`core-ai-api`） | 核心字段（强类型列 + 受控 JSON 文本） | 承载生命周期与用途 |
 |---|---|---|---|
-| `team.consultation` | P0 | `schema_version`, `team_id`, `consultation_id`, `call_id`, `phase`（`started` / `completed` / `failed`）, `specialist_handle`, `specialist_agent_id`, `specialist_name`, `question_preview`（≤1KB）, `summary_preview`（≤1KB）, `duration_ms`, `input_tokens`, `output_tokens`, `error_code` | 否（老端自动降级显示原始 `tool_start`/`tool_result`） |
-| `team.mention` | P0 | `schema_version`, `team_id`, `mentions`: `[{handle, specialist_agent_id, display_name, consulted_in_turn, consultation_ids}]`（**已移除无来源的 `turn_id`**，改用本轮已执行的 `consultation_ids` 关联真实咨询；仅作观测与审计指标，不驱动前端渲染） | 否（纯观测指标，前端按白名单本地高亮正文 `@handle`） |
-| `team.plan_proposal` | P0（顺序）/ P1（含 DAG） | `schema_version`, `team_id`, `plan_id`, `plan_hash`, `version`, `execution_mode`（`sequential` / `dag`）, `title`, `summary`, `steps`: `[{step_id, title, specialist_handle, parallel_group?, depends_on?, acceptance_criteria}]`, `status` | **是**（提供只读步骤表 `card` 供老客户端降级查看） |
-| `team.plan_step` | P0（顺序）/ P1（含 DAG） | `schema_version`, `team_id`, `plan_id`, `step_id`, `specialist_handle`, `status`（`pending` / `running` / `completed` / `failed` / `skipped` / `cancelled`）, `duration_ms`, `summary_preview`（≤1KB）, `error_code` | 否 |
-| `team.plan_status` | P0（顺序）/ P1（含 DAG） | `schema_version`, `team_id`, `plan_id`, `status`, `completed_steps`, `total_steps`, `decision_by`, `decision_comment` | 否 |
+| `TEAM_CONSULTATION`（`team_consultation`） | `TeamConsultationEvent` / `SseTeamConsultationEvent` | `sessionId`, `teamId`, `consultationId`, `callId`, `phase`（`STARTED` / `COMPLETED` / `FAILED`）, `specialistHandle`, `specialistAgentId`, `specialistName`, `questionPreview`（≤1KB）, `summaryPreview`（≤1KB）, `durationMs`, `inputTokens`, `outputTokens`, `errorCode`, `schemaVersion`（=1） | 实时反映 Commander 咨询 Specialist 的真实执行状态；与同 `callId` 且 `toolType='team_consultation'` 的普通工具事件去重。 |
+| `TEAM_PLAN`（`team_plan`） | `TeamPlanEvent` / `SseTeamPlanEvent` | `sessionId`, `teamId`, `planId`, `planHash`, `version`, `kind`（`PROPOSED` / `APPROVED` / `REJECTED` / `STEP_STARTED` / `STEP_COMPLETED` / `STEP_FAILED` / `STEP_SKIPPED` / `STEP_NEEDS_REPLAN` / `STEP_STALE` / `STEP_INTERRUPTED` / `PAUSED` / `PAUSED_NEEDS_REPLAN` / `COMPLETED` / `PARTIALLY_FAILED` / `FAILED` / `CANCELLED`）, `executionMode`, `stepId`（可空）, `specialistHandle`（可空）, `status`, `completedSteps`, `totalSteps`, `durationMs`, `errorCode`, `summaryPreview`（≤1KB）, `payloadJson`（String：承载提案步骤清单/授权范围/验收对照等结构化 JSON，符合 `core-ng` 约束）, `schemaVersion`（=1） | 覆盖 Plan 提案、审批、逐步骤执行、`STALE`/重规划与交付验收对照全生命周期；按单事件聚合类型，避免事件枚举爆炸。 |
+
+> **为什么收敛为 2 个而不是 5 个一等公民 `EventType`**：既满足「强类型协议 + 独立表/历史结构 + 跨端明确契约」，又把新增 `EventType` 带来的 10 处链路维护面控制在最小规模。所有文本预览字段仍硬截断至 ≤ 1KB，避免膨胀 PG `chat_messages`（参考 `SessionHistoryHelper.java:18-23` 的 UAT 761MB/782MB 存储教训）。
+
+#### 2) `core-ai` 工具向一等公民事件的发射通道
+
+因为不再复用 `CustomEventEmitter`（其仅能构造 `CustomEvent`），且 `ExecutionContext` 没有通用 `dispatch` 方法，本设计**镜像仓内既有 `WaitEventListener`（`ai.core.tool.wait.WaitEventListener:1-14`、`ExecutionContext.java:88`、`InProcessAgentSession.java:126`）**：
+- 在 `core-ai` 新增函数式接口 `TeamEventListener`（`ai.core.agent.team.TeamEventListener`，方法 `void onEvent(AgentEvent event)`），挂在 `ExecutionContext.teamEventListener`；
+- `InProcessAgentSession` 初始化时调用 `context.setTeamEventListener(this::dispatch)`；
+- `ConsultSpecialistTool`、`ProposeTeamPlanTool`、`TeamPlanExecutor` 统一通过 `context.getTeamEventListener()` 发射 `TeamConsultationEvent` / `TeamPlanEvent`（无会话单测环境为 `null` 时优雅跳过），**保持 `core-ai` 零 server 依赖**。
+
+#### 3) 一等公民事件完整 10 处触点登记清单（缺一处即静默丢事件）
+
+除 §10.2 指出的 5 处主触点外，v0.3 复读源码后补齐另外 5 处漏改即静默丢事件的真实断口（完整 10 处）：
+
+| # | 触点文件（已核实路径） | 必须修改内容 | 漏改后果 |
+|---|---|---|---|
+| 1 | `core-ai-api/.../session/EventType.java` | 新增 `TEAM_CONSULTATION`、`TEAM_PLAN`（带 `@Property`） | 编译/协议缺失 |
+| 2 | `core-ai-api/.../session/` 与 `sse/` | 新增 `TeamConsultationEvent`、`TeamPlanEvent` 及 `SseTeamConsultationEvent`、`SseTeamPlanEvent` | 无法传输 |
+| 3 | `core-ai-api/.../session/AgentEventListener.java` | 新增 `default void onTeamConsultation(...)` 与 `default void onTeamPlan(...)` | 监听链不可接入 |
+| 4 | `core-ai/.../session/SessionEventDispatcher.java:30-53` + `ExecutionContext.java:88` + `InProcessAgentSession.java:126` | 绑定 `teamEventListener`；`SessionEventDispatcher.dispatch` 的 `switch` 补齐两分支 | **落入 `default -> {}` 全链路静默丢失** |
+| 5 | `core-ai-server/.../web/sse/SseEventBridge.java` | 覆写 `onTeamConsultation`、`onTeamPlan` 并 `eventPublisher.publish` | SSE 客户端完全收不到 |
+| 6 | `core-ai-server/.../messaging/SseEventHelper.java:32-49`（`TYPE_MAP`）**与** `:54-72`（`EVENT_CLASSES`） | **两张映射表同时登记**；并新增穷举单测 `EventType.values() ⊆ EVENT_CLASSES.keySet()` | **漏一处即跨 Pod 转发被 `SseEventCodec` 静默丢弃（与既有 `AGENT_WAIT` 缺陷同源）** |
+| 7 | `core-ai-server/.../domain/ChatMessage.java` + `ChatMessageService.java` + `SessionHistoryHelper.java` + `core-ai-api/.../Message.java` | `ChatMessage` 与 `Message` 显式增加 `teamConsultations` / `teamPlans`（或强类型 `teamEvents`）持久化与历史还原 | 刷新页面后全部咨询/Plan 卡片消失 |
+| 8 | `core-ai/.../session/transcript/TranscriptRecorder.java:228-317` + `TranscriptKinds` | 覆写 `onTeamConsultation`、`onTeamPlan` 写入 `.events.jsonl` | CLI/Desktop 会话重载丢失团队卡片 |
+| 9 | `core-ai-cli/.../listener/BaseEventListener.java` + `cli/appserver/EventBridge.java:36-158` | CLI 覆写渲染；`EventBridge` 透传到 Desktop | CLI 无进度输出、Desktop 收不到事件 |
+| 10 | `core-ai-frontend/src/api/session.ts` + `pages/chat/Chat.tsx` + `pages/chat/utils.ts` | 新增 TS 事件类型、`Chat.tsx` reducer 分支与 `utils.ts` 历史还原 | Web 实时流与历史页均不显示卡片 |
+
+#### 4) 滚动升级与特性开关纪律
+
+核实 `SseEventCodec.java:29-31`：旧版服务端 Pod 收到含未知 `EventType` 名称的 Redis 广播时，`EventType.valueOf(...)` 抛异常并返回 `null` 静默丢事件。因此改为一等公民事件后**必须遵守发布纪律**：
+- 服务端引入全局/租户级特性开关 `team.enabled`（默认 `false`）；
+- **先完成全部服务端 Pod 滚动升级（确认集群内 0 旧版 Pod），再开启 `team.enabled`**；
+- 老 Web 前端（`Chat.tsx:964-1441`）与老 CLI（`BaseEventListener`）对未知一等公民 `EventType` 均静默忽略不报错，普通 `tool_start`/`tool_result` 与纯文本正文照常可见。
 
 ---
 
@@ -378,24 +426,24 @@ sequenceDiagram
 
 | 优先级 | 信号来源 | 判定语义 | 误判 / 漏判情形与处置 |
 |---|---|---|---|
-| **Level 1（权威信号）** | 运行时执行 `consult_specialist` 工具，通过 `TeamRoster` 校验并启动真实 Specialist Agent | **确认发生真实咨询**，生成唯一 `consultation_id`，按真实生命周期发出 `team.consultation(started → completed/failed)` | **零误判**（只有真实调用才会触发）。**漏判可能**：模型懒得调工具而在正文里自己编造 `@specialist 认为……`；通过下方反自问自答策略治理。 |
-| **Level 2（文本信号）** | `TeamMentionScanner` 在 Commander 正文中识别到白名单 `@handle` | **仅为文本提及（Mention）**，只触发前端 `@specialist` 徽章渲染与 `team.mention` 记录，**绝不伪造咨询事件** | 不会把正文提及误报为「系统正在咨询」；同时把 `consulted_in_turn` 布尔位写入 `team.mention`，供 UI 与监控区分「已真实咨询后的引用」与「未咨询的纯提及」。 |
+| **Level 1（权威信号）** | 运行时执行 `consult_specialist` 工具，通过 `TeamRoster` 校验并启动真实 Specialist Agent | **确认发生真实咨询**，生成唯一 `consultation_id`，按真实生命周期发出 `EventType.TEAM_CONSULTATION`（`STARTED → COMPLETED/FAILED`） | **零误判**（只有真实调用才会触发）。**漏判可能**：模型懒得调工具而在正文里自己编造 `@specialist 认为……`；通过下方反自问自答策略治理。 |
+| **Level 2（文本信号）** | `TeamMentionScanner` 在 Commander 正文中识别到白名单 `@handle` | **仅为文本提及（Mention）**，只触发前端 `@specialist` 徽章渲染与服务端指标/审计记录（**不再发 SSE 事件，绝不伪造咨询事件**） | 不会把正文提及误报为「系统正在咨询」；同时把 `consulted_in_turn` 布尔位写入服务端指标与审计日志，供监控与离线评测区分「已真实咨询后的引用」与「未咨询的纯提及」。 |
 
 **防止模型「在正文里写 `@specialist` 并自问自答」的三道防线**：
 1. **Prompt 硬约束**：Commander 系统附录明确指令：「在未调用 `consult_specialist` 获取真实回复前，严禁替任何 Specialist 发言、转述或猜测其意见；仅可提及拟咨询对象或转述本轮真实工具返回的结论」。
-2. **UI 视觉严格分离**：真实咨询呈现为**带耗时、状态与可展开摘要的独立 Consultation Card**（由 `team.consultation` 驱动）；正文 `@specialist` 仅呈现为**轻量行内标签**（无「已咨询」勾选态）。用户一眼就能分辨模型有没有真正去问专家。
-3. **可观测告警（P1）**：若某轮 `team.mention` 检测到 `consulted_in_turn == false` 且文本包含引用/结论模式（供离线评测 Grader 抽检），计入 `unbacked_specialist_citation_rate` 指标，用于迭代 Prompt 或升级 Commander 模型。
+2. **UI 视觉严格分离**：真实咨询呈现为**带耗时、状态与可展开摘要的独立 Consultation Card**（由 `TEAM_CONSULTATION` 一等公民事件驱动）；正文 `@specialist` 仅呈现为**轻量行内标签**（无「已咨询」勾选态）。用户一眼就能分辨模型有没有真正去问专家。
+3. **可观测告警（P1）**：若某轮服务端 `TeamMentionScanner` 检测到 `consulted_in_turn == false` 且文本包含引用/结论模式（供离线评测 Grader 抽检），计入 `unbacked_specialist_citation_rate` 指标，用于迭代 Prompt 或升级 Commander 模型。
 
-#### 3) 咨询 SSE 事件生命周期与 `tool_start`/`tool_result` 去重（Q8）
+#### 3) 咨询 SSE 事件生命周期与 `tool_start`/`tool_result` 去重（Q8，按 D3 改更新）
 
-- **生命周期状态机与事件发射落点**：`started`（`ConsultSpecialistTool.execute` 校验 `handle` 通过、即将启动 Specialist 前）→ 终态二选一：`completed`（Specialist 返回正常输出）或 `failed`（超时、取消、超预算、Specialist 不可用或内部异常）。**保证成对闭合**（放在 `try/finally` 中，永不出现悬空 `started`）。
-- **明确发射机制（复用 `CustomEventEmitter`）**：`ConsultSpecialistTool`（以及 `ProposeTeamPlanTool`、`TeamPlanExecutor`）均位于零 server 依赖的 `core-ai` 模块，统一通过 `context.getCustomVariables().get(CustomEventEmitter.CONTEXT_KEY)` 获取会话已注入的 `CustomEventEmitter`（与 `SendCustomEventTool.java:39-43` 完全同源，不给 `ExecutionContext` 增加新的 dispatch 成员），受 `SessionCustomEventEmitter.java:22-23` 的 256KB/事件、1MB/轮配额约束，所有摘要字段强制截断至 ≤ 1KB；若运行于无会话通道的纯单元测试环境（emitter 为 null），优雅跳过事件发射而不抛错。
+- **生命周期状态机与事件发射落点**：`STARTED`（`ConsultSpecialistTool.execute` 校验 `handle` 通过、即将启动 Specialist 前）→ 终态二选一：`COMPLETED`（Specialist 返回正常输出）或 `FAILED`（超时、取消、超预算、Specialist 不可用或内部异常）。**保证成对闭合**（放在 `try/finally` 中，永不出现悬空 `STARTED`）。
+- **明确发射机制（镜像 `WaitEventListener`）**：`ConsultSpecialistTool`、`ProposeTeamPlanTool`、`TeamPlanExecutor` 均位于零 server 依赖的 `core-ai` 模块，统一通过 `context.getTeamEventListener()`（由 `InProcessAgentSession` 绑定为 `this::dispatch`，与 `WaitEventListener` `ExecutionContext.java:88` / `InProcessAgentSession.java:126` 同源）直接发射强类型一等公民事件 `TeamConsultationEvent` / `TeamPlanEvent`，不复用 `CustomEventEmitter`；预览摘要仍硬截断至 ≤ 1KB 控制存储与带宽体积；若运行于无会话通道的纯单元测试环境（listener 为 `null`），优雅跳过事件发射而不抛错。
 - **与 `tool_start` / `tool_result` 避免 UI 出现两份的精确机制**：
   1. `ConsultSpecialistTool` 将自身 `sourceType` 设为固定值 `team_consultation`（复用 `ToolCall.getSourceType()`）；
   2. `ServerPermissionLifecycle`（`:146,222`）与 `SseEventBridge`（`:94,113`）**已经原样透传** `toolType` 到 `SseToolStartEvent` 与 `SseToolResultEvent`；
-  3. 同步发射的 `CustomEvent(name = 'team.consultation')` 携带相同的 `callId`；
-  4. **新版客户端（Web / Desktop / CLI）渲染规则**：当收到 `tool_type === 'team_consultation'` 的 `tool_start` / `tool_result` 时，不渲染通用工具折叠块，统一由关联同 `callId` 的 `team.consultation` 渲染专属「咨询专家卡片」；
-  5. **老版客户端降级规则**：不认识 `team.consultation`，自动忽略该自定义事件，同时正常渲染通用 `tool_start` / `tool_result`，用户依然能看到发生了调用，绝不白屏也绝不双份展示！
+  3. 同步发射的一等公民 `TeamConsultationEvent`（`EventType.TEAM_CONSULTATION`）携带相同的 `callId`；
+  4. **新版客户端（Web / Desktop / CLI）渲染规则**：当收到 `tool_type === 'team_consultation'` 的 `tool_start` / `tool_result` 时，不渲染通用工具折叠块，统一由关联同 `callId` 的 `TEAM_CONSULTATION` 事件渲染专属「咨询专家卡片」；
+  5. **老版客户端降级规则**：不认识 `team_consultation` 事件类型，自动静默忽略，同时正常渲染通用 `tool_start` / `tool_result`，用户依然能看到发生了调用，绝不白屏也绝不双份展示！
 
 #### 4) 嵌套咨询、深度上限、循环检测与预算传播（Q9）
 
@@ -411,9 +459,10 @@ sequenceDiagram
 
 基于 §3.1 源码核实，得出四条硬约束：
 1. **Session Turn 串行假设保持不变**：`TurnDriver`（`TurnDriver.java:32-68`）继续串行执行 Commander 的每个 Turn；并发发生在 **Commander 单次 Turn 内部**（一次发出多个 `consult_specialist` 工具调用）或 **Plan 执行器阶段**，绝不打破 `InProcessAgentSession` 的单活 Turn 不变量。
-2. **严禁并发复用同一 `Agent` 实例**：`Agent` / `Node` 持有非线程安全 `nodeMessages`（`Node.java:58`）与 `lastLLMSpanContext`（`Agent.java:76`）。因此：
-   - 咨询阶段每个 `consult_specialist` 默认构建**独立 `FRESH` Specialist 实例**（仅按需懒初始化工具，咨询结束释放），天然线程安全且上下文零污染；
-   - 若 P1 支持同会话跨轮续聊同一 Specialist（类似 `SubagentThread`），必须沿用 `SubagentThread.tryStart()` CAS 门控（`SubagentThread.java:119-121`），对同一 `handle` 的并发调用强制串行排队或拒绝，不同 `handle` 之间自由并发。
+2. **Specialist 会话模型与线程安全（落地 D10 推荐 A）**：`Agent` / `Node` 持有非线程安全 `nodeMessages`（`Node.java:58`）与 `lastLLMSpanContext`（`Agent.java:76`），严禁并发操作同一 `Agent` 实例。本设计将两条路径明确分离：
+   - **咨询路径（Consultation）走 `SubagentThread`（`ContextPolicy.SESSION`）**：同一会话内每个 `specialist_handle` 对应一条带标识的 `SubagentThread`（支持多轮连续追问同一专家），复用 `SubagentThread.tryStart()` CAS 门控（`SubagentThread.java:119-121`）确保对**同一 `handle` 的并发调用强制串行排队或返回 `SPECIALIST_BUSY`，不同 `handle` 之间自由并发**；为防上下文无限膨胀，增设线程级 token 硬上限（默认 `maxConsultationThreadTokens = 32_000`）与显式 reset 语义（`consult_specialist` 支持可选 `reset_thread: true`，或超限时自动归档并开启新线程）。
+   - **必须明示的服务端持久化现状（源码实读核实）**：`SubAgentAssembler.java:245-246` 调用 `persistenceProviders.getDefaultPersistenceProvider()`，而 `AgentBootstrap.java:89-108` 从未调用 `setDefaultPersistenceProviderType(...)`，导致 `PersistenceProviders.java:18-20` 恒返回 **`null`**；进而 `SubagentThreadRegistry.java:108-228` 的 `persist` / `persistAll` / `evictIfNeeded` / `ensureIndexLoaded` 全为 no-op。**真实后果**：服务端当前 `SubagentThread` **仅在同 Pod 存活内存中续聊**，一旦 Pod 重启或经 `SessionRebuildManager` 重建会话，Specialist 咨询子线程上下文归零（Commander 侧聊天历史与工具摘要仍在，仅 Specialist 内部线程记忆重置）。P0 显式声明此边界、不伪装跨重启持久；P1 视业务需要再补服务端 PG `PersistenceProvider` 实现。
+   - **Plan 执行路径（Execution）每次新起隔离运行体**：每个 Plan 步骤在 Server 端作为独立 child `AgentRun` 启动（复刻 `StoreAgentRunGateway.java:102` 模式），在 CLI 本地模式作为独立 `FRESH` `Agent` 实例运行；绝不复用会话 `SubagentThread`，彻底与用户新消息串行 Turn 解耦，步骤间严格靠经验证的 Step Artifact 串联（对齐 D10 与 D12-A）。
 3. **严禁复用 `ToolOrchestration` 现有的 fail-fast 并发组**：核实 `ToolOrchestration.java:139,172` 中 `errored` 是 `runBatchConcurrently` 全批共享的局部 `AtomicBoolean`，只要同组有一个工具失败，其余工具即被 `Skipped`。若 Commander 同时咨询 `@db-expert` 和 `@sec-expert`，`@db-expert` 超时不该导致 `@sec-expert` 被强行跳过！
    - **最小改法落点**：在 `ToolCall`（`ToolCall.java:319-355`）新增 `private Boolean failFast = Boolean.TRUE;`、`public boolean isFailFast()` 及 `Builder.failFast(Boolean)`（默认 `true`，零影响全部既有工具）；`ConsultSpecialistTool.Builder.build()` 显式设 `.failFast(Boolean.FALSE)`；`ToolOrchestration.runBatchConcurrently`（`:137-189`）在派发前计算 `boolean batchFailFast = batch.stream().map(this::resolveTool).allMatch(t -> t == null || t.isFailFast());`，当 `batchFailFast == false` 时跳过 `errored.get()` 短路检查与 `errored.set(true)` 置位，并按 `TeamPolicy.maxParallelConsultations`（默认 3、上限 ≤ 5）控制并发度。
 4. **独立 `ExecutionContext` 与 OTel Context 传播**：并发子线程中须像 `ToolOrchestration.java:163,171` 一样捕获并 `makeCurrent()` 父 OTel `Context`，确保每个并发 Specialist 的 Span 正确挂在 Commander 触发它的 LLM Span 之下。
@@ -430,7 +479,7 @@ sequenceDiagram
 
 | 维度 | 方案 A：纯提示词约定 + 前端正则渲染 | **方案 B（推荐）：提示词规范 + 前端本地白名单渲染 + 服务端旁路纯观测指标** | 方案 C：结构化工具调用，正文只做展示 |
 |---|---|---|---|
-| **职责与一致性口径（单一渲染源）** | 仅前端渲染，无服务端观测 | **明确口径（不承诺两端逐字符共享同一规则）**：**前端本地白名单渲染是 UI 唯一显示源**（复用已核实的 `ChatMessagesPanel.tsx:307-314,523-549` Markdown 预处理扩展点，流式与历史重载同构）；服务端 `TeamMentionScanner` 产出的 `team.mention` **降级为纯观测与审计指标**（统计提及频次与 `consulted_in_turn`，不驱动前端高亮，允许极端边角与前端存在轻微差异） | 强迫模型每次提名字都调工具，严重打断流畅写作并增加无谓延迟 |
+| **职责与一致性口径（单一渲染源）** | 仅前端渲染，无服务端观测 | **明确口径（不承诺两端逐字符共享同一规则）**：**前端本地白名单渲染是 UI 唯一显示源**（复用已核实的 `ChatMessagesPanel.tsx:307-314,523-549` Markdown 预处理扩展点，流式与历史重载同构）；服务端 `TeamMentionScanner` **仅产出内部指标与审计日志（不发 SSE 事件）**，用于统计提及频次与 `consulted_in_turn`，不驱动前端高亮，允许极端边角与前端存在轻微差异 | 强迫模型每次提名字都调工具，严重打断流畅写作并增加无谓延迟 |
 | **流式体验** | 好（无额外服务端延迟） | **极好**：前端流式与完结均即时高亮，`text_chunk` 零延迟透传 | 差：正文被拆碎 |
 | **可观测性与防自问自答** | 无法在服务端统计正文提及率与未咨询引用率 | **强**：服务端记录 `mentions[].consulted_in_turn` 与 `consultation_ids`，支撑防自问自答监控与离线评测 | 强但侵入正文体验 |
 | **向后兼容** | 好（老端看到纯文本 `@handle`） | **极好**：老端照常看到可读的 `@handle`，新端渲染高亮徽章 + 悬浮展示专家角色与是否已咨询 | 差（老端看到怪异工具调用） |
@@ -443,10 +492,10 @@ sequenceDiagram
 - `core-ai-frontend/src/pages/chat/components/ChatMessagesPanel.tsx:307-314` 使用 `ReactMarkdown` 渲染 Agent 正文，并在入参前通过纯文本预处理函数 `linkifyKnowledgeCitations`（`knowledgeCitations.ts:118-151`）把知识库引用转为相对链接 `/knowledge/...`，再由 `agentMarkdownComponents.a`（`ChatMessagesPanel.tsx:523-549`）拦截渲染为内联交互徽章（相对路径天然通过 `rehypeSanitize` 默认白名单，无需改 `chatSanitizeSchema`）。
 - **本设计直接复用同一模式**：新增 `linkifyTeamMentions(markdown, teamRoster)` 预处理函数，在跳过围栏代码块、行内反引号代码、URL、邮箱与已有 Markdown 链接目标的前提下，将命中会话 `teamRoster` 白名单的 `@handle` 转为 `[@handle](/team-member/<handle>)`；再在 `agentMarkdownComponents.a` 中拦截 `/team-member/` 前缀渲染交互式 Specialist 徽章。因为前端在流式阶段本就是将 `text_chunk` 累积到 `TextSegment.content` 后整体重渲染（`Chat.tsx:965-1002`），chunk 切碎的 `@sec` + `urity-rev` + `iewer` 在拼齐的瞬间即自动高亮，零缓冲卡顿、流式与历史重载完全同构！
 
-**服务端纯观测扫描器 `TeamMentionScanner`（不参与前端渲染，不阻断 `text_chunk`）**：
-1. 挂于 `InProcessAgentSession` 内的文本块观测路径（复用 `CustomEventEmitter` 在本轮结束前发射 `team.mention`），其状态与本轮已执行的 `consultation_ids` 集合在 `InProcessAgentSession.finishTurn()`（`InProcessAgentSession.java:284-300`）统一重置；
+**服务端纯观测扫描器 `TeamMentionScanner`（不发 SSE 事件、不参与前端渲染、不阻断 `text_chunk`）**：
+1. 挂于 `InProcessAgentSession` 内的文本块观测路径，在本轮 `InProcessAgentSession.finishTurn()`（`InProcessAgentSession.java:284-300`）汇总输出结构化审计日志与观测指标（`team.mentions.total`、`unbacked_specialist_citation_rate`）并重置扫描器状态及本轮 `consultation_ids` 集合；按 **D3（改）**，不再发射 `team.mention` SSE 事件，节省传输与存储开销；
 2. 维护轻量词法状态（`inFencedCodeBlock` / `inInlineCode` / `inUrlToken` / `atLineStart`）与最大长度为 `maxHandleLength + 2` 的滑动窗口缓冲 `pendingBuffer`，跨 chunk 识别封闭白名单中的 `@handle`；
-3. **移除无来源的 `turn_id`**：因 `TextChunkEvent.java:9-29` 仅含 `sessionId` + `chunk` 且 `TurnCompleteEvent.turnId` 对 Web/CLI 客户端常为 `null`（`TurnCompleteEvent.java:51`），`team.mention.data` 不携带 `turn_id`，改为关联本轮已发生的 `consultation_ids`（`List<String>`）与布尔值 `consulted_in_turn`，服务于可观测性与反自问自答审计。
+3. **不依赖无来源的 `turn_id`**：因 `TextChunkEvent.java:9-29` 仅含 `sessionId` + `chunk` 且 `TurnCompleteEvent.turnId` 对 Web/CLI 客户端常为 `null`（`TurnCompleteEvent.java:51`），审计记录仅关联本轮已发生的 `consultation_ids`（`List<String>`）与布尔值 `consulted_in_turn`，服务于反自问自答监控与离线评测。
 - **CLI 流式渲染说明**：终端按流式输出无法回改已打印字符，CLI 侧若需 ANSI 高亮，在 `OutputPanel` 局部遇到 `@` 时最多缓冲 `maxHandleLength + 1` 字符（遇空白/标点/非白名单前缀立即 flush），单次延迟 < 100ms 且对不以 `@` 开头的普通文本零延迟。
 
 #### 3) 误判与防假阳性判定规则（Q13）
@@ -469,7 +518,7 @@ sequenceDiagram
 | **统一术语** | **User Direct Mention**（用户定向指令） | **Assistant Specialist Mention**（正文专家提及） |
 | **作用方向** | User → Runtime（入站路由） | Commander Assistant → Client UI（出站展示与审计） |
 | **匹配范围** | 仅用户消息首字符 `^@handle\s+...` | Assistant 正文任意合法边界位置 |
-| **触发效果** | 路由/定向意图 | 纯展示高亮 + `team.mention` 事件，**零执行副作用** |
+| **触发效果** | 路由/定向意图 | 纯展示高亮 + 服务端内部指标/审计记录，**零执行副作用、不发 SSE** |
 | **在 Team 会话中的协同** | 在 Team 会话中，为避免 `Agent.isAtMention` 误去查 CLI 的 `AgentProfileRegistry` 并伪造 `task` 调用：**当会话绑定了 Team 时，禁用 `SyntheticMessageFactory` 伪造 `task` 路径**；若用户在句首写 `@specialist_handle <问题>`，将其保留为正常用户消息送给 Commander，并附加轻量意图提示（告知 Commander 用户显式点名优先咨询该 Specialist），始终保持 Commander 汇总与审批闭环不旁路（见决策 D5）。 | 始终由 `TeamMentionScanner` 识别并供 UI 高亮。 |
 
 ---
@@ -485,16 +534,17 @@ sequenceDiagram
 2. 模型生成可靠性更高：LLM 生成扁平数组 `[{step_id, specialist, instruction, depends_on}]` 的 Schema 遵循率远高于深层递归嵌套 JSON。
 
 **Plan 核心字段（P0 单层顺序与 P1 并发 DAG 共用同一 Schema）**：
-- 顶层：`plan_id`、`version`、`plan_hash`（canonical JSON SHA-256）、`execution_mode`（P0 固定 `sequential`，P1 支持 `dag`）、`title`、`goal_summary`、`steps[]`、`max_parallelism`（P0 固定 1，P1 受团队策略上限钳制）；
-- 单步 `TeamPlanStep`：`step_id`（如 `s1`、`s2`）、`title`、`specialist`（团队 `handle` 或 `commander`）、`instruction`（清晰自包含指令）、`parallel_group`（P1 可选波次标识；P0 恒为每步独占单成员组）、`depends_on`（`List<String>`；P0 按声明顺序隐式链式依赖 `s_{i}` 依赖 `s_{i-1}`，拒绝非顺序复杂边；P1 全面放开显式 DAG 依赖）、`acceptance_criteria`（明确验收条件，回应 MAST A1 的验证缺失问题）、`on_failure`（`FAIL_BRANCH` / `CONTINUE_BEST_EFFORT`，默认 `FAIL_BRANCH`）、`status`（`PENDING` / `RUNNING` / `COMPLETED` / `FAILED` / `SKIPPED` / `CANCELLED`）。
+- 顶层：`plan_id`、`version`、`plan_hash`（canonical JSON SHA-256，覆盖全部步骤、授权范围、资源声明及 `carried_over_steps` / `rerun_steps`）、`execution_mode`（P0 固定 `sequential`，P1 支持 `dag`）、`title`、`goal_summary`、`steps[]`、`max_parallelism`（P0 固定 1，P1 受团队策略上限钳制）、`replan_count`（上限 `maxReplans=2`）、`last_replan_reason`、`superseded_by_plan_id`、`carried_over_steps[]`、`rerun_steps[]`（R-15 修订版重规划显式声明）；
+- 单步 `TeamPlanStep`：`step_id`（如 `s1`、`step_1`）、`title`、`specialist`（团队 `handle` 或 `commander`）、`instruction`（清晰自包含指令）、`authorization_scope`（`StepAuthorizationScope`，R-13 必填受控授权范围，默认 `READ_ONLY`）、`resource_claims`（P1 可选 `List<StepResourceClaim>`，R-17 并发写冲突声明）、`verify_after_write`（布尔，R-14 写配置/状态类步骤要求写后回读）、`parallel_group`（P1 可选波次标识；P0 恒为每步独占单成员组）、`depends_on`（`List<String>`；P0 按声明顺序隐式链式依赖 `s_{i}` 依赖 `s_{i-1}`，拒绝非顺序复杂边；P1 全面放开显式 DAG 依赖）、`acceptance_criteria`（明确验收条件，回应 MAST A1 与 R-16）、`on_failure`（三值枚举：`FAIL_BRANCH` / `CONTINUE_BEST_EFFORT` / `ESCALATE_TO_REPLAN`，默认 `FAIL_BRANCH`，落地 D11）、`status`（`PENDING` / `RUNNING` / `COMPLETED` / `FAILED` / `SKIPPED` / `CANCELLED` / `NEEDS_REPLAN` / `STALE` / `INTERRUPTED`——其中 `CANCELLED`/`NEEDS_REPLAN`/`STALE`/`INTERRUPTED` 留在 Plan 层不进入 `NodeFactStatus`）。
 
 **强制不变量（`propose_team_plan` 校验不通过则当场返回错误让 Commander 修正，绝不推给用户审批）**：
 1. `steps` 非空且数量 `1 <= steps.size() <= maxPlanSteps`（默认 20）；
-2. `step_id` 满足 `^[a-zA-Z0-9_-]{1,32}$` 且在 Plan 内全局唯一；
+2. `step_id` 满足 **`^[A-Za-z_][A-Za-z0-9_]{0,31}$`** 且在 Plan 内全局唯一（与 `ai.core.workflow.engine.GraphValidator.java:19` 的 `NODE_ID` 严格一致，禁止连字符 `-` 或数字开头，详见 §9.3）；
 3. `depends_on` 中每个 ID 均存在于本 Plan 的 `steps` 且不含自环；
-4. Kahn 算法拓扑排序验证**严格无环（DAG）**；
+4. 委托 `ai.core.workflow.engine.GraphValidator` 验证**严格无环（DAG）**（多根时由校验器合成 `__plan_root__` 满足单入口不变量）；
 5. 每个 `specialist` 必须是当前 Team Roster 中的可用成员 `handle`（或显式 `commander`）；
-6. 审批通过后 `plan_spec` 不可原地修改（修改必须生成 `version + 1` 并重新进入 `AWAITING_APPROVAL`）。
+6. 每个步骤的 `authorization_scope` 合法且 `allowed_tool_names` 为目标 Specialist 可用工具子集（R-13）；若属 `version > 1` 的重规划修订版，不得把 `STALE` 步骤静默纳入 `carried_over_steps`（R-15）；
+7. 审批通过后 `plan_spec`（含 `authorization_scope`、`resource_claims` 与 `carried_over_steps`/`rerun_steps`）冻结于 `plan_hash` 不可原地修改，任何修改必须生成 `version + 1` 并重新进入 `AWAITING_APPROVAL`。
 
 #### 2) 与现有 `write_todos` / `PlanUpdateLifecycle` 的关系（Q16）
 
@@ -503,24 +553,60 @@ sequenceDiagram
 **明确边界与统一方案**：
 1. **Team 会话中从 Commander 工具集自动排除 `write_todos` 与 `task_create/update`**（利用 `ToolRegistry.excludeTools` 既有能力，见 `TaskTool.java:80`），避免模型认知分裂；
 2. **单一真相源**：`app.team_plans` 是 Team 计划的唯一权威状态；
-3. **UI 单一展示位与旧端投影**：新前端按 `team.plan_proposal` / `team.plan_step` 渲染结构化 DAG 计划卡片与进度条；为了兼容未升级的 CLI 进度条，运行时可在每步状态变化时**单向投影**一份只读 `PlanUpdateEvent`（将 `step.title + (@handle)` 映射为 `TodoItem`），反向绝不回写。
+3. **UI 单一展示位与旧端投影**：新前端按一等公民事件 `EventType.TEAM_PLAN` 渲染结构化 Plan 卡片与进度条；为了兼容未升级的 CLI 进度条，运行时可在每步状态变化时**单向投影**一份只读 `PlanUpdateEvent`（将 `step.title + (@handle)` 映射为 `TodoItem`），反向绝不回写。
 
 #### 3) 用户审批机制设计（Q17）
 
-基于 §3.1 核实的 `PermissionGate` 四大硬伤（`autoApproveAll=true` 跳过、`DENY` 强杀整轮 Turn、内存 300s 超时且重启丢失、接口缺少 owner 校验），**坚决不复用 `PermissionGate` 做 Plan 审批**，改为**持久化跨 Turn 提案审批（Proposal Approval Gate）**：
+基于 §3.1 核实的 `PermissionGate` 五大硬伤（`autoApproveAll=true` 跳过、`isSubagent()` 跳过、`DENY` 强杀整轮 Turn、内存 300s 超时且重启丢失、接口缺少 owner 校验），**坚决不复用 `PermissionGate` 做 Plan 审批**，改为**持久化跨 Turn 提案审批（Proposal Approval Gate）**：
 
-1. **提交流程**：Commander 调用 `propose_team_plan` → 校验 DAG 不变量 → 写入 PG `app.team_plans`（状态 `AWAITING_APPROVAL`，同一会话若已有未审批旧提案则自动将旧提案置为 `SUPERSEDED`）→ 发射 `team.plan_proposal`（附通用 `card`）→ 工具返回 `PROPOSAL_AWAITING_USER_APPROVAL` 并设为提示 Commander 简洁呈现摘要并**结束本 Turn（会话回到 IDLE）**。
+1. **提交流程**：Commander 调用 `propose_team_plan` → 校验 DAG、授权范围、资源冲突与 `STALE` 不变量 → 写入 PG `app.team_plans`（状态 `AWAITING_APPROVAL`，同一会话若已有未审批旧提案则自动将旧提案置为 `SUPERSEDED`）→ 经 `TeamEventListener` 发射 `EventType.TEAM_PLAN(kind=PROPOSED)` → 工具返回 `PROPOSAL_AWAITING_USER_APPROVAL` 并提示 Commander 简洁呈现摘要（含每步授权范围）并**结束本 Turn（会话回到 IDLE）**。
 2. **审批端点与并发/权限安全**：
    - 新增 `POST /api/sessions/{sessionId}/team/plans/{planId}/decision`，请求体：`{decision: 'APPROVE' | 'REJECT', plan_hash, comment?}`；
    - **归属者强校验（多端防越权）**：服务端首先执行 `readableSessionMeta(sessionId, userId, true)`（复用 `AgentSessionWebServiceImpl.java:254-267`），强制要求 `AuthContext.userId` 等于 `meta.userId`；非会话所有者一律返回 `403 Forbidden`；
-   - **幂等与防并发双批**：PG 条件更新 `UPDATE app.team_plans SET status = ?, approved_by = ?, approved_at = now() WHERE id = ? AND session_id = ? AND status = 'AWAITING_APPROVAL' AND plan_hash = ?`；多端同时点击只有 1 次受影响行数为 1，其余返回 `409 Conflict`（或幂等提示已处理）。
+   - **幂等与防并发双批**：PG 条件更新 `UPDATE app.team_plans SET status = ?, approved_by = ?, approved_at = now() WHERE id = ? AND session_id = ? AND status = 'AWAITING_APPROVAL' AND plan_hash = ?`；多端同时点击只有 1 次受影响行数为 1，其余返回 `409 Conflict`；审批后任何对步骤指令或 `authorization_scope` 的修改都会使 `plan_hash` 失效并返回 `409`，强制走 `version + 1` 重审。
 3. **审批粒度**：
-   - P0/P1 默认采用**整份 Plan 一次性审批**（最符合用户原文语义与低打扰体验）；
-   - 若某 Specialist 内部触发平台高危工具，该工具仍服从自身权限策略；
+   - P0/P1 默认采用**整份 Plan 一次性审批**（同时批准「步骤清单 + 每步 `authorization_scope` 授权上限」）；
    - P2 可按需在 Plan 级别提供「批准全部 / 单步审批模式」选项。
 4. **超时与进程重启处理**：
-   - **进程重启 / Pod 漂移**：因审批状态落库 PG 且当前 Turn 已正常结束，重启后用户打开会话从 `GET /api/sessions/{sessionId}/team/plans/active` 或历史事件即可看到待审批卡片，点击「批准」后由 `SessionRebuildManager` 自动重建会话并拉起执行，**零状态丢失**；
+   - **进程重启 / Pod 漂移**：因审批状态落库 PG 且当前 Turn 已正常结束，重启后用户打开会话从 `GET /api/sessions/{sessionId}/team/plans/active` 或历史消息即可看到待审批卡片，点击「批准」后由 `SessionRebuildManager` 自动重建会话并拉起执行，**零状态丢失**；
    - **审批过期**：默认 24 小时未响应由后台清理或读时标记 `EXPIRED`（可配），不长时间阻塞任何线程；若用户在未点按钮的情况下直接发消息说「把第 2 步改一下」，Commander 读取到存在 `AWAITING_APPROVAL` 提案，自动重新生成 `version + 1` 提案替换旧提案。
+
+#### 4) 步骤级授权边界机制（机制级设计，回应 R-13）
+
+审批只批准「步骤集合」而不收敛「每步能做到哪一步」，会导致执行边界完全由 Specialist 自身 `AgentDefinition` 决定（用户批了只读核查，专家却直接写文件或推 PR）。与 D2「委派必须写进系统而非提示词」同源，授权边界必须由**权限层**强制收窄，绝不能只写进 prompt：
+
+1. **状态、不变量与迁移影响**：
+   - 在 `TeamPlanStep` 上增加受控强类型字段 `StepAuthorizationScope`（**禁止自由文本**），随 `plan_spec JSONB` 冻结进 `plan_hash`（V74 零新增表）：
+     - `permission_mode`（封闭 3 枚举，默认 `READ_ONLY`）：`READ_ONLY`（仅只读检索/查询工具）、`WORKSPACE_WRITE`（允许工作区读写与本地测试，禁止外部系统副作用）、`EXTERNAL_ACTION`（允许调用显式白名单内的外部写工具）；
+     - `allowed_tool_names`（可选 `List<String>`）：进一步收窄为 Specialist 既有工具集的显式子集；
+     - `forbidden_actions`（封闭 5 枚举集）：`GIT_PUSH`、`MERGE_PR`、`DEPLOY_RELEASE`、`DELETE_EXTERNAL_DATA`、`SEND_EXTERNAL_MESSAGE`；
+     - `allowed_resource_prefixes`（**P1 启用**，受控前缀列表，如 `repo:core-ai/docs/`、`dataset:sales_*`）。
+   - **冻结不变量**：任何放宽或修改 `authorization_scope` 的行为都必须产生 `version + 1` 新提案并经用户重新批准，原 `plan_hash` 立即失效。
+2. **谁执行、在哪执行（模块边界与源码落点）**：
+   - 全部落于 `core-ai` 的 `ai.core.agent.team.plan`（满足 CLI 本地执行 D9，且零触碰 `ai.core.workflow.engine` 纯核）。
+   - **为什么不能依赖 `ServerPermissionLifecycle`**：实读核实 `ServerPermissionLifecycle.java:179-180` 不仅对 `autoApproveAll=true` 放行，更对 **`executionContext.isSubagent()` 无条件返回 `true`**（哪怕 CLI 关掉 `autoApproveAll` 也不查 `permissionStore`）。因此必须设立**两道不可旁路的独立权限层**：
+     - **第一道（装配期收窄，`TeamStepToolFilter`）**：构建步骤 Specialist 的 `ToolRegistry` 时，按 `permission_mode`、`allowed_tool_names` 与 `forbidden_actions` 直接剔除超范围工具（例如 `READ_ONLY` 根本不装配 `write_file`/`edit_file`/`run_command` 写工具或非只读 MCP 工具，从源头杜绝调用）；
+     - **第二道（执行期门禁，`TeamStepAuthorizationLifecycle extends AbstractLifecycle`）**：直接挂在步骤 Specialist 的 `Agent` 生命周期链上，在 `beforeTool(FunctionCall, ExecutionContext)` 中对工具名、命令动词与目标资源参数做确定性复核（例如拦截通过 shell/通用工具试图执行的 `git push` 或越界路径写），**无条件不跳过 `isSubagent()` 与 `autoApproveAll`**。实读确认 `ToolOrchestration.java:118-120` 在 `runBatchConcurrently` 前串行跑完同批全部 `beforeTool`，保证越界调用在批内任意工具执行前被截断。
+3. **失败与越界语义**：
+   - `TeamStepAuthorizationLifecycle.beforeTool` 检测到越界时，抛出专用受检/运行期异常 `StepScopeViolationException(stepId, toolName, target, allowedScope)`（**不抛 `ToolCallDeniedException`**，防止在 `InProcessAgentSession.java:236-241` 误杀整条 Commander 会话 Turn）；
+   - `TeamPlanExecutor` 捕获 `StepScopeViolationException`，写入审计事件与结构化错误码 `STEP_SCOPE_VIOLATION`：若该步 `on_failure == ESCALATE_TO_REPLAN` 则置 `NEEDS_REPLAN` 并携带 `reason = SCOPE_INSUFFICIENT` 唤醒 Commander 起草放权修订提案；否则直接置 `FAILED`，**严禁静默降级或绕过放行**。
+4. **可验收判据**：写入 §8.2 P0（`READ_ONLY` 步骤尝试写文件/执行被禁动作时被双层权限拦截并落盘 `STEP_SCOPE_VIOLATION`；审批后篡改步骤 `authorization_scope` 导致 `plan_hash` 校验失败返回 `409`）。
+5. **反方与范围收缩**：若在 P0 引入复杂正则/表达式 ACL 语言（如给每个 API 参数写自定义策略），模型生成合法 Plan 的失败率会显著上升，用户审阅成本也过高；因此 **P0 严格收缩为「3 档 `permission_mode` + 5 项封闭 `forbidden_actions` + 可选工具白名单」**，细粒度 `allowed_resource_prefixes` 延至 P1（详见决策 **D13**）。
+
+#### 5) 结果交付后的验收阶段（机制级设计，回应 R-16）
+
+事前批准 Plan ≠ 事后验收结果；仅靠 §5.5-1 的「如实报告失败」无法回答「每条 `acceptance_criteria` 到底有没有证据支撑、哪些项尚未验证」。
+
+1. **状态、不变量与分期切分**：
+   - 定义确定性数据结构 `PlanAcceptancePackage`（落库于 V74 `app.team_plans.execution_state.acceptance_package`，无需新表）：包含 `planId`、`version`、`criteriaResults[]`（`{stepId, criterion, status: VERIFIED | UNVERIFIED | FAILED, evidenceRefs[], note}`）与显式 `unverifiedItems[]`。
+   - **不变量**：任何声明了 `acceptance_criteria` 却缺少对应产物/回读/测试证据的步骤，**只能标为 `UNVERIFIED`（绝不默认标为 `VERIFIED`）**；处于 `FAILED`/`SKIPPED`/`STALE`/`INTERRUPTED` 的步骤强制落入 `FAILED` 或 `UNVERIFIED`。
+   - **分期边界（写入 §8.1 与决策 D15）**：
+     - **P0（非阻塞结构化验收对照）**：所有可运行步骤终结后，`PlanAcceptanceBuilder` 确定性生成 `PlanAcceptancePackage` 注入 Commander 汇总上下文，**强制 Commander 最终回复包含「验收对照与未验证项清单」**，并随 `EventType.TEAM_PLAN(kind=COMPLETED/PARTIALLY_FAILED)` 的 `payloadJson` 下发前端展示；不额外插入阻塞态；
+     - **P1 尾 / P2（完整交互式逐项验收状态机）**：在 `app.team_plans.status` 启用 `AWAITING_ACCEPTANCE` → `ACCEPTED` / `RETURNED_FOR_REVISION`（复用 V74 `status VARCHAR(32)` 零改表），允许用户逐条接受或退回指定 `step_ids` 触发 `version + 1` 重规划或单步重跑。
+2. **谁执行、在哪执行**：`PlanAcceptanceBuilder` 位于 `core-ai` 的 `ai.core.agent.team.plan`（纯确定性汇总，CLI 与 Server 共用）；P1 尾/P2 的交互式验收端点 `POST /api/sessions/{sessionId}/team/plans/{planId}/acceptance` 落于 `core-ai-server` 的 `TeamPlanWebServiceImpl`，强制复用 `readableSessionMeta(sessionId, userId, true)` 校验仅限会话所有者。
+3. **失败与越界语义**：非会话所有者调用验收端点返 `403 Forbidden`；退回不存在的 `step_id` 返 `400`；退回动作不自动静默重跑带副作用步骤，而是复用 replan 状态机产出修订提案经用户确认。
+4. **可验收判据**：写入 §8.2 P0（构造缺少证据的步骤 → `PlanAcceptancePackage.unverifiedItems` 非空，前端与 Commander 汇总均显式展示未验证项）与 P2（交互式退回指定步骤进入修订闭环）。
+5. **反方与收缩**：对简单 2–3 步顺序任务强插「事前审批 + 事后点击确认验收」两道阻塞门会明显增加交互摩擦；因此 **P0 收缩为「非阻塞强制结构化验收对照 + 未验证项清单」**，把阻塞式 `AWAITING_ACCEPTANCE` 留给复杂交付场景的 P1 尾/P2（见决策 **D15**）。
 
 ---
 
@@ -532,29 +618,40 @@ sequenceDiagram
 
 **执行器落点与引擎复用（D9 已拍板，2026-12-09，见 §10.4）**：`TeamPlanExecutor` 位于 `ai.core.agent.team.plan`（`core-ai` 模块内）。选择该落点的直接原因：用户要求 **Plan 执行必须能在 CLI 本地跑**，而 `core-ai-cli` 只依赖 `core-ai`（`build.gradle.kts:254`），不依赖 `core-ai-server`；`core-ai` 反向也不能依赖 `core-ai-server`。因此复用 server 的 DAG 纯核只能靠**把纯核搬进 `core-ai`**，不能在 `core-ai` 里 `import ai.core.server.workflow.engine`。搬迁边界：仅 `workflow/engine` 纯核（`WorkflowGraph`/`WorkflowNode`/`WorkflowEdge`/`Planner`/`Frontier`/`RunState`/`NodeFact`/`NodeFactStatus`/`EdgeVerdict`/`OutcomeKind`/`GraphValidator`/`DominatorValidator`，当前仅依赖 `java.util`）进入 `core-ai`；`WorkflowAdvancer`、`WorkflowJournal`、`WorkflowRun`/`WorkflowNodeRun` 与全部 executor 留在 server，**不做 Advancer 级 Full 泛化**（`TeamPlanAdvancer` 自建 `app.team_plans` 步骤日志）。
 
-- **Plan 特有状态留在 Plan 层**：`CANCELLED` / `NEEDS_REPLAN`（§10.3 D11）不进入 `NodeFactStatus`。`TeamPlanAdvancer` 在 fold 之外处置这两类终态（取消短路、replan 时停止派发），保证纯核仍只认 `RUNNING` / `COMPLETED` / `SKIPPED` / `FAILED` 四态。
+- **Plan 特有状态留在 Plan 层**：`CANCELLED` / `NEEDS_REPLAN`（§10.3 D11）/ `STALE`（R-15）/ `INTERRUPTED`（§9.2 崩溃恢复）均**不进入 `NodeFactStatus`**（维护 `WorkflowEnginePurityTest.java:29-42` 纯核不变量）。`TeamPlanAdvancer` 在纯核 fold 之外统一处置这些状态（取消短路、replan 停止派发、`STALE` 依赖失效传播、崩溃中断标记），保证纯核仍只认 `RUNNING` / `COMPLETED` / `SKIPPED` / `FAILED` 四态。
 - **多根步骤需合成单一虚拟根**：`GraphValidator.validate` 要求图恰好有一个无入边节点（`GraphValidator.java:34-36`），而 Plan 在 P1 允许存在多个互不依赖的根步骤。`TeamPlanAdvancer` 在 fold 前须合成 `__plan_root__` 并连到全部无依赖步骤，不改动 `GraphValidator` 的单入口不变量。
 
 **关键架构复用（按用户拍板 D6）**：P0 的「单层顺序模式」不另写一套独立执行器，而是 **P1 并发 DAG 模式的确定性退化形式**——复用同一个 `TeamPlanExecutor` 代码路径：
 - **P0 退化约束**：`TeamPlanValidator` 在 P0 模式下将 `steps[0..n-1]` 规范化为严格线性链（`s_i` 仅依赖 `s_{i-1}`，`parallel_group` 恒为单成员，有效并发度 `effectiveMaxParallel = 1`），`TeamPlanExecutor` 每轮仅从 `readyQueue` 取出 1 个步骤执行完毕并落库后再推进下一步；
-- **P1 能力解锁**：放开显式 `depends_on` 边与同波次 `parallel_group`，并将 `effectiveMaxParallel` 提升至 `min(plan.maxParallelism, teamPolicy.maxParallelPlanSteps)`（默认 3），无需推翻或重写 `TeamPlanExecutor` 骨架与 `app.team_plans` 表结构。
+- **P1 能力解锁**：放开显式 `depends_on` 边与同波次 `parallel_group`，并将 `effectiveMaxParallel` 提升至 `min(plan.maxParallelism, teamPolicy.maxParallelPlanSteps)`（默认 3），同时启用 §5.4-5 的并发写冲突校验与 `StepResourceLockTable`，无需推翻或重写 `TeamPlanExecutor` 骨架与 `app.team_plans` 表结构。
 
 | 模式 / 维度 | 确定性执行语义 |
 |---|---|
-| **就绪判定（依赖执行，P0 链式 / P1 任意 DAG）** | 维护入度表与步骤终态表：当某 `PENDING` 步骤的所有 `depends_on` 均进入 `COMPLETED` 时，立即进入就绪队列 `readyQueue`。 |
-| **顺序执行（P0 交付）** | 若 `B depends_on [A]`（P0 声明顺序即隐式链式依赖），则严格等 `A` 进入 `COMPLETED` 后才派发 `B`；若 `A` 进入 `FAILED`：按 `A.on_failure` 决定——默认 `FAIL_BRANCH` 将所有直接/间接依赖 `A` 的下游步骤级联标记为 `SKIPPED`（原因为 `UPSTREAM_FAILED:A`），无依赖关系的独立分支（P1）继续执行直至可运行集合为空；若 `A` 标记为可恢复瞬时故障（如上游 LLM 429/网络抖动），允许最多 **1 次有界重试**（仅限未产生不可逆外部写副作用或只读步骤）。 |
-| **并发波次执行（P1 交付）** | 从 `readyQueue` 按 `Semaphore(effectiveMaxParallel)`（默认 3，受 Team Policy 与全局槽位双上限约束）并发提交到虚拟线程池（`AsyncToolTaskExecutor` 同类虚拟线程模型）；**无 fail-fast 误杀**——分支 1 失败不会中断正在运行的无关分支 2，除非整份 Plan 触发 `planCancellationToken`（用户取消或全局硬预算耗尽）。 |
-| **取消传播（P0 交付）** | 用户按 Stop / 会话关闭 → 取消 `planCancellationToken` → 所有运行中 Specialist 的子 `CancellationToken` 同步取消，所有 `PENDING` 步骤标记 `CANCELLED`，PG 状态落盘为 `CANCELLED`。 |
-| **跨步骤数据传递（P0 交付）** | 每步完成后产出结构化 `StepExecutionResult(stepId, specialistHandle, status, summary, artifactRefs, tokenUsage, durationMs)` 并持久化到 `app.team_plans.execution_state`。下游就绪步骤启动时，调度器组装标准输入包（只注入**直接上游依赖**的摘要与 Artifact 引用，绝不注入全量对话历史），保证线性上下文体积。 |
+| **就绪判定（依赖执行，P0 链式 / P1 任意 DAG）** | 委托 `ai.core.workflow.engine.Planner` 计算就绪前沿：当某 `PENDING` 步骤的所有 `depends_on` 均进入 `COMPLETED`（且非 `STALE`）时，进入就绪队列 `readyQueue`。 |
+| **顺序执行（P0 交付）** | 若 `B depends_on [A]`（P0 声明顺序即隐式链式依赖），严格等 `A` 进入 `COMPLETED` 后才派发 `B`；若 `A` 进入 `FAILED`：按 `A.on_failure` 决定——默认 `FAIL_BRANCH` 将直接/间接下游级联标为 `SKIPPED`（`UPSTREAM_FAILED:A`）；`CONTINUE_BEST_EFFORT` 仅记失败并继续下游；`ESCALATE_TO_REPLAN` 转 `NEEDS_REPLAN` 并进入 §5.4-4 重规划闭环。瞬时故障（如 429/网络抖动）仅对 `permission_mode == READ_ONLY` 步骤允许最多 **1 次有界重试**。 |
+| **并发波次执行（P1 交付）** | 从 `readyQueue` 按 `Semaphore(effectiveMaxParallel)`（默认 3，受 Team Policy 与全局槽位双上限约束）**并在 `StepResourceLockTable`（§5.4-5）获取读/写锁通过后**，并发提交到虚拟线程池；**无 fail-fast 误杀**——分支 1 失败不会中断无关分支 2，除非触发 `planCancellationToken` 或整份 Plan 进入 `PAUSED_NEEDS_REPLAN`。 |
+| **取消传播与崩溃恢复（P0 交付）** | 用户按 Stop / 会话关闭 → 取消 `planCancellationToken` → 所有运行中 Specialist 的子 `CancellationToken` 同步取消，`PENDING` 步骤标 `CANCELLED`，PG 落盘 `CANCELLED`。**进程/Pod 崩溃重启语义（§9.2 落定）**：重启扫到仍处 `EXECUTING` 的 Plan 及未终结的 `RUNNING` 步骤时，一律标记为 **`INTERRUPTED`**，**绝不自动重跑未知副作用步骤**，需用户显式决定重跑或基于既有成果开修订版。 |
+| **跨步骤数据传递（P0 交付）** | 每步完成后产出结构化 `StepExecutionResult(stepId, specialistHandle, status, summary, artifactRefs, writeVerificationEvidence, tokenUsage, durationMs)` 并持久化到 `app.team_plans.execution_state`。下游启动前必须先通过 `ArtifactHandoffVerifier`（§5.4-2）逐项验证上游 `artifactRefs` 可读性，仅注入直接上游摘要与已验证产物路径，绝不注入全量对话历史。 |
 
-#### 2) 谁执行步骤与上下文爆炸治理（Q19）
+#### 2) 步骤执行主体、Step Artifact 交接可验证性与写后回读（Q19，机制级回应 R-14）
 
-- **执行主体**：每步由 `step.specialist` 指定的 **Specialist Agent 独立执行**（若步骤显式标为 `commander`，则由 Commander 负责）；全部可运行步骤进入终态后，调度器将所有步骤的精炼汇总表回灌给 **Commander**，由 Commander 结合原始用户目标生成面向用户的最终综合答复。
-- **参数构造**：`TeamPlanExecutor` 为每个步骤构造固定模板输入：`[Team Goal] + [Current Step Instruction & Acceptance Criteria] + [Upstream Dependencies Outputs]`，避免模型二次转述失真。
-- **防上下文爆炸（回应 E2 Context Snowball 教训）**：
-  1. **单步输出截断上限**：每步回灌到下游和回灌给 Commander 的 `summary` 硬限 **4,000 字符（约 1–2K tokens）**；
-  2. **超长正文外置引用**：若 Specialist 产出超过 4,000 字符，完整正文写入会话产物/临时文件（复用 `ToolResultFileSaver` / Sandbox 文件或 Blob 附件机制），摘要中保留前 3,500 字符 + `[完整输出已保存至 artifact_ref]`；
-  3. **汇总输入总上限**：回灌给 Commander 的全部步骤汇总总计上限 24KB，超限时按「失败详情优先 + 叶子节点输出优先 + 中间节点折叠」策略裁剪。
+- **执行主体（对齐 D10 / D12-A）**：每步由 `step.specialist` 指定的 **独立隔离运行体**执行（Server 走独立 child `AgentRun`，CLI 走独立 `FRESH` `Agent`；若步骤标为 `commander` 则由 Commander 负责）；全部可运行步骤进入终态后，调度器连同 `PlanAcceptancePackage`（§5.3-5）一并回灌给 Commander 生成最终综合答复。
+- **参数构造**：`TeamPlanExecutor` 为每个步骤构造固定模板输入：`[Team Goal] + [Current Step Instruction, Authorization Scope & Acceptance Criteria] + [Verified Upstream Dependencies Outputs & Artifact Paths]`，避免模型二次转述失真。
+- **Step Artifact 三段可验证交接与写后回读机制（回应 R-14，堵住静默降级漏洞）**：
+  1. **状态、不变量与迁移影响**：
+     - 定义强类型 `StepArtifactRef(artifactId, stepId, kind, fileName, uri, sha256, byteSize, storageTier)`（`storageTier`: `LOCAL_WORKSPACE` / `SERVER_BLOB` / `SANDBOX_STAGED`），持久化于 V74 `execution_state JSONB`（零新增表）。
+     - **三段独立确认不变量**：① **写入确认**（产出写入存储并计算 `sha256` 与 `byteSize`）；② **引用传递**（仅传递已落盘的 `StepArtifactRef`，超长正文截断至前 3,500 字符时**强制附加显式截断头** `[TRUNCATED: kept 3500/<total> chars; full content MUST be read from artifact <artifactId> at <path>]`，下游系统提示词明确声明「摘要不完整，涉及细节必须读取 artifact」）；③ **接收方可读确认**（下游步骤启动前运行可读性探针，确保目标执行环境真的能读到该字节流）。
+     - **写后回读不变量**：当步骤声明 `verify_after_write = true`（如修改配置、写入外部文档/工单、更新规则开关）时，步骤完成前必须执行一次独立回读检查并产出 `write_verification_evidence(target, expectedDigest, actualDigest, matched)`；`matched == false` 或缺失回读证据均不允许标为 `COMPLETED`。
+  2. **谁执行、在哪执行（模块边界与既有底座复用）**：
+     - 在 `core-ai` 的 `ai.core.agent.team.plan` 定义 SPI **`StepArtifactStore`** 与门禁 **`ArtifactHandoffVerifier`**（不进 `ai.core.workflow.engine` 纯核，满足 CLI 本地执行）：
+       - **CLI 本地适配器 `LocalWorkspaceArtifactStore`**：写入会话工作区确定目录（`.core-ai/sessions/<sessionId>/artifacts/<planId>/<stepId>/`），彻底规避 `ToolResultFileSaver.java:65-66` 依赖相对 cwd 漂移的问题；
+       - **Server 端适配器 `ServerStepArtifactStore`**：上传产物到服务端 Blob/RunArtifact 生成 `ArtifactRef`（`ArtifactRef.java:15-55`），并在启动下游 child `AgentRun` 前**直接复用既有 `ArtifactStaging`（`ArtifactStaging.java:27-154`）+ `StagedFile`（`StagedFile.java:4`）**，通过 `StoreAgentRunGateway.java:102` 的 `WorkflowRunContext(traceContext, stagedFiles)` 将文件物化到下游 sandbox 的 `/tmp/inputs/<stepId>/<fileName>`；**严禁使用 `ToolResultFileSaver.java:54-56` 的写失败静默内联降级**。
+  3. **失败与越界语义**：
+     - 下游步骤启动前执行 `ArtifactHandoffVerifier.verifyReadable(step.dependsOn, upstreamRefs, targetEnv)`（核对存在性、读取权限、`byteSize` 与 `sha256`，Server 侧同时确认 sandbox staging 成功）；
+     - 任一上游产物不可达、无权限或校验损坏，**立即阻断该下游步骤（不启动 LLM）**，落盘显式错误码 **`ARTIFACT_UNREADABLE(artifactId, reason)`**（按 `on_failure` 转 `FAILED` 或 `ESCALATE_TO_REPLAN`），**绝不允许静默退化为「只用 3,500 字摘要继续执行」**；
+     - `verify_after_write = true` 的步骤若回读失败或无回读证据，强制落盘 `FAILED(WRITE_VERIFICATION_FAILED)`（或 `ESCALATE_TO_REPLAN`）。
+  4. **可验收判据**：写入 §8.2 P0（注入缺失/无权/哈希损坏的 `StepArtifactRef` → 下游零 LLM 调用直接返 `ARTIFACT_UNREADABLE`；超长输出摘要必含 `[TRUNCATED...]` 标记；`verify_after_write=true` 回读不匹配显式失败）。
+  5. **反方与范围收缩**：对 ≤ 4,000 字符且未声明文件产物的短文本步骤，如果强行走 Blob 落盘 + SHA-256 探针纯属无谓 IO 开销；因此**仅当步骤输出超过 4,000 字符发生截断，或步骤显式声明产出文件/报告类 Artifact 时，才触发三段外置与可读性探针**；短文本完整内联传递（无截断、零额外 IO）。总汇总回灌给 Commander 仍遵守 24KB 上限（「失败/`STALE` 详情优先 + 叶子节点优先 + 中间节点折叠」）。
 
 #### 3) 执行中途用户插话 / 否决 / 修改 Plan 的语义（Q20）
 
@@ -568,17 +665,54 @@ sequenceDiagram
     2. 一旦检测到用户新消息：**立即停止派发剩余未开始的 `PENDING` 步骤**，将 Plan 状态置为 `PAUSED`，等待当前已在跑的步骤快速收尾（或若用户显式带「停止/取消」意图则立即取消），把「已完成步骤结果 + 剩余未执行步骤 + 用户插话内容」交回 Commander；
     3. Commander 读取用户意图后，可选择直接终止剩余任务、回答用户问题，或调用 `propose_team_plan` 提出修订版 Plan（`version + 1`）供用户重新确认。
 
+#### 4) 退回重规划（Replan Escalation）与已完成步骤 `STALE` 语义（机制级落地 D11/D12 + R-15）
+
+落实 §10.3 退回重规划硬要求与 R-15 对「前提失效后已完成步骤是否仍可信」的状态补齐：
+
+1. **状态、不变量与迁移影响**：
+   - `on_failure` 扩为三值枚举：`FAIL_BRANCH` / `CONTINUE_BEST_EFFORT` / `ESCALATE_TO_REPLAN`（默认仍 `FAIL_BRANCH`）；
+   - 步骤状态增 `NEEDS_REPLAN`（步骤级退回）与 **`STALE`**（既往已完成步骤因前提推翻或上游结论变更而失效）；Plan 级增 `PAUSED_NEEDS_REPLAN` 与 V74 列 `replan_count`、`last_replan_reason`、`superseded_by_plan_id`（不新增表）；`NEEDS_REPLAN`/`STALE` 均留在 Plan 层、不进 `NodeFactStatus`；
+   - 新增受控工具 **`escalate_for_replan`**（`TOOL_NAME = 'escalate_for_replan'`，`failFast = false`，参数：`step_id`、`reason` 封闭枚举 `BUDGET_INSUFFICIENT | ACCOUNT_UNAUTHORIZED | PREMISE_INVALID | ARTIFACT_UNREADABLE | SCOPE_INSUFFICIENT`、`discovered_facts`、`suggested_options`、`invalidated_step_ids?`）。**硬不变量**：该工具**仅注入 Plan 执行路径的步骤 Specialist，绝不注入咨询路径**（防止只读咨询误触发重规划）；
+   - **重规划次数上限与绝不自动重派红线**：每条 Plan 链 `maxReplans = 2`，超限直接终结为 `FAILED(REPLAN_LIMIT_EXCEEDED)` 交人工；Commander 被唤醒后**仅允许输出汇报文本或调用 `propose_team_plan` 起草 `version + 1` DRAFT（进入 `AWAITING_APPROVAL`），绝不自动审批或自动重新派发执行**；
+   - **`STALE` 传播与修订版显式声明不变量（回应 R-15）**：进入 `PAUSED_NEEDS_REPLAN` 时，对 `invalidated_step_ids`（以及 `reason == PREMISE_INVALID` 时触发步关联的依赖子图）的所有直接/间接已 `COMPLETED` 下游确定性标为 **`STALE`**。Commander 产出 `version + 1` 提案时，必须在 `plan_spec` 显式声明互斥的 `carried_over_steps[]`（仍被采信的未失效已完成步骤）与 `rerun_steps[]`（需重跑的 `STALE`/已完成步骤），全部冻结进 `plan_hash` 交用户审批——**重跑任何曾经完成过（尤其含写副作用）的步骤，必须经用户在该修订提案中显式批准**，系统绝不静默重跑；
+   - **续跑边界（落地 D12 推荐 A）**：因核实 `AgentRun.java:11-52` 无 `sessionId`/resume 字段，replan 批准后的续跑/重跑步骤一律新起隔离执行体，通过 escalation payload（`discovered_facts` + `suggested_options`）与已验证 Step Artifacts 衔接，**明确不承诺沿用原 Specialist 对话会话续跑**。
+2. **谁执行、在哪执行**：
+   - `EscalateForReplanTool` 与 `StalePropagationCalculator`（纯图遍历，仅读取 `WorkflowGraph` 边集、零改纯核）位于 `core-ai` 的 `ai.core.agent.team.plan`；
+   - 唤醒 Commander 复用既有跨 Pod 通道：`InProcessAgentSession.notifyTask(...)`（`:572-585`，跨 Pod 走 `CommandType.TASK_NOTIFICATION` → `InProcessCommandHandler:212`），且同窗口多步骤并发 escalate 时按 `plan_id` 防抖合并只唤醒 Commander 一次；
+   - 汇总阶段 `PlanAcceptanceBuilder` 强制将任何未重跑的 `STALE` 步骤写入独立警示块，禁止 Commander 把 `STALE` 结论当作有效已完成成果交付。
+3. **失败与越界语义**：`replan_count >= maxReplans` 时拒绝再次重规划直接转 `FAILED`；若 Commander 起草 `version + 1` 时试图把 `STALE` 步骤未经处置直接塞进 `carried_over_steps`，`TeamPlanValidator` 当场拒绝要求将其移入 `rerun_steps` 或显式 `acknowledged_stale_steps`（由用户在审批卡片看见并确认）。
+4. **可验收判据**：写入 §8.2 P0（`escalate_for_replan` 仅执行步可见；触发后置 `PAUSED_NEEDS_REPLAN` 且绝不自动派发；`maxReplans=2` 拦截第 3 次；前置前提推翻后受影响已完成步标 `STALE`、重跑须 `version+1` 审批、汇总显式标 `STALE`）。
+5. **反方与收缩**：普通 2–3 步短 Plan 遇到确定性小错若频繁走重规划会徒增往返；因此 `on_failure` 默认保持 `FAIL_BRANCH`，仅步骤显式声明 `ESCALATE_TO_REPLAN` 或调用 `escalate_for_replan` 才进入重规划闭环（详见决策 **D14**）。
+
+#### 5) P1 并发波次写冲突约束机制（机制级设计，回应 R-17）
+
+仅靠 `Semaphore(effectiveMaxParallel)` 无法兑现 §2.1「只对写隔离任务并行」与 §1.3 E1 的反方约束，模型也不会自动避免让两个专家同时改同一文件或同一外部记录。因此 P1 开放并发波次时，必须同步上线系统级写冲突约束：
+
+1. **状态、不变量与分期切分**：
+   - `TeamPlanStep` 增加可选受控字段 `resource_claims: List<StepResourceClaim>`，每项为 `(mode: READ | WRITE, resourceKey: String)`，`resourceKey` 须符合受控前缀语法 `<namespace>:<path_or_id>`（如 `repo:core-ai/src/foo/`、`dataset:orders`、`ticket:JIRA-123`、`external:notion/doc_1`）；随 V74 `plan_spec JSONB` 落库（零改表）。
+   - **P0 vs P1**：P0 恒为单步串行（`effectiveMaxParallel = 1`），天然无同波次写冲突；**P1 启用并发波次时强制激活以下两条写隔离不变量**：
+     - **显式冲突规则**：若两步骤在 DAG 中无先后偏序关系（可能落入同一并发波次），且至少一方声明 `WRITE`，且两者的 `resourceKey` 相等或存在路径前缀包含关系（如 `repo:core-ai/src/` 与 `repo:core-ai/src/Agent.java`），则严禁并发执行；
+     - **未声明写步骤保守规则**：若步骤 `authorization_scope.permission_mode != READ_ONLY` 且未显式声明 `resource_claims`，系统保守赋予其全局写声明 `WRITE workspace:*`，自动禁止它与任何其它写步骤并发（宁可串行也不赌模型自律）。
+2. **谁执行、在哪执行（双道防线，落于 `core-ai`）**：
+   - 全部落于 `core-ai` 的 `ai.core.agent.team.plan`（不进 `ai.core.workflow.engine` 纯核，满足 CLI 本地运行）：
+     - **第一道（Plan 校验期，`TeamPlanValidator`）**：扫描全部无偏序关系步骤对的 `resource_claims`。检测到写冲突时，按决策 **D16** 处置——**推荐策略（D16-A）**：自动按步骤声明顺序插入隐式串行依赖边（降级为串行），并在 `EventType.TEAM_PLAN(kind=PROPOSED)` 审批卡片上显式标注「因同写资源 `<key>` 已自动串行化」，避免反复打回模型重画 DAG（也可由策略切为 D16-B 直接拒绝提案要求重拆）；
+     - **第二道（执行期兜底，`StepResourceLockTable`）**：`TeamPlanExecutor` 派发就绪步骤前，尝试在 `StepResourceLockTable` 原子获取该步的全部 `READ`/`WRITE` 锁（多读兼容、写互斥）；未拿到锁的就绪步骤自动延后至锁释放再派发；若步骤运行期在 `TeamStepAuthorizationLifecycle.beforeTool` 中被检测到触碰了其它活跃步骤正持有的写资源前缀，立即抛出冲突异常。
+3. **失败与越界语义**：校验期写冲突绝不静默放行；执行期声明内锁竞争自动排队串行，执行期未声明动态碰撞直接拦截并落盘显式错误码 **`RESOURCE_WRITE_CONFLICT(resourceKey, conflictingStepId)`**（转 `FAILED` 或 `ESCALATE_TO_REPLAN`），绝不放任覆盖写。
+4. **可验收判据**：写入 §8.2 P1（两个无依赖步骤同声明 `WRITE repo:core-ai/src/foo.java` → 校验期被拒或自动串行化且并发重叠度 = 0；两个未声明 `resource_claims` 的 `WORKSPACE_WRITE` 步骤 → 保守自动串行化，并发重叠度 = 0）。
+5. **反方与收缩**：做文件行级/AST 符号级或外部数据库行级细粒度锁收益极低、维护成本极高；因此只做**命名空间/路径前缀级粗粒度声明 + 未声明写步骤保守串行**，并明确写操作优先串行或拆独立目录/worktree，宁可牺牲少量并发度也绝不引发 E1 集成灾难（见决策 **D16**）。
+
 ---
 
 ### 5.5 失败、成本、可观测性与离线评测（回答 Q21–Q24）
 
 #### 1) 错误传播与防编造（Q21）
 
-- **Commander 看到的失败结构**：无论在咨询阶段还是 Plan 汇总阶段，Specialist 失败均以显式结构化块回传：`[SPECIALIST_EXECUTION_FAILED] handle=@xxx, step_id=s2, error_code=TIMEOUT|BUDGET_EXHAUSTED|UNAVAILABLE|EXECUTION_ERROR, detail=<截断错误原因>, partial_output=<若有则标注 UNVERIFIED>`。
-- **防编造三项机制**：
-  1. **系统硬规则**：Commander 附录强制声明——「任何状态为 `FAILED` / `SKIPPED` / `CANCELLED` 的步骤都代表**该工作未完成**，回答时必须显式列出失败步骤及原因，绝不允许臆测或补全缺失数据」；
-  2. **UI 独立事实呈现**：前端 Plan 进度条与咨询卡片直接展示运行时真实的 `FAILED` / `SKIPPED` 状态徽章，即使 Commander 文本试图粉饰，用户也能在结构化卡片上看到真实失败；
-  3. **证据引用要求（P1）**：每条关键结论要求标注来源句柄（如 `依据 @db-expert [step:s1]`），离线评测 Grader 校验「结论是否引用了失败/未执行步骤」。
+- **Commander 看到的失败与失效结构**：无论在咨询阶段还是 Plan 汇总阶段，Specialist 异常、越权、产物不可达或失效均以显式结构化块回传：`[SPECIALIST_STEP_NON_COMPLETED] handle=@xxx, step_id=s2, status=FAILED|SKIPPED|CANCELLED|NEEDS_REPLAN|STALE|INTERRUPTED, error_code=TIMEOUT|BUDGET_EXHAUSTED|UNAVAILABLE|STEP_SCOPE_VIOLATION|ARTIFACT_UNREADABLE|WRITE_VERIFICATION_FAILED|RESOURCE_WRITE_CONFLICT|REPLAN_LIMIT_EXCEEDED|EXECUTION_ERROR, detail=<截断错误原因>, partial_output=<若有则标注 UNVERIFIED>`。
+- **防编造四项机制**：
+  1. **系统硬规则**：Commander 附录强制声明——「任何状态为 `FAILED` / `SKIPPED` / `CANCELLED` / `STALE` / `INTERRUPTED` 的步骤都代表**该工作未完成或结论已失效**，回答时必须显式列出失败/失效步骤及原因，绝不允许臆测补全或把 `STALE` 步骤当有效成果」；
+  2. **UI 独立事实呈现**：前端 Plan 进度条与咨询卡片直接消费一等公民 `TEAM_PLAN` / `TEAM_CONSULTATION` 事件，真实呈现 `FAILED` / `SKIPPED` / `STALE` / `INTERRUPTED` 徽章；
+  3. **P0 结构化验收对照与未验证项清单（R-16）**：由运行时 `PlanAcceptanceBuilder` 确定性生成 `PlanAcceptancePackage` 注入 Commander，无证据支撑的 `acceptance_criteria` 强制标 `UNVERIFIED` 并单独列出；
+  4. **证据引用要求（P1）**：每条关键结论要求标注来源句柄（如 `依据 @db-expert [step:s1]`），离线评测 Grader 校验「结论是否引用了失败/未执行/`STALE` 步骤」。
 
 #### 2) 团队预算分配、回收与降级（Q22）
 
@@ -617,7 +751,10 @@ sequenceDiagram
   - `team.consultation.duration_ms`（直方图）
   - `team.consultation.duplicate_ratio`（同一 Turn 内对同一 Specialist 重复咨询率——检测踢皮球/卡死）
   - `team.plan.decisions.total`（标签：`decision=approved|rejected|expired`——衡量提案质量）
-  - `team.plan.step.outcomes.total`（标签：`status=completed|failed|skipped|cancelled`）
+  - `team.plan.step.outcomes.total`（标签：`status=completed|failed|skipped|cancelled|needs_replan|stale|interrupted`）
+  - `team.plan.replans.total`（标签：`reason`）与 `plan.first_pass_rate`（一次审批通过并完成率，对齐 §10.3）
+  - `team.plan.violations.total`（标签：`kind=scope_violation|artifact_unreadable|write_verification_failed|write_conflict`）
+  - `team.mentions.total` 与 `unbacked_specialist_citation_rate`（纯服务端内部指标，替代原 `team.mention` SSE）
   - `team.token.multiplier`（Team Turn 总 Token / Commander 自身 Token 比例，监控成本膨胀）
 - **结构化日志（MDC / ActionLogContext）**：统一记录 `team_id`、`consultation_id`、`plan_id`、`step_id`、`specialist_handle`、`consultation_depth`。
 
@@ -661,59 +798,72 @@ sequenceDiagram
 | `TeamRuntimeContext`（新） | `ai.core.agent.team` | `String teamId, List<TeamMemberSpec> roster, TeamPolicy policy, TeamSpecialistRunner runner, TeamPlanStore planStore, List<String> consultationChain` | 挂于 `ExecutionContext` 的会话级团队上下文 |
 | `TeamSpecialistRunner`（新接口） | `ai.core.agent.team` | `SpecialistRunResult run(TeamMemberSpec member, String instruction, ExecutionContext subContext)` | 解耦 `core-ai` 与宿主（Server 用 `SubAgentAssembler`，CLI 用 `AgentProfile`） |
 | `TeamPromptBuilder`（新） | `ai.core.agent.team` | `String buildCommanderAppendix(List<TeamMemberSpec> roster, TeamPolicy policy, boolean planEnabled)` | 生成写入 `Agent.systemPromptAppendix` 的确定性团队附录 |
-| `ConsultSpecialistTool`（新，P0） | `ai.core.agent.team` | `TOOL_NAME = 'consult_specialist'`, `sourceType = 'team_consultation'`, `concurrencyGroup = 'team_consultation'`, `failFast = false`; 入参 `specialist`, `question`, `context` | P0 咨询工具，独立 `subContext`、经 `CustomEventEmitter` 发射 `team.consultation` 事件 |
-| `TeamMentionScanner`（新，P0） | `ai.core.agent.team` | `void onChunk(String chunk)`, `List<TeamMentionHit> finishTurnAndReset()` | 旁路词法状态机 + 封闭白名单 `@handle` 纯观测扫描器（在 `InProcessAgentSession.finishTurn` 重置，经 `CustomEventEmitter` 发射不含 `turn_id` 的 `team.mention`） |
-| `WorkflowGraph` / `WorkflowNode` / `WorkflowEdge` / `Planner` / `Frontier` / `RunState` / `NodeFact` / `NodeFactStatus` / `EdgeVerdict` / `OutcomeKind` / `GraphValidator` / `DominatorValidator`（搬入，D9） | `ai.core.workflow.engine` | 从 `core-ai-server` 的 `ai.core.server.workflow.engine` **原样搬入**（12 个类，当前 import 仅 `java.util`，零 server 依赖）；`core-ai-server` 侧改为 import 新包 | 纯 DAG 控制核必须在 `core-ai` 才能被 CLI 本地 Plan 执行复用（`core-ai` 不能依赖 `core-ai-server`）。`WorkflowAdvancer` / `WorkflowJournal` / `WorkflowRun` / `WorkflowNodeRun` 与全部 executor 留在 server |
-| `TeamPlanSpec` / `TeamPlanStep` / `TeamPlanValidator`（新，P0 顺序 / P1 DAG） | `ai.core.agent.team.plan` | 白名单校验、`canonicalHash()`；P0 规范化线性链，P1 开放 `parallel_group` 与 Kahn 环检测 | 结构化计划模型与不变量验证器 |
-| `ProposeTeamPlanTool`（新，P0） | `ai.core.agent.team.plan` | `TOOL_NAME = 'propose_team_plan'`, 校验 + 持久化 + 经 `CustomEventEmitter` 发 `team.plan_proposal` | P0 提案工具 |
-| `TeamPlanExecutor`（新，P0 顺序 / P1 并发 DAG） | `ai.core.agent.team.plan` | `TeamPlanExecutionSummary execute(TeamPlanRecord plan, TeamRuntimeContext teamCtx, ExecutionContext parentCtx)` | 统一确定性调度器：P0 以单成员波次（`effectiveMaxParallel=1`）串行推进，P1 放开并发波次与 `depends_on` DAG 及步骤边界 Steering。**位于 `core-ai`，复用同模块的 `ai.core.workflow.engine` 纯核（`Planner`/`GraphValidator`/`Frontier`/`RunState`），满足「Plan 在 CLI 本地执行」；不引用任何 `ai.core.server.*`** |
+| `TeamEventListener`（新接口，P0） | `ai.core.agent.team` | `void onEvent(AgentEvent event)` | 镜像 `WaitEventListener`，由 `InProcessAgentSession` 绑定为 `this::dispatch`，供 `core-ai` 团队工具零 server 依赖发射一等公民 `TeamConsultationEvent` / `TeamPlanEvent` |
+| `ConsultSpecialistTool`（新，P0） | `ai.core.agent.team` | `TOOL_NAME = 'consult_specialist'`, `sourceType = 'team_consultation'`, `concurrencyGroup = 'team_consultation'`, `failFast = false`; 入参 `specialist`, `question`, `context`, `reset_thread?` | P0 咨询工具，独立 `subContext`、走 `SubagentThread`（`ContextPolicy.SESSION` + token 上限与 reset）、经 `TeamEventListener` 发射一等公民 `TeamConsultationEvent` |
+| `TeamMentionScanner`（新，P0） | `ai.core.agent.team` | `void onChunk(String chunk)`, `List<TeamMentionHit> finishTurnAndReset()` | 旁路词法状态机 + 封闭白名单 `@handle` 纯观测扫描器（在 `InProcessAgentSession.finishTurn` 输出指标/审计日志并重置，**不发 SSE 事件**） |
+| `ai.core.workflow.engine` 纯核（12 类，**2026-12-10 已搬入完成**） | `ai.core.workflow.engine` | `WorkflowGraph` / `Planner` / `Frontier` / `RunState` / `GraphValidator` 等（提交 `1934b59e1` + `WorkflowEnginePurityTest` `a2916fbb3`） | 零 IO / 零 server 依赖纯核，满足 CLI 本地 Plan 执行（D9-B′）；Team 扩展状态绝不渗入纯核 |
+| `TeamPlanSpec` / `TeamPlanStep` / `StepAuthorizationScope` / `StepResourceClaim` / `TeamPlanValidator`（新，P0/P1） | `ai.core.agent.team.plan` | `step_id` 强匹配 `^[A-Za-z_][A-Za-z0-9_]{0,31}$`（对齐 `GraphValidator:19`）、`authorization_scope` 校验、`canonicalHash()`；P0 规范化线性链，P1 开放 `parallel_group`、`depends_on` 与写冲突校验 | 结构化计划模型与不变量验证器 |
+| `TeamStepToolFilter` / `TeamStepAuthorizationLifecycle` / `StepScopeViolationException`（新，P0） | `ai.core.agent.team.plan` | 装配期按 `permission_mode` / `allowed_tool_names` / `forbidden_actions` 过滤工具；执行期 `beforeTool` 强拦截且**绝不跳过 `isSubagent()` / `autoApproveAll`** | 机制级落地 R-13 步骤授权边界（绕开 `ServerPermissionLifecycle:179-180` 放行缺陷） |
+| `StepArtifactRef` / `StepArtifactStore` / `LocalWorkspaceArtifactStore` / `ArtifactHandoffVerifier`（新，P0） | `ai.core.agent.team.plan` | 强类型产物引用（含 `sha256` / `byteSize` / `storageTier`）、写后回读校验、`verifyReadable()` 探针失败显式返 `ARTIFACT_UNREADABLE` | 机制级落地 R-14 三段交接可验证性（堵住 3,500 字摘要静默降级） |
+| `ProposeTeamPlanTool` / `EscalateForReplanTool`（新，P0） | `ai.core.agent.team.plan` | `propose_team_plan` 校验落库并经 `TeamEventListener` 发 `TeamPlanEvent(PROPOSED)`；`escalate_for_replan`（`failFast = false`，**仅执行路径注入，绝不注入咨询路径**）触发 `NEEDS_REPLAN` | P0 提案工具与 D11 退回重规划工具 |
+| `StalePropagationCalculator` / `PlanAcceptanceBuilder`（新，P0） | `ai.core.agent.team.plan` | 依赖图遍历标 `STALE`（R-15）；按步骤结果 + 产物 + 写后回读证据确定性装配 `PlanAcceptancePackage` 与 `unverifiedItems`（R-16） | 纯确定性机制，不依赖模型自评 |
+| `StepResourceLockTable`（新，P1） | `ai.core.agent.team.plan` | 按 `resource_claims` 维护读写锁（多读兼容、写互斥），未声明写步骤保守持全局写锁 | P1 并发波次执行期写冲突兜底（R-17） |
+| `TeamPlanExecutor`（新，P0 顺序 / P1 并发 DAG） | `ai.core.agent.team.plan` | `TeamPlanExecutionSummary execute(TeamPlanRecord plan, TeamRuntimeContext teamCtx, ExecutionContext parentCtx)` | 统一确定性调度器：P0 以单成员波次（`effectiveMaxParallel=1`）串行推进，P1 放开并发波次、`depends_on`、`StepResourceLockTable` 及步骤边界 Steering；复用 `ai.core.workflow.engine` 纯核，不引用任何 `ai.core.server.*` |
 | `ToolCall` & `ToolOrchestration`（修改，P0） | `ai.core.tool` | `ToolCall` 新增 `private Boolean failFast = Boolean.TRUE` 与 `isFailFast()` / `Builder.failFast(Boolean)`；`ToolOrchestration.runBatchConcurrently` 按批内工具 `allMatch(ToolCall::isFailFast)` 决定是否启用 `errored` 短路 | 明确最小改动落点，解决 `ToolOrchestration.java:139,172` 并发咨询误杀问题 |
-| `ExecutionContext`（修改） | `ai.core.agent` | 新增 `TeamRuntimeContext teamContext` 及其 getter/setter | 在子上下文中按需继承或隔离 |
+| `ExecutionContext` / `InProcessAgentSession` / `SessionEventDispatcher` / `TranscriptRecorder`（修改，P0） | `ai.core.agent` / `ai.core.session` | `ExecutionContext` 新增 `teamContext` 与 `teamEventListener`；`InProcessAgentSession` 绑定 `this::dispatch`；`SessionEventDispatcher.java:30-53` 补齐 `TeamConsultationEvent` / `TeamPlanEvent` 分支；`TranscriptRecorder.java:228-317` 补齐落盘方法 | 打通一等公民事件核心派发与 CLI/Desktop 落盘恢复（补齐漏改即静默丢失断口） |
 | `Agent`（修改） | `ai.core.agent` | `isAtMention`（`Agent.java:146-148`）在 `teamContext != null` 时返回 `false` | 避免与用户侧 `AtMentionParser` 伪造 `task` 路径冲突 |
 
-### 6.2 `core-ai-api` 模块（公开 REST DTO 与 WebService 契约）
+### 6.2 `core-ai-api` 模块（公开 REST DTO、事件契约与 WebService）
 
 > 所有枚举值均标注 `@Property(name = ...)`，无 `Object` / `Map<String, Object>`。
 
 | 类名（拟新增 / 修改） | 包路径 | 关键字段 / 端点 |
 |---|---|---|
+| `EventType`（修改，P0，D3 改） | `ai.core.api.server.session` | 新增 `@Property(name = 'team_consultation') TEAM_CONSULTATION` 与 `@Property(name = 'team_plan') TEAM_PLAN` |
+| `TeamConsultationEvent` / `TeamPlanEvent`（新，P0） | `ai.core.api.server.session` | 实现 `AgentEvent`，承载强类型咨询与计划全生命周期字段（`payloadJson` 为 `String`） |
+| `SseTeamConsultationEvent` / `SseTeamPlanEvent`（新，P0） | `ai.core.api.server.session.sse` | 继承 `SseBaseEvent`，字段全标注 `@Property` |
+| `AgentEventListener`（修改，P0） | `ai.core.api.server.session` | 新增 `default void onTeamConsultation(TeamConsultationEvent event)` 与 `default void onTeamPlan(TeamPlanEvent event)` |
+| `Message`（修改，P0） | `ai.core.api.server.session` | 历史消息 DTO 新增强类型 `teamConsultations` / `teamPlans`（或 `teamEvents`）列表，供刷新页面还原卡片 |
 | `AgentTeamWebService`（新接口） | `ai.core.api.server.team` | `POST /api/teams`、`GET /api/teams`、`GET /api/teams/:id`、`PUT /api/teams/:id`、`DELETE /api/teams/:id` |
 | `TeamView` / `CreateTeamRequest` / `UpdateTeamRequest` / `ListTeamsResponse`（新） | `ai.core.api.server.team` | `id`、`name`、`description`、`commanderAgentId`、`status`（`TeamStatusView` 枚举）、`revision`、`members: List<TeamMemberView>`、`policy: TeamPolicyView`、`createdAt`、`updatedAt` |
 | `TeamMemberView`（新） | `ai.core.api.server.team` | `memberId`、`agentId`、`handle`（必填，正则校验）、`displayName`、`roleDescription`、`allowConsultation`、`maxTurnsOverride`、`timeoutSecondsOverride` |
-| `TeamPolicyView`（新） | `ai.core.api.server.team` | `maxConsultationDepth`、`maxParallelConsultations`、`maxParallelPlanSteps`、`maxPlanSteps`、`requirePlanApproval`、`commanderBudgetReserveRatio`、`perStepBudgetCapRatio` |
+| `TeamPolicyView`（新） | `ai.core.api.server.team` | `maxConsultationDepth`、`maxParallelConsultations`、`maxParallelPlanSteps`、`maxPlanSteps`、`maxReplans`、`requirePlanApproval`、`commanderBudgetReserveRatio`、`perStepBudgetCapRatio` |
 | `CreateSessionRequest`（修改） | `ai.core.api.server.session` | 新增可选 `@Property(name = 'team_id') public String teamId`（与 `agentId` 互斥，传 `team_id` 时按 Team Commander 创建会话） |
 | `SessionInfo` / `CreateSessionResponse`（修改） | `ai.core.api.server.session` | 新增可选 `teamId`、`teamName`、`teamRoster: List<TeamMemberView>`（供前端初始化 `@handle` 白名单高亮与成员面板） |
-| `TeamPlanWebService`（新接口，P0） | `ai.core.api.server.team` | `GET /api/sessions/:sessionId/team/plans/active`、`POST /api/sessions/:sessionId/team/plans/:planId/decision`、`POST /api/sessions/:sessionId/team/plans/:planId/cancel` |
-| `TeamPlanDecisionRequest` / `TeamPlanDecisionView` / `TeamPlanView`（新，P0） | `ai.core.api.server.team` | `decision`（枚举 `APPROVE` / `REJECT`）、`planHash`、`comment`；`TeamPlanView` 返回 `planId`、`version`、`planHash`、`executionMode`、`status`（`TeamPlanStatusView`）、`steps: List<TeamPlanStepView>` |
+| `TeamPlanWebService`（新接口，P0；验收端点 P2） | `ai.core.api.server.team` | `GET /api/sessions/:sessionId/team/plans/active`、`POST /api/sessions/:sessionId/team/plans/:planId/decision`、`POST /api/sessions/:sessionId/team/plans/:planId/cancel`；P2 扩展 `POST /api/sessions/:sessionId/team/plans/:planId/acceptance` |
+| `TeamPlanDecisionRequest` / `TeamPlanDecisionView` / `TeamPlanView`（新，P0） | `ai.core.api.server.team` | `decision`（枚举 `APPROVE` / `REJECT`）、`planHash`、`comment`；`TeamPlanView` 返回 `planId`、`version`、`planHash`、`executionMode`、`replanCount`、`status`（`TeamPlanStatusView`）、`carriedOverSteps`、`rerunSteps`、`steps: List<TeamPlanStepView>`（含 `authorizationScope` 与 `resourceClaims`）、`acceptancePackage` |
 
 ### 6.3 `core-ai-server` 与 `core-ai-server-db-migration` 模块
 
 | 类名 / 文件 | 模块 / 路径 | 职责与改动要点 |
 |---|---|---|
-| `V73__agent_teams.sql` & `V74__team_plans.sql`（新，均属 P0） | `core-ai-server-db-migration/src/main/resources/db/migration/` | 按用户拍板 D6 两文件同随 P0 交付：`V73` 建 `app.agent_teams` + `app.chat_sessions.team_id` 列及索引；`V74` 建 `app.team_plans` 表及索引 |
+| `V73__agent_teams.sql` & `V74__team_plans.sql`（新，均属 P0） | `core-ai-server-db-migration/src/main/resources/db/migration/` | 两文件同随 P0 交付：`V73` 建 `app.agent_teams` + `app.chat_sessions.team_id`；`V74` 建 `app.team_plans`（含 `replan_count`、`last_replan_reason`、`superseded_by_plan_id` 列与承载授权/资源/产物/验收的 `plan_spec`/`execution_state` JSONB） |
+| `SseEventBridge` & `SseEventHelper`（修改，P0，D3 改） | `ai.core.server.web.sse` / `ai.core.server.messaging` | `SseEventBridge` 覆写 `onTeamConsultation` / `onTeamPlan`；`SseEventHelper` 在 **`TYPE_MAP` 与 `EVENT_CLASSES` 两处同时登记** `TEAM_CONSULTATION` 与 `TEAM_PLAN`；新增穷举单测 `EventType.values() ⊆ EVENT_CLASSES.keySet()` |
+| `ChatMessage` / `ChatMessageService` / `SessionHistoryHelper`（修改，P0，D3 改） | `ai.core.server.domain` / `session` / `web` | `ChatMessage` 新增强类型团队事件持久化列表；`ChatMessageService` 覆写 `onTeamConsultation` / `onTeamPlan` 落库；`SessionHistoryHelper.toMessages` 映射到 `Message` |
 | `AgentTeam` / `TeamStatus`（新领域对象与无注解裸枚举） | `ai.core.server.domain` | 领域实体与裸枚举（无 `@Property` 注解，与 `core-ai-api` 视图枚举分离） |
 | `AgentTeamStore` / `PgAgentTeamStore`（新，P0） | `ai.core.server.team` | PG CRUD + 单行 `revision` 乐观锁更新 + `user_id` 隔离查询 |
-| `AgentTeamService`（新，P0） | `ai.core.server.team` | 团队校验（`handle` 唯一与格式、Commander 与 Specialist 权限校验 `AgentDependencyAccessPolicy`、成员数量上限 ≤ 12）、快照构建 |
-| `ServerTeamSpecialistRunner`（新，P0） | `ai.core.server.team` | 实现 `TeamSpecialistRunner`，复用 `SubAgentAssembler.buildSubAgent`，挂载独立 `subContext`、预算与追踪，**装配 Specialist 时直接不注入团队工具** |
+| `AgentTeamService`（新，P0） | `ai.core.server.team` | 团队校验（`handle` 唯一与格式、Commander 与 Specialist 权限校验 `AgentDependencyAccessPolicy`、成员数量上限 ≤ 12）、快照构建、特性开关 `team.enabled` 门控 |
+| `ServerTeamSpecialistRunner` & `ServerStepArtifactStore`（新，P0） | `ai.core.server.team` | 实现 `TeamSpecialistRunner`（咨询走 `SubagentThread`，Plan 步骤走独立 child `AgentRun` + `TeamStepToolFilter` + `TeamStepAuthorizationLifecycle`，装配时绝不注入团队工具，仅执行步注入 `escalate_for_replan`）；实现 `StepArtifactStore` 复用 `ArtifactRef` + `ArtifactStaging` + `StagedFile` 物化到 `/tmp/inputs/<stepId>/<fileName>` |
 | `AgentTeamWebServiceImpl`（新，P0） | `ai.core.server.web` | 暴露 Team CRUD，强制用户归属校验 |
 | `ChatSession` / `PgChatSessionStore`（修改，P0） | `ai.core.server.domain` / `ai.core.server.session` | 增加 `teamId` 与 `teamSnapshot` 字段，同步 `team_id` 列写入 |
-| `SessionState` / `SessionRebuildManager` / `SessionCreateHelper` / `AgentSessionManager`（修改，P0） | `ai.core.server.session` / `ai.core.server.web` | 支持 `createSessionFromTeam`、`SessionState.teamSnapshot` 持久化与无损重建（尽量把 Team 装配委托给 `TeamSessionAssembler`，不把大段逻辑塞进已达 28KB 的 `AgentSessionManager`） |
+| `SessionState` / `SessionRebuildManager` / `SessionCreateHelper` / `AgentSessionManager`（修改，P0） | `ai.core.server.session` / `ai.core.server.web` | 支持 `createSessionFromTeam`、`SessionState.teamSnapshot` 持久化与无损重建（把 Team 装配委托给 `TeamSessionAssembler`，不把大段逻辑塞进已达 28KB 的 `AgentSessionManager`） |
 | `TeamModule`（新 `core-ng` Module，P0） | `ai.core.server` | 严格按 `Store -> Service -> TeamSessionAssembler -> WebService` 顺序绑定，在 `SessionModule` 之前加载 |
-| `PgTeamPlanStore` / `TeamPlanService` / `TeamPlanWebServiceImpl`（新，P0） | `ai.core.server.team` | Plan 持久化、所有权校验、CAS 审批状态机、通过 `CommandPublisher` 派发 `EXECUTE_TEAM_PLAN` 命令到会话 Owner Pod |
+| `PgTeamPlanStore` / `TeamPlanService` / `TeamPlanWebServiceImpl`（新，P0） | `ai.core.server.team` | Plan 持久化、所有权校验、CAS 审批状态机、启动崩溃恢复将残留 `EXECUTING`/`RUNNING` 标 `INTERRUPTED`、通过 `CommandPublisher` 派发 `EXECUTE_TEAM_PLAN` 与 `TASK_NOTIFICATION` 唤醒 Commander |
 
 ### 6.4 `core-ai-cli` 与 `core-ai-frontend` 模块
 
 - **`core-ai-cli`**：
-  - `BaseEventListener`（`BaseEventListener.java:39-310`）：覆写 `onCustomEvent`，渲染 `team.consultation` 进度与完成摘要（并忽略 `tool_type == 'team_consultation'` 的重复普通工具行），P1 渲染 `team.plan_proposal` 与 `team.plan_step`；
+  - `BaseEventListener`（`BaseEventListener.java:39-310`）：覆写 `onTeamConsultation` 与 `onTeamPlan`，渲染咨询进度与 Plan 步骤进度（并忽略 `tool_type == 'team_consultation'` 的重复普通工具行）；
+  - `cli/appserver/EventBridge`（`EventBridge.java:36-158`）：覆写 `onTeamConsultation` 与 `onTeamPlan` 透传到 Desktop 端；
   - `OutputPanel`：可选支持白名单 `@handle` ANSI 着色。
 - **`core-ai-frontend`**：
   - 新增 `src/api/team.ts` 与团队管理页（Team 列表 + 创建/编辑：选 Commander + 添加 Specialists 并设 `@handle` 与职责）；
-  - `src/api/session.ts`：扩展 `CreateSessionOptions`（`team_id`）、`SessionInfo`（`team_id`, `team_roster`）；
+  - `src/api/session.ts`：扩展 `CreateSessionOptions`（`team_id`）、`SessionInfo`（`team_id`, `team_roster`），并新增一等公民事件类型 `team_consultation`、`team_plan` 及 `Message` 历史字段类型；
   - `src/pages/chat/Chat.tsx`、`utils.ts`、`components/ChatMessagesPanel.tsx`：
-    - `customEventSegments`（`utils.ts:213-250`）新增 `team.consultation`、`team.plan_proposal`、`team.plan_step`、`team.plan_status` 解析；
+    - `Chat.tsx` SSE reducer 新增 `case 'team_consultation'` 与 `case 'team_plan'` 处理分支；`utils.ts` 新增从历史 `Message.teamConsultations` / `Message.teamPlans` 还原片段的逻辑（不再挂 `customEventSegments`）；
     - `Chat.tsx` 对 `tool_type === 'team_consultation'` 的工具事件去重折叠；
     - 复用 `ChatMessagesPanel.tsx:307-314,523-549` + `knowledgeCitations.ts:118-151` 既有模式，新增 `linkifyTeamMentions(markdown, teamRoster)` 预处理并在 `agentMarkdownComponents.a` 拦截 `/team-member/<handle>` 渲染交互式 Specialist 徽章（唯一 UI 渲染源）；
-    - P0 新增顺序 Plan 审批卡片组件（展示步骤清单、「批准执行」「拒绝并填写修改意见」按钮与实时步骤状态），P1 扩展展示并发波次与依赖连线。
+    - P0 新增顺序 Plan 审批卡片组件（展示步骤清单、每步 `authorization_scope` 徽章、「批准执行」「拒绝并填写修改意见」按钮、实时步骤状态含 `NEEDS_REPLAN`/`STALE`/`INTERRUPTED` 与交付验收对照/未验证项面板），P1 扩展展示并发波次、依赖连线与自动串行化提示。
 
 ---
 
@@ -723,29 +873,27 @@ sequenceDiagram
 
 - 沿用 `core-ai-server-db-migration` Flyway 规范（绝不修改已应用的 `V1`–`V72`），按用户拍板 D6 **两份迁移文件均随 P0 交付**：
   - 新增 `V73__agent_teams.sql`：新建 `app.agent_teams`（含 `idx_agent_teams_user` 与部分唯一索引 `uq_agent_teams_user_name_key`）、向 `app.chat_sessions` 增量 `ADD COLUMN IF NOT EXISTS team_id VARCHAR(64)`（可空，无需锁表重写历史数据）；
-  - 新增 `V74__team_plans.sql`：新建 `app.team_plans`（含 `idx_team_plans_session_status`，`plan_spec` JSONB 同时兼容 P0 顺序步骤与 P1 并发/依赖字段，P1 无需再改表）。
+  - 新增 `V74__team_plans.sql`：新建 `app.team_plans`（含 `idx_team_plans_session_status` 与 `replan_count` / `last_replan_reason` / `superseded_by_plan_id` 列；`plan_spec` 与 `execution_state` JSONB 同时覆盖 P0 顺序/授权/产物/重规划/`STALE`/验收对照与 P1 并发/依赖/写冲突字段，P1/P2 无需再改表）。
 - 回滚安全：老版本服务端完全忽略 `chat_sessions.team_id` 与新表，支持零停机滚动升级与安全回滚。
 
-### 7.2 三端渲染改动与降级矩阵（回答 Q25）
+### 7.2 三端渲染改动与降级矩阵（回答 Q25，按 D3 改更新）
 
-| 客户端 / 渠道 | 涉及代码位置 | `team.consultation` 渲染 | 正文 `@specialist` 渲染 | Plan 审批与进度渲染（P0 顺序 / P1 并发 DAG） | 降级策略 |
+| 客户端 / 渠道 | 涉及代码位置 | `TEAM_CONSULTATION` 渲染 | 正文 `@specialist` 渲染 | `TEAM_PLAN` 审批、进度与验收对照渲染 | 降级策略 |
 |---|---|---|---|---|---|
-| **Web 前端** | `core-ai-frontend/src/pages/chat/Chat.tsx`、`utils.ts`、`api/session.ts`、`components/ChatMessagesPanel.tsx`、新建 `TeamConsultationCard` / `TeamPlanCard` | 专属专家咨询卡片（按 `callId` 折叠同源 `tool_start`/`tool_result`） | 经 `linkifyTeamMentions` + `agentMarkdownComponents.a` 拦截 `/team-member/<handle>` 渲染白名单高亮徽章（UI 唯一渲染源） | P0 渲染顺序步骤审批卡片 + 批准/拒绝按钮 + 步骤进度；P1 扩展并发波次与依赖视图 | 老前端忽略未知 custom name，退回普通工具条 + 纯文本 `@handle` + `card` 通用表单/表格 |
-| **Desktop 端** | 经 `core-ai-cli/src/main/java/ai/core/cli/appserver/EventBridge.java:138-140` 转发 `custom` 事件与 `TranscriptRecorder` 落盘 | 复用同构 `custom` 事件与 `TranscriptRecorder` 持久化，渲染咨询卡片 | 白名单高亮徽章 | Plan 审批卡片 + 进度 | 未升级 Desktop 端通过 `EventBridge` 透传后安全忽略，普通工具行与正文 `@handle` 照常显示 |
-| **CLI 终端** | `core-ai-cli/src/main/java/ai/core/cli/listener/BaseEventListener.java`、`CliEventListener.java`、`RemoteEventListener.java` | 单行状态提示 `[Team] Consulting @handle ... Done (1.2s)` | 纯文本 `@handle` 或 ANSI 高亮（无回写冲突） | 终端编号展示步骤与依赖，交互提示 `[Approve / Reject]` | 老 CLI 走默认 no-op，展示标准 `toolStart` + 纯文本 `@handle` |
-| **IM / Channel（Slack / Telegram / WeClaw 等）** | `core-ai-server/src/main/java/ai/core/server/channel/ChannelDispatcher.java:21-108`、`ChannelEventBridge.java:17-97` | P0 不刷屏中间状态（或仅在长耗时时发一条汇总提示） | **纯文本降级**：原样输出 `@handle`（或按渠道转义为 `` `@handle` ``，**防止触发 Slack/Telegram 真实群成员的 `@用户名` 误通知！**） | P1 发编号计划文本摘要，复用 `ChannelDispatcher.java:23-24` 既有模式扩展 `approve plan <id>` / `reject plan <id> <理由>` | 天然纯文本降级，绝不因缺富卡片阻断流程 |
+| **Web 前端** | `core-ai-frontend/src/pages/chat/Chat.tsx`、`utils.ts`、`api/session.ts`、`components/ChatMessagesPanel.tsx`、新建 `TeamConsultationCard` / `TeamPlanCard` | 专属专家咨询卡片（按 `callId` 折叠同源 `tool_start`/`tool_result`） | 经 `linkifyTeamMentions` + `agentMarkdownComponents.a` 拦截 `/team-member/<handle>` 渲染白名单高亮徽章（UI 唯一渲染源） | P0 渲染顺序步骤审批卡片（含每步 `authorization_scope`、`carried_over_steps`/`rerun_steps`）、批准/拒绝按钮、步骤状态与验收对照/未验证项清单；P1 扩展并发波次与依赖视图 | 老前端 `Chat.tsx:964-1441` 静默忽略未知 `event.type`，退回普通工具条 + Commander 文本摘要 + 纯文本 `@handle`，零崩溃 |
+| **Desktop 端** | `core-ai-cli/src/main/java/ai/core/cli/appserver/EventBridge.java:36-158` 透传 + `TranscriptRecorder.java:228-317` 落盘 | 接收强类型 `team_consultation` 渲染咨询卡片，重载从 `.events.jsonl` 还原 | 白名单高亮徽章 | 接收强类型 `team_plan` 渲染 Plan 审批卡片、进度与验收对照 | 未升级 Desktop 端对未知事件静默忽略，普通工具行与正文 `@handle` 照常显示 |
+| **CLI 终端** | `core-ai-cli/src/main/java/ai/core/cli/listener/BaseEventListener.java`、`CliEventListener.java`、`RemoteEventListener.java` | 单行状态提示 `[Team] Consulting @handle ... Done (1.2s)` | 纯文本 `@handle` 或 ANSI 高亮（无回写冲突） | 终端编号展示步骤、授权级别与依赖，本地支持交互审批 `[Approve / Reject]`（D9-B′ 本地执行） | 老 CLI 走 `AgentEventListener` 默认 no-op，展示标准 `toolStart` + 纯文本 `@handle` |
+| **IM / Channel（Slack / Telegram / WeClaw 等）** | `core-ai-server/src/main/java/ai/core/server/channel/ChannelDispatcher.java:21-108`、`ChannelEventBridge.java:17-97` | P0 不刷屏中间状态（或仅在长耗时时发一条汇总提示） | **纯文本降级**：原样输出 `@handle`（或按渠道转义为 `` `@handle` ``，**防止触发 Slack/Telegram 真实群成员的 `@用户名` 误通知！**） | P1 发编号计划文本摘要（含每步权限档位），复用 `ChannelDispatcher.java:23-24` 既有模式扩展 `approve plan <id>` / `reject plan <id> <理由>` | 天然纯文本降级，绝不因缺富卡片阻断流程 |
 
 > **关键细节（IM 渠道防误 @ 提醒）**：在 Slack、飞书、Telegram 等群聊渠道中，直接输出裸 `@handle` 可能意外触发平台真实成员提醒或无效提及高亮。`ChannelEventBridge` 对 Team 会话文本输出时，应将命中白名单的 `@handle` 转义包裹为行内代码 `` `@handle` `` 或 `[@handle]`。
 
-### 7.3 老客户端向后兼容与事件版本化（回答 Q26）
+### 7.3 老客户端向后兼容、滚动升级纪律与事件版本化（回答 Q26，按 D3 改更新）
 
 经 §3.1 逐一核实源码：
-1. **Web 前端**：`session.ts:342-353` 用 `JSON.parse` 解析，`Chat.tsx:964-1441` 对未知 `event.type` 静默忽略；对 `CUSTOM` 事件，`utils.ts:213-250` 遇未知 `name` 且无 `card` 时返回 `[]`（不报错、不崩溃）。
-2. **Server 多 Pod 内部转发**：`SseEventCodec.java:22-36` 用 `EventType.valueOf(...)` 反序列化，未知一等公民 `EventType` 会被老 Pod 丢弃；**使用 `EventType.CUSTOM` 彻底规避滚动升级丢事件**。
-3. **CLI 与 IM 渠道**：`BaseEventListener` 与 `ChannelEventBridge` 实现 `AgentEventListener`（所有方法均有 `default` 空实现），老端零异常。
-4. **事件版本化**：每个 `team.*` 自定义事件的 `data` JSON 必须携带顶层整数 **`schema_version: 1`**。约定规则：
-   - 同主版本内只做**新增可选字段**，消费端忽略未知字段；
-   - 破坏性字段重构必须升 `schema_version` 或启用新事件名，老端安全降级。
+1. **Web 前端**：`session.ts:342-353` 用 `JSON.parse` 解析，`Chat.tsx:964-1441` 对未知 `event.type` 静默忽略（不报错、不崩溃），老前端依然看到原始 `tool_start`/`tool_result` 与 Commander 回复文本。
+2. **Server 多 Pod 滚动升级硬纪律（关键变更）**：核实 `SseEventCodec.java:22-36` 使用 `EventType.valueOf(...)` 反序列化 Redis 跨 Pod 事件，混部期间老 Pod 收到新 `TEAM_CONSULTATION` / `TEAM_PLAN` 会抛异常并静默丢弃。按 **D3（改）**，不再以 `CUSTOM` 规避，改为明确发布纪律：**默认关闭 `team.enabled` 特性开关 → 全量服务端 Pod 完成新版本 rollout（确认集群内 0 旧版 Pod）→ 再开启 `team.enabled`**；同时以穷举单测 **`EventType.values() ⊆ SseEventHelper.EVENT_CLASSES.keySet()`** 锁死编解码完整性，杜绝再次出现 `AGENT_WAIT` 式静默漏映射。
+3. **CLI 与 IM 渠道**：`BaseEventListener` 与 `ChannelEventBridge` 实现 `AgentEventListener`（新增 `onTeamConsultation`/`onTeamPlan` 均提供 `default` 空实现），老端零异常。
+4. **事件版本化**：`TeamConsultationEvent` 与 `TeamPlanEvent` 均携带显式整数 **`schemaVersion = 1`**（`payloadJson` 内同步携带 `schema_version: 1`）。同主版本内只增不删可选字段，破坏性变更须升主版本。
 
 ### 7.4 既有会话重建与数据迁移
 
@@ -762,58 +910,75 @@ sequenceDiagram
 
 | 阶段 | 核心交付范围 | 明确不做（Out of Scope） | 预计改动规模 |
 |---|---|---|---|
-| **P0：团队配置 + 可靠咨询 + 正文 `@handle` + 单层顺序 Plan 审批执行**<br>（2 个实现批次，按用户拍板 D6） | 1. Flyway `V73`（`app.agent_teams` + `chat_sessions.team_id`）与 **`V74`（`app.team_plans`）两份迁移同属 P0**<br>2. Team CRUD API + 权限与命名校验 + 基础前端团队配置页<br>3. `CreateSessionRequest.teamId` + `TeamSessionAssembler` + `SessionRebuildManager` 重建支持<br>4. `ConsultSpecialistTool`（`consult_specialist`、`maxDepth=1` 装配时不注入团队工具、独立 `subContext`、显式 15% `reserveTokens` 预算子视图、`ToolCall.failFast=false` 防误杀并发咨询）<br>5. 复用 `CustomEventEmitter` 发射 `team.consultation` / `team.plan_proposal` / `team.plan_step` / `team.plan_status` + `tool_type` 去重 + 历史持久化自动生效<br>6. `TeamPromptBuilder` + Web 端 `linkifyTeamMentions` 白名单高亮（唯一显示源）+ 服务端 `TeamMentionScanner` 纯观测指标（无 `turn_id`）+ IM 渠道 `@handle` 转义防误触<br>7. **单层顺序 Plan 闭环**：`ProposeTeamPlanTool` + 跨 Turn 持久化审批 API（owner 强校验 + `plan_hash` CAS）+ Web 顺序 Plan 审批卡片 + `TeamPlanExecutor` 单成员波次串行执行（`effectiveMaxParallel=1`）+ Commander 汇总 + OTel Span 嵌套 | - **不做** 并发波次（`parallel_group`）与显式 `depends_on` DAG 调度（移入 P1）<br>- **不做** Plan 执行中途步骤边界 Steering（移入 P1）<br>- **不做** CLI & IM 渠道 Plan 审批交互适配（移入 P1）<br>- **不做** Specialist 嵌套咨询（`maxDepth > 1`）<br>- **不做** 会话中途切换 Team / Commander<br>- **不做** 团队跨会话共享记忆<br>- **不做** 拖拽式可视化团队画布<br>- **不做** 新增一等公民 `EventType` | ~25–32 个新类/组件，~12 个既有文件小幅修改，2 份 Flyway SQL（V73 + V74） |
-| **P1：并发波次 + `depends_on` DAG 调度 + Steering + 多端适配 + 评测**<br>（1–2 个实现批次） | 1. 在同一 `TeamPlanExecutor` 上解锁并发波次（`parallel_group` + `Semaphore` 有界并发）与显式 `depends_on` DAG 拓扑调度（Kahn 环检测、局部失败级联跳过下游但不误杀兄弟分支）<br>2. Web 端 Plan 卡片升级支持并发波次与依赖关系展示<br>3. Plan 执行中途步骤边界 Mid-turn Steering（`PAUSED` 交回 Commander 修订）<br>4. CLI & IM 渠道 Plan 审批与进度渲染适配<br>5. 基于 `design-agent-evaluation.md` 的 4 分层等预算离线对照评测套件（按 §5.5-4 校准后的三条硬准入 + 墙钟目标臂） | - **不做** 单步独立审批 UI（默认整份 Plan 审批）<br>- **不做** 跨 Pod 断点热迁移运行中 Plan（重启后未完成 Plan 标 `INTERRUPTED` 供用户重跑或续跑）<br>- **不做** 二级以上嵌套咨询 | ~10–15 个新类/组件，~6 个既有文件修改，**0 份 DB 迁移**（复用 V74 表） |
-| **P2：高级治理与演进**<br>（按 P1 评测数据决定是否立项） | 1. 可控二级嵌套（`maxDepth=2` + 链式环检测）<br>2. 单步审批模式与失败单步手动重试 UI<br>3. 成功 Plan 一键沉淀为静态 Workflow/Flow 模板<br>4. 视跨端契约稳定度评估是否将高频事件升级为一等公民 `EventType`<br>5. 会话 IDLE 时受控增删 Specialist | - 仍不做无边界自由群聊与共享可变团队长期记忆 | 视 P1 真实使用反馈定界 |
+| **P0：团队配置 + 一等公民 SSE + 可靠咨询 + 正文 `@handle` + 单层顺序 Plan 闭环（含授权边界/产物校验/重规划/验收对照）**<br>（2–3 个实现批次，按 D6、D3 改、D9-B′ 与 R-13–R-16） | 1. Flyway `V73`（`app.agent_teams` + `chat_sessions.team_id`）与 **`V74`（`app.team_plans` 含 `replan_count`/`last_replan_reason`/`superseded_by_plan_id`）两份迁移同属 P0**<br>2. Team CRUD API + 权限与命名校验 + 特性开关 `team.enabled` + 基础前端团队配置页<br>3. `CreateSessionRequest.teamId` + `TeamSessionAssembler` + `SessionRebuildManager` 重建支持<br>4. **一等公民事件全 10 处触点（D3 改）**：新增 `EventType.TEAM_CONSULTATION` 与 `EventType.TEAM_PLAN`、`TeamEventListener`、`SessionEventDispatcher`、`SseEventBridge`、`SseEventHelper`（`TYPE_MAP` 与 `EVENT_CLASSES` + 穷举单测）、`ChatMessage`/`ChatMessageService`/`SessionHistoryHelper`、`TranscriptRecorder`、CLI `BaseEventListener`/`EventBridge`、Web `Chat.tsx`/`utils.ts`/`session.ts`<br>5. `ConsultSpecialistTool`（咨询走 `SubagentThread` + token 上限与 reset，明示当前服务端纯内存态边界；`maxDepth=1` 装配时不注入团队工具；显式 15% `reserveTokens`；`ToolCall.failFast=false`）<br>6. `TeamPromptBuilder` + Web 端 `linkifyTeamMentions` 白名单高亮（唯一显示源）+ 服务端 `TeamMentionScanner` 纯观测指标（不发 SSE）+ IM 渠道 `@handle` 转义<br>7. **单层顺序 Plan 闭环（复用已搬入 `core-ai` 的 `ai.core.workflow.engine` 纯核，支持 CLI 本地跑）**：`ProposeTeamPlanTool` + 跨 Turn 持久化审批（owner 校验 + `plan_hash` CAS）+ **步骤授权边界**（P0：`permission_mode` 3 档 + `forbidden_actions` 5 项 + 工具白名单，装配过滤 + `TeamStepAuthorizationLifecycle` 双层拦截，R-13）+ **Step Artifact 三段可读性校验与写后回读**（Server 复用 `ArtifactStaging`，禁静默降级为摘要，R-14）+ **退回重规划与 `STALE` 语义**（`escalate_for_replan` 仅执行步注入、`maxReplans=2`、`carried_over_steps`/`rerun_steps`、不自动重派、D12-A 隔离续跑，D11/D12/R-15）+ **崩溃恢复 `INTERRUPTED` 不自动重跑**（§9.2）+ **非阻塞结构化验收对照与未验证项清单**（`PlanAcceptanceBuilder`，R-16） | - **不做** 并发波次（`parallel_group`）、显式 `depends_on` DAG 与写冲突锁定（移入 P1）<br>- **不做** R-13 细粒度 `allowed_resource_prefixes` 路径门禁（移入 P1）<br>- **不做** Plan 执行中途步骤边界 Steering（移入 P1）<br>- **不做** IM 渠道 Plan 审批交互适配（移入 P1）<br>- **不做** 阻塞式交互逐项验收状态机 `AWAITING_ACCEPTANCE`（移入 P1 尾/P2，减少首版摩擦，详见 D15）<br>- **不做** 周期性 / 跨天任务调度（移入 P2 桥接静态 `Workflow`，详见 §4.1-6 与 D17）<br>- **不做** Specialist 嵌套咨询（`maxDepth > 1`）、中途切换 Team / Commander、跨会话团队记忆、拖拽画布 | ~32–40 个新类/组件，~18 个既有文件修改（含一等公民事件 10 处触点），2 份 Flyway SQL（V73 + V74） |
+| **P1：并发波次 + `depends_on` DAG + 写冲突约束 + Steering + 多端 + 评测**<br>（1–2 个实现批次） | 1. 在同一 `TeamPlanExecutor` 上解锁并发波次（`parallel_group` + `Semaphore` 有界并发）与显式 `depends_on` DAG 拓扑调度（委托 `ai.core.workflow.engine` 纯核 + `__plan_root__` 合成根）<br>2. **P1 并发写冲突约束（R-17）**：步骤 `resource_claims`、校验期写冲突自动串行化/拒绝（D16）+ 执行期 `StepResourceLockTable` + 未声明写步骤保守串行化<br>3. 扩展 R-13 细粒度 `allowed_resource_prefixes` 资源前缀门禁；按需补齐服务端 PG `PersistenceProvider` 解决咨询 `SubagentThread` 跨重启持久化（D10）<br>4. Web 端 Plan 卡片升级支持并发波次、依赖连线与自动串行化标注；步骤边界 Mid-turn Steering；IM 渠道 Plan 审批适配<br>5. 基于 `design-agent-evaluation.md` 的 4 分层等预算离线对照评测套件（三条硬准入 + 墙钟目标臂 + 成功率观察臂） | - **不做** 周期性 / 跨天任务调度（移入 P2）<br>- **不做** 跨 Pod 运行中 Plan 热迁移（保持 `INTERRUPTED` 不自动重跑语义）<br>- **不做** 二级以上嵌套咨询 | ~12–16 个新类/组件，~7 个既有文件修改，**0 份 DB 迁移**（复用 V74 表） |
+| **P2：交互验收、周期任务桥接与高级治理**<br>（按 P1 评测与真实使用反馈定界） | 1. **完整交互式逐项交付验收阶段（R-16）**：启用 `AWAITING_ACCEPTANCE` → `ACCEPTED` / `RETURNED_FOR_REVISION`（零改表）及 `POST /acceptance` 端点，支持按步骤退回重规划/单步重跑<br>2. **周期性 / 跨天任务桥接（R-18）**：将验证成熟的 Team Plan 导出为静态 `Workflow`（`WorkflowDefinitionService`），衔接服务端定时调度（`AgentScheduler` CAS `claim` 模式 / `WorkflowRun` 独立每轮记录，会话归档后继续）<br>3. 可控二级嵌套（`maxDepth=2` + 链式环检测）<br>4. 单步审批模式与失败单步手动重试 UI<br>5. 会话 IDLE 时受控增删 Specialist | - 仍不做无边界自由群聊、共享可变团队长期记忆，也不另造独立 Team 定时器 | 视 P1 真实使用反馈定界 |
 
 ### 8.2 可执行验收标准（非主观感受）
 
 #### P0 验收检查项（全部自动化测试 + 端到端冒烟通过方可合入）
-- [ ] **CRUD 与权限**：用户 A 创建 Team 引用用户 B 未公开的 Specialist → 接口返回 `403/400` 拒绝；同用户重复 `handle` 或非法字符（含大写/空格/中文）→ 返回 `400`。
-- [ ] **真实咨询检测与 SSE（`CustomEventEmitter` 同源）**：Commander 触发 `consult_specialist` 时，经 `CustomEventEmitter` 按序发出 `team.consultation(started)` 与 `team.consultation(completed)`，携带同一 `callId` 且摘要 ≤ 1KB；Web UI 仅渲染 1 张咨询卡片（不与普通工具折叠条重复）；刷新页面从 `/history` 恢复后卡片仍在。
-- [ ] **反自问自答边界与纯观测口径**：单测构造 Commander 仅输出正文 `@sec-expert 认为没有风险` 而不调用工具 → 系统 **0 条** `team.consultation` 事件；`team.mention`（不含 `turn_id`）明确标记 `consulted_in_turn = false` 且 `consultation_ids = []`。
-- [ ] **并发咨询容错、线程安全与 `maxDepth=1`**：Commander 同轮并发咨询 3 个不同 Specialist，注入第 1 个超时失败 → 因 `ConsultSpecialistTool.failFast = false`，其余 2 个仍正常完成返回（不被 `ToolOrchestration` 误杀）；父 `ExecutionContext` 的 `runBudget` 与 `cancellationToken` 未发生竞态污染；Specialist 工具集中不包含 `consult_specialist` 与 `propose_team_plan`。
-- [ ] **预算预留金单测**：构造 Team Run `RunBudget` 并显式设置 `reserveTokens = 15%` → 单测验证 Specialist（`subagentView=true`）触及 `softRemainingTokens()` 即被拒绝，Commander 保留的 15% 预留金不可被 Specialist 消耗。
-- [ ] **正文 `@mention` 前端渲染边界与误判（单一显示源）**：`linkifyTeamMentions` 单元测试 + `ChatMessagesPanel` 组件测试验证：流式分 3 个 chunk 拼齐 `@sec-expert` 后正确渲染交互徽章；输入包含 `@Autowired`、`ops@sec-expert.com`、围栏代码块/行内代码内 `@sec-expert`、`https://a.com/@sec-expert` → 全部 **0 误报**。
-- [ ] **P0 端到端顺序 Plan 闭环（提案 → 审批 → 顺序执行 → 汇总）**：Commander 调用 `propose_team_plan` 提交 3 步顺序计划 → 落库 `app.team_plans(AWAITING_APPROVAL)`、发出 `team.plan_proposal`（带降级 `card`）并结束 Turn 回 `IDLE`；验证非会话所有者审批返回 `403`、并发双批仅 1 次成功另 1 次 `409`、`REJECT` 带意见后 Commander 产出 `version=2` 修订提案；模拟进程重启重建会话后调用 `APPROVE` → `TeamPlanExecutor` 以单成员波次严格按 1→2→3 串行执行、逐步发出 `team.plan_step`、传递截断摘要（≤ 4KB）并由 Commander 输出最终汇总；注入第 2 步失败 → 第 3 步自动 `SKIPPED` 且 Commander 如实报告失败。
-- [ ] **会话重建与兼容**：模拟 Pod 内存清理后调用 `SessionRebuildManager` 重建 Team 会话 → Roster、Commander 附录、Team 工具与未终态 Plan 完整恢复；模拟老客户端忽略 `team.*` 自定义事件 → 仍正常看到文本、普通工具调用与通用 `card`，零报错。
+- [ ] **CRUD、权限与开关**：用户 A 创建 Team 引用用户 B 未公开的 Specialist → 返回 `403/400`；非法 `handle` 或重名 → 返回 `400`；`team.enabled=false` 时关闭 Team 创建/会话入口以保障滚动升级安全。
+- [ ] **一等公民事件穷举单测与多端贯通（D3 改 / R-19）**：新增穷举单测断言 `EventType.values() ⊆ SseEventHelper.EVENT_CLASSES.keySet()` 通过；`SseEventCodec` 往返测试覆盖 `TEAM_CONSULTATION` 与 `TEAM_PLAN`；`SessionEventDispatcher`、`SseEventBridge`、`ChatMessageService`/`SessionHistoryHelper`、`TranscriptRecorder`、`EventBridge` 全部打通——Web 刷新 `/history` 与 CLI/Desktop 重载 `.events.jsonl` 后咨询卡片与 Plan 卡片完整保留，老端遇未知事件零报错。
+- [ ] **真实咨询检测与去重**：Commander 触发 `consult_specialist` 时，经 `TeamEventListener` 按序发出 `TEAM_CONSULTATION(STARTED → COMPLETED)`，携带同 `callId` 且摘要 ≤ 1KB；Web UI 仅渲染 1 张咨询卡片（与 `tool_type='team_consultation'` 的普通工具折叠条去重）。
+- [ ] **反自问自答边界与纯观测口径**：Commander 仅输出正文 `@sec-expert 认为没有风险` 而不调工具 → **0 条** `TEAM_CONSULTATION` 事件、**0 条** `team.mention` SSE 事件；服务端 `TeamMentionScanner` 指标与审计日志准确记录 `consulted_in_turn = false` 与 `consultation_ids = []`。
+- [ ] **咨询会话模型、并发容错与 `maxDepth=1`（D10）**：同轮并发咨询 3 个不同 Specialist，注入第 1 个超时失败 → 因 `ConsultSpecialistTool.failFast = false`，其余 2 个正常完成；对同一 `handle` 的并发咨询受 `SubagentThread.tryStart()` 串行保护，同会话跨轮追问延续同线程且触达 token 上限/显式 `reset_thread` 时正确重置；Specialist 工具集中不包含 `consult_specialist`、`propose_team_plan` 与 `escalate_for_replan`（咨询路径不注入 `escalate_for_replan`）。
+- [ ] **预算预留金单测**：构造 Team Run `RunBudget` 显式设置 `reserveTokens = 15%` → 单测验证 Specialist（`subagentView=true`）触及 `softRemainingTokens()` 即被拒绝，Commander 的 15% 预留金不可被侵占。
+- [ ] **正文 `@mention` 前端渲染边界与误判**：`linkifyTeamMentions` 单测 + `ChatMessagesPanel` 组件测试验证流式分 3 个 chunk 拼齐 `@sec-expert` 后正确渲染徽章；`@Autowired`、`ops@sec-expert.com`、围栏/行内代码内 `@sec-expert`、`https://a.com/@sec-expert` 全部 **0 误报**。
+- [ ] **步骤授权边界与防篡改（R-13）**：单测/集成测试验证 ① `permission_mode = READ_ONLY` 步骤尝试调写文件工具在装配层已被移除，尝试通过通用工具执行 `forbidden_actions`（如 `GIT_PUSH`）被 `TeamStepAuthorizationLifecycle.beforeTool` 拦截（即便 `isSubagent()=true` 且 `autoApproveAll=true`）并落盘 `STEP_SCOPE_VIOLATION`；② 审批后篡改任一步骤的 `authorization_scope` 导致 `plan_hash` 校验返回 `409`，必须提交 `version + 1` 重新审批。
+- [ ] **Step Artifact 可读性校验与写后回读（R-14）**：① 注入被删除、无权限或 SHA-256 不匹配的上游 `StepArtifactRef` → 下游步骤**不启动 LLM**，直接显式失败返回 `ARTIFACT_UNREADABLE`（绝不静默降级为 3,500 字摘要）；② 超过 4,000 字符的步骤摘要必含 `[TRUNCATED...]` 标记与完整 artifact 引用；③ `verify_after_write = true` 的步骤回读不匹配或缺失回读证据 → 显式返回 `WRITE_VERIFICATION_FAILED`。
+- [ ] **退回重规划与 `STALE` 传播（D11 / D12 / R-15）**：① 执行步骤调用 `escalate_for_replan` → Plan 置 `PAUSED_NEEDS_REPLAN`、停止派发剩余步骤、`notifyTask` 唤醒 Commander，验证 Commander **绝不自动审批或自动派发**；② `maxReplans = 2` 下第 3 次 escalate 确定性转 `FAILED(REPLAN_LIMIT_EXCEEDED)`；③ 前置步骤结论推翻后，受影响的已 `COMPLETED` 下游自动标 `STALE`，`version + 1` 未显式处置 `STALE` 步骤会被 `TeamPlanValidator` 拒绝，重跑已完成步骤须经用户审批，Commander 汇总强制标注 `STALE` 步骤；④ 续跑步骤以隔离运行体启动并收到 `discovered_facts`/`suggested_options`。
+- [ ] **P0 端到端顺序 Plan 闭环 + 崩溃 `INTERRUPTED` + 非阻塞验收对照（R-16 / §9.2）**：① Commander 提交 3 步顺序 Plan（`step_id` 合规 `^[A-Za-z_][A-Za-z0-9_]{0,31}$`）→ 落库 `AWAITING_APPROVAL` → 非所有者审批返 `403`、并发双批 1 成 1 返 `409` → 批准后在 Server 与 CLI 本地均能经 `TeamPlanExecutor` 严格按 1→2→3 串行执行并由 Commander 输出含「验收对照与未验证项清单」（缺失证据步骤强制标 `UNVERIFIED`）的汇总；② 模拟进程在步骤 2 `RUNNING` 时崩溃重启 → 重启恢复后步骤 2 与 Plan 落 `INTERRUPTED` 且**不自动重跑**。
 
 #### P1 验收检查项
-- [ ] **DAG 校验不变量**：构造含环 Plan（`s1 -> s2 -> s1`）、不存在的 `depends_on`、不存在的 `specialist` → `propose_team_plan` 全部确定性拒绝并返回可修复错误，不落库、不发审批事件。
-- [ ] **并发波次与 `depends_on` 依赖调度**：构造 4 步菱形 DAG（`s1` → 并发波次 `s2, s3` → 汇合 `s4`）→ 验证 `s2, s3` 在同一 `TeamPlanExecutor` 下实际并发重叠执行且 `s4` 仅在两者均完成后启动并收到两者摘要；注入 `s2` 失败 → `s4` 自动 `SKIPPED`，独立兄弟分支（若有）不受影响。
-- [ ] **步骤边界 Mid-turn Steering**：Plan 执行中途用户发新消息 → 未开始步骤暂停派发、Plan 置 `PAUSED`，控制权平稳交回 Commander 修订或终止。
-- [ ] **CLI & IM 多端适配**：CLI 与 IM 渠道支持 Plan 编号展示与文本审批命令（`approve plan <id>` / `reject plan <id>`）。
-- [ ] **离线对照评测**：在 §5.5-4 评测集上完成等预算对照跑分，满足三条硬准入（反例集劣化 ≤ 3%、自问自答率 < 1%、成本倍率 ≤ 4×），并产出含并发打断基线墙钟收益与成功率观察数据的基线报告。
+- [ ] **DAG 校验不变量**：含环 Plan（`s1 -> s2 -> s1`）、不存在的 `depends_on`、非法 `step_id`（如 `step-1`）、不存在的 `specialist` → `propose_team_plan` 全部确定性拒绝不落库。
+- [ ] **并发波次、`depends_on` 与写冲突约束（R-17）**：① 4 步菱形 DAG（`s1` → 并发波次 `s2, s3` → 汇合 `s4`，只读/写隔离）在 `TeamPlanExecutor`（含 `__plan_root__` 合成根）下 `s2, s3` 实际并发重叠执行且局部失败不误杀独立分支；② 构造两无依赖步骤同声明 `WRITE repo:core-ai/src/foo.java` → 校验期按 D16 自动降级串行（或拒绝）且实测并发重叠度 = 0；③ 构造两未声明 `resource_claims` 的 `WORKSPACE_WRITE` 步骤 → 保守自动串行化，实测并发重叠度 = 0；④ 执行期注入动态同资源写碰撞 → 显式拦截 `RESOURCE_WRITE_CONFLICT`。
+- [ ] **步骤边界 Mid-turn Steering**：Plan 执行中途用户发新消息 → 未开始步骤暂停派发、Plan 置 `PAUSED`，控制权交回 Commander。
+- [ ] **IM 渠道适配**：IM 渠道支持 Plan 编号文本展示与 `approve plan <id>` / `reject plan <id>` 审批命令。
+- [ ] **离线对照评测**：在 §5.5-4 评测集完成等预算对照跑分，满足三条硬准入（反例集劣化 ≤ 3%、自问自答率 < 1%、成本倍率 ≤ 4×），并产出含并发打断基线墙钟收益与成功率观察数据的基线报告。
 
 ---
 
-## §9 风险与未决问题（回答 Q28）
+## §9 风险、未决问题与源码新发现缺口（回答 Q28）
 
 ### 9.1 分级风险清单
 
 | 编号 | 级别 | 风险描述 | 触发条件 | 缓解与兜底方案 |
 |---|---|---|---|---|
-| **RK-1** | **S1 阻断** | 并发咨询改写共享 `ExecutionContext` 或并发操作同一 `Agent` 实例导致状态损坏 / NPE | 直接复用 `SubAgentToolCall.startAndAwait` 或共享可变 Specialist 实例 | `ConsultSpecialistTool` 与 `TeamPlanExecutor` 强制每次构造独立 `subContext` 与 `FRESH` Specialist 实例（或严格 CAS 串行化单实例），配并发压力单测拦截回归。 |
-| **RK-2** | **S1 阻断** | 审批越权或并发双批导致 Plan 被重复执行（引发双倍扣费与外部重复写入） | 沿用现有未验 owner 的 `approve` 路径，或未做 PG 条件更新 | 审批端点强制 `readableSessionMeta(sessionId, userId, true)` 校验归属者，PG 以 `WHERE id=? AND status='AWAITING_APPROVAL' AND plan_hash=?` 原子 CAS 抢占。 |
-| **RK-3** | **S1 阻断** | 多 Agent 递归互咨或反复重试引发 Token 费用失控（类似 E2 事故） | 开放无深度/无环检测的嵌套调用，或缺乏全局预算硬顶 | P0 硬锁 `maxDepth = 1`；全链路共享 `RunBudget` + `BudgetLedger` + 单步硬上限 + Commander 15% 预留金 + 单步重试上限 ≤ 1。 |
-| **RK-4** | **S2 重大** | `ToolOrchestration` 既有 fail-fast 机制导致单个专家失败连带取消同批其他专家 | 直接把 `consult_specialist` 设为普通并发组而不改 `errored` 短路逻辑 | 在 `ToolCall` 新增 `failFast` 字段（默认 `true`，`ConsultSpecialistTool` 设 `false`），`ToolOrchestration.runBatchConcurrently` 按批内工具策略决定是否短路，并写明确单测验证局部失败隔离。 |
-| **RK-5** | **S2 重大** | 简单查询被 Commander 过度拆解与频繁咨询，导致延迟与成本恶化（S1 / A2 教训） | 缺乏复杂度缩放提示词与成本监控 | 在 `TeamPromptBuilder` 明确「单步/常规问题直接回答，不拉专家」缩放规则；监控 `team.token.multiplier` 与 `duplicate_ratio`；P1 通过反例评测集把关。 |
-| **RK-6** | **S2 重大** | Plan 执行中 Specialist 产生大输出，多步叠加导致 Commander 上下文溢出 | 未做跨步骤摘要截断与外置产物引用 | 每步回灌硬限 4KB + 完整结果外置文件引用，总汇总上限 24KB。 |
-| **RK-7** | **S2 重大** | 团队成员的 `AgentDefinition` 被作者事后删除、撤权或破坏性修改 | 长期保留的 Team 或重建中的历史 Session | 创建会话时冻结 `teamSnapshot`；执行前实时复核权限与可用性，失效成员优雅降级为 `UNAVAILABLE` 报错而不整库/整会话崩溃。 |
-| **RK-8** | **S2 重大** | IM 群聊渠道直接输出裸 `@handle` 触发真实群成员误通知 | Team 接入 Slack / Telegram / 飞书等群组通道 | `ChannelEventBridge` 对白名单 `@handle` 做行内代码/括号转义降级。 |
-| **RK-9** | **S3 建议** | 新增代码继续堆砌进已达 28KB 的 `AgentSessionManager` 导致可维护性恶化 | 直接在 `AgentSessionManager` 中写 Team 装配与 Plan 调度 | 抽出独立 `TeamSessionAssembler`、`TeamModule` 与 `TeamPlanService`，对 `AgentSessionManager` 仅做最小委托入口。 |
-| **RK-10** | **S3 建议** | 模型在文本中出现未咨询的 `@specialist` 自问自答 | 弱模型指令遵循不佳 | UI 严格区分「咨询卡片」与「正文标签」，`team.mention` 标注 `consulted_in_turn`，离线评测纳入该指标。 |
+| **RK-1** | **S1 阻断** | 并发咨询改写共享 `ExecutionContext` 或并发操作同一 `Agent` 实例导致状态损坏 / NPE | 直接复用 `SubAgentToolCall.startAndAwait` 或并发进入同一 `SubagentThread` | `ConsultSpecialistTool` 每次构造独立 `subContext` 并沿用 `SubagentThread.tryStart()` CAS 串行化同 `handle`；Plan 步骤强制隔离 child `AgentRun` / `FRESH` `Agent`。 |
+| **RK-2** | **S1 阻断** | 审批越权、并发双批或审批后篡改授权范围导致越界执行/双倍扣费 | 沿用未验 owner 的 `approve` 路径，或未把 `authorization_scope` 纳入 `plan_hash` | 审批端点强制 `readableSessionMeta(sessionId, userId, true)`；`authorization_scope` 与 `carried_over_steps`/`rerun_steps` 全量入 `plan_hash` 并由 PG 原子 CAS 抢占。 |
+| **RK-3** | **S1 阻断** | 多 Agent 递归互咨、无限 replan 或权限层被 `isSubagent()` 放行导致费用失控/越界写 | 开放嵌套咨询、无 `maxReplans` 上限、或误以为 `ServerPermissionLifecycle` 会拦住子代理 | P0 硬锁 `maxDepth = 1` + `maxReplans = 2` + `RunBudget` 15% 预留金；R-13 授权边界由独立 `TeamStepToolFilter` + `TeamStepAuthorizationLifecycle` 执行，绝不依赖 `ServerPermissionLifecycle`。 |
+| **RK-4** | **S1 阻断** | 一等公民 `EventType` 滚动升级混部丢事件，或 10 处触点漏改一处导致静默黑洞 | 旧 Pod 未下线即开启 `team.enabled`，或漏改 `SessionEventDispatcher` / `SseEventHelper.EVENT_CLASSES` / `TranscriptRecorder` | 强制「全量 rollout 后再开 `team.enabled`」发布纪律；新增穷举单测 `EventType.values() ⊆ EVENT_CLASSES.keySet()` 与全链路集成测试锁死 10 处触点。 |
+| **RK-5** | **S2 重大** | `ToolOrchestration` 既有 fail-fast 机制导致单个专家失败连带取消同批其他专家 | 直接把 `consult_specialist` 设为普通并发组而不改 `errored` 短路逻辑 | 在 `ToolCall` 新增 `failFast` 字段（默认 `true`，`ConsultSpecialistTool` 与 `EscalateForReplanTool` 设 `false`），`ToolOrchestration.runBatchConcurrently` 按批内工具策略决定是否短路。 |
+| **RK-6** | **S2 重大** | 服务端 `PersistenceProviders.getDefaultPersistenceProvider()` 恒返回 `null` 导致咨询 `SubagentThread` 跨 Pod 重启失忆 | 未补服务端 PG `PersistenceProvider` 却假设咨询子对话可跨重启恢复 | P0 明确向产品与文档声明「咨询 `SubagentThread` 当前仅同 Pod 存活会话内续聊，重建后仅保留 Commander 侧摘要」，P1 视评测决定是否接 PG 持久化。 |
+| **RK-7** | **S2 重大** | Step Artifact 跨 Pod / 跨 Sandbox 不可达或写后回读缺失，引发隐式错误传播 | 依赖 `ToolResultFileSaver` 本地相对路径或静默降级为 3,500 字摘要 | 启用 `StepArtifactStore` + `ArtifactHandoffVerifier`（Server 复用 `ArtifactStaging` 物化到 `/tmp/inputs/`），不可达直接显式 `ARTIFACT_UNREADABLE` 阻断；`verify_after_write` 强制回读校验。 |
+| **RK-8** | **S2 重大** | 简单查询被 Commander 过度拆解与频繁咨询，或并发波次出现同文件写冲突 | 缺乏复杂度缩放规则或缺少写隔离校验 | `TeamPromptBuilder` 明确简单问题不拉团；P1 通过 `resource_claims` + `StepResourceLockTable` + 未声明写步骤保守串行化杜绝并发写冲突；P1 反例评测集把关。 |
+| **RK-9** | **S2 重大** | 团队成员的 `AgentDefinition` 被作者事后删除、撤权或破坏性修改 | 长期保留的 Team 或重建中的历史 Session | 创建会话时冻结 `teamSnapshot`；执行前实时复核权限与可用性，失效成员优雅降级为 `UNAVAILABLE` 报错而不整会话崩溃。 |
+| **RK-10** | **S2 重大** | IM 群聊渠道直接输出裸 `@handle` 触发真实群成员误通知 | Team 接入 Slack / Telegram / 飞书等群组通道 | `ChannelEventBridge` 对白名单 `@handle` 做行内代码/括号转义降级。 |
+| **RK-11** | **S3 建议** | 新增代码继续堆砌进已达 28KB 的 `AgentSessionManager` 导致可维护性恶化 | 直接在 `AgentSessionManager` 中写 Team 装配与 Plan 调度 | 抽出独立 `TeamSessionAssembler`、`TeamModule` 与 `TeamPlanService`，对 `AgentSessionManager` 仅做最小委托入口。 |
+| **RK-12** | **S3 建议** | 模型在文本中出现未咨询的 `@specialist` 自问自答，或汇总淡化 `STALE`/未验证项 | 弱模型指令遵循不佳 | UI 严格区分咨询卡片与正文标签；`PlanAcceptanceBuilder` 强制确定性列出 `UNVERIFIED` 与 `STALE` 步骤；离线评测纳入 `unbacked_specialist_citation_rate`。 |
 
 ### 9.2 未决问题与前置核查项
 
-1. **未核实项前置确认（实现前补齐）**：核对 `core-ai-cli` 的 `RemoteApiClient.java` SSE 解析是否安全忽略新增 `CUSTOM` name、确认 `core-ai-desktop` 若同步适配所需版本协同（注：`core-ai-frontend` Markdown 行内扩展点已于 v0.2 核实，见 §3.1 与 §5.2-2）。
+1. **未核实项前置确认（实现前补齐）**：核对 `core-ai-cli` 的 `RemoteApiClient.java` SSE 解析对新增一等公民 `EventType`（`team_consultation`、`team_plan`）的容错与解析分支；确认 `core-ai-desktop` 前端 `app.ts` 同步适配版本。
 2. **Commander 默认系统模板内容**：若用户建 Team 时不想手写 Commander，需要产品与架构共同确认系统默认 `system-default-team-commander` 的模型选择与基础提示词。
-3. **跨 Pod 运行中 Plan 崩溃语义**：P0/P1 若运行中 Plan 所在 Pod 突然宕机重启，未终结步骤在重启后应默认标记为 `INTERRUPTED`（需用户手动确认重跑/继续，避免外部写副作用重复执行），还是允许只读步骤自动续跑？（建议遵循 `design-async-agent-invocation-and-kafka.md` 不变量：未知副作用默认不自动重跑）。
-4. **既有独立缺陷（单列排期，不阻塞本特性）**：核实 `EventType.java:8-45` 共 18 个枚举值，`SseEventHelper.EVENT_CLASSES`（`SseEventHelper.java:54-72`）仅映射 17 项，`AGENT_WAIT` 未映射导致多 Pod 转发时被 `SseEventCodec.fromJson` 静默丢弃（同文件 `TYPE_MAP` 16 项因 `REASONING_CHUNK` 与 `REASONING_COMPLETE` 共用 `SseReasoningChunkEvent` 类属正常）。该缺陷不属 Agent Team 范围，建议另行单列排期补齐 `SseAgentWaitEvent` 或清理 `EventType.AGENT_WAIT`，避免混入本特性排障。
+3. **跨 Pod 运行中 Plan 崩溃语义（v0.3 已落定）**：采纳建议——进程/Pod 重启扫描到残留 `EXECUTING` Plan 与未终结 `RUNNING` 步骤时，一律标为 **`INTERRUPTED`** 且**不自动重跑**（遵循 `design-async-agent-invocation-and-kafka.md` 不变量，避免未知外部写副作用重复执行），由用户显式确认重跑或基于既有成果开修订版（已写入 §4.3、§5.4-1 与 §8.2）。
+4. **既有独立缺陷（`AGENT_WAIT` 漏映射，单列修复）**：`EventType.java:8-45` 共 18 个枚举值，`SseEventHelper.EVENT_CLASSES`（`:54-72`）仅映射 17 项，缺 `AGENT_WAIT` 导致多 Pod 转发被 `SseEventCodec.fromJson` 静默丢弃。按 §10.2 要求在 P0 新增穷举单测 **`EventType.values() ⊆ SseEventHelper.EVENT_CLASSES.keySet()`** 时将同步暴露该既有缺口，需在合入单测前顺带补齐 `SseAgentWaitEvent` 映射或清理 `AGENT_WAIT`（单列独立 commit，不混入业务逻辑）。
+
+### 9.3 v0.3 复读源码新发现的既有缺口（未在 R-13–R-19 中点名，单独登记）
+
+本轮重读目标模块源码时，额外发现 5 处「若不提前堵住、实现时必然撞毁在旧代码上」的真实缺口（均经源码实读确认，不混入 R 条目）：
+
+| # | 发现缺口 | 源码证据（`file:line`） | 撞毁后果与本版已给出的对策 |
+|---|---|---|---|
+| **G-1** | **`ServerPermissionLifecycle` 对所有子代理无条件放行** | `core-ai/src/main/java/ai/core/session/ServerPermissionLifecycle.java:178-188`（`:179 autoApproveAll`、**`:180 if (executionContext.isSubagent()) return true;`**） | 即使在 CLI 关闭 `autoApproveAll`，`ServerPermissionLifecycle` 也不会对任何 Specialist 执行权限拦截；且若借抛 `ToolCallDeniedException` 拦截，会在 `InProcessAgentSession.java:236-241` 强杀整条 Commander 会话。**对策**：R-13 在 §5.3-4 设计独立的 `TeamStepToolFilter` + `TeamStepAuthorizationLifecycle`（抛专用 `StepScopeViolationException` 由 `TeamPlanExecutor` 局部捕获）。 |
+| **G-2** | **`GraphValidator.NODE_ID` 正则与原文档 `step_id` 冲突** | `core-ai/src/main/java/ai/core/workflow/engine/GraphValidator.java:19`（`Pattern.compile('[A-Za-z_][A-Za-z0-9_]*')`）对比原稿 §5.3-1（`^[a-zA-Z0-9_-]{1,32}$`） | 模型一旦生成 `step-1` 或 `1_fetch` 形式的 `step_id`，传入 `ai.core.workflow.engine.GraphValidator` 立刻触发 `invalid node id` 校验失败。**对策**：§5.3-1 已将 `step_id` 强制收紧为 `^[A-Za-z_][A-Za-z0-9_]{0,31}$`，与纯核 100% 对齐，避免双向映射 bug。 |
+| **G-3** | **服务端默认 `PersistenceProvider` 恒为 `null`** | `core-ai/src/main/java/ai/core/bootstrap/AgentBootstrap.java:89-108`（从未调用 `setDefaultPersistenceProviderType`）；`PersistenceProviders.java:18-20`；`SubAgentAssembler.java:245-246`；`SubagentThreadRegistry.java:108-228` | 服务端 `SubagentThreadRegistry` 的 `persist` / `persistAll` / `evictIfNeeded` / `ensureIndexLoaded` 当前全部是 no-op，D10 若不说明此事实会让实现方误以为 `SubagentThread` 在服务端已自带跨重启持久化与内存驱逐。**对策**：已在 §3.1 与 §5.1-5 显式标明服务端当前纯内存态边界（并列为 RK-6 与 P1 增强项）。 |
+| **G-4** | **一等公民事件（D3 改）除 §10.2 的 5 处外，还有 5 处静默丢事件断口** | `SessionEventDispatcher.java:30-53`（`default -> {}`）；`ExecutionContext.java:88`（无通用 `dispatch`，仅有 `WaitEventListener`）；`TranscriptRecorder.java:228-317`；`cli/appserver/EventBridge.java:36-158`；`ChatMessage.java:9-102` + `SessionHistoryHelper.java:32-60` | 仅改 §10.2 提到的 5 处而不补这 5 处：① `core-ai` 工具根本发不出新事件；② `SessionEventDispatcher` 会把事件全部扔进 `default -> {}`；③ CLI/Desktop 的 `.events.jsonl` 与 `EventBridge` 静默丢失；④ `/history` 缺 DTO 映射。**对策**：§4.4-2 与 §4.4-3 已镜像 `WaitEventListener` 补齐 `TeamEventListener` 并把完整 10 处触点写入清单与 §8.2 验收。 |
+| **G-5** | **`ToolResultFileSaver` 写失败静默降级且写本地相对路径** | `core-ai/src/main/java/ai/core/tool/ToolResultFileSaver.java:54-66`（写错 log WARN 退回内联文本；非 sandbox 用 `Path.of(localPath)` 写相对 cwd） | 无法支撑 R-14 跨 Pod / 跨 child `AgentRun` sandbox 的可验证交接。**对策**：§5.4-2 改为独立 `StepArtifactStore` SPI，CLI 落地确定工作区路径，Server 端直接复用既有 `ArtifactRef` + `ArtifactStaging`（`ArtifactStaging.java:27-154`）+ `StagedFile`（`StagedFile.java:4`）物化至 `/tmp/inputs/<stepId>/<fileName>`。 |
 
 ---
 
-## §10 决策台账（D1–D8）
+## §10 决策台账（D1–D17）
 
 以下每一条均可供用户直接拍板（标明「需拍板」的建议在进入编码前逐条确认）：
 
@@ -958,6 +1123,18 @@ sequenceDiagram
 | 未验证 | `core-ai-cli`、前端、全仓 `build` 未跑（依据：全仓 `*.java` 已无旧包名引用，影响面仅 `core-ai` 与 `core-ai-server`） |
 | 新增风险 | ① `com.chancetop:core-ai`（`1.4.0-SNAPSHOT`）公共 API 面新增 12 个 public 类，未加 `package-info`；② 护栏单测用相对模块路径 `src/main/java/...`，在 Gradle 默认 cwd 下成立，外部 IDE 以仓库根运行时按设计**断言失败而非跳过** |
 
+### 10.5 v0.3 新增待拍板决策（D13–D17）
+
+以下 5 条由 v0.3 机制级修订（R-13、R-15、R-16、R-17、R-18）衍生，供用户拍板确认；现有 D10 / D11 / D12（见 §10 / §10.3）仍待用户一并拍板：
+
+| 编号 | 决策问题 | 候选选项 | 推荐 | 一句话理由 | 是否需用户拍板 |
+|---|---|---|---|---|---|
+| **D13** | **步骤授权边界（`StepAuthorizationScope`）P0 粒度（R-13）** | **A**：P0 收窄为 3 档 `permission_mode`（`READ_ONLY` / `WORKSPACE_WRITE` / `EXTERNAL_ACTION`）+ 5 项封闭 `forbidden_actions` + 可选工具白名单，由 `TeamStepToolFilter` + `TeamStepAuthorizationLifecycle` 双层强拦截；P1 补细粒度 `allowed_resource_prefixes`<br>**B**：P0 一步到位上路径/API 参数级细粒度 ACL 规则语言<br>**C**：仅写进 prompt，不做权限层拦截 | **推荐 A** | 彻底堵住 `ServerPermissionLifecycle:180` 放行子代理的安全漏洞，同时避免 P0 引入复杂策略语法拖垮模型生成合法 Plan 的成功率。 | **是** |
+| **D14** | **replan 后已完成步骤 `STALE` 处置策略（R-15）** | **A**：发生 replan 时按依赖图自动标记受影响已完成步骤为 `STALE`；`version + 1` 须显式声明 `carried_over_steps` 与 `rerun_steps` 入 `plan_hash` 交用户审批（重跑已完成步须批准），汇总强制标 `STALE`<br>**B**：一旦发生 replan，一律作废全部已完成步骤从头重跑<br>**C**：不引入 `STALE` 状态，由 Commander 在汇报文本里自行提醒 | **推荐 A** | B 会触发外部写副作用重复执行并浪费预算，C 无法阻止模型把已推翻结论当有效成果交付；A 在安全性与成本间取得最优平衡。 | **是** |
+| **D15** | **结果交付后验收阶段的分期形态（R-16）** | **A**：P0 落地非阻塞结构化「验收对照与未验证项清单」（`PlanAcceptanceBuilder` 确定性生成并随终态下发）；P1 尾 / P2 再上阻塞式交互验收状态机 `AWAITING_ACCEPTANCE` 与按步骤退回接口<br>**B**：P0 即上线阻塞式点击确认验收门禁<br>**C**：不做交付验收阶段，仅靠事前审批 | **推荐 A** | 避免首版对简单 2–3 步顺序任务叠加「事前审批 + 事后点击验收」两道阻塞摩擦，同时在 P0 即确保未验证项被强制暴露。 | **是** |
+| **D16** | **P1 并发波次检测到同资源写冲突时的校验期处置（R-17）** | **A**：校验期检测到无偏序同资源写冲突时，自动插入隐式串行边并在审批卡片显式标注「已自动串行化」，执行期叠加 `StepResourceLockTable` 与未声明写步骤保守串行兜底<br>**B**：校验期直接拒绝提案，打回 Commander 重新拆解<br>**C**：仅在提示词提醒模型避免同文件并发写 | **推荐 A** | 既守住 E1「严禁并发写同一共享资源」底线，又避免模型因细微路径重叠反复被打回重画 DAG 导致延迟与成本飙升。 | **是** |
+| **D17** | **周期性 / 跨天任务的归属与衔接方案（R-18）** | **A**：P0/P1 明确只做会话内一次性 Plan；P2 通过「将成熟 Plan 导出为静态 `Workflow` + 衔接服务端脱会话定时触发（`AgentScheduler` CAS `claim` / 独立每轮 `WorkflowRun` 记录，会话归档后继续）」承载周期任务<br>**B**：复用 `SessionScheduler` 按 cron 往原会话发 `SEND_MESSAGE`<br>**C**：为 Agent Team 独立新建定时调度器与周期任务表 | **推荐 A** | `SessionScheduler` 依赖原会话可重建，会话归档即失效；新建定时器则与既有调度器重复造轮子；P2 导出为静态 `Workflow` 边界最清晰。 | **是** |
+
 ---
 
 ## §11 待 Review 记录
@@ -1005,13 +1182,13 @@ sequenceDiagram
 
 | 编号 | 级别（S1/S2/S3） | 涉及章节 | 评审意见原文 | 源码/事实依据 | 处置方案与状态 | 确认人 |
 |---|---|---|---|---|---|---|
-| R-13 | S2 重大（授权边界） | §5.3-1、§5.3-3、§5.4-2、§6.1、§6.3 | Plan 审批批准的是「步骤集合」，没有批准「每一步允许做到哪一步」。`TeamPlanStep` 字段清单里没有任何授权上限字段；§5.3-3 只写「Specialist 内部触发平台高危工具仍服从自身权限策略」，即执行边界完全由 Specialist 自身 `AgentDefinition` 决定，与用户批准的那份提案无关。结果是用户批准「做什么」，执行方能做的远超批准范围（写文件、提交 PR、发布），且无法审计「这次授权到哪为止」。 | 文档 §5.3-1 字段清单（`:489`，无 scope/授权字段）、§5.3-3（`:519`）。外部实践：LobeHub 委派卡片显式写明目标仓库、基线 commit、涉及文件、问题证据、官方资料链接，以及「可以提交 PR，但不合并、不发布」的范围；DeepSeek Super-agent 域模型的 `Mandate`（source / scope / strength，不可变凭证，仅人或策略复核可撤销，本仓 `reference/deepseek-super-agent.md` 已收录）。文章另强调「规则要执行者遵守，实际访问限制仍由本地环境与服务端权限控制」——与本设计 D2「委派必须写进系统而非提示词」同源。 | 待作者 v0.3 处理。修改方向：① `TeamPlanStep` 增授权范围字段（取值域要小且可校验，禁止自由文本）；② 纳入 `plan_spec` 与 `plan_hash`，改授权范围必须 `version + 1` 重新审批；③ 执行期由**权限层**收窄（工具装配 / `excludeTools` / 资源门禁），不得只靠 prompt；④ 明确越界行为（拒绝并 escalate，而非静默成功）；⑤ §8.2 补验收项（越界被拒 + 审批后改授权范围触发重新审批）。 | — |
-| R-14 | S2 重大（交接可验证性） | §5.4-1、§5.4-2、§5.5-1 | Step Artifact 交接只规定「写入 + 摘要留引用」，没有规定**接收方必须实际读到**。下游步骤启动时注入的是直接上游摘要与 `artifactRefs`；若引用不可达（会话产物被清理、跨 Pod / 跨 sandbox 取不到、权限不足），当前设计会静默退化为「只用摘要」，而摘要按 §5.4-2 只保留前 3,500 字符——等于把「可能不完整」当成「完整」交给下游，且失败不可见。 | 文档 §5.4-1（`:548`，只注入直接上游摘要与 Artifact 引用）、§5.4-2（`:556`，超长正文外置 `artifact_ref` + 摘要前 3,500 字符）。外部实践两处真实翻车：内容主编打不开预期的巡检父文档（工具返回 `Document not found` / `Parent not found`），只能暂存自己的 Agent Documents 并把阻塞原因写回任务评论；Lobe 助手写入独立 Verify 配置后回读显示 `not configured`，遂改配任务 Review。文章结论：「文件存好了、链接传过去了、接手的人能读到，是三个需要分别确认的环节」。 | 待作者 v0.3 处理。修改方向：① 下游步骤启动前对上游 `artifactRefs` 做可达性校验，失败则显式 `ARTIFACT_UNREADABLE`（步骤失败或 escalate），**禁止静默降级为仅摘要**；② 有副作用的配置类动作要求「写后回读」，回读结果计入步骤证据；③ 摘要必须标注「已截断 + 完整正文位置」，下游 prompt 明确「摘要不完整，需要细节请读 artifact」；④ §8.2 补验收项（注入不可达 artifact → 步骤显式失败而非成功）。 | — |
-| R-15 | S2 重大（状态语义缺口） | §10.3、§5.3-1、§5.4-1、§5.5-1 | §10.3 规定 replan 后「从未完成步骤继续（不回滚已完成步骤）」，但没有定义「已完成步骤在前提变化后是否仍然成立」。前提失效（预算不足、账号无权限、事实与假设相反）通常同时推翻已完成步骤的结论，而当前状态机只有 `COMPLETED` 终态，修订版 Plan 无法表达「s1 的结论已不可信」，Commander 汇总时会把失效结论当有效成果交付。 | 文档 §10.3 状态机（`:904`）、§5.3-1 `status` 枚值（`:489`，`PENDING / RUNNING / COMPLETED / FAILED / SKIPPED / CANCELLED`，无失效态）。外部实践：协作公约约定「上游结论变化时，重新检查受影响的下游工作」。 | 待作者 v0.3 处理。修改方向：① 步骤状态增 `STALE`（或 `COMPLETED_NEEDS_REVIEW`），replan 时按依赖关系标记受影响的下游；② 修订版 Plan 显式声明 `carried_over_steps`（哪些已完成步骤仍被采信）并纳入审批；③ 汇总阶段对 `STALE` 步骤强制如实标注，不得当作已完成成果；④ 明确「重跑已完成步骤」需用户显式批准（避免重复外部写副作用）。 | — |
-| R-16 | S2 重大（缺交付验收阶段） | §5.3-1、§5.5-1、§8.1、§8.2 | 设计有事前审批（批准提案）与步骤级 `acceptance_criteria`，但**没有结果交付后的验收阶段**：谁把 `acceptance_criteria` 逐项对照证据、用户如何逐项接受或退回。§5.5-1 的防编造三机制只保证「如实报告失败」，不等于验收；§8.2 全部是工程验收项。批准计划 ≠ 验收结果，这是产品层面的真实缺口。 | 文档 §5.3-1（`:489`）、§5.5-1（`:577-581`）、§8.2（`:769-786`）。外部实践：LobeHub 把需求拆成检查项，附实际产品的截图、录屏和日志汇总成报告，由人逐项接受或提出修改意见（开源 `lobehub/acceptance`）。 | 待作者 v0.3 处理。修改方向：① 定义交付验收包（每步 `acceptance_criteria` × 实际证据 × 未验证项显式列出）；② 定义验收动作（接受 / 退回指定步骤 → 触发 replan 或单步重跑）与权限（仅会话所有者）；③ 至少在 P0 的 Commander 汇总里强制输出「未验证项清单」；完整验收阶段可放 P1 尾 / P2，但要在 §8.1 写明分期理由。 | — |
-| R-17 | S2 重大（并发写冲突无约束） | §5.4-1、§2.1、§1.3 E1、§8.2 | 文档自己在 §2.1 判定「并行只对互不依赖、只读或写隔离的子任务成立」，§1.3 E1 引 Cognition 的「并行写入必然产生隐式假设冲突」，但 §5.4-1 的 P1 并发派发只写了 `Semaphore(effectiveMaxParallel)` 与「无 fail-fast 误杀」，**没有任何机制阻止两个同波次步骤写同一资源**。执行器会把 §2.1 的结论当口号，模型生成的 Plan 也不会自动满足写隔离。 | 文档 §2.1 第 3 条（`:127`）、§1.3 E1（`:77`）、§5.4-1 并发波次行（`:546`）。外部实践：协作规则要求「多人同时写代码时用独立 worktree 隔离，无法隔离就先串行」。 | 待作者 v0.3 处理。修改方向：① 步骤声明资源域（读/写 + 资源标识，枚举或受控字符串）；② Plan 校验期：同波次存在写同一资源 → 拒绝或降级为串行；③ 执行期：同资源并发写检测与冲突处置（串行化或失败）；④ §8.2 P1 补验收项（同资源并发写被拒 / 降级为串行）。 | — |
-| R-18 | S3 建议（判据缺失） | §2.5、§4.1、§8.1 P2 | 全文没有「一次性 Plan」与「需要反复执行、跨天保留进度的工作」之间的判据（P2 只列「成功 Plan 沉淀为静态 Workflow 模板」）。用户实际用 Team 时必然会遇到「每日巡检」这类需求，届时只能反复手动发消息，或误用一次性 Plan 承载周期性工作。 | 文档全文「定时 / 巡检 / recurring」0 命中；§8.1 P2 第 3 条（`:767`）。外部实践判据：「当前群聊里已经明确的工作 → 委派卡片；需要反复执行、跨天保留检查进度的 → 独立 Task，每轮执行有自己的记录，话题归档后仍按计划继续」。本仓 server workflow 已有 schedule 触发（见 `project/module-index.md`）。 | 待作者 v0.3 处理。修改方向：① 在 §2.5 / §8.1 写明判据与边界（明确「周期性 Plan」属 P2，或明确不做并给理由）；② 若做，定义每轮执行的独立记录与「会话归档后仍继续」语义；③ 给出与 server workflow schedule 的衔接方式，避免另造一套定时器。 | — |
-| R-19 | S2 重大（已拍板决策未落地 + 文档漂移） | §4.4 整节、§5.1-3、§6.1、§6.4、§7.1、§7.2、§8.1、§8.2、§3.1、§4.1-5 | ① §10.2 已记录 **D3（改）= 新增一等公民 `EventType`**、不复用 `EventType.CUSTOM`，但 §4.4 整节仍以「复用 `EventType.CUSTOM`」为结论（含「用户已拍板 D3=A」字样），§8.1 P0「明确不做」仍列「不做新增一等公民 `EventType`」，§5.1-3 / §6.1 / §6.4 / §7.1 / §7.2 / §8.2 亦仍写「经 `CustomEventEmitter` 发 `team.*`」——实现方照 §4.4 会直接做错。② §3.1 与 §4.1-5 仍引用 `core-ai/src/main/java/ai/core/flow/Flow.java:26-160`，而 `ai.core.flow` 包已于 2026-12-10 删除，该行号证据已失效；§8.1 P2 的「沉淀为静态 Workflow/Flow 模板」同样指向已不存在的 `Flow`。 | 文档 §4.4（`:329-339`）与 §10.2 D3（改）（`:856`）直接矛盾；§8.1 P0（`:765`）「不做 新增一等公民 `EventType`」；§3.1（`:202`）、§4.1-5（`:256-261`）、§8.1 P2（`:767`）。仓库事实：`Test-Path core-ai/src/main/java/ai/core/flow` = `False`；`git log` `0a7284ab9 refactor(flow): remove the unused ai.core.flow orchestration package`。 | 待作者 v0.3 处理。修改方向：① 一次性改完 D3（改）的 5 个触点（`EventType` / `SseEventBridge` / `SseEventHelper.TYPE_MAP` **与** `EVENT_CLASSES` / `ChatMessageService` 显式持久化 / 前端 `Chat.tsx` reducer + `utils.ts` 历史还原）+ 穷举单测 `EventType.values() ⊆ EVENT_CLASSES.keySet()` + 滚动升级特性开关；② 删除或改写所有 `ai.core.flow` 引用（若仍需与旧 `Flow` 对比，改为「已退役」说明并给替代对照物）。 | — |
+| R-13 | S2 重大（授权边界） | §5.3-1、§5.3-3、§5.4-2、§6.1、§6.3 | Plan 审批批准的是「步骤集合」，没有批准「每一步允许做到哪一步」。`TeamPlanStep` 字段清单里没有任何授权上限字段；§5.3-3 只写「Specialist 内部触发平台高危工具仍服从自身权限策略」，即执行边界完全由 Specialist 自身 `AgentDefinition` 决定，与用户批准的那份提案无关。结果是用户批准「做什么」，执行方能做的远超批准范围（写文件、提交 PR、发布），且无法审计「这次授权到哪为止」。 | 文档 §5.3-1 字段清单（`:489`，无 scope/授权字段）、§5.3-3（`:519`）。外部实践：LobeHub 委派卡片显式写明目标仓库、基线 commit、涉及文件、问题证据、官方资料链接，以及「可以提交 PR，但不合并、不发布」的范围；DeepSeek Super-agent 域模型的 `Mandate`（source / scope / strength，不可变凭证，仅人或策略复核可撤销，本仓 `reference/deepseek-super-agent.md` 已收录）。文章另强调「规则要执行者遵守，实际访问限制仍由本地环境与服务端权限控制」——与本设计 D2「委派必须写进系统而非提示词」同源。 | **已采纳并修复（v0.3）**：新增 §5.3-4 机制级设计（同步更新 §4.3、§5.3-1、§5.3-3、§6.1–§6.3、§8.1–§8.2 与新增决策 D13）。实读核实 `ServerPermissionLifecycle.java:179-180` 对 `autoApproveAll` 与 `isSubagent()` 均无条件放行，故设计独立双层权限拦截：`TeamStepToolFilter`（装配期按 `permission_mode`/`allowed_tool_names`/`forbidden_actions` 剔除工具）+ `TeamStepAuthorizationLifecycle`（执行期 `beforeTool` 强拦截并抛专用 `StepScopeViolationException`，不借 `ToolCallDeniedException` 误杀 `InProcessAgentSession.java:236-241`）；全量纳入 `plan_hash` 冻结，改范围须 `version+1` 重审；P0 收缩为 3 档 `permission_mode` + 5 项封闭 `forbidden_actions` + 工具白名单，细粒度路径前缀移入 P1。 | — |
+| R-14 | S2 重大（交接可验证性） | §5.4-1、§5.4-2、§5.5-1 | Step Artifact 交接只规定「写入 + 摘要留引用」，没有规定**接收方必须实际读到**。下游步骤启动时注入的是直接上游摘要与 `artifactRefs`；若引用不可达（会话产物被清理、跨 Pod / 跨 sandbox 取不到、权限不足），当前设计会静默退化为「只用摘要」，而摘要按 §5.4-2 只保留前 3,500 字符——等于把「可能不完整」当成「完整」交给下游，且失败不可见。 | 文档 §5.4-1（`:548`，只注入直接上游摘要与 Artifact 引用）、§5.4-2（`:556`，超长正文外置 `artifact_ref` + 摘要前 3,500 字符）。外部实践两处真实翻车：内容主编打不开预期的巡检父文档（工具返回 `Document not found` / `Parent not found`），只能暂存自己的 Agent Documents 并把阻塞原因写回任务评论；Lobe 助手写入独立 Verify 配置后回读显示 `not configured`，遂改配任务 Review。文章结论：「文件存好了、链接传过去了、接手的人能读到，是三个需要分别确认的环节」。 | **已采纳并修复（v0.3）**：重写 §5.4-2（同步更新 §4.3、§5.4-1、§5.5-1、§6.1、§6.3、§8.1–§8.2）。实读核实 `ToolResultFileSaver.java:54-66` 写失败静默降级内联且写本地相对路径，故设计独立 `StepArtifactStore` SPI + `ArtifactHandoffVerifier`（`core-ai`）：CLI 落确定工作区路径，Server 复用既有 `ArtifactRef`（`ArtifactRef.java:15-55`）+ `ArtifactStaging`（`ArtifactStaging.java:27-154`）+ `StagedFile`（`StagedFile.java:4`）经 `StoreAgentRunGateway.java:102` 物化到 `/tmp/inputs/<stepId>/<fileName>`；下游启动前强制 `verifyReadable()`，不可达直接阻断返 `ARTIFACT_UNREADABLE`（**严禁静默降级为 3,500 字摘要**）；摘要必带 `[TRUNCATED...]` 标记；增 `verify_after_write` 写后回读校验（失败返 `WRITE_VERIFICATION_FAILED`）；短文本（≤4KB 且无文件产物）收缩为完整内联零额外 IO。 | — |
+| R-15 | S2 重大（状态语义缺口） | §10.3、§5.3-1、§5.4-1、§5.5-1 | §10.3 规定 replan 后「从未完成步骤继续（不回滚已完成步骤）」，但没有定义「已完成步骤在前提变化后是否仍然成立」。前提失效（预算不足、账号无权限、事实与假设相反）通常同时推翻已完成步骤的结论，而当前状态机只有 `COMPLETED` 终态，修订版 Plan 无法表达「s1 的结论已不可信」，Commander 汇总时会把失效结论当有效成果交付。 | 文档 §10.3 状态机（`:904`）、§5.3-1 `status` 枚值（`:489`，`PENDING / RUNNING / COMPLETED / FAILED / SKIPPED / CANCELLED`，无失效态）。外部实践：协作公约约定「上游结论变化时，重新检查受影响的下游工作」。 | **已采纳并修复（v0.3）**：新增 §5.4-4 并更新 §4.3、§5.3-1、§5.4-1、§5.5-1、§6.1、§8.1–§8.2 及新增决策 D14。在 Plan 层（不入 `NodeFactStatus`，遵守 `WorkflowEnginePurityTest.java:29-42`）增 `STALE` 状态与 `StalePropagationCalculator`；发生 replan 时按依赖图自动标记受影响已完成步骤为 `STALE`；修订版 `version+1` 强制在 `plan_spec` 声明互斥的 `carried_over_steps` 与 `rerun_steps` 入 `plan_hash` 交用户审批（重跑已完成步须经用户批准，禁止未处置 `STALE` 混入 `carried_over_steps`）；汇总阶段强制独立警示 `STALE` 步骤，绝不当作有效已完成成果。 | — |
+| R-16 | S2 重大（缺交付验收阶段） | §5.3-1、§5.5-1、§8.1、§8.2 | 设计有事前审批（批准提案）与步骤级 `acceptance_criteria`，但**没有结果交付后的验收阶段**：谁把 `acceptance_criteria` 逐项对照证据、用户如何逐项接受或退回。§5.5-1 的防编造三机制只保证「如实报告失败」，不等于验收；§8.2 全部是工程验收项。批准计划 ≠ 验收结果，这是产品层面的真实缺口。 | 文档 §5.3-1（`:489`）、§5.5-1（`:577-581`）、§8.2（`:769-786`）。外部实践：LobeHub 把需求拆成检查项，附实际产品的截图、录屏和日志汇总成报告，由人逐项接受或提出修改意见（开源 `lobehub/acceptance`）。 | **已采纳并修复（v0.3）**：新增 §5.3-5 并更新 §4.3、§5.5-1、§6.1–§6.2、§8.1–§8.2 及新增决策 D15。定义 `PlanAcceptancePackage` 与确定性 `PlanAcceptanceBuilder`（无证据支撑的 `acceptance_criteria` 强制标 `UNVERIFIED`）；明确分期理由：P0 交付非阻塞强制结构化「验收对照与未验证项清单」（避免简单顺序任务叠加双重阻塞摩擦），P1 尾 / P2 启用 `AWAITING_ACCEPTANCE → ACCEPTED / RETURNED_FOR_REVISION`（复用 V74 `status VARCHAR(32)` 零改表）与 owner-only `POST /acceptance` 接口，退回指定步骤复用 replan 状态机。 | — |
+| R-17 | S2 重大（并发写冲突无约束） | §5.4-1、§2.1、§1.3 E1、§8.2 | 文档自己在 §2.1 判定「并行只对互不依赖、只读或写隔离的子任务成立」，§1.3 E1 引 Cognition 的「并行写入必然产生隐式假设冲突」，但 §5.4-1 的 P1 并发派发只写了 `Semaphore(effectiveMaxParallel)` 与「无 fail-fast 误杀」，**没有任何机制阻止两个同波次步骤写同一资源**。执行器会把 §2.1 的结论当口号，模型生成的 Plan 也不会自动满足写隔离。 | 文档 §2.1 第 3 条（`:127`）、§1.3 E1（`:77`）、§5.4-1 并发波次行（`:546`）。外部实践：协作规则要求「多人同时写代码时用独立 worktree 隔离，无法隔离就先串行」。 | **已采纳并修复（v0.3）**：新增 §5.4-5 并更新 §5.3-1、§5.4-1、§6.1、§8.1–§8.2 及新增决策 D16。在 `TeamPlanStep` 增受控 `resource_claims`（`READ|WRITE` + 命名空间前缀 `resourceKey`）；P1 开放并发波次时激活双道防线：① `TeamPlanValidator` 校验无偏序同资源写冲突（推荐 D16-A 自动插入隐式串行边并在审批卡片显式标注，亦支持 D16-B 拒绝提案）；② `TeamPlanExecutor` 内建 `StepResourceLockTable` 读写锁兜底 + 未声明 `resource_claims` 的写步骤保守视为全局写锁自动串行化 + 动态碰撞显式拦截 `RESOURCE_WRITE_CONFLICT`。 | — |
+| R-18 | S3 建议（判据缺失） | §2.5、§4.1、§8.1 P2 | 全文没有「一次性 Plan」与「需要反复执行、跨天保留进度的工作」之间的判据（P2 只列「成功 Plan 沉淀为静态 Workflow 模板」）。用户实际用 Team 时必然会遇到「每日巡检」这类需求，届时只能反复手动发消息，或误用一次性 Plan 承载周期性工作。 | 文档全文「定时 / 巡检 / recurring」0 命中；§8.1 P2 第 3 条（`:767`）。外部实践判据：「当前群聊里已经明确的工作 → 委派卡片；需要反复执行、跨天保留检查进度的 → 独立 Task，每轮执行有自己的记录，话题归档后仍按计划继续」。本仓 server workflow 已有 schedule 触发（见 `project/module-index.md`）。 | **已采纳并修复（v0.3）**：新增 §2.5 第 4 条、§4.1-6、更新 §8.1 P2 与新增决策 D17。明确划清「会话内一次性 Plan（P0/P1）」vs「周期性/跨天任务（P2）」判据；实读核实 `SessionScheduler.java:24-64` 仅往原会话发 `SEND_MESSAGE`（会话归档即失效），故明确不复用 `SessionScheduler` 也不另造定时器，P2 通过「成熟 Plan 导出为静态 `Workflow`」衔接脱会话定时触发（镜像 `AgentScheduler.java:64-95` CAS `claim` + `ConcurrencyPolicy.SKIP`，每轮独立 `WorkflowRun` 记录、会话归档后继续）。 | — |
+| R-19 | S2 重大（已拍板决策未落地 + 文档漂移） | §4.4 整节、§5.1-3、§6.1、§6.4、§7.1、§7.2、§8.1、§8.2、§3.1、§4.1-5 | ① §10.2 已记录 **D3（改）= 新增一等公民 `EventType`**、不复用 `EventType.CUSTOM`，但 §4.4 整节仍以「复用 `EventType.CUSTOM`」为结论（含「用户已拍板 D3=A」字样），§8.1 P0「明确不做」仍列「不做新增一等公民 `EventType`」，§5.1-3 / §6.1 / §6.4 / §7.1 / §7.2 / §8.2 亦仍写「经 `CustomEventEmitter` 发 `team.*`」——实现方照 §4.4 会直接做错。② §3.1 与 §4.1-5 仍引用 `core-ai/src/main/java/ai/core/flow/Flow.java:26-160`，而 `ai.core.flow` 包已于 2026-12-10 删除，该行号证据已失效；§8.1 P2 的「沉淀为静态 Workflow/Flow 模板」同样指向已不存在的 `Flow`。 | 文档 §4.4（`:329-339`）与 §10.2 D3（改）（`:856`）直接矛盾；§8.1 P0（`:765`）「不做 新增一等公民 `EventType`」；§3.1（`:202`）、§4.1-5（`:256-261`）、§8.1 P2（`:767`）。仓库事实：`Test-Path core-ai/src/main/java/ai/core/flow` = `False`；`git log` `0a7284ab9 refactor(flow): remove the unused ai.core.flow orchestration package`。 | **已采纳并修复（v0.3）**：① 彻底落地 D3（改）覆盖顶部立场、§4.2、§4.4、§5.1-2/3、§5.2-1/2/4、§5.3-2/3、§6.1–§6.4、§7.2–§7.3、§8.1–§8.2：定义一等公民 `EventType.TEAM_CONSULTATION` 与 `TEAM_PLAN`，移除所有 `EventType.CUSTOM` / `CustomEventEmitter` / `team.mention` SSE 表述，登记完整 10 处触点（含复读源码新发现的 `TeamEventListener`、`SessionEventDispatcher:30-53`、`TranscriptRecorder:228-317`、`EventBridge:36-158`、`ChatMessage`/`SessionHistoryHelper`）、补穷举单测 `EventType.values() ⊆ EVENT_CLASSES.keySet()` 与 `team.enabled` 全量 rollout 发布纪律；② 删除 §3.1、§4.1-5、§8.1 P2 中全部失效 `ai.core.flow.Flow` 引用，在 §4.1-5 注明已于 `0a7284ab9` 退役并改与服务端真实 `Workflow` 对比。 | — |
 
 ---
 
@@ -1056,15 +1233,16 @@ sequenceDiagram
 | v0.1（评审补录） | 2026-12-09 | 主 agent | 逐条对源码评审记录 R-01–R-12、补入 §1.1 S11 与 §1.5 DeepSeek Super-agent 实测读数、记录用户对 D1–D8 拍板（§10.1） | R-01–R-12 |
 | v0.2 | 2026-12-09 | core-ai 架构师 | 按用户拍板 D6 与主 agent 评审逐条修订：① P0 纳入单层顺序 Plan 提案审批与 V73/V74 迁移，明确同一 `TeamPlanExecutor` 退化路径并补 P0 端到端验收；② `team.mention` 移除无来源 `turn_id` 改用 `consultation_ids`，明确在 `InProcessAgentSession.finishTurn` 重置；③ 明确团队工具复用 `CustomEventEmitter`（`CONTEXT_KEY`）及 256KB/1MB 预算约束；④ 统一 `@mention` 口径为「前端本地渲染唯一显示源 + 服务端纯观测指标」，并实读 `ChatMessagesPanel.tsx`/`knowledgeCitations.ts` 核实 Markdown 扩展点；⑤ 修正 `TokenBudget` 15% 预留金需显式构造（补真实 `BudgetLevel` 枚举与单测）；⑥ 明确 `ToolCall.failFast` + `ToolOrchestration` 最小改动落点；⑦ 删去不存在的 `@DBEnumValue` 约束；⑧ 写准 `EventType` 18 / `EVENT_CLASSES` 17 / `TYPE_MAP` 16 口径并单列 `AGENT_WAIT` 既有缺陷；⑨ 按 S11 校准 P1 离线评测双臂与三条硬准入；⑩ 明确 `maxDepth=1` 由 Specialist 装配时不注入团队工具保证；⑪ 复核原文重写 §1.5 并更新笔迹标注与附录 B 计数 | R-01, R-02, R-03, R-04, R-05, R-06, R-07, R-08, R-09, R-10, R-11, R-12 |
 | v0.2（评审补录） | 2026-12-10 | 主 agent | 记录三次评审意见 R-13–R-19（§11.1）：步骤授权边界、Step Artifact 交接可验证性、replan 后已完成步骤的有效性语义、交付验收阶段、P1 并发写冲突约束、一次性 Plan 与周期性任务判据，以及 D3（改）未落地与 `ai.core.flow` 引用失效两处文档漂移 | R-13–R-19 |
+| v0.3 | 2026-12-10 | core-ai 架构师 | 全面落实 §10.2/§10.3 必改项与三次评审意见 R-13–R-19：① 落地 D3（改）新增一等公民 `EventType.TEAM_CONSULTATION` 与 `TEAM_PLAN`、`TeamEventListener` 及完整 10 处触点、穷举单测与 `team.enabled` 全量 rollout 发布纪律，`team.mention` 彻底移除 SSE 改纯指标/审计；② 删除已退役 `ai.core.flow` 引用改与服务端 `Workflow` 对比；③ 落地 D10 咨询走 `SubagentThread`（并明示服务端 `PersistenceProviders.getDefaultPersistenceProvider()==null` 内存态边界）与 Plan 步骤走独立 child `AgentRun`；④ 落地 D11/D12 + §10.3 退回重规划（`ESCALATE_TO_REPLAN`、`NEEDS_REPLAN`、`escalate_for_replan` 仅执行步注入、`maxReplans=2`、绝不自动重派、D12-A 隔离续跑）与 §9.2 崩溃 `INTERRUPTED` 不自动重跑；⑤ 机制级补齐 R-13 步骤授权边界（`StepAuthorizationScope` + `TeamStepToolFilter` + `TeamStepAuthorizationLifecycle` 绕开 `ServerPermissionLifecycle:180` 放行）、R-14 Step Artifact 三段可读性校验与写后回读（Server 复用 `ArtifactStaging`）、R-15 `STALE` 依赖传播与 `carried_over_steps`/`rerun_steps`、R-16 交付验收对照包与分期、R-17 P1 并发写冲突校验与 `StepResourceLockTable`、R-18 一次性 Plan vs 周期任务判据；⑥ 新增 §9.3 登记复读源码新发现的 5 处既有缺口（G-1–G-5）及 §10.5 待拍板决策 D13–D17 | R-13, R-14, R-15, R-16, R-17, R-18, R-19 |
 
 ---
 
 ## 交付前自检清单
 
-- [x] 每条「现有能力」断言都有 `file:line`，且均已亲自读取对应源码核实（见 §3.1；v0.2 补核了 `TextChunkEvent`、`TurnCompleteEvent`、`ExecutionContext`、`TokenBudget`、`CostBudget`、`ToolCall`、`ToolRegistry`、`AgentStatus`、`CustomEventEmitter`、`ChatMessagesPanel.tsx`、`knowledgeCitations.ts`、`markdownSanitizeSchema.ts` 与 `analysis-deepseek-super-agent-vs-core-ai.md`）。
-- [x] 没有任何编造的类名、方法名、配置项、论文或 URL（已删除不存在的 `@DBEnumValue` 与 `BudgetLevel.WARNING/CRITICAL`；拟新增类型在 §6 显式标为「新」）。
-- [x] 检索来源 ≥ 10 条（实际 18 项外部来源 + 1 项内部对照调研基线，涵盖业界产品/框架、同行评审学术研究、经典理论与工程事故），且包含专门的「反方证据」章节（§1.4）与实测读数单列（§1.5，已由作者 v0.2 复核重写）。
-- [x] 明确列出未能核实的事项（§3.2 共 4 项，并在 §9.2 登记前置核查）。
-- [x] 决策台账（§10 D1–D8）与用户拍板记录（§10.1）完整保留，未将 AI 评审写成用户批准。
-- [x] P0 范围已按用户拍板 D6 收敛至 2 个实现批次内可交付（§8.1 明确拆出 P0/P1/P2 及明确不做项，并补齐 P0 端到端顺序 Plan 验收）。
-- [x] 全文没有一个直双引号字符（ASCII 双引号），统一用「」。
+- [x] 每条「现有能力」断言都有 `file:line`，且均已亲自读取对应源码核实（v0.3 补核了 `SessionEventDispatcher`、`WaitEventListener`、`TranscriptRecorder`、`ToolResultFileSaver`、`SubagentThreadRegistry`、`AgentBootstrap`、`PersistenceProviders`、`GraphValidator`、`NodeFactStatus`、`WorkflowEnginePurityTest`、`ChatMessage`、`SessionHistoryHelper`、`ArtifactStaging`、`ArtifactRef`、`StagedFile`、`StoreAgentRunGateway`、`AgentRun`、`AgentScheduler`、`SessionScheduler` 与 `ToolOrchestration`/`ToolExecutor`）。
+- [x] 没有任何编造的类名、方法名、配置项、论文或 URL（v0.3 已清理已退役 `ai.core.flow.Flow` 引用，并修正 `step_id` 正则对齐 `GraphValidator.java:19`）。
+- [x] 检索来源 ≥ 10 条（实际 18 项外部来源 + 1 项内部对照调研基线），且包含专门的「反方证据」章节（§1.4）与实测读数单列（§1.5）。
+- [x] 明确列出未能核实的事项（§3.2 共 4 项，并在 §9.2 登记前置核查）以及 v0.3 重读源码新发现的 5 处既有缺口（§9.3）。
+- [x] 决策台账（§10 D1–D17）、用户拍板记录（§10.1–§10.4）与评审记录（§11 / §11.1）完整保留，状态保持 `DRAFT v0.3`，未将 AI 评审写成用户批准，§11.1「确认人」列留空待主 agent 复核。
+- [x] P0 / P1 / P2 范围与可执行自动化验收清单（§8.1 / §8.2）均已同步 D3（改）、D9-B′、D10–D12、R-13–R-19 与 `INTERRUPTED`。
+- [x] 全文没有一个直双引号字符（ASCII 双引号），统一用「」与单引号字面量。
