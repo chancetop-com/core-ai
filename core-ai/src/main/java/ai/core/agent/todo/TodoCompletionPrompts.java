@@ -28,7 +28,9 @@ final class TodoCompletionPrompts {
     static final String LABEL_FORGOT = "FORGOT_TO_UPDATE_TODOS";
     static final String LABEL_PREMATURE = "STOPPED_PREMATURELY";
     static final String LABEL_WAITING = "WAITING_FOR_USER";
+    static final String LABEL_BACKGROUND = "WAITING_FOR_BACKGROUND_WORK";
     static final String LABEL_DEFERRED = "DEFERRED_OR_SUPERSEDED";
+    static final String STATE_FIELD_BACKGROUND_ACTIVE = "in_session_background_work_active";
 
     private static final int MAX_USER_CHARS = 2_000;
     private static final int MAX_OUTPUT_HEAD_CHARS = 3_000;
@@ -43,7 +45,8 @@ final class TodoCompletionPrompts {
         var toolLabel = source == TodoSource.TASK_V2 ? WriteTodoTaskTool.TOOL_NAME_UPDATE : WriteTodosTool.WT_TOOL_NAME;
         var instructions = "The AI assistant just ended its turn (stopped calling tools) while its task/todo list still has "
                 + "`in_progress` or `pending` items. Based on `user_message`, `todos`, `tools_called_in_current_turn`, "
-                + "and `assistant_last_output`, classify why the assistant stopped while todos remain incomplete.";
+                + "`assistant_last_output`, and `" + STATE_FIELD_BACKGROUND_ACTIVE
+                + "`, classify why the assistant stopped while todos remain incomplete.";
         var criteria = new LinkedHashMap<String, String>();
         criteria.put(LABEL_FORGOT, "The assistant claims, summarizes, or implies in `assistant_last_output` that the "
                 + "requested work is finished, without asking for user input, and simply forgot to call `" + toolLabel
@@ -54,18 +57,26 @@ final class TodoCompletionPrompts {
         criteria.put(LABEL_WAITING, "The assistant intentionally paused to wait for the human user: asking a clarifying "
                 + "question, presenting options or a plan/design for review, requesting confirmation/approval before a "
                 + "sensitive or destructive action, or reporting an external blocker/missing credential/permission that requires user action.");
+        criteria.put(LABEL_BACKGROUND, "The assistant stopped because it is waiting for work that runs outside this "
+                + "session's tool loop—a detached process, a CI/build run, another agent, or a scheduled poll it started "
+                + "earlier—and it has nothing useful left to do until that job finishes. Choose this only when `"
+                + STATE_FIELD_BACKGROUND_ACTIVE + "` is false, meaning the job is external to this session. Do NOT choose "
+                + "this label if the assistant claims the work is already finished, or if it could still make progress on "
+                + "the remaining todo items right now.");
         criteria.put(LABEL_DEFERRED, "In `user_message`, the user asked to pause/cancel/skip the remaining tasks or "
                 + "switched to an unrelated question, so leaving the old todo items unfinished in this turn is intentional.");
         return DecisionQuestion.choice(QUESTION_NAME, instructions, criteria);
     }
 
-    static String buildStateJson(TodoSnapshot snapshot, List<Message> messages, String assistantLastOutput) {
+    static String buildStateJson(TodoSnapshot snapshot, List<Message> messages, String assistantLastOutput,
+                                 boolean inSessionBackgroundWorkActive) {
         int lastUserIdx = findLastNonReminderUserIndex(messages);
         var userText = lastUserIdx >= 0 ? messages.get(lastUserIdx).getJoinedTextContent() : "";
         var state = new LinkedHashMap<String, Object>();
         state.put("user_message", truncateTail(userText, MAX_USER_CHARS));
         state.put("todos", buildTodosMap(snapshot));
         state.put("tools_called_in_current_turn", collectToolsInCurrentTurn(messages, lastUserIdx));
+        state.put(STATE_FIELD_BACKGROUND_ACTIVE, inSessionBackgroundWorkActive);
         state.put("assistant_last_output", truncateHeadAndTail(assistantLastOutput));
         return JsonUtil.toJson(state);
     }
@@ -99,6 +110,7 @@ final class TodoCompletionPrompts {
                 + incompleteJson + "\n\n"
                 + "Please continue executing the remaining `in_progress` and `pending` tasks using the appropriate tools, and call `write_todos` to update each item's status as you complete and verify it.\n"
                 + "IMPORTANT: If you actually stopped because an action requires user confirmation, approval, or missing information from the user, DO NOT execute unapproved actions — clearly state what decision or input you need from the user.\n"
+                + "If you stopped because you are genuinely waiting for an external background job (CI run, detached process, another agent) to finish and there is nothing useful to do until then, say so in one sentence and leave these items as-is.\n"
                 + "</system-reminder>";
     }
 
@@ -119,6 +131,7 @@ final class TodoCompletionPrompts {
                 + incompleteJson + "\n\n"
                 + "Please continue executing the remaining `in_progress` and `pending` tasks using the appropriate tools, and call `task_update` to update each task's status as you complete and verify it.\n"
                 + "IMPORTANT: If you actually stopped because an action requires user confirmation, approval, or missing information from the user, DO NOT execute unapproved actions — clearly state what decision or input you need from the user.\n"
+                + "If you stopped because you are genuinely waiting for an external background job (CI run, detached process, another agent) to finish and there is nothing useful to do until then, say so in one sentence and leave these tasks as-is.\n"
                 + "</system-reminder>";
     }
 

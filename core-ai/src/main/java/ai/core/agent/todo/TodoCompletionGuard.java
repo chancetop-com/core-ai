@@ -31,7 +31,7 @@ import java.util.function.BooleanSupplier;
 public final class TodoCompletionGuard {
     private static final Logger LOGGER = LoggerFactory.getLogger(TodoCompletionGuard.class);
     private static final String SPAN_NAME = "agent.todo_completion_decision";
-    private static final double DEFERRED_SUPPRESS_THRESHOLD = 0.50;
+    private static final double DOMINANT_LABEL_THRESHOLD = 0.50;
     private static final int MIN_REMAINING_TURNS_FOR_NUDGE = 2;
 
     private static final AttributeKey<Long> ATTR_TODO_TOTAL = AttributeKey.longKey("todo.total_count");
@@ -95,6 +95,10 @@ public final class TodoCompletionGuard {
         budget.recordExternalUsage("todo-completion-decision", model, llmUsage);
     }
 
+    private static String sessionIdOf(ExecutionContext context) {
+        return context == null ? null : context.getSessionId();
+    }
+
     private final TodoCompletionGuardConfig config;
 
     public TodoCompletionGuard(TodoCompletionGuardConfig config) {
@@ -107,47 +111,59 @@ public final class TodoCompletionGuard {
 
     public boolean shouldContinue(Agent agent, Tracer tracer, LoopState loopState,
                                   int remainingTurns, BooleanSupplier canInject) {
-        if (!config.enabled() || loopState.nudgeCount >= config.maxNudgesPerRun()) return false;
         var context = agent.getExecutionContext();
-        if (!passesPreflight(agent, context, remainingTurns)) return false;
+        if (!config.enabled()) return skip(context, "DISABLED");
+        if (loopState.nudgeCount >= config.maxNudgesPerRun()) return skip(context, "NUDGE_CAP_REACHED");
+
+        var preflightSkip = preflightSkipReason(agent, context, remainingTurns);
+        if (preflightSkip != null) return skip(context, preflightSkip);
 
         var tracker = TodoStateTracker.of(context);
-        if (tracker == null || tracker.hadDirectReturnInCurrentRun()) return false;
+        if (tracker == null) return skip(context, "NO_TODO_TRACKER");
+        if (tracker.hadDirectReturnInCurrentRun()) return skip(context, "DIRECT_RETURN");
 
         var assistantText = extractFinalAssistantText(agent.getMessages());
-        if (assistantText == null) return false;
+        if (assistantText == null) return skip(context, "NO_FINAL_ASSISTANT_TEXT");
 
         var snapshot = tracker.resolve(context, agent.getMessages());
-        if (snapshot == null || !snapshot.hasIncomplete() || tracker.isSuppressed(snapshot.fingerprint())) {
-            return false;
-        }
+        if (snapshot == null || !snapshot.hasIncomplete()) return skip(context, "NO_INCOMPLETE_TODOS");
+        if (tracker.isSuppressed(snapshot.fingerprint())) return skip(context, "SUPPRESSED_SNAPSHOT");
         if (loopState.nudgeCount > 0 && snapshot.fingerprint().equals(loopState.lastNudgedFingerprint)) {
-            return false;
+            return skip(context, "SAME_FINGERPRINT_AS_LAST_NUDGE");
         }
 
         var provider = context.getDecisionProvider();
-        if (provider == null || !provider.isAvailable()) return false;
+        if (provider == null || !provider.isAvailable()) return skip(context, "DECISION_PROVIDER_UNAVAILABLE");
 
         var invocation = new GuardInvocation(agent, context, tracer, tracker, snapshot, assistantText, loopState, canInject);
         return evaluateAndMaybeNudge(provider, invocation);
     }
 
-    private boolean passesPreflight(Agent agent, ExecutionContext context, int remainingTurns) {
-        if (!TodoCompletionGuardConfig.isRuntimeEnabled(context)) return false;
-        if (context.isSubagent() || agent.getParentNode() != null) return false;
-        if (agent.isCancelled() || agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_INPUT) return false;
-        if (!hasBudgetHeadroom(context, remainingTurns)) return false;
-        return !hasActiveBackgroundWork(context);
+    private boolean skip(ExecutionContext context, String reason) {
+        LOGGER.debug("todo completion guard skipped, sessionId={}, reason={}", sessionIdOf(context), reason);
+        return false;
+    }
+
+    private String preflightSkipReason(Agent agent, ExecutionContext context, int remainingTurns) {
+        if (!TodoCompletionGuardConfig.isRuntimeEnabled(context)) return "RUNTIME_DISABLED";
+        if (context.isSubagent() || agent.getParentNode() != null) return "SUBAGENT";
+        if (agent.isCancelled() || agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_INPUT) {
+            return "CANCELLED_OR_WAITING_FOR_USER_INPUT";
+        }
+        if (!hasBudgetHeadroom(context, remainingTurns)) return "NO_TURN_OR_BUDGET_HEADROOM";
+        if (hasActiveBackgroundWork(context)) return "ACTIVE_IN_SESSION_BACKGROUND_WORK";
+        return null;
     }
 
     @SuppressWarnings("try")
     private boolean evaluateAndMaybeNudge(DecisionProvider provider, GuardInvocation inv) {
         var span = startSpan(inv.tracer(), inv.snapshot());
         try (var ignored = span.makeCurrent()) {
-            var response = invokeDecision(provider, inv.snapshot(), inv.agent().getMessages(), inv.assistantText());
+            var response = invokeDecision(provider, inv);
             if (response == null) {
                 span.setAttribute(ATTR_GUARD_OUTCOME, "ERROR_FALLBACK");
                 span.setAttribute(ATTR_SEVERITY, "WARN");
+                logOutcome(inv, "ERROR_FALLBACK", null, null, 0.0);
                 return false;
             }
             recordBudgetUsage(inv.context(), response.model(), response.usage());
@@ -157,10 +173,10 @@ public final class TodoCompletionGuard {
         }
     }
 
-    private DecisionResponse invokeDecision(DecisionProvider provider, TodoSnapshot snapshot,
-                                            List<Message> messages, String assistantText) {
-        var stateJson = TodoCompletionPrompts.buildStateJson(snapshot, messages, assistantText);
-        var question = TodoCompletionPrompts.buildQuestion(snapshot.source());
+    private DecisionResponse invokeDecision(DecisionProvider provider, GuardInvocation inv) {
+        var stateJson = TodoCompletionPrompts.buildStateJson(inv.snapshot(), inv.agent().getMessages(),
+                inv.assistantText(), hasActiveBackgroundWork(inv.context()));
+        var question = TodoCompletionPrompts.buildQuestion(inv.snapshot().source());
         var request = new DecisionRequest(config.decisionModel(), stateJson, List.of(question));
         var options = new DecisionOptions(config.decisionTimeout(), TodoCompletionGuardConfig.DEFAULT_CONNECT_TIMEOUT);
         try {
@@ -175,6 +191,7 @@ public final class TodoCompletionGuard {
         var answer = response.answers().get(TodoCompletionPrompts.QUESTION_NAME);
         if (answer == null) {
             span.setAttribute(ATTR_GUARD_OUTCOME, "MISSING_ANSWER");
+            logOutcome(inv, "MISSING_ANSWER", response.model(), null, 0.0);
             return false;
         }
         double pForgot = probabilityOf(answer, TodoCompletionPrompts.LABEL_FORGOT);
@@ -183,17 +200,14 @@ public final class TodoCompletionGuard {
         populateSpanDecision(span, response.model(), answer, pNudge);
 
         if (pNudge < config.nudgeThreshold()) {
-            if (TodoCompletionPrompts.LABEL_DEFERRED.equals(answer.choice())
-                    || probabilityOf(answer, TodoCompletionPrompts.LABEL_DEFERRED) >= DEFERRED_SUPPRESS_THRESHOLD) {
-                inv.tracker().suppress(inv.snapshot().fingerprint());
-                span.setAttribute(ATTR_GUARD_OUTCOME, "SUPPRESS_DEFERRED");
-            } else {
-                span.setAttribute(ATTR_GUARD_OUTCOME, "ALLOW_STOP");
-            }
+            var outcome = resolveNonNudgeOutcome(inv, answer);
+            span.setAttribute(ATTR_GUARD_OUTCOME, outcome);
+            logOutcome(inv, outcome, response.model(), answer.choice(), pNudge);
             return false;
         }
         if (inv.canInject() != null && !inv.canInject().getAsBoolean()) {
             span.setAttribute(ATTR_GUARD_OUTCOME, "SKIPPED_STATE_CHANGED");
+            logOutcome(inv, "SKIPPED_STATE_CHANGED", response.model(), answer.choice(), pNudge);
             return false;
         }
         var winningLabel = pForgot >= pPremature
@@ -201,11 +215,31 @@ public final class TodoCompletionGuard {
         inv.loopState().nudgeCount++;
         inv.loopState().lastNudgedFingerprint = inv.snapshot().fingerprint();
         inv.agent().injectUserMessage(TodoCompletionPrompts.buildReminderMessage(inv.snapshot(), winningLabel));
-        span.setAttribute(ATTR_GUARD_OUTCOME,
-                TodoCompletionPrompts.LABEL_FORGOT.equals(winningLabel) ? "NUDGE_UPDATE" : "NUDGE_CONTINUE");
-        LOGGER.info("todo completion guard injected reminder, sessionId={}, verdict={}, nudgeProb={}",
-                inv.context().getSessionId(), winningLabel, pNudge);
+        var outcome = TodoCompletionPrompts.LABEL_FORGOT.equals(winningLabel) ? "NUDGE_UPDATE" : "NUDGE_CONTINUE";
+        span.setAttribute(ATTR_GUARD_OUTCOME, outcome);
+        logOutcome(inv, outcome, response.model(), winningLabel, pNudge);
         return true;
+    }
+
+    private String resolveNonNudgeOutcome(GuardInvocation inv, DecisionAnswer answer) {
+        if (TodoCompletionPrompts.LABEL_DEFERRED.equals(answer.choice())
+                || probabilityOf(answer, TodoCompletionPrompts.LABEL_DEFERRED) >= DOMINANT_LABEL_THRESHOLD) {
+            inv.tracker().suppress(inv.snapshot().fingerprint());
+            return "SUPPRESS_DEFERRED";
+        }
+        if (TodoCompletionPrompts.LABEL_BACKGROUND.equals(answer.choice())
+                || probabilityOf(answer, TodoCompletionPrompts.LABEL_BACKGROUND) >= DOMINANT_LABEL_THRESHOLD) {
+            return "ALLOW_STOP_WAITING_BACKGROUND";
+        }
+        return "ALLOW_STOP";
+    }
+
+    private void logOutcome(GuardInvocation inv, String outcome, String model, String choice, double pNudge) {
+        var snapshot = inv.snapshot();
+        LOGGER.info("todo completion guard verdict, sessionId={}, outcome={}, choice={}, nudgeProb={}, model={}, "
+                        + "todoIncomplete={}, todoTotal={}",
+                sessionIdOf(inv.context()), outcome, choice, pNudge, model,
+                snapshot.incompleteCount(), snapshot.items().size());
     }
 
     private Span startSpan(Tracer tracer, TodoSnapshot snapshot) {

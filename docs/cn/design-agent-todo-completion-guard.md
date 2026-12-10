@@ -2,10 +2,10 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | **Approved v0.2（D1–D6 已由用户拍板锁定；实施中）** |
-| 文档版本 | v0.2 |
+| 状态 | **Approved v0.3（D1–D6 已由用户拍板锁定；D7–D8 为 2026-12-10 打磨新增）** |
+| 文档版本 | v0.3 |
 | 创建日期 | 2026-12-01 |
-| 修订日期 | 2026-12-01（锁定用户拍板决策 D1–D6：全平台 V1+V2 覆盖、同 Turn 注入、单轮最多提醒 1 次、默认开启） |
+| 修订日期 | 2026-12-01（锁定用户拍板决策 D1–D6：全平台 V1+V2 覆盖、同 Turn 注入、单轮最多提醒 1 次、默认开启）；2026-12-10（基于本地日志实证打磨：新增 `WAITING_FOR_BACKGROUND_WORK` 分类消除「等待会话外后台工作」误报、全 outcome 结构化日志，详见 §10） |
 | 需求提出者 / Reviewer | 用户 |
 | 作者 | core-ai |
 | 基线设计 | [design-decision-model-provider.md](design-decision-model-provider.md)、[design-agent-mid-turn-steering.md](design-agent-mid-turn-steering.md)、[design-agent-async-wait-barrier.md](design-agent-async-wait-barrier.md) |
@@ -44,9 +44,9 @@
 2. **Todo 状态获取：`ExecutionContext` 实时内存快照 + 历史消息惰性回填，零数据库变更**。
    - `WriteTodosTool` 当前是无状态工具（仅返回带 JSON 的文本），直接扫描 `agent.getMessages()` 会受上下文压缩（`Compression` 摘要替换旧消息）、工具裁剪（`ToolCallPruning`）及畸形参数忽略逻辑（`ToolExecutor.malformedArgumentsResult`）干扰。
    - 在 `ExecutionContext` 中维护轻量 `TodoStateTracker`：每次合法执行 `write_todos` 时更新内存快照；当会话跨进程恢复/重建（内存快照为空）时，从 `agent.getMessages()` 逆序提取最近一次合法 `write_todos` 工具结果回填。
-3. **两级判定流水线（确定性前置过滤 → System One 决策模型 4 分类判定）**：
+3. **两级判定流水线（确定性前置过滤 → System One 决策模型 5 分类判定，v0.2 为 4 分类）**：
    - **第一级（零网络开销本地守卫）**：依次校验特性开关、主 Agent 身份（默认跳过子代理）、未取消、非 `WAITING_FOR_USER_INPUT`、非 `directReturn` 工具直返、无运行中后台任务/沙箱异步作业、剩余 Turn 预算充足（`maxTurnNumber - currentIteCount >= 2`）、未达单轮催促上限、Todo 存在未完成项、以及 `DecisionProvider.isAvailable()` 为真。
-   - **第二级（System One `DecisionProvider` 判定）**：复用已落地的 `ai.core.decision.DecisionProvider` SPI（Microsoft-Decision-1 / Jev），发送结构化 `state`（本轮用户输入 + Todo 列表明细 + 本轮已执行工具名 + Agent 最终输出首尾保真截断），通过单个 `CHOICE` 问题判定 `{FORGOT_TO_UPDATE_TODOS, STOPPED_PREMATURELY, WAITING_FOR_USER, DEFERRED_OR_SUPERSEDED}`。当正类合并概率 `P(FORGOT_TO_UPDATE_TODOS) + P(STOPPED_PREMATURELY) >= 0.65` 时注入提醒。
+   - **第二级（System One `DecisionProvider` 判定）**：复用已落地的 `ai.core.decision.DecisionProvider` SPI（Microsoft-Decision-1 / Jev），发送结构化 `state`（本轮用户输入 + Todo 列表明细 + 本轮已执行工具名 + 会话内后台工作是否在跑 + Agent 最终输出首尾保真截断），通过单个 `CHOICE` 问题判定 `{FORGOT_TO_UPDATE_TODOS, STOPPED_PREMATURELY, WAITING_FOR_USER, WAITING_FOR_BACKGROUND_WORK, DEFERRED_OR_SUPERSEDED}`。当正类合并概率 `P(FORGOT_TO_UPDATE_TODOS) + P(STOPPED_PREMATURELY) >= 0.65` 时注入提醒。
 4. **差异化 `<system-reminder>` 模板 + 双重安全护栏**：
    - 命中 `FORGOT_TO_UPDATE_TODOS` 时：提示模型核对并调用 `write_todos` 更新状态，**明确告知此前回复已展示给用户，切勿重复输出长篇总结**（仅简短收尾，避免撞上 `ResponseValidationLifecycle` 的空内容重试）。
    - 命中 `STOPPED_PREMATURELY` 时：提示模型继续执行未完成的 Todo 项并实时更新 `write_todos`。
@@ -121,7 +121,7 @@ System One 决策模型支持 `NOUL`（二元概率）和 `CHOICE`（多选一�
 | **分票稀释问题** | 通过计算 `nudgeProb = P(FORGOT_TO_UPDATE_TODOS) + P(STOPPED_PREMATURELY)` 进行阈值门控（`>= 0.65`），彻底消除两个正类之间的分票稀释 | 无分票问题，但缺少子类粒度 |
 | **请求成本** | 1 次请求、1 个 Question，延迟与 `NOUL` 相同 | 1 次请求、1 个 Question |
 
-**结论**：选择 **方案 1（4 分类 `CHOICE` + 正类概率求和门控）**。
+**结论**：选择 **方案 1（`CHOICE` + 正类概率求和门控）**。v0.2 落地为 4 分类；2026-12-10 实证发现“等会话外后台作业”无合法出口，扩为 5 分类（见 §10），**正类仍只有 `FORGOT_TO_UPDATE_TODOS` 与 `STOPPED_PREMATURELY` 两个，门控公式不变**。
 
 ---
 
@@ -200,6 +200,9 @@ flowchart TD
 > [!NOTE]
 > `ToolCallAsyncTaskManager` 当前已有 `listOpenSandboxTaskIds(sessionId)`（`ToolCallAsyncTaskManager.java:176`），本设计在其上补充一个同级的 `hasOpenTaskForSession(String sessionId)`（检查任意 `isOpen(data) && sessionId.equals(data.sessionId)`，涵盖沙箱后台任务与媒体异步任务），语义更完整。
 
+> [!IMPORTANT]
+> **G7 只认会话内后台工作**（`task` 子代理、async tool task）。用独立进程 / `Start-Process` / 另一会话的 headless CLI 启动的作业不在其视野内，这类“等外部作业”的合法停机由第二级新增的 `WAITING_FOR_BACKGROUND_WORK` 分类兜底（2026-12-10，详见 §10 实证）。不做进程探测：既不可靠（PID 复用、跨用户进程），也会把判定从“读懂意图”退化成“猜环境”。
+
 ### 5.4 `DecisionProvider.isAvailable()` 与 Gateway 路由加固
 
 核对源码发现两个必须在本次一并收敛的隐患：
@@ -240,6 +243,7 @@ System One 原生支持 JSON 对象作为 `state`（`SystemOneDecisionProvider.j
     ]
   },
   "tools_called_in_current_turn": ["write_todos", "read_file", "edit_file", "run_bash_command"],
+  "in_session_background_work_active": false,
   "assistant_last_output": "Agent 在最后一轮输出的纯文本（首尾保真截断上限 8000 字符）"
 }
 ```
@@ -248,8 +252,9 @@ System One 原生支持 JSON 对象作为 `state`（`SystemOneDecisionProvider.j
 - **`assistant_last_output` 采用首尾保真截断（Head 3,000 + Tail 5,000）**：当 Agent 输出超长报告或技术方案时，开篇往往是完成度定性（如“我已完成全部修改…”），而**向用户提问或请求确认的句子几乎总是出现在最末尾**（如“以上是技术设计，请确认后我再开始开发”）。若只保留前 8,000 字符，末尾的提问会被截断，从而引发严重误判；首 3,000 + `"\n...[middle truncated]...\n"` + 尾 5,000 可同时完整保留定性开头与结尾提问。
 - **`todos.items` 上限 50 条**：超出时优先保留全部未完成项（`in_progress` / `pending`）及最近完成的若干项，附带 `total` / `completed_count` / `incomplete_count` 汇总计数。
 - **`tools_called_in_current_turn` 去重保序列表（上限 20 个工具名）**：帮助决策模型一眼分辨 Agent 在本轮是“真干了活（如调了 `edit_file`、`run_bash_command`）但漏改 Todo”，还是“纯聊天回答了一个旁支问题”。
+- **`in_session_background_work_active`（布尔事实，2026-12-10 新增）**：由守卫直接写入 `hasActiveBackgroundWork(context)` 的判定结果（能走到第二级时恒为 `false`，因为前置守卫 G7 已短路）。作用是**堵住一个推理缺口**：模型看到正文里“agy 还在跑 / CI 还没出镜像”时，无法区分这是会话内后台任务（本应被 G7 拦掉，不会来问它）还是会话外的脱离进程；显式给出 `false` 后，它才能把“等外部作业”归入 `WAITING_FOR_BACKGROUND_WORK` 而不是被迫选 `STOPPED_PREMATURELY`。
 
-#### 5.5.2 `DecisionQuestion` 定义（4 分类 `CHOICE`）
+#### 5.5.2 `DecisionQuestion` 定义（5 分类 `CHOICE`）
 
 Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（同时支持多语言 `state` 内容），问题定义如下：
 
@@ -257,7 +262,7 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 - **Question Type**：`DecisionType.CHOICE`
 - **`instructions`**：
   ```text
-  The AI assistant just ended its turn (stopped calling tools) while its `write_todos` task list still has `in_progress` or `pending` items. Based on `user_message`, `todos`, `tools_called_in_current_turn`, and `assistant_last_output`, classify why the assistant stopped while todos remain incomplete.
+  The AI assistant just ended its turn (stopped calling tools) while its `write_todos` task list still has `in_progress` or `pending` items. Based on `user_message`, `todos`, `tools_called_in_current_turn`, `assistant_last_output`, and `in_session_background_work_active`, classify why the assistant stopped while todos remain incomplete.
   ```
 - **`criteria`（`LinkedHashMap` 保序）**：
   | Label | Criteria Description | 后续动作 |
@@ -265,6 +270,7 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
   | `FORGOT_TO_UPDATE_TODOS` | The assistant claims, summarizes, or implies in `assistant_last_output` that the requested work is finished, without asking for user input, and simply forgot to call `write_todos` to mark the remaining todo items as completed or remove obsolete items. | **触发提醒（收尾模板）** |
   | `STOPPED_PREMATURELY` | The assistant has NOT finished the remaining todo items and is NOT waiting for user input or approval—for example, it stopped mid-plan after an intermediate step, only stated what it intends to do next in plain text without calling tools, or left planned steps undone without a blocker. | **触发提醒（续跑模板）** |
   | `WAITING_FOR_USER` | The assistant intentionally paused to wait for the human user: asking a clarifying question, presenting options or a plan/design for review, requesting confirmation/approval before a sensitive or destructive action, or reporting an external blocker/missing credential/permission that requires user action. | **不提醒，正常结束** |
+  | `WAITING_FOR_BACKGROUND_WORK`（2026-12-10 新增） | The assistant stopped because it is waiting for work that runs outside this session's tool loop—a detached process, a CI/build run, another agent, or a scheduled poll it started earlier—and it has nothing useful left to do until that job finishes. Choose this only when `in_session_background_work_active` is false. Do NOT choose this label if the assistant claims the work is already finished, or if it could still make progress on the remaining todo items right now. | **不提醒，正常结束（不抑制快照）** |
   | `DEFERRED_OR_SUPERSEDED` | In `user_message`, the user asked to pause/cancel/skip the remaining tasks or switched to an unrelated question, so leaving the old todo items unfinished in this turn is intentional. | **不提醒，标记该快照抑制** |
 
 #### 5.5.3 阈值与门控判定公式
@@ -277,7 +283,12 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 2. **触发条件**：
    $$P_{\text{nudge}} \ge \theta \quad (\text{默认 } \theta = 0.65)$$
    - 若满足：比较 $P_{\text{forgot}}$ 与 $P_{\text{premature}}$，取较大者对应的提醒模板注入对话。
-   - 若不满足（$P_{\text{nudge}} < 0.65$）：不注入任何消息，允许循环正常退出；若 `WAITING_FOR_USER` 之外 `DEFERRED_OR_SUPERSEDED` 为最高概率项（且 $\ge 0.50$），调用 `tracker.suppress(snapshot.fingerprint())`，使后续无关对话轮次不再重复检查这份旧 Todo，直到模型再次调用 `write_todos` 产生新快照。
+   - 若不满足（$P_{\text{nudge}} < 0.65$）：不注入任何消息，允许循环正常退出，并按下表落 outcome：
+     | 判定 | outcome | 是否抑制快照 |
+     |---|---|---|
+     | `choice == DEFERRED_OR_SUPERSEDED` 或 $P(\text{DEFERRED}) \ge 0.50$ | `SUPPRESS_DEFERRED` | **是**（用户明确让先别做，属于稳定状态） |
+     | `choice == WAITING_FOR_BACKGROUND_WORK` 或 $P(\text{BACKGROUND}) \ge 0.50$ | `ALLOW_STOP_WAITING_BACKGROUND` | **否**（外部作业是瞬时状态，作业完成后若模型仍漏更新，必须能再判一次） |
+     | 其余（含 `WAITING_FOR_USER`） | `ALLOW_STOP` | 否 |
 
 > **为什么阈值取 `0.65`（偏保守）？**
 > 误判代价非对称：**漏催（False Negative）**仅导致 UI 上 Todo 停留在 `in_progress`，用户体验退化回改动前；而**误催（False Positive）**若发生在“Agent 正在等用户批准删库/发布/确认方案”时，可能诱导弱模型跳过人工确认继续执行。`0.65` 要求正类概率显著占优（接近 2:1 赔率），配合 §5.6 的提醒文案免责护栏形成双重保险。
@@ -313,8 +324,11 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 
    Please continue executing the remaining `in_progress` and `pending` tasks using the appropriate tools, and call `write_todos` to update each item's status as you complete and verify it.
    IMPORTANT: If you actually stopped because an action requires user confirmation, approval, or missing information from the user, DO NOT execute unapproved actions — clearly state what decision or input you need from the user.
+   If you stopped because you are genuinely waiting for an external background job (CI run, detached process, another agent) to finish and there is nothing useful to do until then, say so in one sentence and leave these items as-is.
    </system-reminder>
    ```
+
+   > 最后一句是 2026-12-10 新增的**合法出口**：实证中模型被误催后并不更新 Todo，而是去找“等待期间能做的预审工作”填满回合；给它一个明确的“说清楚在等什么就停”出口，比强迫它继续干活更符合真实意图（V2 `task_update` 模板同句）。
 
 **关于 `agentOut` 拼接的体验细节**：
 - 在 `FORGOT_TO_UPDATE_TODOS` 场景下，模型上一轮已输出正文 $T_1$，收到提醒后调用 `write_todos`（`PlanUpdateLifecycle` 立即通过 SSE 更新前端 Todo 列表为全绿已完成），随后模型给出一句简短收尾 $T_2$（非空，满足 `ResponseValidationLifecycle`）。`Agent.runTurnsLoop` 会按既有逻辑以 `T1 + "\n\n" + T2` 组装 `agentOut`，流式输出与持久化历史完全一致。
@@ -350,9 +364,15 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 1. **OpenTelemetry Span**：当进入第二级实际发起 `DecisionProvider.decide` 调用时，在当前 `agent.turn` Span 下创建子 Span `agent.todo_completion_decision`，记录属性：
    - `todo.total_count`、`todo.incomplete_count`、`todo.updated_in_turn`
    - `decision.model`、`decision.choice`、`decision.nudge_probability`、`decision.confidence`
-   - `todo.guard.outcome`：`NUDGE_UPDATE` | `NUDGE_CONTINUE` | `ALLOW_STOP` | `SUPPRESS_DEFERRED` | `ERROR_FALLBACK`
+   - `todo.guard.outcome`：`NUDGE_UPDATE` | `NUDGE_CONTINUE` | `ALLOW_STOP` | `ALLOW_STOP_WAITING_BACKGROUND` | `SUPPRESS_DEFERRED` | `SKIPPED_STATE_CHANGED` | `MISSING_ANSWER` | `ERROR_FALLBACK`
    - 异常时仅记录 `tool.result.severity = WARN` 与日志，**不将 Span 标为未捕获异常中断主 Turn**。
-2. **RunBudget 核算**：若 `ExecutionContext.getRunBudget() != null` 且 `DecisionResponse.usage()` 非空，调用 `budget.recordExternalUsage("todo-completion-decision", response.model(), usage)` 纳入外部调用审计（不混入主 Chat `LLMProvider` 的对话上下文 token 计数）。
+2. **结构化日志（2026-12-10 新增，v0.2 只有 nudge 一条 INFO）**：Span 依赖 tracing 开启，而本地/部分环境 tracing 是关的（`trace.otlp.endpoint is 'local' but no LocalSpanProcessorProvider found, tracing disabled`），导致**只能看到 nudge、看不到“问过但判为不用管”**，命中率与误报率无法统计。因此每次完成判定都打一条 INFO：
+   ```text
+   todo completion guard verdict, sessionId=..., outcome=..., choice=..., nudgeProb=..., model=..., todoIncomplete=..., todoTotal=...
+   ```
+   前置守卫短路则打 DEBUG（避免每轮噪音）：`todo completion guard skipped, sessionId=..., reason=...`，reason 取值 `DISABLED` / `NUDGE_CAP_REACHED` / `RUNTIME_DISABLED` / `SUBAGENT` / `CANCELLED_OR_WAITING_FOR_USER_INPUT` / `NO_TURN_OR_BUDGET_HEADROOM` / `ACTIVE_IN_SESSION_BACKGROUND_WORK` / `NO_TODO_TRACKER` / `DIRECT_RETURN` / `NO_FINAL_ASSISTANT_TEXT` / `NO_INCOMPLETE_TODOS` / `SUPPRESSED_SNAPSHOT` / `SAME_FINGERPRINT_AS_LAST_NUDGE` / `DECISION_PROVIDER_UNAVAILABLE`。
+   - 统计口径：`grep "todo completion guard verdict"` 按 `outcome=` 聚合即得命中率；误报需人工核对 `NUDGE_*` 样本。
+3. **RunBudget 核算**：若 `ExecutionContext.getRunBudget() != null` 且 `DecisionResponse.usage()` 非空，调用 `budget.recordExternalUsage("todo-completion-decision", response.model(), usage)` 纳入外部调用审计（不混入主 Chat `LLMProvider` 的对话上下文 token 计数）。
 
 ---
 
@@ -411,6 +431,7 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
    - **正例 3（分票合并）**：`FORGOT_TO_UPDATE_TODOS (0.40)` + `STOPPED_PREMATURELY (0.35)` = `0.75 >= 0.65` → 验证正常触发提醒。
    - **反例 1（等用户决策）**：Mock 决策返回 `WAITING_FOR_USER (0.85)` → 验证不注入消息、循环立即结束。
    - **反例 2（用户改题抑制）**：Mock 决策返回 `DEFERRED_OR_SUPERSEDED (0.80)` → 验证本轮不注入，且下一轮同一 Todo 快照不再调用 `DecisionProvider`。
+   - **反例 3（等会话外后台作业，2026-12-10 新增）**：Mock 决策返回 `WAITING_FOR_BACKGROUND_WORK (0.89)` → 验证不注入消息、**跨轮不抑制快照**（下一轮仍会再判一次）、`state` 含 `"in_session_background_work_active":false`；另有 `questionOffersBackgroundWorkLabelAndStateCarriesInSessionFact` 校验 5 分类与字段名。
    - **护栏测试**：
      - 模型无视提醒未改 Todo → 验证最多提醒 1 次即熔断退出，不死循环；
      - 存在运行中 `BackgroundTaskManager` 任务或 `ToolCallAsyncTaskManager` open 任务 → 验证零次调用 `DecisionProvider`；
@@ -428,15 +449,53 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 
 ---
 
-## 9. 已拍板决策台账（D1–D6）
+## 9. 已拍板决策台账（D1–D8）
 
-以下 6 项关键设计决策已于 2026-12-01 由用户确认锁定：
+以下 6 项关键设计决策已于 2026-12-01 由用户确认锁定；D7–D8 为 2026-12-10 打磨时新增：
 
 | ID | 决策项 | 已锁定结论 |
 |---|---|---|
 | **D1** | **全平台与 Todo 工具覆盖范围** | **全平台覆盖**：同时支持默认 `write_todos`（V1）与 Task V2（`TodoStore`：`task_create`/`task_update`），覆盖 Server Chat、Server `AgentRun`、CLI 与 Desktop |
 | **D2** | **拦截与注入层级** | **在 `Agent.runTurnsLoop` 退出门控处同 Turn 内注入 `<system-reminder>` 续跑**（无假用户气泡、不提前发 `TurnCompleteEvent`） |
-| **D3** | **触发阈值与问题建模** | **System One 4 分类 `CHOICE`，正类合并概率 `P(FORGOT) + P(PREMATURE) >= 0.65` 触发**，并根据获胜子类区分“仅补状态（禁复读总结）”与“继续执行”两套提醒文案 |
+| **D3** | **触发阈值与问题建模** | **System One `CHOICE` 分类（v0.2 为 4 分类，2026-12-10 扩为 5 分类），正类合并概率 `P(FORGOT) + P(PREMATURE) >= 0.65` 触发**，并根据获胜子类区分“仅补状态（禁复读总结）”与“继续执行”两套提醒文案 |
 | **D4** | **单轮防死循环上限** | **固定单轮最多提醒 `1` 次（`maxNudgesPerRun = 1`）** |
 | **D5** | **子代理（SubAgent）策略** | **默认仅对顶层主 Agent 生效**（`!context.isSubagent() && parentNode == null`） |
 | **D6** | **默认开关策略** | **默认开启**（当且仅当环境存在可用决策模型且存在未完成 Todo 时自动生效；支持 `AgentBuilder` 与运行时配置开关随时关闭） |
+| **D7** | **会话外后台工作的归类**（2026-12-10） | **新增第 5 分类 `WAITING_FOR_BACKGROUND_WORK` + `state.in_session_background_work_active` 事实字段**，让“等 CI / 等脱离进程 / 等另一个 agent”有合法出口；**不抑制快照**（瞬时状态，作业完成后必须能再判）；**不做进程探测**（不可靠且把判定退化成猜环境） |
+| **D8** | **可观测性口径**（2026-12-10） | **每次判定一条 INFO `todo completion guard verdict`（含 outcome/choice/nudgeProb/model/todo 计数），前置短路一条 DEBUG `... skipped, reason=...`**；不再依赖 tracing（本地与部分环境 tracing 关闭时 span 不落盘，命中率/误报率无法统计） |
+
+---
+
+## 10. 线上实证与本次打磨（2026-12-10）
+
+### 10.1 实证数据（本地引擎日志 + 会话存档）
+
+守卫自 2026-12-01（`1aa1499c9`）上线后，本地共触发 **8 次 nudge，分布在 4 个会话**（证据：`~/.core-ai/logs/core-ai_2026-12-07.log` L650/941/1057/1757/1795/3371/3790、`core-ai_2026-12-08.log` L4106 —— 后者按**引擎启动日**命名，内含 12-09 的事件；注入的 `<system-reminder>` 原文可在对应 `.data` 的 `history` 中逐条对上）：
+
+| 时间 | 会话 | verdict | p(nudge) | nudge 后行为 |
+|---|---|---|---|---|
+| 12-07 11:45:26 | 0wy5 | STOPPED_PREMATURELY | 0.980 | 未更新 Todo，改为“趁等待预审 diff” |
+| 12-07 12:01:06 | 0wy5 | STOPPED_PREMATURELY | 0.982 | 同上 |
+| 12-07 12:15:19 | 0wy5 | STOPPED_PREMATURELY | 0.984 | 同上 |
+| 12-07 14:56:00 | dlky | **FORGOT_TO_UPDATE_TODOS** | 0.995 | 5 秒后 `write_todos` 7 项全 COMPLETED |
+| 12-07 15:09:54 | miiy | **FORGOT_TO_UPDATE_TODOS** | 0.9998 | 发现“Item 4 只跑了 tsc 没跑 vitest”，补跑通过后才更新 Todo |
+| 12-07 18:47:00 | 0wy5 | STOPPED_PREMATURELY | 0.893 | 6 秒后 `write_todos`，继续 3c 后端 |
+| 12-07 19:50:39 | 0wy5 | **FORGOT_TO_UPDATE_TODOS** | 0.9998 | 2 秒后 `write_todos` 两项 COMPLETED |
+| 12-09 11:01:11 | aae1 | **FORGOT_TO_UPDATE_TODOS** | 0.9998 | 9 秒后 `write_todos` 六项全 COMPLETED |
+
+**结论**：
+- **4/4 `FORGOT_TO_UPDATE_TODOS` 是真阳性**，全部在 2 秒～10 分钟内补齐 Todo；其中 miiy 那次不仅补状态，还抓出“声称完成但验证没跑”的缺口——正是该机制的设计目标。
+- **4 次 `STOPPED_PREMATURELY` 中 3 次是误报**（11:45 / 12:01 / 12:15）：当时 Agent 在等一个**脱离会话**的 agy 进程（独立进程 + `scheduled_task` 轮询），G7 看不到，分类里也没有“等外部作业”这一项，只能被迫判成“没干完就停了”。代价是多出 3 轮“趁等待再预审”的无用回合。
+- 决策调用开销可忽略：catalog 懒加载到出结果约 **0.17–0.29 秒**；全部日志中 **0 次** `todo completion decision check failed`（无超时/降级）。
+- **可观测性缺口**：v0.2 只有 nudge 打 INFO，其余 outcome 只写 span 属性，而本地 tracing 关闭（`tracing disabled`），因此**无法从日志算命中率/误报率**。
+
+### 10.2 本次改动（对应 D7 / D8）
+
+1. **`TodoCompletionPrompts`**：新增 `LABEL_BACKGROUND = "WAITING_FOR_BACKGROUND_WORK"` 与 `STATE_FIELD_BACKGROUND_ACTIVE = "in_session_background_work_active"`；`buildStateJson` 增加该布尔入参（由守卫传入 `hasActiveBackgroundWork(context)` 的真实结果）；`instructions` 与该分类 criteria 都显式引用该字段；续跑模板补一句“确实在等外部后台作业就说清楚并保留原状”的合法出口（V1/V2 各一份）。
+2. **`TodoCompletionGuard`**：非 nudge 分支新增 `ALLOW_STOP_WAITING_BACKGROUND`（**不抑制快照**）；`passesPreflight` 重构为 `preflightSkipReason`（返回原因码）；`DEFERRED_SUPPRESS_THRESHOLD` 更名为 `DOMINANT_LABEL_THRESHOLD`（现在同时用于 `DEFERRED` 与 `BACKGROUND` 两个标签的“占优”判定，语义不再只属于 deferred）；新增统一 `logOutcome`（每次判定一条 INFO）与 `skip`（前置短路 DEBUG）；`invokeDecision` 改为接收 `GuardInvocation`，以便把 `hasActiveBackgroundWork(context)` 写进 `state`。
+3. **测试**：`TodoCompletionGuardTest` 新增 `allowsStopWhenWaitingForExternalBackgroundWorkWithoutSuppressingSnapshot`（验证不注入提醒、**跨轮不抑制**、state 含新字段）与 `questionOffersBackgroundWorkLabelAndStateCarriesInSessionFact`（5 分类 + 字段）；`ai.core.agent.*` + `ai.core.workflow.engine.*` 共 257 例全绿，checkstyle / pmd / spotbugs(main+test) 全绿。
+
+### 10.3 遗留与后续
+
+- 误报率仍需线上数据验证：改完后 `grep "todo completion guard verdict"` 按 `outcome=` 聚合即可统计（dev/UAT 需重新部署含本改动的镜像）。
+- `WAITING_FOR_BACKGROUND_WORK` 存在被模型滥用的风险（把“我打算等一下”当借口）；criteria 已加两条否定条件（不得声称已完成、必须当前无法推进），上线后按 `outcome=ALLOW_STOP_WAITING_BACKGROUND` 抽样复核。

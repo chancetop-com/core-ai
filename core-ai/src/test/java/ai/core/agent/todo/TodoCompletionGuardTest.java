@@ -288,6 +288,61 @@ class TodoCompletionGuardTest {
     }
 
     @Test
+    void allowsStopWhenWaitingForExternalBackgroundWorkWithoutSuppressingSnapshot() {
+        var llm = new MockLLMProvider();
+        llm.addResponse(toolCallResponse("c1", WriteTodosTool.WT_TOOL_NAME,
+                "{\"todos\":[{\"content\":\"Accept agy diff\",\"status\":\"PENDING\"}]}", ""));
+        llm.addResponse(textResponse("agy is still building in a detached worktree; nothing to do until it finishes."));
+        llm.addResponse(textResponse("Still waiting for the detached build to finish."));
+
+        var decisionCalls = new AtomicInteger();
+        var capturedState = new AtomicReference<String>();
+        DecisionProvider decision = request -> {
+            decisionCalls.incrementAndGet();
+            capturedState.set(request.state());
+            return choiceResponse(TodoCompletionPrompts.LABEL_BACKGROUND, Map.of(
+                    TodoCompletionPrompts.LABEL_FORGOT, 0.02,
+                    TodoCompletionPrompts.LABEL_PREMATURE, 0.04,
+                    TodoCompletionPrompts.LABEL_WAITING, 0.03,
+                    TodoCompletionPrompts.LABEL_BACKGROUND, 0.89,
+                    TodoCompletionPrompts.LABEL_DEFERRED, 0.02));
+        };
+
+        var agent = Agent.builder()
+                .llmProvider(llm)
+                .toolCalls(List.of(WriteTodosTool.self()))
+                .build();
+        var context = ExecutionContext.builder().sessionId("s-background").build();
+        context.setDecisionProvider(decision);
+
+        agent.run("Hand the batch to agy and accept the diff", context);
+        assertEquals(1, decisionCalls.get());
+
+        agent.run("Any news?", context);
+        assertEquals(2, decisionCalls.get(), "waiting for external work must not suppress the snapshot");
+
+        var reminderMessages = agent.getMessages().stream()
+                .filter(m -> m.role == RoleType.USER && TranscriptProjection.isSystemReminder(m.getJoinedTextContent()))
+                .toList();
+        assertTrue(reminderMessages.isEmpty());
+        assertNotNull(capturedState.get());
+        assertTrue(capturedState.get().contains("\"in_session_background_work_active\":false"));
+    }
+
+    @Test
+    void questionOffersBackgroundWorkLabelAndStateCarriesInSessionFact() {
+        var question = TodoCompletionPrompts.buildQuestion(TodoSnapshot.TodoSource.WRITE_TODOS);
+        assertEquals(5, question.criteria().size());
+        assertTrue(question.criteria().containsKey(TodoCompletionPrompts.LABEL_BACKGROUND));
+        assertTrue(question.instructions().contains(TodoCompletionPrompts.STATE_FIELD_BACKGROUND_ACTIVE));
+
+        var snapshot = new TodoSnapshot(TodoSnapshot.TodoSource.WRITE_TODOS,
+                List.of(new TodoSnapshot.TodoEntry("1", "Accept agy diff", "pending", false)), "fp", true);
+        var state = TodoCompletionPrompts.buildStateJson(snapshot, List.of(), "waiting for the build", false);
+        assertTrue(state.contains("\"in_session_background_work_active\":false"));
+    }
+
+    @Test
     void skipsDecisionWhenUnavailableSubagentAsyncBusyErrorsOrLowTurnBudget() {
         verifySkipsWhenProviderUnavailable();
         verifyFailsOpenOnDecisionException();
