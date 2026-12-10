@@ -128,8 +128,26 @@ final class ModelListBuilder {
 
     private String resolveServerDefaultModel(List<GatewayAvailableModelView> serverModels) {
         var defaultModel = defaultModelResolver.apply(LLMProviders.SERVER_CONNECTION_ID);
-        if (defaultModel != null && !defaultModel.isBlank()) return defaultModel;
+        if (defaultModel != null && !defaultModel.isBlank()) {
+            if (serverModels == null || serverModels.isEmpty()) return defaultModel;
+            var listed = firstListedServerModelId(serverModels, defaultModel.trim());
+            if (listed != null) return listed;
+        }
         return serverModels != null && !serverModels.isEmpty() ? serverModels.getFirst().modelId : null;
+    }
+
+    private static String firstListedServerModelId(List<GatewayAvailableModelView> serverModels, String modelId) {
+        var candidate = modelId;
+        while (true) {
+            if (isServerModelListed(serverModels, candidate)) return candidate;
+            var slash = candidate.indexOf('/');
+            if (slash < 0) return null;
+            candidate = candidate.substring(slash + 1);
+        }
+    }
+
+    private static boolean isServerModelListed(List<GatewayAvailableModelView> serverModels, String modelId) {
+        return serverModels.stream().anyMatch(model -> model.modelId != null && modelId.equals(model.modelId));
     }
 
     private void appendDirectConnection(ArrayNode connections, ArrayNode flatModels, Set<String> seenFlat,
