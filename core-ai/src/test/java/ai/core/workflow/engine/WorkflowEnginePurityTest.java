@@ -49,8 +49,7 @@ class WorkflowEnginePurityTest {
             "Expected workflow engine source directory to exist: " + ENGINE_SOURCE_DIR.toAbsolutePath());
         try (Stream<Path> stream = Files.walk(ENGINE_SOURCE_DIR)) {
             List<Path> files = stream
-                .filter(Files::isRegularFile)
-                .filter(path -> path.getFileName().toString().endsWith(".java"))
+                .filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".java"))
                 .sorted()
                 .toList();
             assertFalse(files.isEmpty(),
