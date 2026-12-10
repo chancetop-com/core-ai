@@ -336,6 +336,13 @@ class TodoCompletionGuardTest {
         assertTrue(question.criteria().containsKey(TodoCompletionPrompts.LABEL_BACKGROUND));
         assertTrue(question.instructions().contains(TodoCompletionPrompts.STATE_FIELD_BACKGROUND_ACTIVE));
 
+        var backgroundCriteria = question.criteria().get(TodoCompletionPrompts.LABEL_BACKGROUND);
+        assertTrue(backgroundCriteria.contains(TodoCompletionPrompts.STATE_FIELD_BACKGROUND_ACTIVE));
+        assertTrue(backgroundCriteria.contains(TodoCompletionPrompts.LABEL_PREMATURE),
+                "background label must defer to premature when remaining items are still actionable");
+        assertTrue(question.instructions().contains("outranks waiting for an external job"),
+                "instructions must state that actionable work outranks waiting for an external job");
+
         var snapshot = new TodoSnapshot(TodoSnapshot.TodoSource.WRITE_TODOS,
                 List.of(new TodoSnapshot.TodoEntry("1", "Accept agy diff", "pending", false)), "fp", true);
         var state = TodoCompletionPrompts.buildStateJson(snapshot, List.of(), "waiting for the build", false);

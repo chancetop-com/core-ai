@@ -46,23 +46,27 @@ final class TodoCompletionPrompts {
         var instructions = "The AI assistant just ended its turn (stopped calling tools) while its task/todo list still has "
                 + "`in_progress` or `pending` items. Based on `user_message`, `todos`, `tools_called_in_current_turn`, "
                 + "`assistant_last_output`, and `" + STATE_FIELD_BACKGROUND_ACTIVE
-                + "`, classify why the assistant stopped while todos remain incomplete.";
+                + "`, classify why the assistant stopped while todos remain incomplete. Precedence rule: if any remaining "
+                + "todo item could be started or progressed right now with the available tools, the assistant stopped "
+                + "prematurely—that outranks waiting for an external job.";
         var criteria = new LinkedHashMap<String, String>();
         criteria.put(LABEL_FORGOT, "The assistant claims, summarizes, or implies in `assistant_last_output` that the "
                 + "requested work is finished, without asking for user input, and simply forgot to call `" + toolLabel
                 + "` to mark the remaining todo items as completed or remove obsolete items.");
         criteria.put(LABEL_PREMATURE, "The assistant has NOT finished the remaining todo items and is NOT waiting for "
                 + "user input or approval—for example, it stopped mid-plan after an intermediate step, only stated what "
-                + "it intends to do next in plain text without calling tools, or left planned steps undone without a blocker.");
+                + "it intends to do next in plain text without calling tools, or left planned steps undone without a blocker. "
+                + "Also choose this when the assistant points at an external job that is still queued or running but the "
+                + "remaining todo items include local work it could do in the meantime.");
         criteria.put(LABEL_WAITING, "The assistant intentionally paused to wait for the human user: asking a clarifying "
                 + "question, presenting options or a plan/design for review, requesting confirmation/approval before a "
                 + "sensitive or destructive action, or reporting an external blocker/missing credential/permission that requires user action.");
         criteria.put(LABEL_BACKGROUND, "The assistant stopped because it is waiting for work that runs outside this "
                 + "session's tool loop—a detached process, a CI/build run, another agent, or a scheduled poll it started "
-                + "earlier—and it has nothing useful left to do until that job finishes. Choose this only when `"
-                + STATE_FIELD_BACKGROUND_ACTIVE + "` is false, meaning the job is external to this session. Do NOT choose "
-                + "this label if the assistant claims the work is already finished, or if it could still make progress on "
-                + "the remaining todo items right now.");
+                + "earlier—and `assistant_last_output` explicitly names that job. Choose this ONLY if BOTH hold: (a) `"
+                + STATE_FIELD_BACKGROUND_ACTIVE + "` is false, and (b) no remaining todo item can be started or progressed "
+                + "right now with the available tools. If any remaining item is still actionable locally, choose "
+                + LABEL_PREMATURE + " instead. Do NOT choose this label if the assistant claims the work is already finished.");
         criteria.put(LABEL_DEFERRED, "In `user_message`, the user asked to pause/cancel/skip the remaining tasks or "
                 + "switched to an unrelated question, so leaving the old todo items unfinished in this turn is intentional.");
         return DecisionQuestion.choice(QUESTION_NAME, instructions, criteria);

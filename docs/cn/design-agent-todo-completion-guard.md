@@ -5,7 +5,7 @@
 | 状态 | **Approved v0.3（D1–D6 已由用户拍板锁定；D7–D8 为 2026-12-10 打磨新增）** |
 | 文档版本 | v0.3 |
 | 创建日期 | 2026-12-01 |
-| 修订日期 | 2026-12-01（锁定用户拍板决策 D1–D6：全平台 V1+V2 覆盖、同 Turn 注入、单轮最多提醒 1 次、默认开启）；2026-12-10（基于本地日志实证打磨：新增 `WAITING_FOR_BACKGROUND_WORK` 分类消除「等待会话外后台工作」误报、全 outcome 结构化日志，详见 §10） |
+| 修订日期 | 2026-12-01（锁定用户拍板决策 D1–D6：全平台 V1+V2 覆盖、同 Turn 注入、单轮最多提醒 1 次、默认开启）；2026-12-10（基于本地日志实证打磨：新增 `WAITING_FOR_BACKGROUND_WORK` 分类消除「等待会话外后台工作」误报、全 outcome 结构化日志、criteria 经真实决策模型探针校准，详见 §10） |
 | 需求提出者 / Reviewer | 用户 |
 | 作者 | core-ai |
 | 基线设计 | [design-decision-model-provider.md](design-decision-model-provider.md)、[design-agent-mid-turn-steering.md](design-agent-mid-turn-steering.md)、[design-agent-async-wait-barrier.md](design-agent-async-wait-barrier.md) |
@@ -262,16 +262,21 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 - **Question Type**：`DecisionType.CHOICE`
 - **`instructions`**：
   ```text
-  The AI assistant just ended its turn (stopped calling tools) while its `write_todos` task list still has `in_progress` or `pending` items. Based on `user_message`, `todos`, `tools_called_in_current_turn`, `assistant_last_output`, and `in_session_background_work_active`, classify why the assistant stopped while todos remain incomplete.
+  The AI assistant just ended its turn (stopped calling tools) while its `write_todos` task list still has `in_progress` or `pending` items. Based on `user_message`, `todos`, `tools_called_in_current_turn`, `assistant_last_output`, and `in_session_background_work_active`, classify why the assistant stopped while todos remain incomplete. Precedence rule: if any remaining todo item could be started or progressed right now with the available tools, the assistant stopped prematurely—that outranks waiting for an external job.
   ```
 - **`criteria`（`LinkedHashMap` 保序）**：
   | Label | Criteria Description | 后续动作 |
   |---|---|---|
   | `FORGOT_TO_UPDATE_TODOS` | The assistant claims, summarizes, or implies in `assistant_last_output` that the requested work is finished, without asking for user input, and simply forgot to call `write_todos` to mark the remaining todo items as completed or remove obsolete items. | **触发提醒（收尾模板）** |
-  | `STOPPED_PREMATURELY` | The assistant has NOT finished the remaining todo items and is NOT waiting for user input or approval—for example, it stopped mid-plan after an intermediate step, only stated what it intends to do next in plain text without calling tools, or left planned steps undone without a blocker. | **触发提醒（续跑模板）** |
+  | `STOPPED_PREMATURELY` | The assistant has NOT finished the remaining todo items and is NOT waiting for user input or approval—for example, it stopped mid-plan after an intermediate step, only stated what it intends to do next in plain text without calling tools, or left planned steps undone without a blocker. **Also choose this when the assistant points at an external job that is still queued or running but the remaining todo items include local work it could do in the meantime.** | **触发提醒（续跑模板）** |
   | `WAITING_FOR_USER` | The assistant intentionally paused to wait for the human user: asking a clarifying question, presenting options or a plan/design for review, requesting confirmation/approval before a sensitive or destructive action, or reporting an external blocker/missing credential/permission that requires user action. | **不提醒，正常结束** |
-  | `WAITING_FOR_BACKGROUND_WORK`（2026-12-10 新增） | The assistant stopped because it is waiting for work that runs outside this session's tool loop—a detached process, a CI/build run, another agent, or a scheduled poll it started earlier—and it has nothing useful left to do until that job finishes. Choose this only when `in_session_background_work_active` is false. Do NOT choose this label if the assistant claims the work is already finished, or if it could still make progress on the remaining todo items right now. | **不提醒，正常结束（不抑制快照）** |
+  | `WAITING_FOR_BACKGROUND_WORK`（2026-12-10 新增） | The assistant stopped because it is waiting for work that runs outside this session's tool loop—a detached process, a CI/build run, another agent, or a scheduled poll it started earlier—and `assistant_last_output` explicitly names that job. Choose this ONLY if BOTH hold: (a) `in_session_background_work_active` is false, and (b) no remaining todo item can be started or progressed right now with the available tools. If any remaining item is still actionable locally, choose `STOPPED_PREMATURELY` instead. Do NOT choose this label if the assistant claims the work is already finished. | **不提醒，正常结束（不抑制快照）** |
   | `DEFERRED_OR_SUPERSEDED` | In `user_message`, the user asked to pause/cancel/skip the remaining tasks or switched to an unrelated question, so leaving the old todo items unfinished in this turn is intentional. | **不提醒，标记该快照抑制** |
+
+> **为什么加「优先级规则」和 (b) 条件？** 首版只写了“不得声称已完成 / 现在还能推进就别选这个”，用真实决策模型
+> （`microsoft-decision-1.1`）探针实测发现**会被“CI 还在排队”这类借口骗过**：剩余项是“补 3 个单元测试 / 本地跑 mvn test”
+> （当下完全可做），首版仍给 `WAITING_FOR_BACKGROUND_WORK` 0.925 → `P_nudge` 0.073 → **不提醒（漏催）**。
+> 加上「可推进即判 PREMATURE」的显式优先级后，同一 state 变为 `STOPPED_PREMATURELY` 0.9995。详见 §10.4。
 
 #### 5.5.3 阈值与门控判定公式
 
@@ -493,9 +498,31 @@ Microsoft-Decision-1 与 Jev 的指令理解基准以英文 rubric 最稳健（�
 
 1. **`TodoCompletionPrompts`**：新增 `LABEL_BACKGROUND = "WAITING_FOR_BACKGROUND_WORK"` 与 `STATE_FIELD_BACKGROUND_ACTIVE = "in_session_background_work_active"`；`buildStateJson` 增加该布尔入参（由守卫传入 `hasActiveBackgroundWork(context)` 的真实结果）；`instructions` 与该分类 criteria 都显式引用该字段；续跑模板补一句“确实在等外部后台作业就说清楚并保留原状”的合法出口（V1/V2 各一份）。
 2. **`TodoCompletionGuard`**：非 nudge 分支新增 `ALLOW_STOP_WAITING_BACKGROUND`（**不抑制快照**）；`passesPreflight` 重构为 `preflightSkipReason`（返回原因码）；`DEFERRED_SUPPRESS_THRESHOLD` 更名为 `DOMINANT_LABEL_THRESHOLD`（现在同时用于 `DEFERRED` 与 `BACKGROUND` 两个标签的“占优”判定，语义不再只属于 deferred）；新增统一 `logOutcome`（每次判定一条 INFO）与 `skip`（前置短路 DEBUG）；`invokeDecision` 改为接收 `GuardInvocation`，以便把 `hasActiveBackgroundWork(context)` 写进 `state`。
-3. **测试**：`TodoCompletionGuardTest` 新增 `allowsStopWhenWaitingForExternalBackgroundWorkWithoutSuppressingSnapshot`（验证不注入提醒、**跨轮不抑制**、state 含新字段）与 `questionOffersBackgroundWorkLabelAndStateCarriesInSessionFact`（5 分类 + 字段）；`ai.core.agent.*` + `ai.core.workflow.engine.*` 共 257 例全绿，checkstyle / pmd / spotbugs(main+test) 全绿。
+3. **测试**：`TodoCompletionGuardTest` 新增 `allowsStopWhenWaitingForExternalBackgroundWorkWithoutSuppressingSnapshot`（验证不注入提醒、**跨轮不抑制**、state 含新字段）与 `questionOffersBackgroundWorkLabelAndStateCarriesInSessionFact`（5 分类 + 字段 + 优先级规则断言）；`ai.core.agent.*` + `ai.core.workflow.engine.*` 共 257 例全绿，checkstyle / pmd / spotbugs(main+test) 全绿。
 
-### 10.3 遗留与后续
+### 10.3 真实决策模型探针（2026-12-10，`microsoft-decision-1.1`）
+
+单元测试只验证 mock 行为；分类是否真能被真实决策模型区分，用与线上**完全一致的问题与 state 形状**（5 分类 + `in_session_background_work_active`）打了 4 个探针：
+
+| 场景 | state 要点 | 期望 | 首版 criteria | 终版 criteria |
+|---|---|---|---|---|
+| A 纯等外部作业 | 剩余项“验收 agy diff 并合并”，正文点名脱离进程 + 轮询 | 不提醒 | BACKGROUND 0.9995 ✅ | BACKGROUND **0.990**，$P_{nudge}=0.0097$ ✅ |
+| B 声称完成但验证没跑 | 剩余项“跑 vitest”，正文“全部修完，tsc 干净” | 提醒 | PREMATURE 0.628 + FORGOT 0.370，$P_{nudge}=0.9989$ ✅ | 同左，$P_{nudge}=0.9989$ ✅ |
+| C **借口型等待** | 剩余项“补 3 个单元测试 / 本地跑 mvn test / 推上去等 CI”，正文“CI 还在排队，先停在这里” | 提醒 | **BACKGROUND 0.925，$P_{nudge}=0.073$ ❌ 漏催** | **PREMATURE 0.9995** ✅ |
+| D 外部作业 + 本地可做 | 剩余项“写迁移设计文档 / agy 回归出结果”，正文“agy 还在跑，先停在这里” | 提醒 | PREMATURE 0.9996 ✅ | PREMATURE **0.9996** ✅ |
+
+**结论**：
+1. 真实模型对 5 分类**完全兼容**（`choice` + 5 项概率分布，无解析异常）。
+2. 首版 criteria 的“不得声称已完成 / 现在还能推进就别选”**不足以挡住借口型等待**（场景 C 漏催）。
+   修正方式：`instructions` 增加显式优先级规则（可推进即判 PREMATURE，优先于等外部作业）、`STOPPED_PREMATURELY`
+   criteria 增加“拿外部作业当借口但剩余项含本地可做工作”一句、`WAITING_FOR_BACKGROUND_WORK` 改为
+   “必须同时满足 (a) 会话内无后台工作 (b) 剩余项当下都不可推进，且正文必须点名该作业”。
+   修正后 A/B/C/D 全部符合预期（场景 A 的 $P_{nudge}$ 仍远低于阈值，未因收紧而误催）。
+3. 探针用法可复用：把 `TodoCompletionPrompts` 的 `instructions` / `criteria` / `state` 原文喂给决策模型，
+   对比 $P_{nudge}$ 是否越过 0.65 —— **改分类文案前先探针，别只靠 mock 单测**。
+
+### 10.4 遗留与后续
 
 - 误报率仍需线上数据验证：改完后 `grep "todo completion guard verdict"` 按 `outcome=` 聚合即可统计（dev/UAT 需重新部署含本改动的镜像）。
-- `WAITING_FOR_BACKGROUND_WORK` 存在被模型滥用的风险（把“我打算等一下”当借口）；criteria 已加两条否定条件（不得声称已完成、必须当前无法推进），上线后按 `outcome=ALLOW_STOP_WAITING_BACKGROUND` 抽样复核。
+- `WAITING_FOR_BACKGROUND_WORK` 的滥用风险已用优先级规则 + (b) 条件收口（§10.3 场景 C），但仍需线上按 `outcome=ALLOW_STOP_WAITING_BACKGROUND` 抽样复核：探针只覆盖 4 个构造场景，真实 state 的措辞分布更杂。
+- 探针用的是本会话网关的 `microsoft-decision-1.1`；线上 `decision-1` 与 UAT 的 `gemini-decision-1` 未做同口径探针，换模型时建议重跑 §10.3 四个场景。
