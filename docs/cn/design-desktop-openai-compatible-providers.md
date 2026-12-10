@@ -293,7 +293,7 @@ final class ProviderWiring {
 2. store profile **后注册**，同 type 覆盖 legacy provider → store 优先；legacy `<type>.api.key` 只在没有 profile 时生效。
 3. `multiModalModel` 置空：直连 v1 不假设 vision；避免继承 `azure/responses/gpt-5-mini` 这类不存在的 model（见 §11.5 已知限制）。
 4. 除从 `<prefix>.*` 继承的非认证调优外，不额外设置 embedding / multimodal 默认值；DeepSeek 无 embeddings，相关功能按现有容错降级（`Memory.generateEmbedding` 已 catch）。
-5. **profile 默认模型解析顺序**：`profile.defaultModel` → `props.<type>.model` → `LLMProviders.getProviderDefaultChatModel(type)`。**不能**从 `llm.model` 继承 `deepseek/deepseek-v4-flash` 这类 gateway 格式的名字（`LLMProviderFactory` 的全局默认），否则直连端点会 400/404。
+5. **profile 默认模型解析顺序**：`profile.defaultModel` → `props.<type>.model` → `LLMProviders.getProviderDefaultChatModel(type)`。**不能**从 `llm.model` 继承 `deepseek-flash` 这类 gateway 格式的名字（`LLMProviderFactory` 的全局默认），否则直连端点会 400/404。
 6. **默认 provider 由 `ProviderWiring.resolveDefaultType` 统一设置**，替代现有的 `EngineBootstrap.applyActiveProvider` / `CliApp.applyActiveProvider` / `AcpAgentRunner.restoreActiveProvider`；这三个旧方法必须删除或改为调用同一解析器，否则会在 ProviderWiring 之后覆盖 `store.default`（R-01）。
 7. 覆盖同 type 的 provider 后，同步刷新 `BootstrapResult` 的别名（`deepSeekProvider` / `openAIProvider` / `openRouterProvider`），避免 DI 绑定、inline-image 限额或测试持有旧实例。
 8. 新建的 `LiteLLMProvider` 要补 `result.llmTracer`（`AgentBootstrap.configureLLMProviders` 原本会给每个初始 provider 注入 tracer；覆盖后不注入会丢 trace）。
@@ -346,7 +346,7 @@ final class ProviderWiring {
 规则：
 
 - 已登录且 hub 返回模型：server 条目 + **仅 store.profiles 产生的** direct 条目；`source="mixed"`。
-- **不要把 `ModelRegistry` 里 `LITELLM` 的条目当作 direct**：`LLMProviderFactory` 会给所有 provider 继承 `llm.model = "deepseek/deepseek-v4-flash"`，登录时 litellm 一定有这个默认 model；若混入 direct，会出现幽灵模型且 `source` 误报。`LITELLM` 只属于 server 来源（或未登录时 legacy local 回退）。
+- **不要把 `ModelRegistry` 里 `LITELLM` 的条目当作 direct**：`LLMProviderFactory` 会给所有 provider 继承 `llm.model = "deepseek-flash"`，登录时 litellm 一定有这个默认 model；若混入 direct，会出现幽灵模型且 `source` 误报。`LITELLM` 只属于 server 来源（或未登录时 legacy local 回退）。
 - 仅一种来源：保持 `source="server"` 或 `source="local"`（向后兼容 desktop 旧逻辑与 CLI）。未登录且只有 legacy `litellm.api.base` 时，`source="local"` 仍按现有 registry 展示。
 - `providerType` 是路由身份：server 条目一律 `litellm`（实际路由就是 litellm 代理），direct 条目是对应 type。
 - `provider` 保留展示用名字（server 的 gateway providerName / direct 的 label）。
@@ -641,7 +641,7 @@ Model providers
 8. 零 provider（无登录、无 store、无 legacy key）→ `session/create` 返回 `NO_PROVIDER_CONFIGURED`，UI 有可读提示；配置 provider 后同一流程成功。
 9. server hub 不可达/超时 → `model/list` 回落到 direct（`source="local"` 或 mixed 中 server 为空）且直连回合可用。
 10. 升级场景：`agent.properties` 有 `llm.request.extra_body={"reasoning_effort":"max"}` + store 有 DeepSeek profile、未设置 DeepSeek 前缀 → 请求体**不带** `reasoning_effort`（base 值被剥离，不 400）；随后 `thinking/set max`（带 sessionId）→ 请求体是 `xhigh`；`thinking/set off` → 又回到不带该字段。
-11. profile.defaultModel 为空时，请求模型是 DeepSeek 的静态默认（`deepseek-chat`），不是 `deepseek/deepseek-v4-flash`。
+11. profile.defaultModel 为空时，请求模型是 DeepSeek 的静态默认（`deepseek-chat`），不是 `deepseek-flash`。
 
 ### 11.3 手工 / 真实厂商验收
 
