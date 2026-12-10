@@ -1,6 +1,6 @@
 # Decision 模型多模态（视频 / 图片 / 音频 / 文档）Input 技术设计
 
-> 状态：已实现（2026-12-09），dev E2E 已通过（镜像 2.0.469）：纯文本回归、图片/视频/音频/PDF block、能力感知路由、白名单、开关回滚与负向用例均已实测；UAT/Prod 能力已随 latest 镜像上线，但 `decisionMultimodalEnabled` 默认关闭，环境级验收未执行。
+> 状态：已实现（2026-12-09）。dev E2E（镜像 2.0.469）与 UAT 验收（2026-12-10，latest 镜像）均已通过：纯文本回归、图片/视频/音频/PDF block、能力感知路由、审计脱敏、白名单与负向用例、开关回滚全部实测。UAT/Prod 的 `decisionMultimodalEnabled` 仍为默认关闭；已发布 CLI（2.0.104）尚未包含 `input` 参数，需随 2.0.105 发版。
 > 日期：2026-12-09
 > 范围：`core-ai`（Decision SPI、Provider 适配器、`DecideTool`、`ToolCall`/`ToolExecutor` Trace 脱敏、模型目录能力读取）+ `core-ai-api`（Gateway 模型、Hub 决策模型与系统设置 DTO）+ `core-ai-server`（网关决策端点、校验、能力声明与路由、审计脱敏、灰度开关）+ `core-ai-cli`（Hub 决策模型目录、`CliAgent`/`LocalToolRuntime` 描述文案与 `tool describe decide` 展示）
 > 关联文档：[design-decision-model-provider.md](design-decision-model-provider.md)、[note-trace-ingest-byte-budget.md](note-trace-ingest-byte-budget.md)
@@ -659,7 +659,7 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 
 > ⚠️ **前置条件**：由于 Google Gemini API 区域限制（§3.6），以下探针**必须在 UAT 集群 Pod 内**发起，不能在受限地区本机直连。
 >
-> 2026-12-09/12-10 dev 实测已覆盖验收 1、2、3（图片/音频/PDF）、4 的负向分支与 7；验收 5（审计/Trace 脱敏）与验收 6 的 CLI 实连部分未单独记录。UAT 环境验收仍待执行。
+> **2026-12-10 UAT 验收结果（`core-ai-server.connexup-uat.net`，latest 镜像）**：验收 1（文本三路回归）、2（视频 + processing，1.8s）、3（图片/音频/PDF）、4 的路由与全部负向分支（`MULTIMODAL_NOT_SUPPORTED` / `UNSUPPORTED_MEDIA_URI` / `INVALID_MEDIA_URI` / `FORBIDDEN_MEDIA_URI` / `INLINE_DATA_NOT_SUPPORTED` / `BAD_REQUEST` / `INPUT_LIMIT_EXCEEDED`）、5（审计 `args_preview` 记 `scheme://host/#hash.ext`，query 签名与明文 path 均未落库）、7（关开关 → `MULTIMODAL_DISABLED`，纯文本不受影响）均通过。验收 6 的 CLI 实连未执行：已发布 CLI 2.0.104 早于本功能，`decide` 工具无 `input` 参数（仓库内 2.0.105 才有），待 CLI 发版后补测。验收 4 的 legacy 路径（无注册模型行）未在 UAT 单独演练。
 
 - [ ] **验收 1（纯文本回归）**：`POST /api/gateway/v1/decisions` 传 `state` 分别打 `decision-1` 与 `gemini-decision-1`（及省略 `model`），均返回 HTTP 200，响应结构（含 `NOUL` 字段，R-10）与改动前一致。
 - [ ] **验收 2（视频决策与 HTTP 路径 180s 超时，R-05）**：直接通过 HTTP `POST /api/gateway/v1/decisions` 传 `model: "gemini-decision-1"` + 公开 MP4 `video` block（含 `processing.start_offset`/`end_offset`/`fps`）+ `noul`/`score` 多问题 → 返回 HTTP 200，`usage.input_tokens_by_modality` 包含 `text`/`image`/`audio`，`output_tokens == 0`；验证 HTTP 路径与 `DecideTool` 路径均应用了 180s 超时上限。
@@ -889,3 +889,4 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 | 2026-12-09 | v0.2 | 设计方 | 按主 agent 评审 R-01~R-12（3 S1 / 5 S2 / 4 S3 全部核实并修复）与用户拍板决策 D1–D6（全 A）修订：新增 `requestBody()` 钩子（ADR-07）、`ToolCall.sanitizeTraceArguments` + `ToolExecutor` 脱敏落点（ADR-05）、审计空值保护与 path 短哈希（ADR-09）、legacy 路由与 HTTP 180s 超时补齐、`LocalToolRuntime`/`CliAgent` 默认模型文案修复、D3-A 跳过 `stateValue()`（ADR-08）、P0 保持 `NOUL` 响应不变（ADR-10），并补齐 §7 验收、§8.2 Prod 白名单与实现前探针门禁及 §12 处置记录。 |
 | 2026-12-09 | v0.3 | 设计方 | 集群实测收敛 resolution 上游契约：视频块拒绝 `ultra_high`（400，支持 LOW/MEDIUM/HIGH）、图片块接受 `ultra_high`（200，image token 1080→2166）；据此按块类型拆分校验白名单并在解析前拦截视频 `ultra_high`（`INVALID_PROCESSING_OPTION`），同步修正 §3.2、§6 校验表、§5.5 工具描述、§8.2 与 §11.2。 |
 | 2026-12-10 | v0.4 | 实现方 | 记录实现完成与 dev E2E：音频块（`audio/mpeg`）200，usage text=1354/audio=18865；PDF 文档块（`application/pdf`）200，usage text=143/image=532；配置用后已全部回滚（provider/model 删除、开关关闭，hub 恢复仅 `decision-1`）。状态更新为已实现，并标注 UAT/Prod 默认关闭、环境级验收待执行。 |
+| 2026-12-10 | v0.5 | 实现方 | 完成 UAT 验收并记录结果：文本三路、视频（含 `processing`）、图片/音频/PDF、能力感知路由、审计 path 短哈希脱敏、全部负向错误码与开关回滚均通过；UAT 验收后 `decisionMultimodalEnabled` 已恢复 `false`，`google-decision`/`gemini-decision-1` 保留原状。标注剩余项：CLI 需发版 2.0.105 才能使用 `input` 参数，legacy 路由未在 UAT 单独演练。 |
