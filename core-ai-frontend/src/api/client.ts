@@ -1933,6 +1933,8 @@ export interface GatewayRoutingPolicy {
   planes: GatewayPlaneRule[];
   quotaErrorKeywords: string[];
   overflowCircuitBreaker: GatewayOverflowCircuitBreaker;
+  // enabled providers that serve the scoped endpoints but have no pool; the server refuses to enable the policy while any remain
+  unpooledProviders?: string[];
 }
 
 export interface GatewayOverflowReasonCount {

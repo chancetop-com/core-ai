@@ -4,6 +4,7 @@ import ai.core.api.server.gateway.GatewayOverflowCircuitBreakerView;
 import ai.core.api.server.gateway.GatewayPlaneRuleView;
 import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.api.server.gateway.GatewayRoutingPolicyRequest;
+import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayOverflowCircuitBreakerConfig;
 import ai.core.server.domain.GatewayPlaneRule;
 import ai.core.server.domain.GatewayProviderConfig;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,6 +37,7 @@ import static org.mockito.Mockito.when;
 class GatewayRoutingPolicyServiceTest {
     private GatewayRoutingPolicyStore policyStore;
     private GatewayProviderStore providerStore;
+    private GatewayModelStore modelStore;
     private GatewayRoutingEngine routingEngine;
 
     @Test
@@ -149,19 +152,110 @@ class GatewayRoutingPolicyServiceTest {
     }
 
     @Test
-    void rejectsEnablingPolicyWhenEnabledProvidersHaveNoPool() {
+    void rejectsEnablingPolicyWhenEnabledProvidersServingScopedEndpointsHaveNoPool() {
         var service = serviceWithUser(admin("admin-1"));
         var pooled = provider("p-1", "Official", "official", Boolean.TRUE);
         var unpooledA = provider("p-2", "Legacy-A", null, Boolean.TRUE);
         var unpooledB = provider("p-3", "Legacy-B", " ", null);
+        unpooledB.defaultChatModel = "legacy-b-chat";
         var disabledUnpooled = provider("p-4", "Disabled-Legacy", null, Boolean.FALSE);
         when(providerStore.listAll()).thenReturn(List.of(pooled, unpooledA, unpooledB, disabledUnpooled));
+        when(modelStore.listAll()).thenReturn(List.of(
+                model("m-1", "official-chat", "p-1", "official-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-2", "legacy-a-chat", "p-2", "legacy-a-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-4", "disabled-chat", "p-4", "disabled-chat", List.of("chat.completions"), Boolean.TRUE)));
 
         var policy = validPolicy(true);
         var error = assertThrows(BadRequestException.class, () -> service.save(policy));
         assertTrue(error.getMessage().contains("Legacy-A"));
         assertTrue(error.getMessage().contains("Legacy-B"));
         assertFalse(error.getMessage().contains("Disabled-Legacy"));
+    }
+
+    @Test
+    void allowsEnablingPolicyWhenUnpooledProvidersServeOnlyNonScopedEndpoints() {
+        var service = serviceWithUser(admin("admin-1"));
+        var decision = provider("p-2", "Google-Decision", null, Boolean.TRUE);
+        decision.defaultDecisionModel = "gemini-decision-1";
+        var video = provider("p-3", "Kie-Video", null, Boolean.TRUE);
+        var image = provider("p-4", "Kie-Image", null, Boolean.TRUE);
+        image.defaultImageModel = "seedream-5";
+        var decisionOnlyRows = provider("p-5", "Decision-Rows", null, Boolean.TRUE);
+        when(providerStore.listAll()).thenReturn(List.of(
+                provider("p-1", "Official", "official", Boolean.TRUE), decision, video, image, decisionOnlyRows));
+        when(modelStore.listAll()).thenReturn(List.of(
+                model("m-1", "official-chat", "p-1", "official-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-2", "gemini-decision-1", "p-2", "gemini-decision-1", List.of("decision"), Boolean.TRUE),
+                model("m-3", "seedance-2.5", "p-3", "seedance-2.5", List.of("video.generations"), Boolean.TRUE),
+                model("m-5", "decision-rows", "p-5", "decision-rows", List.of("decision"), Boolean.TRUE),
+                model("m-6", "disabled-chat", "p-5", "disabled-chat", List.of("chat.completions"), Boolean.FALSE)));
+
+        var saved = service.save(validPolicy(true));
+
+        assertEquals(Boolean.TRUE, saved.enabled);
+    }
+
+    @Test
+    void rejectsEnablingPolicyWhenScopedEndpointCoversAnUnpooledProvider() {
+        var service = serviceWithUser(admin("admin-1"));
+        var decision = provider("p-2", "Google-Decision", null, Boolean.TRUE);
+        when(providerStore.listAll()).thenReturn(List.of(provider("p-1", "Official", "official", Boolean.TRUE), decision));
+        when(modelStore.listAll()).thenReturn(List.of(
+                model("m-1", "official-chat", "p-1", "official-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-2", "gemini-decision-1", "p-2", "gemini-decision-1", List.of("decision"), Boolean.TRUE)));
+
+        var policy = validPolicy(true);
+        policy.scopedEndpoints = List.of("chat.completions", "decision");
+        var error = assertThrows(BadRequestException.class, () -> service.save(policy));
+        assertTrue(error.getMessage().contains("Google-Decision"));
+    }
+
+    @Test
+    void rejectsEnablingPolicyWhenUnpooledBindingsProviderServesScopedEndpoint() {
+        var service = serviceWithUser(admin("admin-1"));
+        var bindings = provider("p-2", "Neolink", null, Boolean.TRUE);
+        bindings.modelManagementMode = GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS;
+        bindings.modelBindings = Map.of("official-chat", "neolink-chat");
+        when(providerStore.listAll()).thenReturn(List.of(provider("p-1", "Official", "official", Boolean.TRUE), bindings));
+        when(modelStore.listAll()).thenReturn(List.of(
+                model("m-1", "official-chat", "p-1", "official-chat", List.of("chat.completions"), Boolean.TRUE)));
+
+        var error = assertThrows(BadRequestException.class, () -> service.save(validPolicy(true)));
+        assertTrue(error.getMessage().contains("Neolink"));
+    }
+
+    @Test
+    void allowsEnablingPolicyWhenUnpooledBindingsProviderBindsNonScopedModels() {
+        var service = serviceWithUser(admin("admin-1"));
+        var bindings = provider("p-2", "Neolink", null, Boolean.TRUE);
+        bindings.modelManagementMode = GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS;
+        bindings.modelBindings = Map.of("official-decision", "neolink-decision");
+        when(providerStore.listAll()).thenReturn(List.of(provider("p-1", "Official", "official", Boolean.TRUE), bindings));
+        when(modelStore.listAll()).thenReturn(List.of(
+                model("m-1", "official-chat", "p-1", "official-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-2", "official-decision", "p-1", "official-decision", List.of("decision"), Boolean.TRUE)));
+
+        var saved = service.save(validPolicy(true));
+
+        assertEquals(Boolean.TRUE, saved.enabled);
+    }
+
+    @Test
+    void viewListsOnlyUnpooledProvidersServingScopedEndpoints() {
+        var service = serviceWithUser(admin("admin-1"));
+        when(providerStore.listAll()).thenReturn(List.of(
+                provider("p-1", "Official", "official", Boolean.TRUE),
+                provider("p-2", "Legacy-A", null, Boolean.TRUE),
+                provider("p-3", "Google-Decision", null, Boolean.TRUE)));
+        when(modelStore.listAll()).thenReturn(List.of(
+                model("m-1", "official-chat", "p-1", "official-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-2", "legacy-a-chat", "p-2", "legacy-a-chat", List.of("chat.completions"), Boolean.TRUE),
+                model("m-3", "gemini-decision-1", "p-3", "gemini-decision-1", List.of("decision"), Boolean.TRUE)));
+        when(policyStore.get()).thenReturn(Optional.of(validPolicy(false)));
+
+        var view = service.get("admin-1");
+
+        assertEquals(List.of("Legacy-A"), view.unpooledProviders);
     }
 
     @Test
@@ -237,14 +331,17 @@ class GatewayRoutingPolicyServiceTest {
         var service = new GatewayRoutingPolicyService();
         policyStore = mock(GatewayRoutingPolicyStore.class);
         providerStore = mock(GatewayProviderStore.class);
+        modelStore = mock(GatewayModelStore.class);
         routingEngine = mock(GatewayRoutingEngine.class);
         var userStore = mock(UserStore.class);
         service.policyStore = policyStore;
         service.providerStore = providerStore;
+        service.modelStore = modelStore;
         service.userStore = userStore;
         service.gatewayRoutingEngine = routingEngine;
         when(userStore.get(user.id)).thenReturn(Optional.of(user));
         when(providerStore.listAll()).thenReturn(List.of());
+        when(modelStore.listAll()).thenReturn(List.of());
         return service;
     }
 
@@ -279,6 +376,18 @@ class GatewayRoutingPolicyServiceTest {
         provider.pool = pool;
         provider.enabled = enabled;
         return provider;
+    }
+
+    private GatewayModelConfig model(String id, String modelId, String providerId, String upstreamModel,
+                                     List<String> endpointTypes, Boolean enabled) {
+        var model = new GatewayModelConfig();
+        model.id = id;
+        model.modelId = modelId;
+        model.providerId = providerId;
+        model.upstreamModel = upstreamModel;
+        model.endpointTypes = endpointTypes;
+        model.enabled = enabled;
+        return model;
     }
 
     private User admin(String id) {

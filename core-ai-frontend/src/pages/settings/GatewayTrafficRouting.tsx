@@ -240,10 +240,7 @@ export function GatewayTrafficRouting({
     [models],
   );
 
-  const enabledProvidersWithoutPool = useMemo(
-    () => providers.filter(provider => provider.enabled !== false && !provider.pool?.trim()),
-    [providers],
-  );
+  const unpooledProviders = policy?.unpooledProviders ?? [];
 
   if (loading && !policy) {
     return (
@@ -411,12 +408,12 @@ export function GatewayTrafficRouting({
           </label>
         </div>
 
-        {enabledProvidersWithoutPool.length > 0 && (
+        {unpooledProviders.length > 0 && (
           <div
             className="rounded-lg px-3 py-2 text-xs"
             style={{ background: 'var(--color-warning-bg)', color: 'var(--color-text)' }}>
-            Assign a routing pool in the Providers tab before enabling the policy. Unassigned enabled providers:{' '}
-            <span className="font-medium">{enabledProvidersWithoutPool.map(p => p.name).join(', ')}</span>.
+            Assign a routing pool in the Providers tab before enabling the policy. Unassigned enabled providers serving the scoped endpoints:{' '}
+            <span className="font-medium">{unpooledProviders.join(', ')}</span>.
           </div>
         )}
 

@@ -22,8 +22,13 @@ import static ai.core.server.gateway.GatewaySupport.hasText;
  */
 final class GatewayPoolCatalog {
     static Map<String, GatewayModelConfig> officialCanonicalModels(GatewayRoutingEngine.Snapshot snapshot) {
+        return officialCanonicalModels(snapshot.providers(), snapshot.models());
+    }
+
+    static Map<String, GatewayModelConfig> officialCanonicalModels(List<GatewayProviderConfig> providers,
+                                                                   List<GatewayModelConfig> models) {
         var officialProviders = new LinkedHashMap<String, GatewayProviderConfig>();
-        for (var provider : snapshot.providers()) {
+        for (var provider : providers) {
             if (GatewayProviderPoolSupport.isOfficialExplicitProvider(provider) && hasText(provider.id)) {
                 officialProviders.putIfAbsent(provider.id, provider);
             }
@@ -31,7 +36,7 @@ final class GatewayPoolCatalog {
         if (officialProviders.isEmpty()) return Map.of();
 
         var candidates = new ArrayList<OfficialModelCandidate>();
-        for (var model : snapshot.models()) {
+        for (var model : models) {
             if (Boolean.FALSE.equals(model.enabled) || !hasText(model.modelId) || !hasText(model.upstreamModel)) continue;
             var provider = officialProviders.get(model.providerId);
             if (provider != null) {
@@ -49,6 +54,46 @@ final class GatewayPoolCatalog {
             canonical.putIfAbsent(candidate.model().modelId, candidate.model());
         }
         return canonical;
+    }
+
+    /**
+     * Whether this provider can serve at least one of the given endpoints, i.e. whether it is a candidate for
+     * pool routing on them. A provider that serves none of them (decision, image, video, audio only) is unaffected
+     * by pool membership, so leaving it without a pool changes nothing for these endpoints.
+     */
+    static boolean servesAnyEndpoint(GatewayProviderConfig provider, List<GatewayModelConfig> models,
+                                     Map<String, GatewayModelConfig> officialCanonical, List<GatewayEndpointType> endpoints) {
+        if (provider == null || endpoints.isEmpty()) return false;
+        if (GatewayProviderPoolSupport.isBindingsMode(provider)) {
+            if (provider.modelBindings == null || provider.modelBindings.isEmpty()) return false;
+            for (var modelId : provider.modelBindings.keySet()) {
+                var canonical = officialCanonical.get(modelId);
+                if (canonical != null && supportsAnyEndpoint(canonical, endpoints)) return true;
+            }
+            return false;
+        }
+        var hasEnabledRow = false;
+        if (hasText(provider.id)) {
+            for (var model : models) {
+                if (model == null || !provider.id.equals(model.providerId)) continue;
+                if (Boolean.FALSE.equals(model.enabled) || !hasText(model.modelId) || !hasText(model.upstreamModel)) continue;
+                hasEnabledRow = true;
+                if (supportsAnyEndpoint(model, endpoints)) return true;
+            }
+        }
+        // a provider with no enabled model row is only reachable through its provider-level default models
+        if (hasEnabledRow) return false;
+        for (var endpoint : endpoints) {
+            if (hasText(GatewayRouteSupport.defaultModel(provider, endpoint))) return true;
+        }
+        return false;
+    }
+
+    private static boolean supportsAnyEndpoint(GatewayModelConfig model, List<GatewayEndpointType> endpoints) {
+        for (var endpoint : endpoints) {
+            if (GatewayRouteSupport.supportsEndpoint(model, endpoint)) return true;
+        }
+        return false;
     }
 
     static List<PlannedAttempt> matchModelInPools(GatewayRoutingEngine.Snapshot snapshot,

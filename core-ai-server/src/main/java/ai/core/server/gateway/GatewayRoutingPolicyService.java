@@ -5,6 +5,7 @@ import ai.core.api.server.gateway.GatewayPlaneRuleView;
 import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.api.server.gateway.GatewayRoutingPolicyRequest;
 import ai.core.api.server.gateway.GatewayRoutingPolicyView;
+import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayOverflowCircuitBreakerConfig;
 import ai.core.server.domain.GatewayPlaneRule;
 import ai.core.server.domain.GatewayRoutingPolicyConfig;
@@ -91,6 +92,9 @@ public class GatewayRoutingPolicyService {
     GatewayProviderStore providerStore;
 
     @Inject
+    GatewayModelStore modelStore;
+
+    @Inject
     UserStore userStore;
 
     @Inject
@@ -107,8 +111,9 @@ public class GatewayRoutingPolicyService {
 
     public void warnIfEnabledWithUnpooledProviders() {
         try {
-            if (!Boolean.TRUE.equals(get().enabled)) return;
-            var unpooled = unpooledEnabledProviders();
+            var policy = get();
+            if (!Boolean.TRUE.equals(policy.enabled)) return;
+            var unpooled = unpooledEnabledProviders(scopedEndpointsOf(policy));
             if (!unpooled.isEmpty()) {
                 LOGGER.warn("gateway routing policy is enabled but enabled providers have no pool assigned, they will not "
                         + "participate in pool routing until a pool is assigned: {}", String.join(", ", unpooled));
@@ -156,7 +161,7 @@ public class GatewayRoutingPolicyService {
         normalized.quotaErrorKeywords = normalizeQuotaKeywords(input.quotaErrorKeywords);
         normalized.overflowCircuitBreaker = normalizeCircuitBreaker(input.overflowCircuitBreaker);
         if (Boolean.TRUE.equals(normalized.enabled)) {
-            validateNoUnpooledEnabledProviders();
+            validateNoUnpooledEnabledProviders(normalized.scopedEndpoints);
         }
         return normalized;
     }
@@ -290,19 +295,50 @@ public class GatewayRoutingPolicyService {
         return config;
     }
 
-    private void validateNoUnpooledEnabledProviders() {
-        var unpooled = unpooledEnabledProviders();
+    private void validateNoUnpooledEnabledProviders(List<String> scopedEndpoints) {
+        var unpooled = unpooledEnabledProviders(scopedEndpoints);
         if (!unpooled.isEmpty()) {
-            throw new BadRequestException("cannot enable routing policy while enabled providers have no pool assigned: "
-                    + String.join(", ", unpooled));
+            throw new BadRequestException("cannot enable routing policy while enabled providers serving the scoped endpoints "
+                    + "have no pool assigned: " + String.join(", ", unpooled));
         }
     }
 
-    private List<String> unpooledEnabledProviders() {
-        return providerStore.listAll().stream()
+    /**
+     * Enabled providers that would silently drop out of routing for the scoped endpoints once the policy is on:
+     * they serve at least one of those endpoints and have no pool. Providers that serve none of them (decision,
+     * image, video, audio only) keep routing through the legacy path and are not reported.
+     */
+    private List<String> unpooledEnabledProviders(List<String> scopedEndpoints) {
+        var endpoints = resolveEndpoints(scopedEndpoints);
+        if (endpoints.isEmpty()) return List.of();
+        var providers = providerStore.listAll();
+        var models = modelStore == null ? List.<GatewayModelConfig>of() : modelStore.listAll();
+        var officialCanonical = GatewayPoolCatalog.officialCanonicalModels(providers, models);
+        return providers.stream()
                 .filter(provider -> !Boolean.FALSE.equals(provider.enabled) && isBlank(provider.pool))
+                .filter(provider -> GatewayPoolCatalog.servesAnyEndpoint(provider, models, officialCanonical, endpoints))
                 .map(provider -> isBlank(provider.name) ? provider.id : provider.name)
                 .toList();
+    }
+
+    private List<String> scopedEndpointsOf(GatewayRoutingPolicyConfig policy) {
+        return scopedEndpointIds(policy.scopedEndpoints);
+    }
+
+    private List<String> scopedEndpointIds(List<String> scopedEndpoints) {
+        return scopedEndpoints == null || scopedEndpoints.isEmpty()
+                ? GatewayRoutingConstants.DEFAULT_SCOPED_ENDPOINTS
+                : scopedEndpoints;
+    }
+
+    private List<GatewayEndpointType> resolveEndpoints(List<String> scopedEndpoints) {
+        var endpoints = new ArrayList<GatewayEndpointType>();
+        for (var value : scopedEndpointIds(scopedEndpoints)) {
+            if (value == null) continue;
+            var endpoint = GatewayEndpointType.fromAlias(value);
+            if (endpoint != null && !endpoints.contains(endpoint)) endpoints.add(endpoint);
+        }
+        return List.copyOf(endpoints);
     }
 
     private GatewayRoutingPolicyConfig fromRequest(GatewayRoutingPolicyRequest request) {
@@ -340,6 +376,7 @@ public class GatewayRoutingPolicyService {
         view.scopedEndpoints = config.scopedEndpoints;
         view.planes = config.planes == null ? List.of() : config.planes.stream().map(this::toRuleView).toList();
         view.quotaErrorKeywords = config.quotaErrorKeywords;
+        view.unpooledProviders = unpooledEnabledProviders(scopedEndpointsOf(config));
         if (config.overflowCircuitBreaker != null) {
             var breaker = new GatewayOverflowCircuitBreakerView();
             breaker.consecutiveQuotaFailures = config.overflowCircuitBreaker.consecutiveQuotaFailures;
