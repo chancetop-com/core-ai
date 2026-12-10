@@ -8,6 +8,7 @@ import ai.core.api.server.gateway.GatewayRoutingPolicyView;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayOverflowCircuitBreakerConfig;
 import ai.core.server.domain.GatewayPlaneRule;
+import ai.core.server.domain.GatewayProviderConfig;
 import ai.core.server.domain.GatewayRoutingPolicyConfig;
 import ai.core.server.user.UserStore;
 import core.framework.inject.Inject;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 import static ai.core.server.gateway.GatewaySupport.isBlank;
@@ -315,10 +317,16 @@ public class GatewayRoutingPolicyService {
         var models = modelStore == null ? List.<GatewayModelConfig>of() : modelStore.listAll();
         var officialCanonical = GatewayPoolCatalog.officialCanonicalModels(providers, models);
         return providers.stream()
-                .filter(provider -> !Boolean.FALSE.equals(provider.enabled) && isBlank(provider.pool))
-                .filter(provider -> GatewayPoolCatalog.servesAnyEndpoint(provider, models, officialCanonical, endpoints))
+                .filter(provider -> isUnpooledProviderServing(provider, models, officialCanonical, endpoints))
                 .map(provider -> isBlank(provider.name) ? provider.id : provider.name)
                 .toList();
+    }
+
+    private boolean isUnpooledProviderServing(GatewayProviderConfig provider, List<GatewayModelConfig> models,
+                                              Map<String, GatewayModelConfig> officialCanonical,
+                                              List<GatewayEndpointType> endpoints) {
+        return !Boolean.FALSE.equals(provider.enabled) && isBlank(provider.pool)
+                && GatewayPoolCatalog.servesAnyEndpoint(provider, models, officialCanonical, endpoints);
     }
 
     private List<String> scopedEndpointsOf(GatewayRoutingPolicyConfig policy) {
