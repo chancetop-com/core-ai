@@ -34,7 +34,6 @@ Start with [Quick Start](quickstart.md) to choose Server, CLI or framework, then
 | [Compression](tutorial-compression.md) | Switch and configuration | Summary model, context limits and cost |
 | [RAG](tutorial-rag.md) | VectorStore and RagConfig | Index, embeddings and backend dependencies |
 | [Skills](tutorial-skills.md) | SKILL.md, registry and precedence | Reviewed directories and script dependencies |
-| [Flow](tutorial-flow.md) | Nodes, edges, validation and run | Providers and data required by each node |
 | [Architecture](tutorial-architecture.md) | Server / CLI / framework boundaries | A working minimal Agent |
 
 ## First verifiable result {#第一个可核对的成功结果}

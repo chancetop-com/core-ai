@@ -30,9 +30,9 @@ Core AI combines a desktop client, a team service, a terminal client and a Java 
 | Desktop | Run local agent sessions in a GUI, with a bundled CLI engine and an embedded browser | [Desktop](desktop.md) |
 | Server | Manage agents, tools, skills and datasets; expose Web, REST and SSE | [Server](server.md) |
 | CLI | Local agents, editor ACP and Server Hub operations | [CLI](cli.md) |
-| Framework | Build agents, tools, context and Flow in Java applications | [Java framework](framework.md) |
+| Framework | Build agents, tools and context in Java applications | [Java framework](framework.md) |
 
-The desktop app and the CLI run one engine and share sessions and `~/.core-ai` configuration. The CLI can connect directly to a model provider or sign in to Server for its model proxy. Hub commands discover and call authorized Server resources. Framework Flow and the Server workflow editor are separate layers; their configurations are not interchangeable.
+The desktop app and the CLI run one engine and share sessions and `~/.core-ai` configuration. The CLI can connect directly to a model provider or sign in to Server for its model proxy. Hub commands discover and call authorized Server resources.
 
 ## Environment and versions {#环境与版本}
 
@@ -46,11 +46,11 @@ A SNAPSHOT constant does not establish Maven publication. Use same-checkout proj
 - Tools: annotated functions, MCP and approval handling; side effects depend on each implementation.
 - Context: compression and memory are independently configured.
 - Retrieval: RAG needs documents, embeddings, a VectorStore and its runtime dependencies.
-- Orchestration and tracing: framework Flow, Server workflows and Traces have distinct contracts.
+- Orchestration and tracing: Server workflows and Traces have distinct contracts.
 
 ## Reading path {#推荐阅读路径}
 
-[Quick Start](quickstart.md) → [Offline Agent](framework.md#离线-agent) → [Basic Agent](tutorial-basic-agent.md) → [Function Tools](tutorial-tool-calling.md). Continue with [Memory](tutorial-memory.md), [RAG](tutorial-rag.md), [Skills](tutorial-skills.md) or [Flow](tutorial-flow.md) as needed.
+[Quick Start](quickstart.md) → [Offline Agent](framework.md#离线-agent) → [Basic Agent](tutorial-basic-agent.md) → [Function Tools](tutorial-tool-calling.md). Continue with [Memory](tutorial-memory.md), [RAG](tutorial-rag.md) or [Skills](tutorial-skills.md) as needed.
 
 The [tutorial index](tutorials.md) states prerequisites and validation limits. [API Reference](/en/api) points to current types and source. Design records explain background rather than define the current API.
 

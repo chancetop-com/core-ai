@@ -29,7 +29,6 @@ export const sidebarEn: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'Basic Agent', link: '/en/tutorial-basic-agent' },
       { text: 'Tool Calling', link: '/en/tutorial-tool-calling' },
-      { text: 'Flow Orchestration', link: '/en/tutorial-flow' },
       { text: 'Memory System', link: '/en/tutorial-memory' },
       { text: 'RAG', link: '/en/tutorial-rag' },
       { text: 'Skills', link: '/en/tutorial-skills' },

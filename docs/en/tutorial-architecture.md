@@ -67,7 +67,7 @@ Memory, Compression and RAG cover recall, context length and document retrieval 
 | CLI commands | [Main.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java) |
 | Server services | [ServerApp.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/src/main/java/ai/core/server/ServerApp.java) |
 
-[API Reference](/en/api) · [Basic Agent](tutorial-basic-agent.md) · [Flow](tutorial-flow.md) · [Historical Server design](design-server-architecture.md)
+[API Reference](/en/api) · [Basic Agent](tutorial-basic-agent.md) · [Historical Server design](design-server-architecture.md)
 
 ## Historical long-form material
 

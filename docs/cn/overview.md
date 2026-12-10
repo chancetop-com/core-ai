@@ -31,9 +31,9 @@ Core AI 由桌面客户端、团队服务、命令行和 Java 框架组成。四
 | 桌面端 | 在图形界面中运行本地 Agent 会话，内置 CLI 引擎与内嵌浏览器 | [桌面端上手](desktop.md) |
 | Server | 管理 Agent、工具、技能和数据集，提供 Web、REST、SSE | [Server 上手](server.md) |
 | CLI | 本地 Agent、编辑器 ACP、Server Hub 资源操作 | [CLI 上手](cli.md) |
-| 框架 | 在 Java 应用内构建 Agent、工具、上下文和 Flow | [Java 框架](framework.md) |
+| 框架 | 在 Java 应用内构建 Agent、工具和上下文 | [Java 框架](framework.md) |
 
-桌面端与 CLI 运行同一个引擎、共用会话与 `~/.core-ai` 配置。CLI 可以独立配置模型，也可以登录 Server 使用模型代理。Hub 子命令负责发现与调用 Server 资源；登录和资源授权仍由服务决定。框架 Flow 与 Server Web 工作流是不同层次，配置不能直接互换。
+桌面端与 CLI 运行同一个引擎、共用会话与 `~/.core-ai` 配置。CLI 可以独立配置模型，也可以登录 Server 使用模型代理。Hub 子命令负责发现与调用 Server 资源；登录和资源授权仍由服务决定。
 
 ## 环境与版本
 
@@ -47,11 +47,11 @@ Core AI 由桌面客户端、团队服务、命令行和 Java 框架组成。四
 - 工具：函数注解、MCP 和权限审批；具体副作用由工具实现决定。
 - 上下文：压缩与记忆有独立配置，记忆不是会话目录的别名。
 - 检索：RAG 需要文档、embedding、VectorStore 及其运行依赖。
-- 编排与观测：框架 Flow、Server 工作流和 Traces 分别查看实际实现与配置。
+- 编排与观测：Server 工作流和 Traces 分别查看实际实现与配置。
 
 ## 推荐阅读路径
 
-[快速开始](quickstart.md) → [离线 Agent](framework.md#离线-agent) → [基础 Agent](tutorial-basic-agent.md) → [函数工具](tutorial-tool-calling.md)。按任务需要继续 [Memory](tutorial-memory.md)、[RAG](tutorial-rag.md)、[Skills](tutorial-skills.md) 或 [Flow](tutorial-flow.md)。
+[快速开始](quickstart.md) → [离线 Agent](framework.md#离线-agent) → [基础 Agent](tutorial-basic-agent.md) → [函数工具](tutorial-tool-calling.md)。按任务需要继续 [Memory](tutorial-memory.md)、[RAG](tutorial-rag.md) 或 [Skills](tutorial-skills.md)。
 
 [教程索引](tutorials.md)提供每项能力的前提与验证范围。[API 参考](/cn/api)指向实际类型和源码；设计记录用于了解背景，不能替代当前契约。
 

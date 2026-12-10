@@ -17,12 +17,6 @@
 
 [中文工具教程](/cn/tutorial-tool-calling)
 
-## Flow {#flow}
-
-[Flow](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/flow/Flow.java) · [节点与边](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/flow)
-
-框架 Flow 与 Server 工作流采用不同定义。 [中文说明](/cn/tutorial-flow)
-
 ## Server 与 CLI {#server-cli}
 
 [服务 DTO](https://github.com/chancetop-com/core-ai/tree/master/core-ai-api/src/main/java/ai/core/api/server) · [Server 处理器](https://github.com/chancetop-com/core-ai/tree/master/core-ai-server/src/main/java/ai/core/server) · [CLI Main](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java)

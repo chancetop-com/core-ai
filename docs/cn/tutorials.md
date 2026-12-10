@@ -10,7 +10,6 @@
 | [压缩](tutorial-compression.md) | 压缩开关和参数 | 摘要模型、上下文窗口与成本评估 |
 | [RAG](tutorial-rag.md) | VectorStore、RagConfig 与检索检查 | 索引、embedding、后端依赖 |
 | [Skills](tutorial-skills.md) | SKILL.md、Registry 和来源优先级 | 已审核本地目录与脚本依赖 |
-| [Flow](tutorial-flow.md) | 节点、边、检查与 run 契约 | 各节点 provider 和数据输入 |
 | [架构](tutorial-architecture.md) | Server / CLI / 框架边界 | 先跑通最小 Agent |
 
 ## 第一个可核对的成功结果

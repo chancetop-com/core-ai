@@ -28,7 +28,6 @@ export const sidebarCn: DefaultTheme.SidebarItem[] = [
     items: [
       { text: '基础 Agent', link: '/cn/tutorial-basic-agent' },
       { text: '工具调用', link: '/cn/tutorial-tool-calling' },
-      { text: 'Flow 编排', link: '/cn/tutorial-flow' },
       { text: '记忆系统', link: '/cn/tutorial-memory' },
       { text: 'RAG 检索增强', link: '/cn/tutorial-rag' },
       { text: 'Skills 技能', link: '/cn/tutorial-skills' },

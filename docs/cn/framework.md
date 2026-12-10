@@ -49,4 +49,4 @@ String result = agent.run("测试", context);
 
 Streaming 使用 builder `.streaming(true)`、`.streamingCallback(...)`，回调为 `onChunk(String)` 与无参数 `onComplete()`。API 已做类型核对，真实模型和 Streaming 请求未执行。
 
-[函数工具与 MCP](tutorial-tool-calling.md) · [记忆](tutorial-memory.md) · [RAG](tutorial-rag.md) · [Flow](tutorial-flow.md)
+[函数工具与 MCP](tutorial-tool-calling.md) · [记忆](tutorial-memory.md) · [RAG](tutorial-rag.md)

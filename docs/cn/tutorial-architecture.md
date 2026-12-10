@@ -66,7 +66,7 @@ Memory、Compression、RAG 分别解决召回、上下文长度和文档检索�
 | CLI 命令 | [Main.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java) |
 | Server 服务 | [ServerApp.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/src/main/java/ai/core/server/ServerApp.java) |
 
-[API 参考](/cn/api) · [基础 Agent](tutorial-basic-agent.md) · [Flow](tutorial-flow.md) · [历史 Server 设计](design-server-architecture.md)
+[API 参考](/cn/api) · [基础 Agent](tutorial-basic-agent.md) · [历史 Server 设计](design-server-architecture.md)
 
 ## 历史长篇材料
 

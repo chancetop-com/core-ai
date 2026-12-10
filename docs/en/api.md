@@ -17,12 +17,6 @@ Use the source contract matching your checkout or release. Current guides use so
 
 [English tool tutorial](/en/tutorial-tool-calling)
 
-## Flow {#flow}
-
-[Flow](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/flow/Flow.java) · [Nodes and edges](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/flow)
-
-Framework Flow and Server workflows have different definitions. [English guide](/en/tutorial-flow)
-
 ## Server and CLI {#server-cli}
 
 [Public service DTOs](https://github.com/chancetop-com/core-ai/tree/master/core-ai-api/src/main/java/ai/core/api/server) · [Server handlers](https://github.com/chancetop-com/core-ai/tree/master/core-ai-server/src/main/java/ai/core/server) · [CLI Main](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java)

@@ -47,4 +47,4 @@ The compatible endpoint provider is `LiteLLMProvider(LLMProviderConfig, url, tok
 
 Streaming uses `.streaming(true)` and `.streamingCallback(...)`, with `onChunk(String)` and no-argument `onComplete()`. These types were checked; live model calls were not executed.
 
-[Basic Agent](tutorial-basic-agent.md) · [Function Tools](tutorial-tool-calling.md) · [Memory](tutorial-memory.md) · [RAG](tutorial-rag.md) · [Flow](tutorial-flow.md)
+[Basic Agent](tutorial-basic-agent.md) · [Function Tools](tutorial-tool-calling.md) · [Memory](tutorial-memory.md) · [RAG](tutorial-rag.md)
