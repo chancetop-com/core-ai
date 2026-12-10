@@ -23,20 +23,6 @@ import {
 const PROTOCOLS = ['PLAINTEXT', 'SSL', 'SASL_PLAINTEXT', 'SASL_SSL'] as const;
 const MECHANISMS = ['PLAIN', 'SCRAM-SHA-256', 'SCRAM-SHA-512'] as const;
 
-function phaseColor(phase: string): string {
-  switch (phase) {
-    case 'RUNNING':
-      return '#22c55e';
-    case 'DEGRADED':
-      return '#ef4444';
-    case 'STARTING':
-    case 'DRAINING':
-      return '#f59e0b';
-    default:
-      return 'var(--color-text-secondary)';
-  }
-}
-
 export default function KafkaPanel() {
   const [config, setConfig] = useState<AdminKafkaConfig | null>(null);
   const [status, setStatus] = useState<AdminKafkaStatus | null>(null);
@@ -223,9 +209,8 @@ export default function KafkaPanel() {
     return <p className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading Kafka configuration…</p>;
   }
 
-  const pods = status?.pods ?? [];
   const desiredRev = status?.desired_revision ?? config?.revision ?? 0;
-  const syncedPods = pods.filter(p => p.applied_revision === desiredRev).length;
+  const podError = (status?.pods ?? []).find(p => p.safe_error_code)?.safe_error_code ?? null;
   const inputStyle = {
     background: 'var(--color-bg-tertiary)',
     borderColor: 'var(--color-border)',
@@ -242,14 +227,15 @@ export default function KafkaPanel() {
         </div>
       )}
 
-      {/* Cluster Convergence & Queue Summary */}
+      {/* Queue Health Summary */}
       <section className="rounded-xl border" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)' }}>
         <div className="p-5 border-b flex items-center justify-between gap-4" style={{ borderColor: 'var(--color-border)' }}>
           <div>
-            <h2 className="font-semibold">Cluster Convergence &amp; Queue Health</h2>
+            <h2 className="font-semibold">Async Queue Health</h2>
             <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Desired revision <span className="font-mono">v{desiredRev}</span> · {syncedPods}/{pods.length} pod(s) synced
+              Config revision <span className="font-mono">v{desiredRev}</span>
               {config?.cluster_id ? <> · cluster <span className="font-mono">{config.cluster_id}</span></> : null}
+              {podError ? <> · <span className="font-mono" style={{ color: '#ef4444' }}>{podError}</span></> : null}
             </p>
           </div>
           <button
@@ -267,37 +253,6 @@ export default function KafkaPanel() {
           <MetricCard label="Outbox Blocked" value={status?.outbox_blocked_count ?? 0} warn={(status?.outbox_blocked_count ?? 0) > 0} />
           <MetricCard label="Inbox Quarantined" value={status?.inbox_quarantined_count ?? 0} warn={(status?.inbox_quarantined_count ?? 0) > 0} />
         </div>
-
-        {pods.length > 0 && (
-          <div className="px-5 pb-5">
-            <div className="rounded-lg border overflow-hidden" style={{ borderColor: 'var(--color-border)' }}>
-              <table className="w-full text-xs">
-                <thead>
-                  <tr style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
-                    <th className="text-left px-3 py-2 font-medium">Pod</th>
-                    <th className="text-left px-3 py-2 font-medium">Revision</th>
-                    <th className="text-left px-3 py-2 font-medium">Inbound</th>
-                    <th className="text-left px-3 py-2 font-medium">Outbound</th>
-                    <th className="text-left px-3 py-2 font-medium">Error</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pods.map(pod => (
-                    <tr key={pod.pod_instance} className="border-t" style={{ borderColor: 'var(--color-border)' }}>
-                      <td className="px-3 py-2 font-mono">{pod.pod_instance}</td>
-                      <td className="px-3 py-2 font-mono">v{pod.applied_revision} / v{pod.desired_revision}</td>
-                      <td className="px-3 py-2 font-medium" style={{ color: phaseColor(pod.inbound_phase) }}>{pod.inbound_phase}</td>
-                      <td className="px-3 py-2 font-medium" style={{ color: phaseColor(pod.outbound_phase) }}>{pod.outbound_phase}</td>
-                      <td className="px-3 py-2 font-mono" style={{ color: pod.safe_error_code ? '#ef4444' : 'var(--color-text-secondary)' }}>
-                        {pod.safe_error_code || '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
       </section>
 
       {/* Global Switches & Connection Form */}
