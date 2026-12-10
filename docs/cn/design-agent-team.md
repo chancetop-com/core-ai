@@ -872,7 +872,7 @@ sequenceDiagram
 | 上游输出注入下游 | `VariablePool` + `{{ nodes.x.output }}` 模板渲染 | 可对应 Step Artifact 传递 |
 | **不能直接用的部分** | ① `createRun` 必须钉住已发布版本（`WorkflowRunService.java:85-112`），Plan 是运行时生成的图；② AGENT 节点要求版本内嵌 agent 快照（`StoreAgentRunGateway.java:148-161`）；③ workflow 节点事件不进入会话 SSE（`run.sessionId` 仅用于通知，`WorkflowRunner.java:122,296,309`）；④ `PAUSED` 只由 `HUMAN_INPUT` 触发，不支持「用户中途发消息打断 Plan」 | 决定了「Plan ≠ WorkflowRun」；只复用纯核心 |
 
-> **D9 已拍板后的口径（2026-12-09）**：上表「可直接复用」的纯核将从 `ai.core.server.workflow.engine` 原样搬入 `core-ai` 的 `ai.core.workflow.engine`（见 §10.4），因此复用路径成立、只是包名变更；「不能直接用的部分」结论不变，`WorkflowAdvancer`/`WorkflowJournal`/executor 仍只属于 server。
+> **D9 已拍板后的口径（2026-12-09）**：上表「可直接复用」的纯核已从 `ai.core.server.workflow.engine` 原样搬入 `core-ai` 的 `ai.core.workflow.engine`（2026-12-10 落地，见 §10.4），因此复用路径成立、只是包名变更；「不能直接用的部分」结论不变，`WorkflowAdvancer`/`WorkflowJournal`/executor 仍只属于 server。
 
 ### 10.3 退回重规划（Replan Escalation）— 用户追加要求（2026-12-09）
 
@@ -914,7 +914,7 @@ sequenceDiagram
 
 ### 10.4 D9 落定：引擎纯核搬迁与 Plan 执行器落点（2026-12-09）
 
-> 用户 2026-12-09 在 `cli-20261209-205102-s3cq` 拍板：**Agent Team 的 Plan 执行要能在 CLI 本地跑**。本节是 §10.2 D9 的最终形态与实现边界；本轮仅落文档，不执行搬迁。
+> 用户 2026-12-09 在 `cli-20261209-205102-s3cq` 拍板：**Agent Team 的 Plan 执行要能在 CLI 本地跑**。本节是 §10.2 D9 的最终形态与实现边界。**纯核搬迁已于 2026-12-10 落地**（见本节「5）落地记录」）；Team Plan 本体仍未实现。
 
 **1）结论与因果链**
 
@@ -922,7 +922,7 @@ sequenceDiagram
 - **为什么必须搬，而不是 import**：Gradle 依赖单向——`core-ai-cli` → `core-ai`（`build.gradle.kts:254`），`core-ai` → `core-ai-api`（`:79`），`core-ai-server` → `core-ai`（`:191`）；`core-ai` 不能反向依赖 `ai.core.server.*`。原 v0.2 同时写「`TeamPlanExecutor` 在 `ai.core.agent.team.plan`」与「只复用 server 的 `workflow/engine`」，编译层面不成立；纯核搬入 `core-ai` 后两条同时成立，矛盾消解。
 - **为什么不是 Full 泛化**：`WorkflowAdvancer` 的入参是 `WorkflowRun` + `WorkflowJournal`，泛化 drive loop 需要把租约、run 状态机、`ScopeFrame` 一并抽象成引擎级 record；当前 Team Plan 只有 `TeamPlanAdvancer` 一个潜在消费者，先付抽象税没有收益。等两边 drive loop 都落地后按重复度再评估。
 
-**2）搬迁边界（只准备，不执行）**
+**2）搬迁边界（2026-12-10 已按此执行，实际数量与下表逐条一致）**
 
 | 项 | 数量 | 说明 |
 |---|---|---|
@@ -944,6 +944,19 @@ sequenceDiagram
 - `GraphValidator` 要求恰好一个无入边节点（`GraphValidator.java:34-36`）；P1 多根 Plan 需在 fold 前合成 `__plan_root__`。
 - `NodeFactStatus` 只有 `RUNNING` / `COMPLETED` / `SKIPPED` / `FAILED`（`NodeFactStatus.java:11-15`），`CANCELLED` / `NEEDS_REPLAN` 由 `TeamPlanAdvancer` 在 fold 外处置。
 - `OutcomeKind` 只有 `NORMAL` / `BRANCH`（`OutcomeKind.java:10-11`）；`ESCALATE_TO_REPLAN` 建议表达为「失败事实 + 外部停止派发标志」，不扩引擎枚举。
+
+**5）落地记录（2026-12-10，行为不变重构）**
+
+| 项 | 结果 |
+|---|---|
+| 提交 | `1934b59e1`（纯搬迁 + import 改写）、`a2916fbb3`（护栏单测），已 ff 并入本地 `master`（无 merge commit），**未 push** |
+| 改动面 | 56 个文件 = 12 主 + 4 测试搬入 + 39 个 server 文件改 import + 1 个新护栏测试；无 VERSION / build / 文档改动 |
+| 纯 move 证明 | `git diff -M -U0 1934b59e1` 过滤 `package`/`import` 行后剩余差异 **0 行**；16 个文件均被识别为 rename（相似度 85%–99%） |
+| 旧包残留 | 全仓 `*.java` 中 `ai.core.server.workflow.engine` **0 命中**；server 侧旧 `workflow/engine` 目录（main + test）已删除 |
+| 门禁 | `:core-ai:ciCheck --rerun-tasks` 通过；`:core-ai-server:test --rerun --tests 'ai.core.server.workflow.*'` 通过（27 个测试类 / 176 测试 / 0 失败 / 4 skipped）；`:core-ai-server:checkstyleTest :pmdTest :spotbugsTest --rerun-tasks` 通过 |
+| 护栏 | `ai.core.workflow.engine.WorkflowEnginePurityTest`（2 个测试）；已用临时违规文件自证会红（`import java.io.File;` + `leaseUntil`），删除后复跑转绿 |
+| 未验证 | `core-ai-cli`、前端、全仓 `build` 未跑（依据：全仓 `*.java` 已无旧包名引用，影响面仅 `core-ai` 与 `core-ai-server`） |
+| 新增风险 | ① `com.chancetop:core-ai`（`1.4.0-SNAPSHOT`）公共 API 面新增 12 个 public 类，未加 `package-info`；② 护栏单测用相对模块路径 `src/main/java/...`，在 Gradle 默认 cwd 下成立，外部 IDE 以仓库根运行时按设计**断言失败而非跳过** |
 
 ---
 
