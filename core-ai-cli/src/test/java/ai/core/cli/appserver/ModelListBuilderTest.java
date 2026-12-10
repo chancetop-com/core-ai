@@ -16,9 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * @author stephen
  */
 class ModelListBuilderTest {
-    @TempDir
-    Path tempDir;
-
     private static AuthConfig signedInAuth() {
         return new AuthConfig("https://dev.example.com", "test-key", "u1", "Stephen", "user",
                 "2026-12-10T00:00:00Z", true, false);
@@ -30,15 +27,18 @@ class ModelListBuilderTest {
         return view;
     }
 
+    private static String serverDefaultModel(ModelListBuilder builder) {
+        var result = builder.build(signedInAuth(), true, LLMProviders.SERVER_CONNECTION_ID);
+        return result.path("connections").get(0).path("defaultModel").asText();
+    }
+
+    @TempDir
+    Path tempDir;
+
     private ModelListBuilder builder(String storedServerModel, List<GatewayAvailableModelView> hubModels) {
         var store = LlmProviderStore.load(tempDir.resolve("llm-providers.json"), tempDir.resolve("agent.properties"));
         if (storedServerModel != null) store.setServerModel(storedServerModel);
         return new ModelListBuilder(new LLMProviders(), store, null, auth -> hubModels, connectionId -> store.serverModel());
-    }
-
-    private static String serverDefaultModel(ModelListBuilder builder) {
-        var result = builder.build(signedInAuth(), true, LLMProviders.SERVER_CONNECTION_ID);
-        return result.path("connections").get(0).path("defaultModel").asText();
     }
 
     @Test
