@@ -182,8 +182,9 @@ public class AdminSandboxService {
         if (snapshotService == null || !snapshotService.enabled()) {
             return AdminSandboxViews.actionResult(false, sandboxId, "Sandbox snapshot feature is disabled", null, null);
         }
-        boolean ok = snapshotService.captureManualSnapshot(item.sessionId, item.userId,
-                item.podIp, SandboxConstants.RUNTIME_PORT, SandboxConstants.DEFAULT_IMAGE);
+        var target = new SandboxSnapshotService.CaptureTarget(
+                sandboxId, item.podIp, SandboxConstants.RUNTIME_PORT, SandboxConstants.DEFAULT_IMAGE);
+        boolean ok = snapshotService.captureManualSnapshot(item.sessionId, item.userId, target);
         if (!ok) {
             return AdminSandboxViews.actionResult(false, sandboxId, "Snapshot capture failed; check server logs and events", null, null);
         }

@@ -69,17 +69,52 @@ func TestSnapshotRoundTrip(t *testing.T) {
 func TestSnapshotExcludes(t *testing.T) {
 	src, srcTmp, _ := testRoots(t)
 	writeFile(t, filepath.Join(srcTmp, "keep.txt"), "keep", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/package.json"), "{}", 0644)
 	writeFile(t, filepath.Join(srcTmp, "app.sock"), "x", 0644)
 	writeFile(t, filepath.Join(srcTmp, "pkg/__pycache__/mod.pyc"), "x", 0644)
 	writeFile(t, filepath.Join(srcTmp, ".X11-unix/X0"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/node_modules/pkg/index.js"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/.venv/lib/site.py"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/venv/lib/site.py"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/.git/objects/pack/a.pack"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".cache/pip/wheels/a.whl"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".npm/_cacache/content-v2/a"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".pip/cache/a"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/.pytest_cache/v/cache/nodeids"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "app/.next/cache/webpack/a"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".gradle/caches/a.jar"), "x", 0644)
 
 	var buf bytes.Buffer
 	count, err := buildSnapshotArchive(&buf, src)
 	if err != nil {
 		t.Fatalf("build failed: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("expected only keep.txt, got %d files", count)
+	if count != 2 {
+		t.Fatalf("expected only keep.txt and package.json, got %d files", count)
+	}
+}
+
+func TestSnapshotExcludedSubtreeDoesNotTripFileCountCap(t *testing.T) {
+	old := maxSnapshotFiles
+	maxSnapshotFiles = 2
+	defer func() { maxSnapshotFiles = old }()
+
+	src, srcTmp, _ := testRoots(t)
+	writeFile(t, filepath.Join(srcTmp, "a.txt"), "a", 0644)
+	writeFile(t, filepath.Join(srcTmp, "b.txt"), "b", 0644)
+	writeFile(t, filepath.Join(srcTmp, "node_modules/p1/a.js"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, "node_modules/p2/b.js"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".venv/lib/c.py"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".cache/pip/d.whl"), "x", 0644)
+	writeFile(t, filepath.Join(srcTmp, ".git/objects/e"), "x", 0644)
+
+	var buf bytes.Buffer
+	count, err := buildSnapshotArchive(&buf, src)
+	if err != nil {
+		t.Fatalf("expected excluded subtrees not to count toward cap, got error: %v", err)
+	}
+	if count != 2 {
+		t.Fatalf("expected 2 files, got %d", count)
 	}
 }
 

@@ -152,28 +152,33 @@ public class SandboxSnapshotService {
      * release (quota eviction) must keep the sandbox in that case.
      */
     public boolean captureBeforeRelease(String sessionId, String userId, long epoch, String ip, int port, String image) {
+        return captureBeforeRelease(sessionId, userId, epoch, new CaptureTarget(null, ip, port, image));
+    }
+
+    public boolean captureBeforeRelease(String sessionId, String userId, long epoch, CaptureTarget target) {
         var decision = policy == null ? null : policy.decision();
         if (decision == null || !decision.status().effective() || decision.storage() == null) {
             logInactive("captureBeforeRelease", decision);
             return true;
         }
-        if (epoch <= 0) {
-            LOGGER.debug("sandbox snapshot capture skipped: invalid epoch");
+        if (epoch <= 0 || target == null) {
+            LOGGER.debug("sandbox snapshot capture skipped: invalid epoch or target");
             return false;
         }
         var storage = decision.storage();
         var container = container(storage);
         Path tmp = null;
+        SandboxSnapshotDoc insertedDoc = null;
         try {
             tmp = Files.createTempFile("sandbox-capture-", ".tar.gz");
-            var captured = client.capture(ip, port, tmp);
-            var doc = newUploadingSnapshot(sessionId, userId, epoch, image, captured);
+            var captured = client.capture(target.ip(), target.port(), tmp);
+            var doc = newUploadingSnapshot(sessionId, userId, epoch, target.image(), captured);
             snapshotStore.insert(doc);
+            insertedDoc = doc;
             storage.uploadObject(container, doc.blobKey, tmp);
 
             long currentEpoch = epochStore.get(sessionId).map(d -> d.epoch).orElse(-1L);
             if (currentEpoch != epoch) {
-                // The session already resumed on a newer sandbox: this capture is stale.
                 tombstone(doc.id);
                 LOGGER.info("stale snapshot discarded: session={}, snapshot={}, capturedEpoch={}, currentEpoch={}",
                         sessionId, doc.id, epoch, currentEpoch);
@@ -185,8 +190,12 @@ public class SandboxSnapshotService {
             deletePreviousGenerations(sessionId, doc.id, storage, container);
             return true;
         } catch (Exception e) {
-            LOGGER.warn("snapshot capture failed, releasing sandbox without snapshot: session={}", sessionId, e);
-            if (auditor != null) auditor.onSnapshotFailed(null, sessionId, userId, e.getMessage());
+            if (insertedDoc != null) {
+                tombstoneQuietly(insertedDoc.id);
+            }
+            LOGGER.warn("snapshot capture failed, releasing sandbox without snapshot: session={}, sandboxId={}",
+                    sessionId, target.sandboxId(), e);
+            if (auditor != null) auditor.onSnapshotFailed(target.sandboxId(), sessionId, userId, e.getMessage());
             return false;
         } finally {
             deleteQuietly(tmp);
@@ -253,10 +262,10 @@ public class SandboxSnapshotService {
         }
     }
 
-    public boolean captureManualSnapshot(String sessionId, String userId, String ip, int port, String image) {
+    public boolean captureManualSnapshot(String sessionId, String userId, CaptureTarget target) {
         Optional<SandboxEpochDoc> existing = epochStore != null ? epochStore.get(sessionId) : Optional.empty();
         long epoch = existing.map(d -> d.epoch).orElseGet(() -> beginEpoch(sessionId));
-        return captureBeforeRelease(sessionId, userId, epoch, ip, port, image);
+        return captureBeforeRelease(sessionId, userId, epoch, target);
     }
 
     public List<SandboxSnapshotDoc> listBySession(String sessionId) {
@@ -327,9 +336,17 @@ public class SandboxSnapshotService {
         }
     }
 
-    /** Mark DELETED and force-expire so the cleanup job retries the blob deletion. */
     private void tombstone(String snapshotId) {
         snapshotStore.tombstone(snapshotId);
+    }
+
+    @SuppressFBWarnings("REC_CATCH_EXCEPTION")
+    private void tombstoneQuietly(String snapshotId) {
+        try {
+            tombstone(snapshotId);
+        } catch (Exception e) {
+            LOGGER.warn("failed to tombstone incomplete snapshot: snapshot={}", snapshotId, e);
+        }
     }
 
     private void logInactive(String operation, SandboxSnapshotPolicy.Decision decision) {
@@ -367,6 +384,9 @@ public class SandboxSnapshotService {
 
     public enum RestoreOutcome {
         NONE, RESTORED, DEGRADED
+    }
+
+    public record CaptureTarget(String sandboxId, String ip, int port, String image) {
     }
 
     public record RestoreResult(RestoreOutcome outcome, ZonedDateTime snapshotCreatedAt) {

@@ -108,7 +108,7 @@ class SandboxServiceQuotaEvictionTest {
         when(snapshotService.beginEpoch(any())).thenReturn(1L);
         when(snapshotService.restoreLatestWithMetadata(any(), any(), any(), anyInt()))
                 .thenReturn(new SandboxSnapshotService.RestoreResult(SandboxSnapshotService.RestoreOutcome.NONE, null));
-        when(snapshotService.captureBeforeRelease(any(), any(), anyLong(), any(), anyInt(), any()))
+        when(snapshotService.captureBeforeRelease(any(), any(), anyLong(), any(SandboxSnapshotService.CaptureTarget.class)))
                 .thenReturn(Boolean.FALSE);
         var service = service(provider, snapshotService);
 

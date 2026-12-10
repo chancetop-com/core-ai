@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SandboxSnapshotClientTest {
     private static String sha256Hex(byte[] data) throws Exception {
@@ -125,5 +126,41 @@ class SandboxSnapshotClientTest {
             exchange.close();
         });
         assertEquals("unknown", new SandboxSnapshotClient().fetchRuntimeVersion("127.0.0.1", port));
+    }
+
+    @Test
+    @SuppressFBWarnings("AFBR_ABNORMAL_FINALLY_BLOCK_RETURN")
+    void captureIncludesCauseMessageWhenArchiveExceedsMaxSize() throws Exception {
+        var body = "0123456789abcdef".getBytes(StandardCharsets.UTF_8);
+        server.createContext("/snapshot", exchange -> {
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        var target = Files.createTempFile("capture-oversize-", ".tar.gz");
+        try {
+            var ex = assertThrows(RuntimeException.class,
+                    () -> new SandboxSnapshotClient(8).capture("127.0.0.1", port, target));
+            assertTrue(ex.getMessage().contains("IOException: snapshot archive exceeds max size (8 bytes)"),
+                    "expected root cause in message, got: " + ex.getMessage());
+        } finally {
+            Files.deleteIfExists(target);
+        }
+    }
+
+    @Test
+    @SuppressFBWarnings("AFBR_ABNORMAL_FINALLY_BLOCK_RETURN")
+    void captureIncludesExceptionClassOnConnectionFailure() throws Exception {
+        int closedPort = port;
+        server.stop(0);
+        var target = Files.createTempFile("capture-conn-fail-", ".tar.gz");
+        try {
+            var ex = assertThrows(RuntimeException.class,
+                    () -> new SandboxSnapshotClient().capture("127.0.0.1", closedPort, target));
+            assertTrue(ex.getMessage().contains("Exception"),
+                    "expected exception type in message, got: " + ex.getMessage());
+        } finally {
+            Files.deleteIfExists(target);
+        }
     }
 }

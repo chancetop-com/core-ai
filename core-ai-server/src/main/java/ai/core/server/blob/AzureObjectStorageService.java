@@ -4,13 +4,20 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Azure Blob Storage implementation of {@link ObjectStorageService}.
@@ -21,6 +28,28 @@ import java.time.Duration;
 public class AzureObjectStorageService implements ObjectStorageService {
     private static final Logger LOGGER = LoggerFactory.getLogger(AzureObjectStorageService.class);
     private static final Duration TRANSFER_TIMEOUT = Duration.ofMinutes(10);
+    private static final long DEFAULT_SINGLE_PUT_THRESHOLD_BYTES = 64L * 1024 * 1024;
+    private static final int DEFAULT_BLOCK_SIZE_BYTES = 8 * 1024 * 1024;
+
+    private static String encodeBlockId(int index) {
+        return Base64.getEncoder().encodeToString(String.format(Locale.ROOT, "%09d", index).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String appendQuery(String url, String query) {
+        return url + (url.contains("?") ? "&" : "?") + query;
+    }
+
+    private static String describeException(Throwable error) {
+        var message = error.getMessage();
+        if (message != null && !message.isBlank()) {
+            return error.getClass().getSimpleName() + ": " + message;
+        }
+        var cause = error.getCause();
+        if (cause != null && cause.getMessage() != null && !cause.getMessage().isBlank()) {
+            return error.getClass().getSimpleName() + " (" + cause.getClass().getSimpleName() + ": " + cause.getMessage() + ")";
+        }
+        return error.getClass().getSimpleName();
+    }
 
     // best-effort cleanup of a partially written download; must not mask the original failure
     private static void deletePartialFileQuietly(Path target) {
@@ -34,6 +63,8 @@ public class AzureObjectStorageService implements ObjectStorageService {
     private final AzureBlobSasService sasService;
     private final String publicBaseUrl;
     private final String cdnBaseUrl;
+    private final long singlePutThresholdBytes;
+    private final int blockSizeBytes;
     private final HttpClient httpClient;
 
     public AzureObjectStorageService(AzureBlobSasService sasService, String publicBaseUrl) {
@@ -41,9 +72,16 @@ public class AzureObjectStorageService implements ObjectStorageService {
     }
 
     public AzureObjectStorageService(AzureBlobSasService sasService, String publicBaseUrl, String cdnBaseUrl) {
+        this(sasService, publicBaseUrl, cdnBaseUrl, DEFAULT_SINGLE_PUT_THRESHOLD_BYTES, DEFAULT_BLOCK_SIZE_BYTES);
+    }
+
+    AzureObjectStorageService(AzureBlobSasService sasService, String publicBaseUrl, String cdnBaseUrl,
+                              long singlePutThresholdBytes, int blockSizeBytes) {
         this.sasService = sasService;
         this.publicBaseUrl = publicBaseUrl;
         this.cdnBaseUrl = cdnBaseUrl;
+        this.singlePutThresholdBytes = singlePutThresholdBytes;
+        this.blockSizeBytes = blockSizeBytes;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -102,21 +140,15 @@ public class AzureObjectStorageService implements ObjectStorageService {
     public void uploadObject(String container, String blobName, Path file, String contentType) {
         var sas = sasService.generateContainerSas(container, blobName, 30);
         try {
-            var builder = HttpRequest.newBuilder()
-                    .uri(URI.create(sas.uploadUrl()))
-                    .timeout(TRANSFER_TIMEOUT)
-                    .header("x-ms-blob-type", "BlockBlob")
-                    .PUT(HttpRequest.BodyPublishers.ofFile(file));
-            if (contentType != null && !contentType.isBlank()) {
-                builder.header("x-ms-blob-content-type", contentType);
+            long size = Files.size(file);
+            if (size > singlePutThresholdBytes) {
+                uploadFileInBlocks(sas.uploadUrl(), file, size, contentType);
+            } else {
+                uploadSinglePut(sas.uploadUrl(), HttpRequest.BodyPublishers.ofFile(file), contentType);
             }
-            var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 201) {
-                throw new RuntimeException("upload failed: status=" + response.statusCode() + ", body=" + response.body());
-            }
-            LOGGER.info("uploaded blob: container={}, blob={}, size={}", container, blobName, Files.size(file));
+            LOGGER.info("uploaded blob: container={}, blob={}, size={}", container, blobName, size);
         } catch (IOException e) {
-            throw new RuntimeException("failed to upload blob: container=" + container + ", blob=" + blobName, e);
+            throw new RuntimeException("failed to upload blob: container=" + container + ", blob=" + blobName + ", error=" + describeException(e), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted while uploading blob", e);
@@ -127,24 +159,99 @@ public class AzureObjectStorageService implements ObjectStorageService {
     public void uploadObject(String container, String blobName, byte[] data, String contentType) {
         var sas = sasService.generateContainerSas(container, blobName, 30);
         try {
-            var builder = HttpRequest.newBuilder()
-                    .uri(URI.create(sas.uploadUrl()))
-                    .timeout(TRANSFER_TIMEOUT)
-                    .header("x-ms-blob-type", "BlockBlob")
-                    .PUT(HttpRequest.BodyPublishers.ofByteArray(data));
-            if (contentType != null && !contentType.isBlank()) {
-                builder.header("x-ms-blob-content-type", contentType);
-            }
-            var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 201) {
-                throw new RuntimeException("upload failed: status=" + response.statusCode() + ", body=" + response.body());
+            if (data.length > singlePutThresholdBytes) {
+                uploadBytesInBlocks(sas.uploadUrl(), data, contentType);
+            } else {
+                uploadSinglePut(sas.uploadUrl(), HttpRequest.BodyPublishers.ofByteArray(data), contentType);
             }
             LOGGER.info("uploaded blob: container={}, blob={}, size={}", container, blobName, data.length);
         } catch (IOException e) {
-            throw new RuntimeException("failed to upload blob: container=" + container + ", blob=" + blobName, e);
+            throw new RuntimeException("failed to upload blob: container=" + container + ", blob=" + blobName + ", error=" + describeException(e), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted while uploading blob", e);
+        }
+    }
+
+    private void uploadSinglePut(String uploadUrl, HttpRequest.BodyPublisher body, String contentType) throws IOException, InterruptedException {
+        var builder = HttpRequest.newBuilder()
+                .uri(URI.create(uploadUrl))
+                .timeout(TRANSFER_TIMEOUT)
+                .header("x-ms-blob-type", "BlockBlob")
+                .PUT(body);
+        if (contentType != null && !contentType.isBlank()) {
+            builder.header("x-ms-blob-content-type", contentType);
+        }
+        var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 201) {
+            throw new RuntimeException("upload failed: status=" + response.statusCode() + ", body=" + response.body());
+        }
+    }
+
+    private void uploadFileInBlocks(String uploadUrl, Path file, long fileSize, String contentType) throws IOException, InterruptedException {
+        int expectedBlocks = (int) Math.max(1L, (fileSize + blockSizeBytes - 1) / blockSizeBytes);
+        List<String> blockIds = new ArrayList<>(expectedBlocks);
+        byte[] buffer = new byte[blockSizeBytes];
+        try (InputStream in = Files.newInputStream(file)) {
+            int index = 0;
+            while (true) {
+                int read = in.readNBytes(buffer, 0, buffer.length);
+                if (read == 0) break;
+                String id = encodeBlockId(index);
+                putBlock(uploadUrl, id, buffer, 0, read);
+                blockIds.add(id);
+                index++;
+            }
+        }
+        putBlockList(uploadUrl, blockIds, contentType);
+    }
+
+    private void uploadBytesInBlocks(String uploadUrl, byte[] data, String contentType) throws IOException, InterruptedException {
+        int expectedBlocks = Math.max(1, (data.length + blockSizeBytes - 1) / blockSizeBytes);
+        List<String> blockIds = new ArrayList<>(expectedBlocks);
+        int index = 0;
+        for (int offset = 0; offset < data.length; offset += blockSizeBytes) {
+            int length = Math.min(blockSizeBytes, data.length - offset);
+            String id = encodeBlockId(index);
+            putBlock(uploadUrl, id, data, offset, length);
+            blockIds.add(id);
+            index++;
+        }
+        putBlockList(uploadUrl, blockIds, contentType);
+    }
+
+    private void putBlock(String uploadUrl, String blockId, byte[] data, int offset, int length) throws IOException, InterruptedException {
+        String encodedId = URLEncoder.encode(blockId, StandardCharsets.UTF_8);
+        var request = HttpRequest.newBuilder()
+                .uri(URI.create(appendQuery(uploadUrl, "comp=block&blockid=" + encodedId)))
+                .timeout(TRANSFER_TIMEOUT)
+                .PUT(HttpRequest.BodyPublishers.ofByteArray(data, offset, length))
+                .build();
+        var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 201) {
+            throw new RuntimeException("upload block failed: blockId=" + blockId + ", status=" + response.statusCode() + ", body=" + response.body());
+        }
+    }
+
+    private void putBlockList(String uploadUrl, List<String> blockIds, String contentType) throws IOException, InterruptedException {
+        var xml = new StringBuilder(64 + blockIds.size() * 32);
+        xml.append("<?xml version=\"1.0\" encoding=\"utf-8\"?><BlockList>");
+        for (String id : blockIds) {
+            xml.append("<Latest>").append(id).append("</Latest>");
+        }
+        xml.append("</BlockList>");
+
+        var builder = HttpRequest.newBuilder()
+                .uri(URI.create(appendQuery(uploadUrl, "comp=blocklist")))
+                .timeout(TRANSFER_TIMEOUT)
+                .header("Content-Type", "application/xml; charset=utf-8")
+                .PUT(HttpRequest.BodyPublishers.ofString(xml.toString(), StandardCharsets.UTF_8));
+        if (contentType != null && !contentType.isBlank()) {
+            builder.header("x-ms-blob-content-type", contentType);
+        }
+        var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() != 201) {
+            throw new RuntimeException("commit block list failed: status=" + response.statusCode() + ", body=" + response.body());
         }
     }
 

@@ -120,7 +120,8 @@ class SandboxServiceLifecycleTest {
         jobCaptor.getValue().run();
 
         verify(snapshotService).captureBeforeRelease(
-                "session-1", "user-1", 1L, "10.0.0.1", 8080, "img:latest");
+                "session-1", "user-1", 1L,
+                new SandboxSnapshotService.CaptureTarget("sandbox-1", "10.0.0.1", 8080, "img:latest"));
         verify(provider).release(same(delegate));
     }
 

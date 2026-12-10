@@ -59,9 +59,31 @@ func liveSnapshotRoots() []snapshotRoot {
 }
 
 var snapshotExcludedSegments = map[string]bool{
-	".X11-unix":   true,
-	".ICE-unix":   true,
-	"__pycache__": true,
+	".X11-unix":          true,
+	".ICE-unix":          true,
+	"__pycache__":        true,
+	"node_modules":       true,
+	".venv":              true,
+	"venv":               true,
+	".git":               true,
+	".cache":             true,
+	".npm":               true,
+	".pnpm-store":        true,
+	".yarn":              true,
+	".pip":               true,
+	".pytest_cache":      true,
+	".mypy_cache":        true,
+	".ruff_cache":        true,
+	".tox":               true,
+	".nox":               true,
+	".ipynb_checkpoints": true,
+	".next":              true,
+	".nuxt":              true,
+	".turbo":             true,
+	".parcel-cache":      true,
+	".gradle":            true,
+	".m2":                true,
+	".cargo":             true,
 }
 
 func isSnapshotExcluded(relPath string) bool {

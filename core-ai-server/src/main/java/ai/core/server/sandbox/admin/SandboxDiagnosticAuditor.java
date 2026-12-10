@@ -203,7 +203,8 @@ public class SandboxDiagnosticAuditor {
     }
 
     public void onSnapshotFailed(String sandboxId, String sessionId, String userId, String message) {
-        var ctx = new SandboxEventRecorder.EventContext(sandboxId != null ? sandboxId : "unknown", sessionId, userId);
+        var resolvedSandboxId = sandboxId != null && !sandboxId.isBlank() ? sandboxId : "unknown";
+        var ctx = new SandboxEventRecorder.EventContext(resolvedSandboxId, sessionId, userId);
         recorder.recordSimple(ctx, "SNAPSHOT_FAILED", "ERROR", SandboxFailureCode.SNAPSHOT_CAPTURE_FAILED,
                 "Snapshot capture failed: " + (message != null ? message : "unknown error"));
     }

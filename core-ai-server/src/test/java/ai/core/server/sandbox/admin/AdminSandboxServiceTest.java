@@ -5,6 +5,7 @@ import ai.core.api.server.sandbox.GetAdminSandboxLogsRequest;
 import ai.core.api.server.sandbox.ListAdminSandboxesRequest;
 import ai.core.api.server.sandbox.PruneAdminSandboxesRequest;
 import ai.core.sandbox.Sandbox;
+import ai.core.sandbox.SandboxConstants;
 import ai.core.server.sandbox.SandboxBindingEntry;
 import ai.core.server.sandbox.SandboxBindingStore;
 import ai.core.server.sandbox.SandboxFleet;
@@ -116,7 +117,8 @@ class AdminSandboxServiceTest {
 
         env.service.sessionBusy = ignored -> false;
         when(env.snapshotService.enabled()).thenReturn(Boolean.TRUE);
-        when(env.snapshotService.captureManualSnapshot(eq("sess-1"), eq("user-1"), eq("10.0.0.2"), anyInt(), anyString()))
+        when(env.snapshotService.captureManualSnapshot(eq("sess-1"), eq("user-1"),
+                eq(new SandboxSnapshotService.CaptureTarget("claim-oom", "10.0.0.2", SandboxConstants.RUNTIME_PORT, SandboxConstants.DEFAULT_IMAGE))))
                 .thenReturn(Boolean.FALSE);
 
         var snapFailRes = env.service.delete("claim-oom", req, "admin-1");

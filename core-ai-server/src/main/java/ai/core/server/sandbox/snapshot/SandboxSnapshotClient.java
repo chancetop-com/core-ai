@@ -32,9 +32,30 @@ public class SandboxSnapshotClient {
     private static final Logger LOGGER = LoggerFactory.getLogger(SandboxSnapshotClient.class);
     private static final Duration TRANSFER_TIMEOUT = Duration.ofMinutes(5);
 
+    private static String describeException(Throwable error) {
+        var message = error.getMessage();
+        if (message != null && !message.isBlank()) {
+            return error.getClass().getSimpleName() + ": " + message;
+        }
+        var cause = error.getCause();
+        if (cause != null && cause.getMessage() != null && !cause.getMessage().isBlank()) {
+            return error.getClass().getSimpleName() + " (" + cause.getClass().getSimpleName() + ": " + cause.getMessage() + ")";
+        }
+        return error.getClass().getSimpleName();
+    }
+
+    private final long maxArchiveBytes;
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
+
+    public SandboxSnapshotClient() {
+        this(MAX_ARCHIVE_BYTES);
+    }
+
+    SandboxSnapshotClient(long maxArchiveBytes) {
+        this.maxArchiveBytes = maxArchiveBytes;
+    }
 
     public CaptureResult capture(String ip, int port, Path targetFile) {
         var uri = URI.create("http://" + ip + ":" + port + "/snapshot");
@@ -55,7 +76,7 @@ public class SandboxSnapshotClient {
             LOGGER.info("snapshot captured from runtime: ip={}, files={}, size={}", ip, fileCount, size);
             return new CaptureResult(sha, size, fileCount, runtimeVersion);
         } catch (IOException e) {
-            throw new RuntimeException("failed to capture snapshot from " + uri, e);
+            throw new RuntimeException("failed to capture snapshot from " + uri + ": " + describeException(e), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted while capturing snapshot", e);
@@ -78,8 +99,8 @@ public class SandboxSnapshotClient {
                 read = in.read(buffer);
                 if (read == -1) break;
                 size += read;
-                if (size > MAX_ARCHIVE_BYTES) {
-                    throw new IOException("snapshot archive exceeds max size (" + MAX_ARCHIVE_BYTES + " bytes)");
+                if (size > maxArchiveBytes) {
+                    throw new IOException("snapshot archive exceeds max size (" + maxArchiveBytes + " bytes)");
                 }
                 digest.update(buffer, 0, read);
                 out.write(buffer, 0, read);
@@ -102,7 +123,7 @@ public class SandboxSnapshotClient {
             }
             LOGGER.info("snapshot restored into runtime: ip={}, response={}", ip, response.body());
         } catch (IOException e) {
-            throw new RuntimeException("failed to restore snapshot to " + uri, e);
+            throw new RuntimeException("failed to restore snapshot to " + uri + ": " + describeException(e), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new RuntimeException("interrupted while restoring snapshot", e);

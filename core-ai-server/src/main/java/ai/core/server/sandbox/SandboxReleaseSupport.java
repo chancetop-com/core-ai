@@ -1,6 +1,7 @@
 package ai.core.server.sandbox;
 
 import ai.core.sandbox.Sandbox;
+import ai.core.server.sandbox.snapshot.SandboxSnapshotService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,7 +37,8 @@ final class SandboxReleaseSupport {
                 LOGGER.info("skip snapshot capture, sandbox already released by ttl cleanup: sessionId={}", sessionId);
                 return true;
             }
-            return snapshotService.captureBeforeRelease(sessionId, lazy.userId(), lazy.snapshotEpochForCapture(), ip, port, lazy.image());
+            var target = new SandboxSnapshotService.CaptureTarget(lazy.getId(), ip, port, lazy.image());
+            return snapshotService.captureBeforeRelease(sessionId, lazy.userId(), lazy.snapshotEpochForCapture(), target);
         } catch (Exception e) {
             LOGGER.warn("sandbox snapshot capture failed, releasing anyway: sessionId={}", sessionId, e);
             return false;

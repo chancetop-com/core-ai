@@ -1,6 +1,7 @@
 package ai.core.server.sandbox.snapshot;
 
 import ai.core.server.blob.ObjectStorageService;
+import ai.core.server.sandbox.admin.SandboxDiagnosticAuditor;
 import ai.core.server.settings.SandboxSnapshotSettingsService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -338,5 +340,27 @@ class SandboxSnapshotServiceTest {
 
         assertEquals(SandboxSnapshotService.RestoreOutcome.DEGRADED, service.restoreLatest("s1", "u1", "10.0.0.1", 8080));
         verify(client, never()).restore(anyString(), anyInt(), any(Path.class), anyString());
+    }
+
+    @Test
+    void captureFailureTombstonesUploadingRowAndAuditsRealSandboxId() {
+        var auditor = mock(SandboxDiagnosticAuditor.class);
+        service.auditor = auditor;
+        var result = new SandboxSnapshotClient.CaptureResult("0".repeat(64), 300_000_000L, 1500, "1.0.64");
+        when(client.capture(anyString(), anyInt(), any(Path.class))).thenAnswer(inv -> {
+            Files.writeString(inv.getArgument(2), "x");
+            return result;
+        });
+        doThrow(new RuntimeException("upload failed: status=413"))
+                .when(storage).uploadObject(anyString(), anyString(), any(Path.class));
+
+        var target = new SandboxSnapshotService.CaptureTarget("claim-abc123", "10.0.0.1", 8080, "img:latest");
+        assertFalse(service.captureBeforeRelease("s1", "u1", 5, target));
+
+        var inserted = ArgumentCaptor.forClass(SandboxSnapshotDoc.class);
+        verify(snapshotStore).insert(inserted.capture());
+        verify(snapshotStore).tombstone(inserted.getValue().id);
+        verify(snapshotStore, never()).markAvailable(anyString());
+        verify(auditor).onSnapshotFailed("claim-abc123", "s1", "u1", "upload failed: status=413");
     }
 }
