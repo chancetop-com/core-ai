@@ -205,6 +205,62 @@ describe('SystemSettings skill repo sync control', () => {
   });
 });
 
+describe('SystemSettings decision multimodal control', () => {
+  it('reflects the stored flag and allowlist', async () => {
+    mockLoad({
+      decision_multimodal_enabled: true,
+      decision_multimodal_allowed_uri_hosts: 'storage.googleapis.com',
+      decision_audit_full_media_path: false,
+    });
+
+    renderSettings();
+
+    const toggle = await screen.findByRole<HTMLInputElement>('checkbox', { name: /allow multimodal decision input/i });
+    expect(toggle.checked).toBe(true);
+    const hosts = screen.getByRole<HTMLInputElement>('textbox', { name: /allowed media uri hosts/i });
+    expect(hosts.value).toBe('storage.googleapis.com');
+  });
+
+  it('sends the switch, allowlist and audit flag when saving', async () => {
+    mockLoad({ decision_multimodal_enabled: false });
+    const update = vi.spyOn(api.systemSettings, 'update').mockResolvedValue({
+      decision_multimodal_enabled: true,
+      decision_multimodal_allowed_uri_hosts: 'storage.googleapis.com',
+      decision_audit_full_media_path: true,
+    });
+
+    renderSettings();
+
+    const toggle = await screen.findByRole('checkbox', { name: /allow multimodal decision input/i });
+    const hosts = screen.getByRole<HTMLInputElement>('textbox', { name: /allowed media uri hosts/i });
+    await userEvent.click(toggle);
+    await userEvent.type(hosts, 'storage.googleapis.com');
+    await userEvent.click(screen.getByRole('checkbox', { name: /record full media paths/i }));
+    await userEvent.click(screen.getByRole('button', { name: /save settings/i }));
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      decision_multimodal_enabled: true,
+      decision_multimodal_allowed_uri_hosts: 'storage.googleapis.com',
+      decision_audit_full_media_path: true,
+    }));
+  });
+
+  it('clears the allowlist when the field is blank', async () => {
+    mockLoad({ decision_multimodal_enabled: true, decision_multimodal_allowed_uri_hosts: 'storage.googleapis.com' });
+    const update = vi.spyOn(api.systemSettings, 'update').mockResolvedValue({ decision_multimodal_enabled: true });
+
+    renderSettings();
+
+    const hosts = await screen.findByRole<HTMLInputElement>('textbox', { name: /allowed media uri hosts/i });
+    await userEvent.clear(hosts);
+    await userEvent.click(screen.getByRole('button', { name: /save settings/i }));
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      decision_multimodal_allowed_uri_hosts: null,
+    }));
+  });
+});
+
 describe('SystemSettings trace archive interval', () => {
   it('defaults to one day when unset', async () => {
     mockLoad({});

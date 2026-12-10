@@ -691,6 +691,8 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 | `decisionAuditFullMediaPath` | `SystemSettings` | `false`（默认仅记 host + path 8 位短哈希，R-07） | 现读即生效 | 排障开关：允许审计记录去 query 后的可读 `scheme://host/path` |
 | `supportsVision` / `supportsVideo` / `supportsAudio` / `supportsFile` | `GatewayModelConfig` | `null`（按协议/种子兜底，D4=A） | 路由缓存 ≤ 5s 自动刷新（`GatewayRoutingEngine.java:36`） | 单模型、单模态细粒度开关 |
 
+> 前三个配置项的运维入口：管理页 **System Configuration → LLM Models → Decision Models**（`core-ai-frontend/src/pages/settings/SystemSettings.tsx`），或直接 `PUT /api/admin/system-settings`（需完整 settings payload，部分字段更新会 400 `OBJECT_STORAGE_REQUIRED`）。
+
 ### 8.2 发布顺序（Server 先行，CLI 跟进）
 
 1. **构建与镜像**：先发布 `core-ai-server` 镜像（`make server VERSION=<ver>`），再发布 `core-ai-cli` 二进制（`make release VERSION=<ver>`）。Server 完全向后兼容老 CLI 与老外部客户端。
@@ -891,4 +893,5 @@ public record DecisionModelHint(String modelId, String displayName, String provi
 | 2026-12-10 | v0.4 | 实现方 | 记录实现完成与 dev E2E：音频块（`audio/mpeg`）200，usage text=1354/audio=18865；PDF 文档块（`application/pdf`）200，usage text=143/image=532；配置用后已全部回滚（provider/model 删除、开关关闭，hub 恢复仅 `decision-1`）。状态更新为已实现，并标注 UAT/Prod 默认关闭、环境级验收待执行。 |
 | 2026-12-10 | v0.5 | 实现方 | 完成 UAT 验收并记录结果：文本三路、视频（含 `processing`）、图片/音频/PDF、能力感知路由、审计 path 短哈希脱敏、全部负向错误码与开关回滚均通过；UAT 验收后 `decisionMultimodalEnabled` 已恢复 `false`，`google-decision`/`gemini-decision-1` 保留原状。标注剩余项：CLI 需发版 2.0.105 才能使用 `input` 参数，legacy 路由未在 UAT 单独演练。 |
 | 2026-12-10 | v0.6 | 实现方 | 补测验收 6：已发布 CLI 2.0.105 的 `tool describe decide` 含 `input` 参数、模态标签与多模态路由提示；agent 模式实连 UAT 发起 video block（省略 `model`）自动路由 `gemini-decision-1`，返回 `has_fire` noul=0.9087，网关审计行 `source=cli`、media URI 默认脱敏。验收 1–7 全部完成，legacy 路由仍仅由单测覆盖。 |
+| 2026-12-10 | v0.7 | 实现方 | 新增管理页 UI 入口：System Configuration → LLM Models → Decision Models，暴露 `decisionMultimodalEnabled`、`decisionMultimodalAllowedUriHosts`、`decisionAuditFullMediaPath` 三项（此前只能走 `PUT /api/admin/system-settings`）；补 3 个前端单测。 |
 

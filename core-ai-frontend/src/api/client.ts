@@ -2453,6 +2453,9 @@ export interface SystemSettings {
   default_sandbox_attachment_max_bytes?: number;
   skill_repo_sync_enabled?: boolean;
   skill_repo_sync_interval_minutes?: number;
+  decision_multimodal_enabled?: boolean;
+  decision_multimodal_allowed_uri_hosts?: string | null;
+  decision_audit_full_media_path?: boolean;
   trace_archive_interval_minutes?: number;
   created_by?: string;
   updated_by?: string;
@@ -2490,6 +2493,9 @@ export interface SystemSettingsRequest {
   sandbox_attachment_max_bytes?: number | null;
   skill_repo_sync_enabled?: boolean | null;
   skill_repo_sync_interval_minutes?: number | null;
+  decision_multimodal_enabled?: boolean | null;
+  decision_multimodal_allowed_uri_hosts?: string | null;
+  decision_audit_full_media_path?: boolean | null;
   trace_archive_interval_minutes?: number | null;
 }
 

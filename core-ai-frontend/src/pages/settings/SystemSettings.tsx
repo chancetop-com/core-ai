@@ -73,6 +73,9 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
   const [skillRepoSyncIntervalMinutes, setSkillRepoSyncIntervalMinutes] = useState('30');
   const [desktopMode, setDesktopMode] = useState('inherit');
   const [desktopAgents, setDesktopAgents] = useState('');
+  const [decisionMultimodalEnabled, setDecisionMultimodalEnabled] = useState(false);
+  const [decisionAllowedUriHosts, setDecisionAllowedUriHosts] = useState('');
+  const [decisionAuditFullMediaPath, setDecisionAuditFullMediaPath] = useState(false);
   const [traceArchiveIntervalMinutes, setTraceArchiveIntervalMinutes] = useState('1440');
   const [loading, setLoading] = useState(canManageSystem);
   const [saving, setSaving] = useState(false);
@@ -172,6 +175,9 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
       setSandboxAttachmentMaxMb(megabytes(settingsResponse.sandbox_attachment_max_bytes));
       setSkillRepoSyncEnabled(settingsResponse.skill_repo_sync_enabled !== false);
       setSkillRepoSyncIntervalMinutes(String(settingsResponse.skill_repo_sync_interval_minutes ?? 30));
+      setDecisionMultimodalEnabled(settingsResponse.decision_multimodal_enabled === true);
+      setDecisionAllowedUriHosts(settingsResponse.decision_multimodal_allowed_uri_hosts || '');
+      setDecisionAuditFullMediaPath(settingsResponse.decision_audit_full_media_path === true);
       setTraceArchiveIntervalMinutes(String(settingsResponse.trace_archive_interval_minutes ?? 1440));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load system settings');
@@ -244,6 +250,9 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
         desktop_direct_conversation_agents: desktopMode === 'selected'
           ? desktopAgents.split(/[\n,]+/).map(value => value.trim()).filter(Boolean)
           : null,
+        decision_multimodal_enabled: decisionMultimodalEnabled,
+        decision_multimodal_allowed_uri_hosts: decisionAllowedUriHosts.trim() || null,
+        decision_audit_full_media_path: decisionAuditFullMediaPath,
         trace_archive_interval_minutes: traceInterval,
       });
       setSettings(response);
@@ -276,6 +285,9 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
       setSkillRepoSyncIntervalMinutes(String(response.skill_repo_sync_interval_minutes ?? 30));
       setDesktopMode(response.desktop_direct_conversation_mode || 'inherit');
       setDesktopAgents((response.desktop_direct_conversation_agents || []).join('\n'));
+      setDecisionMultimodalEnabled(response.decision_multimodal_enabled === true);
+      setDecisionAllowedUriHosts(response.decision_multimodal_allowed_uri_hosts || '');
+      setDecisionAuditFullMediaPath(response.decision_audit_full_media_path === true);
       setTraceArchiveIntervalMinutes(String(response.trace_archive_interval_minutes ?? 1440));
       setMessage('System settings saved. Changes take effect immediately.');
       setSaved(true);
@@ -399,6 +411,61 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
                 <div style={{ color: 'var(--color-text-secondary)' }}>Effective model</div>
                 <div className="font-mono mt-1">{llmModel || gatewayDefaultModel || settings?.default_llm_model || 'Not configured'}</div>
               </div>
+            </div>
+          </section>
+
+          <section className="rounded-xl border mt-6" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)' }}>
+            <div className="p-5 border-b" style={{ borderColor: 'var(--color-border)' }}>
+              <h2 className="font-semibold">Decision Models</h2>
+              <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                Controls the optional multimodal input (image, audio, video, PDF) of decision models such as
+                gemini-decision-1. Text-only decisions are always available; media blocks stay rejected while this is off.
+              </p>
+            </div>
+            <div className="p-5 space-y-5">
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={decisionMultimodalEnabled}
+                  onChange={event => setDecisionMultimodalEnabled(event.target.checked)}
+                />
+                <span>
+                  <span className="block text-sm font-medium">Allow multimodal decision input</span>
+                  <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                    Media requests are rejected with MULTIMODAL_DISABLED while off. Changes take effect immediately,
+                    no restart required.
+                  </span>
+                </span>
+              </label>
+              <label className="block">
+                <span className="block text-sm font-medium mb-2">Allowed media URI hosts</span>
+                <input
+                  type="text"
+                  value={decisionAllowedUriHosts}
+                  onChange={event => setDecisionAllowedUriHosts(event.target.value)}
+                  placeholder="storage.googleapis.com, *.blob.core.windows.net"
+                  className="w-full h-10 px-3 py-2 rounded-lg text-sm border outline-none"
+                  style={{ background: 'var(--color-bg-tertiary)', borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+                />
+                <span className="block text-xs mt-2" style={{ color: 'var(--color-text-secondary)' }}>
+                  Comma-separated hosts; a leading <span className="font-mono">*.</span> matches subdomains. Blank accepts
+                  any public HTTPS host (private addresses and inline base64 stay blocked). Use an allowlist in production.
+                </span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={decisionAuditFullMediaPath}
+                  onChange={event => setDecisionAuditFullMediaPath(event.target.checked)}
+                />
+                <span>
+                  <span className="block text-sm font-medium">Record full media paths in decision audit</span>
+                  <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                    Off by default: the audit preview keeps only scheme://host/#hash.ext. Turn on temporarily when
+                    debugging a media URI; query strings are still stripped.
+                  </span>
+                </span>
+              </label>
             </div>
           </section>
 
