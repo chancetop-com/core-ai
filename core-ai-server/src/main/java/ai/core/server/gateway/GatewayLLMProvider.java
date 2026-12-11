@@ -6,20 +6,15 @@ import ai.core.llm.domain.CaptionImageRequest;
 import ai.core.llm.domain.CaptionImageResponse;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
-import ai.core.llm.domain.Content;
 import ai.core.llm.domain.EmbeddingRequest;
 import ai.core.llm.domain.EmbeddingResponse;
-import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RerankingRequest;
 import ai.core.llm.domain.RerankingResponse;
-import ai.core.llm.domain.ResponseFormat;
-import ai.core.llm.domain.RoleType;
 import ai.core.llm.providers.LiteLLMProvider;
 import ai.core.llm.streaming.DefaultStreamingCallback;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.server.domain.GatewayModelConfig;
 import ai.core.server.domain.GatewayProviderConfig;
-import ai.core.utils.JsonUtil;
 import core.framework.web.exception.BadRequestException;
 import io.opentelemetry.api.trace.Span;
 import org.slf4j.Logger;
@@ -194,10 +189,25 @@ public class GatewayLLMProvider extends LLMProvider {
             request.model = target.upstreamModel();
         }
         applyReasoningEffort(request, target.modelConfig());
-        applyResponseFormat(request, target.modelConfig());
+        GatewayResponseFormat.apply(request, target.modelConfig());
         applyPreprocess(request);
         applyTemperature(request, target.modelConfig());
-        return upstream.delegateCompletionStream(request, attemptCallback);
+        // a json_schema request may be retried once as json_object; the retry is only safe while
+        // nothing reached the caller, so that case alone pays for the tracking wrapper
+        var schemaRequest = GatewayResponseFormat.isJsonSchema(request);
+        var tracking = schemaRequest ? new GatewayModelFailover.OutputTrackingCallback(attemptCallback, request.isPassthrough()) : null;
+        var callback = tracking == null ? attemptCallback : tracking;
+        try {
+            return upstream.delegateCompletionStream(request, callback);
+        } catch (RuntimeException e) {
+            if (tracking == null || tracking.outputEmitted() || !GatewayResponseFormat.canDowngrade(request, e)) throw e;
+            LOGGER.warn("model rejected json_schema response format, downgrading to json_object and retrying, model={}, error={}",
+                    target.servedModel(), e.getMessage());
+            ResponseFormatRuntimeOverrides.markJsonModeOnly(target.servedModel());
+            if (target.modelConfig() != null) ResponseFormatRuntimeOverrides.markJsonModeOnly(target.modelConfig().modelId);
+            GatewayResponseFormat.downgrade(request);
+            return upstream.delegateCompletionStream(request, callback);
+        }
     }
 
     private List<ResolvedRoute> attempts(CompletionRequest request, ResolvedRoute primary, String endpoint) {
@@ -291,39 +301,12 @@ public class GatewayLLMProvider extends LLMProvider {
         request.setReasoningEffortValue(GatewayReasoningEffort.resolve(effort, modelConfig.reasoningEfforts));
     }
 
-    // JSON-mode models (e.g. DeepSeek) reject response_format type json_schema; downgrade to
-    // json_object and constrain the output via the prompt instead of upstream schema validation
-    private void applyResponseFormat(CompletionRequest request, GatewayModelConfig modelConfig) {
-        if (modelConfig == null || !GatewayModelService.RESPONSE_FORMAT_JSON_OBJECT.equals(modelConfig.responseFormat)) return;
-        if (request.responseFormat == null || !GatewayModelService.RESPONSE_FORMAT_JSON_SCHEMA.equals(request.responseFormat.type)) return;
-        var schema = request.responseFormat.jsonSchema;
-        var schemaJson = schema == null || schema.schema == null ? null : JsonUtil.toJson(schema.schema);
-        request.responseFormat = ResponseFormat.jsonObject();
-        if (schemaJson == null) return;
-        appendSystemInstruction(request, "Return a JSON object that conforms to the following JSON schema:\n" + schemaJson);
-    }
-
     // some deployments only accept the default temperature (e.g. Azure gpt-5/gpt-6 reject any other
     // value on chat completions and responses alike); the model-level value is applied after
     // preprocess so it wins over both the caller's temperature and the provider default
     private void applyTemperature(CompletionRequest request, GatewayModelConfig modelConfig) {
         if (modelConfig == null || modelConfig.temperature == null) return;
         request.temperature = modelConfig.temperature;
-    }
-
-    private void appendSystemInstruction(CompletionRequest request, String instruction) {
-        var systemMessage = request.messages.stream()
-                .filter(message -> message.role == RoleType.SYSTEM)
-                .findFirst();
-        if (systemMessage.isPresent()) {
-            var message = systemMessage.get();
-            // message content is immutable (List.of), replace it with a mutable copy before appending
-            message.content = new ArrayList<>(message.content == null ? List.of() : message.content);
-            message.content.add(Content.of(instruction));
-            return;
-        }
-        request.messages = new ArrayList<>(request.messages);
-        request.messages.addFirst(Message.of(RoleType.SYSTEM, instruction));
     }
 
     private ResolvedRoute resolveRoute(String model, String endpoint) {

@@ -16,6 +16,7 @@ import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Tool;
 import ai.core.llm.domain.ToolType;
 import ai.core.llm.domain.Usage;
+import ai.core.llm.providers.LLMStreamException;
 import ai.core.llm.providers.LiteLLMProvider;
 import ai.core.llm.streaming.DefaultStreamingCallback;
 import ai.core.llm.streaming.StreamingCallback;
@@ -33,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -427,6 +429,56 @@ class GatewayLLMProviderTest {
                 .filter(message -> message.role == RoleType.SYSTEM)
                 .findFirst().orElseThrow().content;
         assertTrue(systemContent.stream().anyMatch(content -> content.text != null && content.text.contains("\"title\":\"DataRecord\"")));
+    }
+
+    @Test
+    void downgradesToJsonObjectWhenUpstreamRejectsJsonSchema() {
+        ResponseFormatRuntimeOverrides.clear();
+        var provider = provider("litellm-1", "litellm", "https://litellm.example.com");
+        var deepseek = model("deepseek-flash", provider.id, "deepseek-v4-flash");
+        var gateway = scriptedGateway(List.of(provider), List.of(deepseek));
+        var calls = new AtomicInteger();
+        gateway.upstream(provider.id).onCall("deepseek-v4-flash", () -> {
+            if (calls.getAndIncrement() == 0) {
+                throw new LLMStreamException("LLM request rejected, statusCode=400, "
+                        + "body={\"error\":{\"message\":\"response_format type is unavailable now\"}}");
+            }
+            return response("ok");
+        });
+
+        var request = request("deepseek-flash");
+        request.responseFormat = ResponseSchemaConverter.fromJsonSchema(SCHEMA_JSON);
+        var response = gateway.completion(request);
+
+        assertEquals("ok", response.choices.getFirst().message.content);
+        var upstream = gateway.upstream(provider.id);
+        assertEquals(List.of("deepseek-v4-flash", "deepseek-v4-flash"), upstream.calledModels);
+        assertEquals(List.of("json_schema", "json_object"), upstream.responseFormatTypes);
+        assertTrue(upstream.systemPrompts.get(1).contains("\"title\":\"DataRecord\""));
+
+        // the rejection is remembered: the next call downgrades before paying it again
+        var next = request("deepseek-flash");
+        next.responseFormat = ResponseSchemaConverter.fromJsonSchema(SCHEMA_JSON);
+        gateway.completion(next);
+        assertEquals(List.of("json_schema", "json_object", "json_object"), upstream.responseFormatTypes);
+        ResponseFormatRuntimeOverrides.clear();
+    }
+
+    @Test
+    void doesNotDowngradeOnInvalidSchemaRejection() {
+        ResponseFormatRuntimeOverrides.clear();
+        var provider = provider("litellm-1", "litellm", "https://litellm.example.com");
+        var deepseek = model("deepseek-flash", provider.id, "deepseek-v4-flash");
+        var gateway = scriptedGateway(List.of(provider), List.of(deepseek));
+        gateway.upstream(provider.id).fail("deepseek-v4-flash", new LLMStreamException(
+                "LLM request rejected, statusCode=400, body={\"error\":{\"message\":\"Invalid schema for response_format 'response': 'required' is required\"}}"));
+
+        var request = request("deepseek-flash");
+        request.responseFormat = ResponseSchemaConverter.fromJsonSchema(SCHEMA_JSON);
+
+        assertThrows(LLMStreamException.class, () -> gateway.completion(request));
+        assertEquals(List.of("deepseek-v4-flash"), gateway.upstream(provider.id).calledModels);
+        ResponseFormatRuntimeOverrides.clear();
     }
 
     @Test
@@ -958,6 +1010,8 @@ class GatewayLLMProviderTest {
     private static final class ScriptedUpstream extends LiteLLMProvider {
         final Map<String, Script> scripts = new LinkedHashMap<>();
         final List<String> calledModels = new ArrayList<>();
+        final List<String> responseFormatTypes = new ArrayList<>();
+        final List<String> systemPrompts = new ArrayList<>();
 
         ScriptedUpstream() {
             super(new LLMProviderConfig(null, null, null), "https://scripted.example.com", "sk-test");
@@ -982,6 +1036,12 @@ class GatewayLLMProviderTest {
         @Override
         public CompletionResponse delegateCompletionStream(CompletionRequest dto, StreamingCallback callback) {
             calledModels.add(dto.model);
+            responseFormatTypes.add(dto.responseFormat == null ? null : dto.responseFormat.type);
+            systemPrompts.add(dto.messages.stream()
+                    .filter(message -> message.role == RoleType.SYSTEM)
+                    .flatMap(message -> message.content.stream())
+                    .map(content -> content.text == null ? "" : content.text)
+                    .reduce("", String::concat));
             var script = scripts.get(dto.model);
             if (script == null) throw new AssertionError("unexpected upstream model: " + dto.model);
             for (var chunk : script.chunks()) {

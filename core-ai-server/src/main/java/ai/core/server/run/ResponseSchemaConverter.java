@@ -5,6 +5,8 @@ import ai.core.llm.domain.ResponseFormat;
 import ai.core.utils.JsonUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 
+import java.util.Map;
+
 /**
  * @author stephen
  */
@@ -20,17 +22,30 @@ public class ResponseSchemaConverter {
         if (!isObjectSchema(jsonSchemaString)) {
             return null;   // tolerate an empty/array/garbage schema instead of failing the whole LLM run
         }
-        JsonSchema schema = JsonUtil.fromJson(new TypeReference<>() { }, jsonSchemaString);
+        // keep the user's schema as a raw JSON tree: the JsonSchema POJO does not model every keyword
+        // (union "type", $defs, patternProperties, ...), and a lossy round trip must never decide what
+        // the model is asked to produce
+        Map<String, Object> schema = JsonUtil.fromJson(new TypeReference<>() { }, jsonSchemaString);
         return fromJsonSchema(schema);
     }
 
-    public static ResponseFormat fromJsonSchema(JsonSchema schema) {
+    public static ResponseFormat fromJsonSchema(Object schema) {
         var format = new ResponseFormat();
         var schemaDef = new ResponseFormat.JsonSchemaDefinition();
-        schemaDef.name = schema.title != null ? schema.title : "response";
+        schemaDef.name = schemaName(schema);
         schemaDef.strict = Boolean.FALSE;
         schemaDef.schema = schema;
         format.jsonSchema = schemaDef;
         return format;
+    }
+
+    private static String schemaName(Object schema) {
+        if (schema instanceof JsonSchema jsonSchema) {
+            return jsonSchema.title != null ? jsonSchema.title : "response";
+        }
+        if (schema instanceof Map<?, ?> map && map.get("title") instanceof String title && !title.isBlank()) {
+            return title;
+        }
+        return "response";
     }
 }

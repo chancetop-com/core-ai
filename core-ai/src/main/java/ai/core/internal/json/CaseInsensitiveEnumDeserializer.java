@@ -23,6 +23,15 @@ public class CaseInsensitiveEnumDeserializer extends JsonDeserializer<Enum> {
     @Override
     @SuppressWarnings("unchecked")
     public Enum deserialize(JsonParser p, DeserializationContext ctxt) throws IOException {
+        // a non-scalar value (e.g. the JSON-Schema union type ["string","null"]) must be consumed
+        // whole: returning without advancing the parser desynchronizes the enclosing bean and
+        // silently corrupts every following field of the document
+        var token = p.currentToken();
+        if (token != null && !token.isScalarValue()) {
+            p.skipChildren();
+            return null;
+        }
+
         var value = p.getValueAsString();
         if (value == null || value.isEmpty()) {
             return null;
