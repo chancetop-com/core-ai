@@ -3960,6 +3960,10 @@ export interface LlmThroughputPoint {
   outputTokens: number;
   cachedTokens: number;
   costUsd: number;
+  callMs: number;
+  ttftMs: number;
+  streamMs: number;
+  thinkMs: number;
 }
 
 export interface LlmModelMetrics {
@@ -3984,6 +3988,10 @@ export interface LlmModelMetrics {
   avgToptMs: number | null;
   p50ToptMs: number | null;
   p95ToptMs: number | null;
+  totalDurationMs: number;
+  totalTtftMs: number;
+  totalStreamMs: number;
+  totalThinkMs: number;
 }
 
 export interface LlmMetrics {

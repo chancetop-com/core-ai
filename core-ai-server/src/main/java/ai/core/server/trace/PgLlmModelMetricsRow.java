@@ -68,4 +68,16 @@ public class PgLlmModelMetricsRow {
 
     @Column(name = "p95_topt_ms")
     public Double p95ToptMs;
+
+    @Column(name = "total_duration_ms")
+    public Long totalDurationMs;
+
+    @Column(name = "total_ttft_ms")
+    public Long totalTtftMs;
+
+    @Column(name = "total_stream_ms")
+    public Long totalStreamMs;
+
+    @Column(name = "total_think_ms")
+    public Long totalThinkMs;
 }

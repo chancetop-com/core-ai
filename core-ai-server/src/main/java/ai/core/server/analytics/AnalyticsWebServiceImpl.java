@@ -151,6 +151,10 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
             pointView.outputTokens = point.outputTokens();
             pointView.cachedTokens = point.cachedTokens();
             pointView.costUsd = point.costUsd();
+            pointView.callMs = point.callMs();
+            pointView.ttftMs = point.ttftMs();
+            pointView.streamMs = point.streamMs();
+            pointView.thinkMs = point.thinkMs();
             return pointView;
         }).toList();
         view.models = metrics.models().stream().map(model -> {
@@ -176,6 +180,10 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
             modelView.avgToptMs = model.avgToptMs();
             modelView.p50ToptMs = model.p50ToptMs();
             modelView.p95ToptMs = model.p95ToptMs();
+            modelView.totalDurationMs = model.totalDurationMs();
+            modelView.totalTtftMs = model.totalTtftMs();
+            modelView.totalStreamMs = model.totalStreamMs();
+            modelView.totalThinkMs = model.totalThinkMs();
             return modelView;
         }).toList();
         return view;

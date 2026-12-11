@@ -14,7 +14,8 @@ import { api, type LlmMetrics, type LlmModelMetrics } from '../../../api/client'
 import { formatCompact } from '../../traces/traceViewModel';
 
 /**
- * LLM operations view: request/token throughput per minute and per-model latency metrics.
+ * LLM operations view: request/token throughput per minute, time spent inside LLM calls
+ * (TTFT / reasoning / answer streaming), and per-model latency metrics.
  * The numbers come from the raw LLM spans (trace retention window), not the billing rollups, so this
  * is live operational health rather than history.
  */
@@ -66,6 +67,9 @@ export default function LlmOps() {
       errors: round(point.errors / bucket),
       inputTpm: round(point.inputTokens / bucket),
       outputTpm: round(point.outputTokens / bucket),
+      waitSec: round(point.ttftMs / bucket / 1000),
+      thinkSec: round(point.thinkMs / bucket / 1000),
+      answerSec: round(Math.max(0, point.streamMs - point.thinkMs) / bucket / 1000),
     })),
     [points, bucket],
   );
@@ -77,11 +81,19 @@ export default function LlmOps() {
     let outputTokens = 0;
     let ttftWeighted = 0;
     let ttftCalls = 0;
+    let callMs = 0;
+    let ttftMs = 0;
+    let streamMs = 0;
+    let thinkMs = 0;
     for (const model of models) {
       calls += model.calls;
       errors += model.errors;
       inputTokens += model.inputTokens;
       outputTokens += model.outputTokens;
+      callMs += model.totalDurationMs;
+      ttftMs += model.totalTtftMs;
+      streamMs += model.totalStreamMs;
+      thinkMs += model.totalThinkMs;
       if (model.avgTtftMs != null && model.callsWithTtft > 0) {
         ttftWeighted += model.avgTtftMs * model.callsWithTtft;
         ttftCalls += model.callsWithTtft;
@@ -94,10 +106,15 @@ export default function LlmOps() {
       outputTokens,
       avgTtftMs: ttftCalls > 0 ? ttftWeighted / ttftCalls : null,
       ttftCalls,
+      callMs,
+      ttftMs,
+      streamMs,
+      thinkMs,
     };
   }, [models]);
 
   const windowMinutes = metrics?.windowMinutes ?? range.minutes;
+  const windowMs = windowMinutes * 60_000;
 
   if (loading) {
     return <p className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading LLM metrics…</p>;
@@ -139,7 +156,7 @@ export default function LlmOps() {
         </button>
       </div>
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard label="Requests" value={formatCompact(totals.calls)}
           hint={`${formatRate(totals.calls / windowMinutes)} req/min avg`} />
         <StatCard label="Tokens" value={formatCompact(totals.inputTokens + totals.outputTokens)}
@@ -148,6 +165,10 @@ export default function LlmOps() {
           hint={`${formatCompact(totals.errors)} failed calls`} />
         <StatCard label="Avg TTFT" value={totals.avgTtftMs != null ? formatMs(totals.avgTtftMs) : '—'}
           hint={totals.ttftCalls > 0 ? `${formatCompact(totals.ttftCalls)} measured calls` : 'not measured in this window yet'} />
+        <StatCard label="LLM time" value={formatTimeSpent(totals.callMs)}
+          hint={`${formatShare(totals.callMs, windowMs)} of window wall time · ${formatPerCall(totals.callMs, totals.calls)} avg/call`} />
+        <StatCard label="Streaming time" value={formatTimeSpent(totals.streamMs)}
+          hint={`reasoning ${formatTimeSpent(totals.thinkMs)} · answer ${formatTimeSpent(Math.max(0, totals.streamMs - totals.thinkMs))}`} />
       </section>
 
       {points.length === 0 ? (
@@ -179,6 +200,19 @@ export default function LlmOps() {
               <Line type="monotone" dataKey="outputTpm" name="output tok/min" stroke="#22c55e" dot={false} />
             </LineChart>
           </ChartCard>
+
+          <ChartCard title="LLM time per minute" hint="call-seconds per minute, split into waiting for the first token, reasoning and answer streaming">
+            <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={formatAxis} />
+              <Tooltip formatter={(value) => `${typeof value === 'number' ? value : Number(value)}s`} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Line type="monotone" dataKey="waitSec" name="wait (TTFT)" stroke="#f59e0b" dot={false} />
+              <Line type="monotone" dataKey="thinkSec" name="reasoning" stroke="#8b5cf6" dot={false} />
+              <Line type="monotone" dataKey="answerSec" name="answer stream" stroke="#22c55e" dot={false} />
+            </LineChart>
+          </ChartCard>
         </div>
       )}
 
@@ -188,6 +222,7 @@ export default function LlmOps() {
           <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
             TTFT is measured from the provider request to the first content/reasoning token; Out tok/s and TOPT are the median
             answer speed and its per-token time (reasoning tokens and thinking time excluded, answer windows under 200 ms ignored).
+            Time is the full request-to-last-token span; hover it for the wait/reasoning/answer split.
             Hover a value for the weighted average and p95.
           </p>
         </div>
@@ -202,6 +237,7 @@ export default function LlmOps() {
                 <Th label="TTFT p95" />
                 <Th label="Latency p50" />
                 <Th label="Latency p95" />
+                <Th label="Time" />
                 <Th label="Out tok/s" />
                 <Th label="TOPT ms/tok" />
                 <Th label="In / Out tokens" />
@@ -222,6 +258,14 @@ export default function LlmOps() {
                   <Td>{formatModelTtft(model, model.p95TtftMs)}</Td>
                   <Td>{formatMsOrDash(model.p50DurationMs)}</Td>
                   <Td>{formatMsOrDash(model.p95DurationMs)}</Td>
+                  <Td>
+                    <span title={timeBreakdownTitle(model)}>{formatTimeSpent(model.totalDurationMs)}</span>
+                    {totals.callMs > 0 && (
+                      <span className="text-xs ml-1" style={{ color: 'var(--color-text-tertiary)' }}>
+                        {((model.totalDurationMs / totals.callMs) * 100).toFixed(0)}%
+                      </span>
+                    )}
+                  </Td>
                   <Td><span title={outputSpeedTitle(model)}>{formatTps(model.p50OutputTokensPerSecond)}</span></Td>
                   <Td><span title={toptTitle(model)}>{formatTopt(model.p50ToptMs)}</span></Td>
                   <Td>{formatCompact(model.inputTokens)} / {formatCompact(model.outputTokens)}</Td>
@@ -230,7 +274,7 @@ export default function LlmOps() {
               ))}
               {models.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+                  <td colSpan={12} className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-secondary)' }}>
                     No LLM calls recorded in this window.
                   </td>
                 </tr>
@@ -321,6 +365,35 @@ function toptTitle(model: LlmModelMetrics) {
 function formatMs(value: number) {
   if (value < 1000) return `${Math.round(value)} ms`;
   return `${(value / 1000).toFixed(1)} s`;
+}
+
+function formatTimeSpent(ms: number) {
+  if (!Number.isFinite(ms) || ms <= 0) return '0';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
+  const minutes = seconds / 60;
+  if (minutes < 60) return `${minutes.toFixed(minutes < 10 ? 1 : 0)} m`;
+  const hours = minutes / 60;
+  if (hours < 24) return `${hours.toFixed(hours < 10 ? 1 : 0)} h`;
+  return `${(hours / 24).toFixed(1)} d`;
+}
+
+function formatShare(part: number, whole: number) {
+  if (!Number.isFinite(part) || !Number.isFinite(whole) || whole <= 0) return '—';
+  return `${((part / whole) * 100).toFixed(1)}%`;
+}
+
+function formatPerCall(totalMs: number, calls: number) {
+  if (!calls) return '—';
+  return formatMs(totalMs / calls);
+}
+
+function timeBreakdownTitle(model: LlmModelMetrics) {
+  return `total ${formatTimeSpent(model.totalDurationMs)}`
+    + ` · wait ${formatTimeSpent(model.totalTtftMs)}`
+    + ` · reasoning ${formatTimeSpent(model.totalThinkMs)}`
+    + ` · answer ${formatTimeSpent(Math.max(0, model.totalStreamMs - model.totalThinkMs))}`;
 }
 
 function formatRate(value: number) {

@@ -32,4 +32,12 @@ public class LlmModelMetricsRow {
     public Double avgToptMs;
     public Double p50ToptMs;
     public Double p95ToptMs;
+    /** Total time inside this model's calls over the window. */
+    public Long totalDurationMs;
+    /** Total time to first token over the same calls. */
+    public Long totalTtftMs;
+    /** Total time after the first token (reasoning, tool-call JSON and answer streaming). */
+    public Long totalStreamMs;
+    /** The part of {@link #totalStreamMs} spent reasoning before the first answer content token. */
+    public Long totalThinkMs;
 }

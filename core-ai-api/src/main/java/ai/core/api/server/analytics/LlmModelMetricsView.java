@@ -78,5 +78,21 @@ public class LlmModelMetricsView {
 
     @Property(name = "p95ToptMs")
     public Double p95ToptMs;
+
+    /** Total time inside this model's calls over the window. */
+    @Property(name = "totalDurationMs")
+    public Long totalDurationMs;
+
+    /** Total time to first token over the same calls. */
+    @Property(name = "totalTtftMs")
+    public Long totalTtftMs;
+
+    /** Total time after the first token (reasoning, tool-call JSON and answer streaming). */
+    @Property(name = "totalStreamMs")
+    public Long totalStreamMs;
+
+    /** The part of {@code totalStreamMs} spent reasoning before the first answer content token. */
+    @Property(name = "totalThinkMs")
+    public Long totalThinkMs;
 }
 

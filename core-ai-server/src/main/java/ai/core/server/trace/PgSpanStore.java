@@ -147,6 +147,10 @@ public class PgSpanStore implements SpanStore {
         value.avgToptMs = row.avgToptMs;
         value.p50ToptMs = row.p50ToptMs;
         value.p95ToptMs = row.p95ToptMs;
+        value.totalDurationMs = row.totalDurationMs;
+        value.totalTtftMs = row.totalTtftMs;
+        value.totalStreamMs = row.totalStreamMs;
+        value.totalThinkMs = row.totalThinkMs;
         return value;
     }
 
@@ -301,6 +305,12 @@ public class PgSpanStore implements SpanStore {
             + ", COALESCE(SUM(output_tokens), 0)::bigint AS output_tokens"
             + ", COALESCE(SUM(cached_tokens), 0)::bigint AS cached_tokens"
             + ", COALESCE(SUM(cost_usd), 0) AS cost_usd"
+            // time spent inside the calls: the full request-to-last-token window, split into the wait for
+            // the first token and everything after it (reasoning, tool-call JSON, answer streaming)
+            + ", COALESCE(SUM(duration_ms), 0)::bigint AS call_ms"
+            + ", COALESCE(SUM(ttft_ms), 0)::bigint AS ttft_ms"
+            + ", COALESCE(SUM(CASE WHEN ttft_ms IS NOT NULL THEN GREATEST(duration_ms - ttft_ms, 0) ELSE duration_ms END), 0)::bigint AS stream_ms"
+            + ", COALESCE(SUM(CASE WHEN first_content_ms IS NOT NULL AND ttft_ms IS NOT NULL THEN GREATEST(first_content_ms - ttft_ms, 0) END), 0)::bigint AS think_ms"
             + " FROM " + TABLE + " WHERE type = ? AND started_at >= ? AND started_at < ?"
             + " GROUP BY 1 ORDER BY 1";
         return database.select(sql, PgLlmThroughputRow.class,
@@ -314,6 +324,10 @@ public class PgSpanStore implements SpanStore {
                 value.outputTokens = row.outputTokens;
                 value.cachedTokens = row.cachedTokens;
                 value.costUsd = row.costUsd;
+                value.callMs = row.callMs;
+                value.ttftMs = row.ttftMs;
+                value.streamMs = row.streamMs;
+                value.thinkMs = row.thinkMs;
                 return value;
             }).toList();
     }
@@ -354,6 +368,11 @@ public class PgSpanStore implements SpanStore {
             + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p50_topt_ms"
             + ", percentile_disc(0.95) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN "
             + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p95_topt_ms"
+            // time spent inside this model's calls, split the same way as the throughput points
+            + ", COALESCE(SUM(duration_ms), 0)::bigint AS total_duration_ms"
+            + ", COALESCE(SUM(ttft_ms), 0)::bigint AS total_ttft_ms"
+            + ", COALESCE(SUM(CASE WHEN ttft_ms IS NOT NULL THEN GREATEST(duration_ms - ttft_ms, 0) ELSE duration_ms END), 0)::bigint AS total_stream_ms"
+            + ", COALESCE(SUM(CASE WHEN first_content_ms IS NOT NULL AND ttft_ms IS NOT NULL THEN GREATEST(first_content_ms - ttft_ms, 0) END), 0)::bigint AS total_think_ms"
             + " FROM " + TABLE + " WHERE type = ? AND started_at >= ? AND started_at < ?"
             + " GROUP BY 1 ORDER BY calls DESC";
         return database.select(sql, PgLlmModelMetricsRow.class,

@@ -170,7 +170,7 @@ export default function Dashboard() {
           <div>
             <h1 className="text-2xl font-semibold">LLM Operations</h1>
             <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Requests and tokens per minute, plus per-model TTFT, latency and error metrics from the live LLM spans
+              Requests and tokens per minute, time spent inside LLM calls, plus per-model TTFT, latency and error metrics from the live LLM spans
             </p>
           </div>
           {viewSwitch}

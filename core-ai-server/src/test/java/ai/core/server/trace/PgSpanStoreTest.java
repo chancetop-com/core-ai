@@ -206,15 +206,22 @@ class PgSpanStoreTest {
         first.outputTokens = 50L;
         first.cachedTokens = 40L;
         first.costUsd = 0.5;
+        first.ttftMs = 200L;
+        first.firstContentMs = 500L;
+        first.durationMs = 1200L;
         var second = span("s2", "t1", "l2", SpanType.LLM, base.plusSeconds(70));
         second.inputTokens = 200L;
         second.outputTokens = 60L;
         second.cachedTokens = null;
         second.costUsd = null;
+        second.ttftMs = null;
+        second.durationMs = 800L;
         var failed = span("s3", "t2", "l3", SpanType.LLM, base.plusSeconds(80));
         failed.status = SpanStatus.ERROR;
         failed.inputTokens = 10L;
         failed.outputTokens = 5L;
+        failed.ttftMs = 100L;
+        failed.durationMs = 300L;
         store.insert(first);
         store.insert(second);
         store.insert(failed);
@@ -229,10 +236,18 @@ class PgSpanStoreTest {
         assertEquals(50L, points.getFirst().outputTokens);
         assertEquals(40L, points.getFirst().cachedTokens);
         assertEquals(0.5, points.getFirst().costUsd, 1e-9);
+        assertEquals(1200L, points.getFirst().callMs);
+        assertEquals(200L, points.getFirst().ttftMs);
+        assertEquals(1000L, points.getFirst().streamMs);
+        assertEquals(300L, points.getFirst().thinkMs);
         assertEquals(2L, points.get(1).calls);
         assertEquals(1L, points.get(1).errors);
         assertEquals(210L, points.get(1).inputTokens);
         assertEquals(0L, points.get(1).cachedTokens);
+        assertEquals(1100L, points.get(1).callMs);
+        assertEquals(100L, points.get(1).ttftMs);
+        assertEquals(1000L, points.get(1).streamMs);
+        assertEquals(0L, points.get(1).thinkMs);
     }
 
     @Test
@@ -261,6 +276,10 @@ class PgSpanStoreTest {
         assertEquals(6000.0 / 270.0, m1.avgToptMs, 0.01);
         assertEquals(20.0, m1.p50ToptMs, 0.01);
         assertEquals(100.0, m1.p95ToptMs, 0.01);
+        assertEquals(8500L, m1.totalDurationMs);
+        assertEquals(1600L, m1.totalTtftMs);
+        assertEquals(6900L, m1.totalStreamMs);
+        assertEquals(300L, m1.totalThinkMs);
         assertEquals("m2", models.get(1).model);
         assertEquals(1L, models.get(1).calls);
         assertEquals(0L, models.get(1).callsWithTtft);
@@ -268,6 +287,10 @@ class PgSpanStoreTest {
         assertNull(models.get(1).p50TtftMs);
         assertNull(models.get(1).p50OutputTokensPerSecond);
         assertNull(models.get(1).p50ToptMs);
+        assertEquals(30L, models.get(1).totalDurationMs);
+        assertEquals(0L, models.get(1).totalTtftMs);
+        assertEquals(30L, models.get(1).totalStreamMs);
+        assertEquals(0L, models.get(1).totalThinkMs);
     }
 
     private void insertModelMetricFixtures(PgSpanStore store, ZonedDateTime base) {

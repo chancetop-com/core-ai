@@ -82,7 +82,11 @@ public final class AnalyticsModels {
         long inputTokens,
         long outputTokens,
         long cachedTokens,
-        double costUsd
+        double costUsd,
+        long callMs,
+        long ttftMs,
+        long streamMs,
+        long thinkMs
     ) {
     }
 
@@ -107,7 +111,11 @@ public final class AnalyticsModels {
         long callsWithDecode,
         Double avgToptMs,
         Double p50ToptMs,
-        Double p95ToptMs
+        Double p95ToptMs,
+        long totalDurationMs,
+        long totalTtftMs,
+        long totalStreamMs,
+        long totalThinkMs
     ) {
     }
 

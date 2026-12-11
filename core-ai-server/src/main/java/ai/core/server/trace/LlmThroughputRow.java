@@ -15,4 +15,12 @@ public class LlmThroughputRow {
     public Long outputTokens;
     public Long cachedTokens;
     public Double costUsd;
+    /** Total time inside LLM calls: request issued to last streamed token. */
+    public Long callMs;
+    /** Time to first token over the same calls; the part of {@link #callMs} a user waits before any output. */
+    public Long ttftMs;
+    /** Time after the first token (reasoning, tool-call JSON and answer streaming). */
+    public Long streamMs;
+    /** The part of {@link #streamMs} spent reasoning before the first answer content token. */
+    public Long thinkMs;
 }

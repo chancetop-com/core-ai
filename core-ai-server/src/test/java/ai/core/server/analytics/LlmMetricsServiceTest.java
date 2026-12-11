@@ -70,6 +70,10 @@ class LlmMetricsServiceTest {
         row.outputTokens = null;
         row.cachedTokens = null;
         row.costUsd = null;
+        row.callMs = 3000L;
+        row.ttftMs = 1000L;
+        row.streamMs = 2000L;
+        row.thinkMs = 500L;
         when(spanStore.llmThroughput(any(), any(), anyInt())).thenReturn(List.of(row));
 
         var metrics = service.metrics(60, 1);
@@ -81,6 +85,10 @@ class LlmMetricsServiceTest {
         assertEquals(1000L, point.inputTokens());
         assertEquals(0L, point.outputTokens());
         assertEquals(0.0, point.costUsd(), 1e-9);
+        assertEquals(3000L, point.callMs());
+        assertEquals(1000L, point.ttftMs());
+        assertEquals(2000L, point.streamMs());
+        assertEquals(500L, point.thinkMs());
     }
 
     @Test
@@ -107,6 +115,10 @@ class LlmMetricsServiceTest {
         row.avgToptMs = 22.2;
         row.p50ToptMs = 20.0;
         row.p95ToptMs = 100.5;
+        row.totalDurationMs = 23450L;
+        row.totalTtftMs = 8000L;
+        row.totalStreamMs = 15450L;
+        row.totalThinkMs = 4000L;
         when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(row));
 
         var metrics = service.metrics(60, 1);
@@ -126,6 +138,10 @@ class LlmMetricsServiceTest {
         assertEquals(100.5, model.p95ToptMs());
         assertEquals(8L, model.callsWithTtft());
         assertEquals(7L, model.callsWithDecode());
+        assertEquals(23450L, model.totalDurationMs());
+        assertEquals(8000L, model.totalTtftMs());
+        assertEquals(15450L, model.totalStreamMs());
+        assertEquals(4000L, model.totalThinkMs());
     }
 
     @Test

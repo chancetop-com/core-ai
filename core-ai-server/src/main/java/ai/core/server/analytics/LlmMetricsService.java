@@ -11,8 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * LLM operations metrics for the admin dashboard: call/token throughput per time bucket (RPM/TPM) and
- * per-model latency, TTFT and error metrics.
+ * LLM operations metrics for the admin dashboard: call/token throughput per time bucket (RPM/TPM),
+ * time spent inside LLM calls (TTFT / reasoning / answer streaming), and per-model latency, TTFT and
+ * error metrics.
  * <p>
  * The source is the raw LLM spans, not the daily rollups: the rollups are day-granular and carry no
  * latency, and this view is about what the fleet is doing minute to minute. Spans are removed by the
@@ -64,7 +65,8 @@ public class LlmMetricsService {
                 row.bucketStart != null ? row.bucketStart.toInstant().toString() : "",
                 value(row.calls), value(row.errors),
                 value(row.inputTokens), value(row.outputTokens), value(row.cachedTokens),
-                value(row.costUsd)));
+                value(row.costUsd),
+                value(row.callMs), value(row.ttftMs), value(row.streamMs), value(row.thinkMs)));
         }
         return points;
     }
@@ -78,7 +80,8 @@ public class LlmMetricsService {
                 round(row.avgTtftMs), round(row.p50TtftMs), round(row.p95TtftMs),
                 round(row.avgDurationMs), round(row.p50DurationMs), round(row.p95DurationMs),
                 row.avgOutputTokensPerSecond, row.p50OutputTokensPerSecond, row.p95OutputTokensPerSecond,
-                value(row.callsWithDecode), row.avgToptMs, row.p50ToptMs, row.p95ToptMs));
+                value(row.callsWithDecode), row.avgToptMs, row.p50ToptMs, row.p95ToptMs,
+                value(row.totalDurationMs), value(row.totalTtftMs), value(row.totalStreamMs), value(row.totalThinkMs)));
         }
         return models;
     }

@@ -28,4 +28,16 @@ public class PgLlmThroughputRow {
 
     @Column(name = "cost_usd")
     public Double costUsd;
+
+    @Column(name = "call_ms")
+    public Long callMs;
+
+    @Column(name = "ttft_ms")
+    public Long ttftMs;
+
+    @Column(name = "stream_ms")
+    public Long streamMs;
+
+    @Column(name = "think_ms")
+    public Long thinkMs;
 }
