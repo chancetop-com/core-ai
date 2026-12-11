@@ -8,6 +8,7 @@ import ai.core.decision.DecisionModelHint;
 import ai.core.decision.DecisionOptions;
 import ai.core.decision.DecisionProvider;
 import ai.core.decision.DecisionQuestion;
+import ai.core.decision.DecisionQuestionParser;
 import ai.core.decision.DecisionRequest;
 import ai.core.decision.DecisionResponse;
 import ai.core.decision.DecisionType;
@@ -249,96 +250,7 @@ public final class DecideTool extends ToolCall {
     }
 
     private List<DecisionQuestion> questions(String json) {
-        if (Strings.isBlank(json)) throw new IllegalArgumentException("questions is required");
-        Object parsed;
-        try {
-            parsed = JsonUtil.fromJson(Object.class, json);
-        } catch (RuntimeException e) {
-            throw new IllegalArgumentException("questions must be valid JSON: " + e.getMessage(), e);
-        }
-        var questions = new ArrayList<DecisionQuestion>();
-        if (parsed instanceof List<?> list) {
-            for (var item : list) {
-                if (!(item instanceof Map<?, ?> map)) throw new IllegalArgumentException("each question must be an object");
-                questions.add(question(string(map.get("name")), map));
-            }
-        } else if (parsed instanceof Map<?, ?> map) {
-            for (var entry : map.entrySet()) {
-                if (!(entry.getValue() instanceof Map<?, ?> item)) {
-                    throw new IllegalArgumentException("question '" + entry.getKey() + "' must be an object");
-                }
-                questions.add(question(String.valueOf(entry.getKey()), item));
-            }
-        } else {
-            throw new IllegalArgumentException("questions must be a JSON array or object");
-        }
-        if (questions.isEmpty()) throw new IllegalArgumentException("questions is required");
-        return questions;
-    }
-
-    private DecisionQuestion question(String name, Map<?, ?> value) {
-        if (Strings.isBlank(name)) throw new IllegalArgumentException("question name is required");
-        var type = DecisionType.from(string(value.get("type")));
-        if (type == null) throw new IllegalArgumentException("unsupported question type for '" + name + "': " + value.get("type"));
-        var instructions = string(value.get("instructions"));
-        var criteria = value.get("criteria");
-        if (type == DecisionType.SCORE) {
-            var levels = levels(criteria);
-            return new DecisionQuestion(name, type, instructions, null, levels);
-        }
-        if (type == DecisionType.NOUL && criteria == null) {
-            return new DecisionQuestion(name, type, instructions, null, null);
-        }
-        var options = options(criteria);
-        return new DecisionQuestion(name, type, instructions, options, null);
-    }
-
-    private List<String> levels(Object value) {
-        var parsed = parseEmbeddedJson(value);
-        if (!(parsed instanceof List<?> list)) {
-            throw new IllegalArgumentException("score criteria must be an ordered JSON array of levels");
-        }
-        var levels = new ArrayList<String>(list.size());
-        for (var level : list) {
-            if (level instanceof Map<?, ?> map && map.get("label") != null) {
-                levels.add(String.valueOf(map.get("label")));
-            } else if (level != null) {
-                levels.add(level instanceof String text ? text : JsonUtil.toJson(level));
-            }
-        }
-        if (levels.isEmpty()) throw new IllegalArgumentException("score criteria must contain at least one level");
-        return levels;
-    }
-
-    private Map<String, String> options(Object value) {
-        var parsed = parseEmbeddedJson(value);
-        if (!(parsed instanceof Map<?, ?> map) || map.isEmpty()) {
-            throw new IllegalArgumentException("noul/choice criteria must be a JSON object of label -> description");
-        }
-        var options = new LinkedHashMap<String, String>();
-        for (var entry : map.entrySet()) {
-            var option = String.valueOf(entry.getKey());
-            var description = entry.getValue() == null ? null : String.valueOf(entry.getValue());
-            options.put(option, description);
-        }
-        return options;
-    }
-
-    private Object parseEmbeddedJson(Object value) {
-        if (!(value instanceof String text)) return value;
-        var trimmed = text.trim();
-        if (!(trimmed.startsWith("{") && trimmed.endsWith("}") || trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-            return value;
-        }
-        try {
-            return JsonUtil.fromJson(Object.class, trimmed);
-        } catch (RuntimeException e) {
-            throw new IllegalArgumentException("criteria is not valid JSON: " + e.getMessage(), e);
-        }
-    }
-
-    private String string(Object value) {
-        return value instanceof String text ? text : null;
+        return DecisionQuestionParser.parse(json);
     }
 
     private String render(DecisionResponse response) {

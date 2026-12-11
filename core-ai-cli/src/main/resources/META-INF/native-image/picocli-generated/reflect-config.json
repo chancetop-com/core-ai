@@ -360,6 +360,24 @@
     "allDeclaredFields": true
   },
   {
+    "name": "ai.core.cli.hub.decision.DecisionCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.decision.DecisionAskCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
+    "name": "ai.core.cli.hub.decision.DecisionServeCommand",
+    "allDeclaredConstructors": true,
+    "allDeclaredMethods": true,
+    "allDeclaredFields": true
+  },
+  {
     "name": "ai.core.cli.hub.catalog.CatalogCommand",
     "allDeclaredConstructors": true,
     "allDeclaredMethods": true,

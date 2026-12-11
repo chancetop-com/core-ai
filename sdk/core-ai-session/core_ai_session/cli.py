@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, Sequence, U
 
 from .dataset_ops import SESSION_ID_ENV
 from .datasets import AsyncDatasetNamespace
+from .decision import DecisionClient, DecisionResult
 from .errors import CoreAiSessionError, NotBoundError, ToolError, ToolNotFoundError
 from .models import Catalog, SessionInfo, Task, ToolDetail, ToolResult, ToolSummary
 from .tree import (
@@ -324,6 +325,7 @@ class CliSession(_SessionBase):
         self._record_dir = (record or os.environ.get(RECORD_ENV) or "").strip()
         self._record_lock = threading.Lock()
         self._record_index = 0
+        self._decision: Optional[DecisionClient] = None
         _warn_local_mode(self.cli)
 
     # ---------- subprocess ----------
@@ -1001,8 +1003,23 @@ class CliSession(_SessionBase):
         merged.update(kwargs)
         return self._invoke_node(None, entry, merged)
 
+    # ---------- decision ----------
+
+    def decide(self, *, state: str, questions: Any, model: Optional[str] = None,
+               timeout: Optional[float] = None) -> DecisionResult:
+        """One decision from this machine's model pool, on a serve process reused across calls.
+
+        Local-only, like the rest of this transport: a sandbox has no ``core-ai-cli`` binary, so
+        `decide` there raises `CoreAiSessionError` instead of pretending to answer.
+        """
+        if self._decision is None:
+            self._decision = DecisionClient(self)
+        return self._decision.decide(state=state, questions=questions, model=model, timeout=timeout)
+
     def close(self) -> None:
-        return None  # one subprocess per call: nothing is held open
+        if self._decision is not None:
+            self._decision.close()
+        return None  # one subprocess per call, except the decision serve process closed above
 
     def __enter__(self) -> "CliSession":
         return self
