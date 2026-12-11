@@ -1,9 +1,12 @@
 ---
 name: browser-use
-description: "Direct browser control via CDP for web interaction: automation, scraping, testing, screenshots, and site/app work. Includes anti-bot handling (silent mode, tab-loss recovery) for sites that fight automation."
+description: "Direct browser control via CDP for web interaction: automation, scraping, testing, screenshots, and site/app work. Includes anti-bot handling (silent mode, tab-loss recovery) for sites that fight automation. Use when the user asks to click, type, navigate, or inspect a live page; not for plain HTTP fetches of public data."
 homepage: https://browser-use.com
 metadata:
   {
+    "version": "1.1.0",
+    "author": "core-ai-team",
+    "tags": "browser,automation,cdp",
     "openclaw":
       {
         "requires": { "bins": ["browser-use"] },
