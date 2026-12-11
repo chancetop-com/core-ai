@@ -466,6 +466,7 @@ P-01/P-02/P-03 已于 2026-12-10 以**只读静态页 + dev 网关**完成（结
 | **P-03** | **纯文本候选选择准确率、弃权识别率与门控阈值校准** | 采集 30–50 个真实页面快照（覆盖后台菜单、同名多行表格、弹窗、跨中英文意图、以及 10 例「目标不在视口内」负例），离线回放测 `decision-1` 与 `gemini-decision-1` 的 Top-1 准确率、负例弃权率与误放行率。 | • **Go**：在校准阈值下，正例一次命中放行率 `p_hit >= 65%`，且负例/同名无上下文歧义例的**误点率（False-Positive Click）`<= 3%`**。<br>• **No-Go 止损**：若调优 `state` 格式与阈值后，正例有效放行率仍 **`< 50%`** 或在保证误点率 `<= 5%` 下放行率不足 `50%`，则文本决策模型不胜任 UI Grounding，**不应上线该功能**。<br>• **实测（2026-12-10，合成 40 候选 + 真实 HN 静态页）**：正例 **8/8 命中**（p=0.50–1.00），负例 **4/4 正确弃权**；去掉 `NONE_VISIBLE` 后「注销当前账户」→ 选中 `登录` 链接 **p=0.985**（闭合集强迫选型的高置信度危险误点）⇒ `NONE_VISIBLE` 是承重件。`intent_match` 在自包含问法下校准健康（明确命中 0.999 / 复合措辞 0.622 / 不存在 0.005–0.119）。真实复杂站点、跨域 iframe 与 Shadow DOM 仍未测。 |
 | **P-04** | **（仅 P1 前置）`gemini-decision-1` 对稀疏 SoM 截图的准确率与传输总耗时** | 对 P-03 中纯文本弃权的纯图标/视觉样本（15–20 例），绘制框外角标 JPEG（≤200 KB）在集群内测 `gemini-decision-1` 准确率及端到端墙钟。 | • **No-Go 止损（决定做不做 P1）**：若稀疏 SoM 图片路径端到端墙钟 `p50 > 3,000 ms` 或相对纯文本无 `>= 25%` 的弃权样本挽回率，则**直接砍掉 P1 像素路径**（固化 P1-C：纯视觉一律回落主多模态模型）。 |
 | **P-05** | **主模型单次点击基线（墙钟 / Turn 数 / Token）** | 选取 10 个固定多步网页交互子任务（共约 30 次点击），在关闭 `browser_click` 下记录当前默认主模型的每点击平均 Chat Turn 数、每点击墙钟 p50/p95 与累计输入 Token 数。 | 作为 §9.2 端到端 A/B 回归验收的权威分母基线（不凭感觉报加速比）。 |
+| **P-06** | **纯 SKILL.md 谓词脚本 vs 决策模型路径的对照实验** | 6 个本地静态页、13 个任务（9 正例：表格行消歧 / 导航 / 纯图标 / 跨语言；4 负例/歧义：目标不存在 / 同名双卡片）。Arm A 由 `deepseek-flash` 盲写单脚本；Arm B 用固定枚举 + `decision ask` + 五重门控。 | • **实测（2026-12-11）**：Arm A **13/13**（100%），Arm B **13/13**（100%）；Arm A 脚本执行 p50 **726 ms**，Arm B 端到端 p50 **2430 ms**（阶段 p50：prep 965 / decision 1082 / click 573，中位数不可加）。决策模型无准确率优势、多约 1.1 s 决策延迟 ⇒ 按预注册规则（≥85% 不建工具）**不建 `browser_click`**，只合入 SKILL.md 段落。详见 `docs/cn/experiment-browser-click-skill-vs-decision.md`。 |
 
 ---
 
@@ -590,6 +591,7 @@ P-01/P-02/P-03 已于 2026-12-10 以**只读静态页 + dev 网关**完成（结
 3. **网关 `decision-1` 与 `gemini-decision-1` 在 20–50 候选 `CHOICE + NOUL` 载荷下的客户端 p50/p95 延迟**：已由 §8 探针 **P-02** 实测——20/40/60 候选 p50 ≈ 1.0–1.1s，但其中 ≈600ms 是新建连接的 TLS 握手；复用热连接后 p50 ≈ 429ms、服务端 `duration_ms` ≈ 177ms。dev 网关无 `gemini-decision-1`，双模型对照仍未做。
 4. **两款决策模型在真实复杂网页（特别是非标准 ARIA 中文站点）上的 Top-1 准确率与最优门控阈值**：§8 探针 **P-03** 已用合成集（40 候选，含 10 个同名「删除」行按钮）+ 真实 HN 静态页初步校准（正例 8/8 命中、负例 4/4 弃权，`NONE_VISIBLE` 为承重件），阈值 `0.65 / 0.20 / 0.70` 在自包含 `NOUL` 问法下成立；真实复杂站点数据集仍需扩充。
 5. **UAT / Prod 当前是否已开启 `decisionMultimodalEnabled` 及存储桶白名单配置**：据内部记忆页记录，2026-12-09 dev 多模态 E2E 验证后已回滚关闭开关，UAT 当时仍为 `2.0.464`；这不影响 P0 纯文本方案，但构成 P1 像素路径的前置运维核查项。
+6. **纯 SKILL.md 路径的首轮成功率**：已由 §8 探针 **P-06** 实测（6 页 13 题，Arm A 13/13、Arm B 13/13）；真实站点现场验证仍未做，且 Shadow DOM / 跨域 iframe / 虚拟列表未覆盖。
 
 ---
 
@@ -599,12 +601,14 @@ P-01/P-02/P-03 已于 2026-12-10 以**只读静态页 + dev 网关**完成（结
 
 | 编号 | 需要拍板的决策问题 | 候选选项 | 设计方推荐值与理由 |
 |---|---|---|---|
-| **D1** | **实现落点与工具形态**：新增独立 Java 复合工具 `browser_click` 还是改 `SKILL.md` / `agent_helpers.py` 让 Python 直调网关？ | • **选项 A（推荐）**：在 `core-ai-cli` 新增 Java 工具 `browser_click`（CLI / Desktop / ACP 共享），`SKILL.md` 仅补 5 行路由指引；P0 服务端零改动<br>• **选项 B**：不加 Java 工具，在 Python `agent_helpers.py` 里读 `auth.json` 直连网关 `/api/gateway/v1/decisions`<br>• **选项 C**：在 `core-ai-server` 新增专用 `/api/gateway/v1/browser/decide-click` 端点 | **推荐 A**：彻底隔离 `api_key` 凭据（不进 Python 与 PostHog 遥测范围）、天然全端共享、具备完整 OTel Span 观测与 `browser_click(<domain>)` 按域审批体验，且服务端零耦合。 |
+| **D1** | **实现落点与工具形态**：新增独立 Java 复合工具 `browser_click` 还是改 `SKILL.md` / `agent_helpers.py` 让 Python 直调网关？ | • **选项 A**：在 `core-ai-cli` 新增 Java 工具 `browser_click`（CLI / Desktop / ACP 共享），`SKILL.md` 仅补 5 行路由指引；P0 服务端零改动<br>• **选项 B**：不加 Java 工具，在 Python `agent_helpers.py` 里读 `auth.json` 直连网关 `/api/gateway/v1/decisions`<br>• **选项 C**：在 `core-ai-server` 新增专用 `/api/gateway/v1/browser/decide-click` 端点<br>• **选项 D（P-06 后推荐）**：只改 `SKILL.md`（谓词模板 + 唯一断言 + 高危规则），不新增任何工具 | **实验后推荐 D**：P-06 实测纯 SKILL.md 路径 13/13（100%），与决策模型路径持平且执行更快（726 ms vs 2430 ms）；A 的价值仅在真实站点出现「Arm A 失败而 Arm B 成功」的残余场景时才成立，目前无证据。若后续现场验证出现该场景，再回到 A。 |
 | **D2** | **P0 范围与像素路径分期（含是否修订 ADR-02）**：P0 是否严格限定纯文本，以及 P1 像素兜底（若需要）采用哪种图片传输路线？ | • **选项 A（推荐）**：**P0 仅做纯文本（AX + DOM 几何/属性/上下文富化）**；纯视觉/Canvas 场景在 P0 零副作用回落主多模态模型。待 P0 上线跑完探针 P-04 后，P1 再优先走「私有容器 5 分钟短期签名 HTTPS URI」（**不推翻 ADR-02**）<br>• **选项 B**：现在就批准局部修订 `design-decision-multimodal-input.md` ADR-02（D1=A），允许网关对单张 `<= 256 KB` 图片放开 inline base64（`DecideTool` 仍禁），P0/P1 一步到位做稀疏 SoM 截图决策<br>• **选项 C**：永久只做纯文本决策，不做任何截图进决策模型的路径（P1-C） | **推荐 A（或更克制的 C）**：富化后的 AX + DOM 已能覆盖绝大多数标准 Web 点击且同时兼容更便宜快速的 `decision-1`；在未拿到探针 P-03/P-04 真实弃权率前，无需急于推翻昨天刚拍板的 ADR-02 或引入对象存储上传 RTT。 |
 | **D3** | **高危不可逆点击（删除 / 支付 / 下单 / 转账 / 授权）的默认安全策略** | • **选项 A（推荐）**：默认 `allow_high_risk=false` 硬拦截——识别到高危副作用按钮时**绝不自动点击**，返回目标坐标与 `HIGH_RISK_CONFIRM_REQUIRED`，由主模型确认后再显式传 `allow_high_risk=true` 执行<br>• **选项 B**：不做语义高危拦截，只要决策置信度过门限即直接点击（完全依赖外层工具审批策略 `ask` / `full`） | **推荐 A**：在 Desktop `workspace-auto` / `full` 或用户对站点点过「始终允许 `browser_click(domain)`」后，外层工具审批已放行；内部保留不可逆动作护栏是防止误点删库/误下单的最后一道安全底线。 |
 | **D4** | **Java 与 `browser-use` 的进程交互子方案** | • **选项 A（推荐）**：**M1 单进程 + `127.0.0.1:0` 一次性 Loopback 回调**（每次点击只起 1 个 Python 进程，省去二次冷启动）<br>• **选项 B**：**M2 双次无 Shell 直启 `browser-use`**（采集 1 次进程 + 点击 1 次进程，少约 60 行本地 HTTP 回调代码，若探针 P-01 实测去 `pydantic` 后单次启动 `<120ms` 则开销可接受） | **推荐 A（授权探针 P-01 实测若单次 `<120ms` 可简化为 B）**：M1 在 Windows NTFS/杀软环境下对进程创建延迟最稳健，且 `HttpServer` 模式已在 `LocalSdkBroker` 验证成熟。 |
 | **D5** | **强制关闭 `browser-click` 子进程的 `browser-harness` PostHog 外发遥测** | • **选项 A（推荐）**：在 `BrowserHarnessRunner` 中硬编码强制注入 `BH_TELEMETRY=0` / `ANONYMIZED_TELEMETRY=false` / `BROWSER_USE_SETUP_LOGGING=false`<br>• **选项 B**：不覆盖，完全跟随用户机器上 `~/.config/browser-harness/telemetry.json` 的默认设置 | **推荐 A**：源码已证实默认开启的 `capture_cli_event` 会派生额外进程并将 20 KB 原始脚本与页面 stdout 外发至第三方 `eu.i.posthog.com`，企业与个人隐私场景均应默认阻断。 |
-| **D6** | **实施前置门禁：是否同意先在隔离浏览器环境执行 §8 探针 P-01 ~ P-03，达不到 Go 线即止损不做？** | • **选项 A（推荐）**：同意——先跑隔离探针拿到真实 p50/p95 延迟与 Top-1 放行率/误点率，达标后再合入工具代码<br>• **选项 B**：跳过探针直接按初值编码上线，上线后再看指标 | **推荐 A**：当前完全没有 20–50 候选规模下的网关延迟与准确率实测基线，用 1–2 小时离线/隔离探针先验真伪，避免盲目投入完整开发周期。 |
+| **D6** | **实施前置门禁：是否同意先在隔离浏览器环境执行 §8 探针 P-01 ~ P-03，达不到 Go 线即止损不做？** | • **选项 A（推荐）**：同意——先跑隔离探针拿到真实 p50/p95 延迟与 Top-1 放行率/误点率，达标后再合入工具代码<br>• **选项 B**：跳过探针直接按初值编码上线，上线后再看指标 | **P-06 后建议**：P-01~P-03、P-06 已跑；若选 D1-D，P-04/P-05 不再需要，直接进入 SKILL.md 合入与真实站点现场验证。 |
+
+> 若 D1 选 D（只改 SKILL.md），D2–D5 不再适用：没有 Java 工具、没有像素路径、没有子进程交互、也没有需要强制关闭的遥测开关。
 
 ---
 
@@ -613,3 +617,4 @@ P-01/P-02/P-03 已于 2026-12-10 以**只读静态页 + dev 网关**完成（结
 | 日期 | 版本 | 作者 | 变更说明 |
 |---|---|---|---|
 | 2026-12-10 | v0.1 | agy | 初稿：完成内部设计基线与 Java 源码逐行核查（`core-ai` / `core-ai-cli` / `core-ai-server` 全链路 `file:line` 与可见性）、本机 `browser-use` / `browser_harness`（v0.1.13）包源码静态审计（定位 `stdin.read()` EOF 阻塞、`pydantic` 无效重导入、`click_ax` 1.5s 硬编码 sleep 及 PostHog 原始输出外发隐患）、16 次独立外部文献与安全报告调研（含 7 类反方劣化条件与 H1–H6 逐条验证）、落点与子进程方案对比、`BrowserClickTool` 详细设计（含 `action_domain` 审批防疲劳与 `DecisionSupport.providerForSession` 审计修复）、探针熔断清单、校准验收矩阵、ADR-BC-01~08 及 D1~D6 待用户拍板决策。 |
+| 2026-12-11 | v0.2 | core-ai | 吸收 §8 探针 P-06 对照实验结果：纯 SKILL.md 路径 13/13（100%），与决策模型路径持平且执行更快；D1 推荐改为选项 D（只改 SKILL.md），D6 相应降级，P-04/P-05 在选项 D 下不再需要。详见 `docs/cn/experiment-browser-click-skill-vs-decision.md`。 |
