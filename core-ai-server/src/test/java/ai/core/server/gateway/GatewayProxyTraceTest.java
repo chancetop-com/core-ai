@@ -22,6 +22,21 @@ import static org.mockito.Mockito.when;
 class GatewayProxyTraceTest {
     private static final AttributeKey<String> PROVIDER_REQUEST_ID = AttributeKey.stringKey("provider.request_id");
 
+    private static AttributeKey<String> anyStringKey() {
+        return ArgumentMatchers.<AttributeKey<String>>any();
+    }
+
+    private static String anyString() {
+        return ArgumentMatchers.<String>any();
+    }
+
+    private static Span validSpan() {
+        var span = mock(Span.class);
+        when(span.getSpanContext()).thenReturn(SpanContext.create(
+                "0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", TraceFlags.getSampled(), TraceState.getDefault()));
+        return span;
+    }
+
     @Test
     void recordsProviderRequestIdFromUpstreamHeaders() {
         var span = validSpan();
@@ -50,20 +65,5 @@ class GatewayProxyTraceTest {
         GatewayProxyTrace.recordRequestId(span, Map.of("x-request-id", "req-1"));
 
         verify(span, never()).setAttribute(anyStringKey(), anyString());
-    }
-
-    private static AttributeKey<String> anyStringKey() {
-        return ArgumentMatchers.<AttributeKey<String>>any();
-    }
-
-    private static String anyString() {
-        return ArgumentMatchers.<String>any();
-    }
-
-    private static Span validSpan() {
-        var span = mock(Span.class);
-        when(span.getSpanContext()).thenReturn(SpanContext.create(
-                "0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331", TraceFlags.getSampled(), TraceState.getDefault()));
-        return span;
     }
 }

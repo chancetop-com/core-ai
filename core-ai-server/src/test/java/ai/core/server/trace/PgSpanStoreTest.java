@@ -199,8 +199,45 @@ class PgSpanStoreTest {
 
     @Test
     void llmThroughputBucketsCallsAndTokens() {
-        var store = store();
         var base = ZonedDateTime.parse("2026-11-23T10:00:00Z");
+        var store = store();
+        insertThroughputFixtures(store, base);
+
+        var points = store.llmThroughput(base, base.plusMinutes(10), 1);
+
+        assertEquals(2, points.size());
+        assertEquals(base.toInstant(), points.getFirst().bucketStart.toInstant());
+        assertEquals(1L, points.getFirst().calls);
+        assertEquals(100L, points.getFirst().inputTokens);
+        assertEquals(50L, points.getFirst().outputTokens);
+        assertEquals(40L, points.getFirst().cachedTokens);
+        assertEquals(0.5, points.getFirst().costUsd, 1e-9);
+        assertEquals(2L, points.get(1).calls);
+        assertEquals(1L, points.get(1).errors);
+        assertEquals(210L, points.get(1).inputTokens);
+        assertEquals(0L, points.get(1).cachedTokens);
+    }
+
+    @Test
+    void llmThroughputBucketsCallTime() {
+        var base = ZonedDateTime.parse("2026-11-23T10:00:00Z");
+        var store = store();
+        insertThroughputFixtures(store, base);
+
+        var points = store.llmThroughput(base, base.plusMinutes(10), 1);
+
+        assertEquals(1200L, points.getFirst().callMs);
+        assertEquals(200L, points.getFirst().ttftMs);
+        assertEquals(1000L, points.getFirst().streamMs);
+        assertEquals(300L, points.getFirst().thinkMs);
+        // the second call has no ttft: its whole duration counts as streaming time
+        assertEquals(1100L, points.get(1).callMs);
+        assertEquals(100L, points.get(1).ttftMs);
+        assertEquals(1000L, points.get(1).streamMs);
+        assertEquals(0L, points.get(1).thinkMs);
+    }
+
+    private void insertThroughputFixtures(PgSpanStore store, ZonedDateTime base) {
         var first = span("s1", "t1", "l1", SpanType.LLM, base.plusSeconds(10));
         first.inputTokens = 100L;
         first.outputTokens = 50L;
@@ -226,28 +263,6 @@ class PgSpanStoreTest {
         store.insert(second);
         store.insert(failed);
         store.insert(span("s4", "t3", "tool-1", SpanType.TOOL, base.plusSeconds(75)));
-
-        var points = store.llmThroughput(base, base.plusMinutes(10), 1);
-
-        assertEquals(2, points.size());
-        assertEquals(base.toInstant(), points.getFirst().bucketStart.toInstant());
-        assertEquals(1L, points.getFirst().calls);
-        assertEquals(100L, points.getFirst().inputTokens);
-        assertEquals(50L, points.getFirst().outputTokens);
-        assertEquals(40L, points.getFirst().cachedTokens);
-        assertEquals(0.5, points.getFirst().costUsd, 1e-9);
-        assertEquals(1200L, points.getFirst().callMs);
-        assertEquals(200L, points.getFirst().ttftMs);
-        assertEquals(1000L, points.getFirst().streamMs);
-        assertEquals(300L, points.getFirst().thinkMs);
-        assertEquals(2L, points.get(1).calls);
-        assertEquals(1L, points.get(1).errors);
-        assertEquals(210L, points.get(1).inputTokens);
-        assertEquals(0L, points.get(1).cachedTokens);
-        assertEquals(1100L, points.get(1).callMs);
-        assertEquals(100L, points.get(1).ttftMs);
-        assertEquals(1000L, points.get(1).streamMs);
-        assertEquals(0L, points.get(1).thinkMs);
     }
 
     @Test

@@ -142,51 +142,55 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
         var view = new LlmMetricsView();
         view.windowMinutes = metrics.windowMinutes();
         view.bucketMinutes = metrics.bucketMinutes();
-        view.points = metrics.points().stream().map(point -> {
-            var pointView = new LlmThroughputPointView();
-            pointView.bucketStart = point.bucketStart();
-            pointView.calls = point.calls();
-            pointView.errors = point.errors();
-            pointView.inputTokens = point.inputTokens();
-            pointView.outputTokens = point.outputTokens();
-            pointView.cachedTokens = point.cachedTokens();
-            pointView.costUsd = point.costUsd();
-            pointView.callMs = point.callMs();
-            pointView.ttftMs = point.ttftMs();
-            pointView.streamMs = point.streamMs();
-            pointView.thinkMs = point.thinkMs();
-            return pointView;
-        }).toList();
-        view.models = metrics.models().stream().map(model -> {
-            var modelView = new LlmModelMetricsView();
-            modelView.model = model.model();
-            modelView.calls = model.calls();
-            modelView.errors = model.errors();
-            modelView.callsWithTtft = model.callsWithTtft();
-            modelView.callsWithDecode = model.callsWithDecode();
-            modelView.inputTokens = model.inputTokens();
-            modelView.outputTokens = model.outputTokens();
-            modelView.cachedTokens = model.cachedTokens();
-            modelView.costUsd = model.costUsd();
-            modelView.avgTtftMs = model.avgTtftMs();
-            modelView.p50TtftMs = model.p50TtftMs();
-            modelView.p95TtftMs = model.p95TtftMs();
-            modelView.avgDurationMs = model.avgDurationMs();
-            modelView.p50DurationMs = model.p50DurationMs();
-            modelView.p95DurationMs = model.p95DurationMs();
-            modelView.avgOutputTokensPerSecond = model.avgOutputTokensPerSecond();
-            modelView.p50OutputTokensPerSecond = model.p50OutputTokensPerSecond();
-            modelView.p95OutputTokensPerSecond = model.p95OutputTokensPerSecond();
-            modelView.avgToptMs = model.avgToptMs();
-            modelView.p50ToptMs = model.p50ToptMs();
-            modelView.p95ToptMs = model.p95ToptMs();
-            modelView.totalDurationMs = model.totalDurationMs();
-            modelView.totalTtftMs = model.totalTtftMs();
-            modelView.totalStreamMs = model.totalStreamMs();
-            modelView.totalThinkMs = model.totalThinkMs();
-            return modelView;
-        }).toList();
+        view.points = metrics.points().stream().map(this::toPointView).toList();
+        view.models = metrics.models().stream().map(this::toModelView).toList();
         return view;
+    }
+
+    private LlmThroughputPointView toPointView(AnalyticsModels.LlmThroughputPoint point) {
+        var pointView = new LlmThroughputPointView();
+        pointView.bucketStart = point.bucketStart();
+        pointView.calls = point.calls();
+        pointView.errors = point.errors();
+        pointView.inputTokens = point.inputTokens();
+        pointView.outputTokens = point.outputTokens();
+        pointView.cachedTokens = point.cachedTokens();
+        pointView.costUsd = point.costUsd();
+        pointView.callMs = point.callMs();
+        pointView.ttftMs = point.ttftMs();
+        pointView.streamMs = point.streamMs();
+        pointView.thinkMs = point.thinkMs();
+        return pointView;
+    }
+
+    private LlmModelMetricsView toModelView(AnalyticsModels.LlmModelMetrics model) {
+        var modelView = new LlmModelMetricsView();
+        modelView.model = model.model();
+        modelView.calls = model.calls();
+        modelView.errors = model.errors();
+        modelView.callsWithTtft = model.callsWithTtft();
+        modelView.callsWithDecode = model.callsWithDecode();
+        modelView.inputTokens = model.inputTokens();
+        modelView.outputTokens = model.outputTokens();
+        modelView.cachedTokens = model.cachedTokens();
+        modelView.costUsd = model.costUsd();
+        modelView.avgTtftMs = model.avgTtftMs();
+        modelView.p50TtftMs = model.p50TtftMs();
+        modelView.p95TtftMs = model.p95TtftMs();
+        modelView.avgDurationMs = model.avgDurationMs();
+        modelView.p50DurationMs = model.p50DurationMs();
+        modelView.p95DurationMs = model.p95DurationMs();
+        modelView.avgOutputTokensPerSecond = model.avgOutputTokensPerSecond();
+        modelView.p50OutputTokensPerSecond = model.p50OutputTokensPerSecond();
+        modelView.p95OutputTokensPerSecond = model.p95OutputTokensPerSecond();
+        modelView.avgToptMs = model.avgToptMs();
+        modelView.p50ToptMs = model.p50ToptMs();
+        modelView.p95ToptMs = model.p95ToptMs();
+        modelView.totalDurationMs = model.totalDurationMs();
+        modelView.totalTtftMs = model.totalTtftMs();
+        modelView.totalStreamMs = model.totalStreamMs();
+        modelView.totalThinkMs = model.totalThinkMs();
+        return modelView;
     }
 
     private AnalyticsGlobalView toGlobalView(AnalyticsModels.GlobalSummary summary) {

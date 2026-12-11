@@ -93,6 +93,41 @@ class LlmMetricsServiceTest {
 
     @Test
     void mapsModelRowsRoundingLatencyToWholeMilliseconds() {
+        when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(modelRow()));
+
+        var metrics = service.metrics(60, 1);
+
+        var model = metrics.models().getFirst();
+        assertEquals("gpt-5.6-terra", model.model());
+        assertEquals(124L, model.avgTtftMs());
+        assertEquals(100L, model.p50TtftMs());
+        assertEquals(901L, model.p95TtftMs());
+        assertEquals(2346L, model.avgDurationMs());
+        assertNull(model.p95DurationMs());
+        assertEquals(42.5, model.avgOutputTokensPerSecond());
+        assertEquals(40.1, model.p50OutputTokensPerSecond());
+        assertEquals(77.0, model.p95OutputTokensPerSecond());
+        assertEquals(22.2, model.avgToptMs());
+        assertEquals(20.0, model.p50ToptMs());
+        assertEquals(100.5, model.p95ToptMs());
+        assertEquals(8L, model.callsWithTtft());
+        assertEquals(7L, model.callsWithDecode());
+    }
+
+    @Test
+    void mapsModelRowsKeepingTheTimeTotals() {
+        when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(modelRow()));
+
+        var metrics = service.metrics(60, 1);
+
+        var model = metrics.models().getFirst();
+        assertEquals(23450L, model.totalDurationMs());
+        assertEquals(8000L, model.totalTtftMs());
+        assertEquals(15450L, model.totalStreamMs());
+        assertEquals(4000L, model.totalThinkMs());
+    }
+
+    private LlmModelMetricsRow modelRow() {
         var row = new LlmModelMetricsRow();
         row.model = "gpt-5.6-terra";
         row.calls = 10L;
@@ -119,29 +154,7 @@ class LlmMetricsServiceTest {
         row.totalTtftMs = 8000L;
         row.totalStreamMs = 15450L;
         row.totalThinkMs = 4000L;
-        when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(row));
-
-        var metrics = service.metrics(60, 1);
-
-        var model = metrics.models().getFirst();
-        assertEquals("gpt-5.6-terra", model.model());
-        assertEquals(124L, model.avgTtftMs());
-        assertEquals(100L, model.p50TtftMs());
-        assertEquals(901L, model.p95TtftMs());
-        assertEquals(2346L, model.avgDurationMs());
-        assertNull(model.p95DurationMs());
-        assertEquals(42.5, model.avgOutputTokensPerSecond());
-        assertEquals(40.1, model.p50OutputTokensPerSecond());
-        assertEquals(77.0, model.p95OutputTokensPerSecond());
-        assertEquals(22.2, model.avgToptMs());
-        assertEquals(20.0, model.p50ToptMs());
-        assertEquals(100.5, model.p95ToptMs());
-        assertEquals(8L, model.callsWithTtft());
-        assertEquals(7L, model.callsWithDecode());
-        assertEquals(23450L, model.totalDurationMs());
-        assertEquals(8000L, model.totalTtftMs());
-        assertEquals(15450L, model.totalStreamMs());
-        assertEquals(4000L, model.totalThinkMs());
+        return row;
     }
 
     @Test
