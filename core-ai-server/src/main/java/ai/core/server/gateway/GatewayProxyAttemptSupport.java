@@ -94,6 +94,7 @@ final class GatewayProxyAttemptSupport {
         var output = new StringBuilder();
         var ttft = new GatewayProxyTrace.TimeToFirstToken();
         try (var source = service.sse(call.request(), call.provider())) {
+            GatewayProxyTrace.recordRequestId(span, source.headers);
             for (var event : source) {
                 GatewayProxyTrace.recordStreamUsage(span, event.data());
                 GatewayProxyTrace.recordStreamText(ttft, span, output, event.data());
@@ -116,6 +117,7 @@ final class GatewayProxyAttemptSupport {
         var output = new StringBuilder();
         var ttft = new GatewayProxyTrace.TimeToFirstToken();
         try (var source = service.sse(call.request(), call.provider())) {
+            GatewayProxyTrace.recordRequestId(span, source.headers);
             for (var event : source) {
                 if (emitted != null) emitted.markEmitted();
                 channel.sendRawEvent(event.type(), event.data());
@@ -135,6 +137,7 @@ final class GatewayProxyAttemptSupport {
         var translator = AnthropicMessagesBridge.active(endpoint, call.provider())
                 ? new AnthropicMessagesStream(call.requestedModel()) : null;
         try (var source = service.sse(call.request(), call.provider())) {
+            GatewayProxyTrace.recordRequestId(span, source.headers);
             for (var event : source) {
                 GatewayProxyTrace.recordStreamUsage(span, event.data());
                 GatewayProxyTrace.recordStreamText(ttft, span, output, event.data());

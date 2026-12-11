@@ -82,6 +82,42 @@ class LLMTracerTest {
     }
 
     @Test
+    void recordsProviderRequestIdsOnTheLlmSpan() {
+        var processor = new RecordingSpanProcessor();
+        var tracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
+        var openTelemetry = OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build();
+        var tracer = new LLMTracer(openTelemetry, true);
+        var request = CompletionRequest.of(List.of(Message.of(RoleType.USER, "hi")), null, null, "test-model", "test");
+        var completion = CompletionResponse.of(List.of(Choice.of(FinishReason.STOP, Message.of(RoleType.ASSISTANT, "ok"))), null);
+        completion.responseId = "88beaa90-17fd-45fc-939c-2ef75e2d913c";
+        completion.providerRequestId = "req-1";
+
+        tracer.traceLLMCompletion("litellm", request, () -> completion);
+
+        var span = processor.find("test").orElseThrow();
+        assertEquals("88beaa90-17fd-45fc-939c-2ef75e2d913c", span.getAttributes().get(AttributeKey.stringKey("gen_ai.response.id")));
+        assertEquals("req-1", span.getAttributes().get(AttributeKey.stringKey("provider.request_id")));
+        tracerProvider.close();
+    }
+
+    @Test
+    void omitsProviderRequestIdsWhenTheProviderSentNone() {
+        var processor = new RecordingSpanProcessor();
+        var tracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();
+        var openTelemetry = OpenTelemetrySdk.builder().setTracerProvider(tracerProvider).build();
+        var tracer = new LLMTracer(openTelemetry, true);
+        var request = CompletionRequest.of(List.of(Message.of(RoleType.USER, "hi")), null, null, "test-model", "test");
+        var completion = CompletionResponse.of(List.of(Choice.of(FinishReason.STOP, Message.of(RoleType.ASSISTANT, "ok"))), null);
+
+        tracer.traceLLMCompletion("litellm", request, () -> completion);
+
+        var span = processor.find("test").orElseThrow();
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("gen_ai.response.id")));
+        assertNull(span.getAttributes().get(AttributeKey.stringKey("provider.request_id")));
+        tracerProvider.close();
+    }
+
+    @Test
     void omitsTtftWhenTheCallNeverProducedAToken() {
         var processor = new RecordingSpanProcessor();
         var tracerProvider = SdkTracerProvider.builder().addSpanProcessor(processor).build();

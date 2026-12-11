@@ -161,6 +161,7 @@ public class GatewayProxyService {
         try {
             if (!call.stream()) {
                 var upstream = execute(call.request(), call.provider());
+                GatewayProxyTrace.recordRequestId(span, upstream.headers);
                 GatewayProxyTrace.recordUsage(span, upstream.body);
                 var outbound = bridge ? AnthropicMessagesBridge.responseBody(upstream, call.requestedModel()) : upstream.body;
                 var outboundText = new String(outbound == null ? new byte[0] : outbound, StandardCharsets.UTF_8);
@@ -212,6 +213,7 @@ public class GatewayProxyService {
                 return response;
             }
             var upstream = execute(call.request(), call.provider());
+            GatewayProxyTrace.recordRequestId(span, upstream.headers);
             GatewayProxyTrace.recordUsage(span, upstream.body);
             var outbound = bridge ? AnthropicMessagesBridge.responseBody(upstream, call.requestedModel()) : upstream.body;
             GatewayProxyTrace.output(span, new String(outbound == null ? new byte[0] : outbound, StandardCharsets.UTF_8));

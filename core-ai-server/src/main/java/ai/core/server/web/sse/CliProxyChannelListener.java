@@ -2,6 +2,7 @@ package ai.core.server.web.sse;
 
 import ai.core.llm.LLMProviders;
 import ai.core.llm.domain.CompletionRequest;
+import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.server.gateway.GatewayLLMProvider;
 import ai.core.server.gateway.GatewayTrafficPlane;
@@ -96,11 +97,13 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
                 }
             };
             var provider = llmProviders.getProvider();
+            CompletionResponse response;
             if (provider instanceof GatewayLLMProvider gatewayProvider) {
-                gatewayProvider.completionStream(completionRequest, callback, GatewayTrafficPlane.EXTERNAL);
+                response = gatewayProvider.completionStream(completionRequest, callback, GatewayTrafficPlane.EXTERNAL);
             } else {
-                provider.completionStream(completionRequest, callback, null, false);
+                response = provider.completionStream(completionRequest, callback, null, false);
             }
+            logUpstreamRequestId(model, completionRequest.getSessionId(), response);
         } catch (RuntimeException e) {
             // The upstream rejected the request (e.g. 400 context-length exceeded). The SSE response is
             // already committed as 200, so surface the real error to the client as an OpenAI-style error
@@ -122,5 +125,13 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
     private CompletionRequest parseRequest(byte[] body) {
         var bodyStr = new String(body, StandardCharsets.UTF_8);
         return JsonUtil.fromJson(CompletionRequest.class, bodyStr);
+    }
+
+    // This channel runs untraced (the CLI client owns the span of the call), so the upstream request
+    // id is logged here: it is the only handle left when a provider is asked to investigate a call.
+    private void logUpstreamRequestId(String model, String sessionId, CompletionResponse response) {
+        if (response == null || response.responseId == null && response.providerRequestId == null) return;
+        LOGGER.info("cli proxy completion, model={}, sessionId={}, responseId={}, providerRequestId={}",
+                model, sessionId, response.responseId, response.providerRequestId);
     }
 }

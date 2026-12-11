@@ -11,6 +11,7 @@ import ai.core.utils.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -184,6 +185,7 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
             span.output = resp != null && resp.choices != null ? truncate(JsonUtil.toJson(resp.choices)) : null;
             span.ttftMs = resp != null ? resp.ttftMs : null;
             span.firstContentMs = resp != null ? resp.firstContentMs : null;
+            span.attributes = requestIds(resp);
             applyUsage(span, resp != null ? resp.usage : null);
             span.status = "OK";
             var start = state.llmStartMs > 0 ? state.llmStartMs : now;
@@ -275,6 +277,16 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         span.cachedTokens = details != null ? (long) details.cachedTokens : 0L;
         var completionDetails = usage.getCompletionTokensDetails();
         span.reasoningTokens = completionDetails != null ? (long) completionDetails.reasoningTokens : 0L;
+    }
+
+    // The provider's response id and request id are the handles its support team asks for; keep them on
+    // the span so a slow or failed call can be traced back without asking the user for a timestamp.
+    private static Map<String, String> requestIds(CompletionResponse resp) {
+        if (resp == null) return null;
+        var attributes = new LinkedHashMap<String, String>();
+        if (resp.responseId != null) attributes.put("gen_ai.response.id", resp.responseId);
+        if (resp.providerRequestId != null) attributes.put("provider.request_id", resp.providerRequestId);
+        return attributes.isEmpty() ? null : attributes;
     }
 
     private record TurnDecision(boolean suppressed, String reason, boolean unexpected) {

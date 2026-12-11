@@ -20,7 +20,9 @@ final class LiteLLMCompletionChunkParser {
         var error = errorMessage(dataMap);
         if (error != null) throw new LLMStreamException(error);
         normalizeReasoningAlias(dataMap);
-        return JsonUtil.fromJson(CompletionResponse.class, dataMap);
+        var response = JsonUtil.fromJson(CompletionResponse.class, dataMap);
+        if (dataMap.get("id") instanceof String id && !id.isBlank()) response.responseId = id;
+        return response;
     }
 
     // Some upstreams (and the server-side CLI proxy) report a failure as an in-stream data event

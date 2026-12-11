@@ -35,6 +35,13 @@ public final class TraceAttribute {
     // Why the call crossed pools: quota_429 | quota_body | outage | missing_model_direct.
     public static final String GATEWAY_FALLBACK_REASON = "gateway.fallback_reason";
 
+    // Id the provider assigned to the completion (OpenAI/DeepSeek body id, Anthropic message id).
+    public static final String GEN_AI_RESPONSE_ID = "gen_ai.response.id";
+
+    // Request id from the provider's response headers (x-request-id / request-id / apim-request-id).
+    // This is the handle a provider's support team asks for when investigating a slow or failed call.
+    public static final String PROVIDER_REQUEST_ID = "provider.request_id";
+
     private TraceAttribute() {
     }
 }

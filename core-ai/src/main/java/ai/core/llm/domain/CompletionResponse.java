@@ -40,4 +40,22 @@ public class CompletionResponse {
      */
     @JsonIgnore
     public Long firstContentMs;
+
+    /**
+     * Id the provider assigned to this completion (OpenAI/DeepSeek {@code id}, Anthropic {@code id}).
+     * It is the handle a provider's support team uses to look a request up, so it is kept on the
+     * response for tracing instead of being parsed and dropped. Runtime observability data, not part
+     * of the wire payload.
+     */
+    @JsonIgnore
+    public String responseId;
+
+    /**
+     * Request id carried by the provider's response headers (x-request-id, request-id,
+     * apim-request-id). Unlike {@link #responseId} it identifies the HTTP request on the provider's
+     * gateway, which is what most providers ask for when investigating latency. Runtime observability
+     * data, not part of the wire payload.
+     */
+    @JsonIgnore
+    public String providerRequestId;
 }

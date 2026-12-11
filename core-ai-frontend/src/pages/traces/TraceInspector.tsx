@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bot,
   Brain,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -580,6 +581,12 @@ function SpanInspector({ span, parentSpan, loading, readOnly }: { span: Span; pa
           {span.model && (
             <ModelChips model={span.model} resolvedModel={span.resolvedModel} providerName={span.providerName} />
           )}
+          {span.attributes?.['provider.request_id'] && (
+            <RequestIdChip label="provider request" value={span.attributes['provider.request_id']} />
+          )}
+          {span.attributes?.['gen_ai.response.id'] && (
+            <RequestIdChip label="response id" value={span.attributes['gen_ai.response.id']} />
+          )}
           <NeutralChip><Clock size={11} /> {formatDuration(span.durationMs)}</NeutralChip>
           {(span.inputTokens || span.outputTokens) ? (
             <NeutralChip><Zap size={11} /> {formatTokenPair(span.inputTokens, span.outputTokens)}</NeutralChip>
@@ -932,6 +939,27 @@ function NeutralChip({ children, mono }: { children: ReactNode; mono?: boolean }
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs ${mono ? 'font-mono' : ''}`}
       style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
       {children}
+    </span>
+  );
+}
+
+// The provider's own request id is the handle its support team asks for when investigating a slow
+// or failed call, so it is shown next to the model and copied with one click.
+function RequestIdChip({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard?.writeText(value);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
+  };
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-mono"
+      style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
+      <span className="opacity-60">{label}</span>
+      <span className="max-w-[220px] truncate" title={value}>{value}</span>
+      <button onClick={copy} className="p-0.5 rounded cursor-pointer hover:opacity-80" title={`Copy ${label}`}>
+        {copied ? <Check size={11} /> : <Copy size={11} />}
+      </button>
     </span>
   );
 }

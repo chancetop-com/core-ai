@@ -360,6 +360,34 @@ class TraceCollectorLifecycleTest {
     }
 
     @Test
+    void afterModelKeepsProviderRequestIdsOnTheLlmSpan() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("hello"), platformContext());
+        var response = CompletionResponse.of(List.of(), new Usage(1, 1, 2));
+        response.responseId = "chatcmpl-123";
+        response.providerRequestId = "req-456";
+        lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"), response, null);
+
+        var llmSpan = recorder.spans.get(0);
+        assertEquals("chatcmpl-123", llmSpan.attributes.get("gen_ai.response.id"));
+        assertEquals("req-456", llmSpan.attributes.get("provider.request_id"));
+    }
+
+    @Test
+    void afterModelOmitsAttributesWhenTheProviderSentNoIds() {
+        var recorder = new RecordingUploader();
+        var lifecycle = new TraceCollectorLifecycle(recorder, "cli", platformGate());
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("hello"), platformContext());
+        lifecycle.afterModel(CompletionRequest.of(new ArrayList<>(), null, 0.8, "m", "a"),
+                CompletionResponse.of(List.of(), new Usage(1, 1, 2)), null);
+
+        assertNull(recorder.spans.get(0).attributes);
+    }
+
+    @Test
     void uploaderExceptionsNeverBreakTurnAcrossAllHooks() {
         var flaky = new ThrowingUploader();
         var lifecycle = new TraceCollectorLifecycle(flaky, "cli", platformGate());

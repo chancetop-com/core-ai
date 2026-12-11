@@ -60,6 +60,7 @@ final class LiteLLMResponsesStreamState {
         var event = LiteLLMResponsesUtil.asStringObjectMap(rawEvent);
         var type = LiteLLMResponsesUtil.string(event.get("type"));
         switch (type) {
+            case "response.created" -> captureResponseId(responseEvent(event));
             case "response.output_text.delta" -> onTextDelta(LiteLLMResponsesUtil.string(event.get("delta")), callback);
             case "response.output_item.added" -> onOutputItemAdded(eventItem(event), eventOutputIndex(event), callback);
             case "response.function_call_arguments.delta" -> onFunctionArgumentsDelta(event, callback);
@@ -99,6 +100,12 @@ final class LiteLLMResponsesStreamState {
     private Map<String, Object> responseEvent(Map<String, Object> event) {
         if (!(event.get("response") instanceof Map<?, ?> responseMap)) return null;
         return LiteLLMResponsesUtil.asStringObjectMap(responseMap);
+    }
+
+    private void captureResponseId(Map<String, Object> eventResponse) {
+        if (eventResponse == null || response.responseId != null) return;
+        var id = LiteLLMResponsesUtil.string(eventResponse.get("id"));
+        if (id != null && !id.isBlank()) response.responseId = id;
     }
 
     private Integer eventOutputIndex(Map<String, Object> event) {
@@ -190,6 +197,7 @@ final class LiteLLMResponsesStreamState {
 
     private void onCompleted(Map<String, Object> completedResponse, StreamingCallback callback) {
         if (completedResponse == null) return;
+        captureResponseId(completedResponse);
         if (completedResponse.get("output") instanceof List<?> output) {
             for (int i = 0; i < output.size(); i++) {
                 applyCompletedOutputItem(output.get(i), i);

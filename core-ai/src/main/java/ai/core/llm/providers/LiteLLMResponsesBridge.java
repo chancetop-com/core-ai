@@ -150,8 +150,13 @@ final class LiteLLMResponsesBridge {
 
     private CompletionResponse consumeSSEStream(HTTPRequest req, StreamingCallback callback) {
         var state = new LiteLLMResponsesStreamState();
+        String providerRequestId;
         try (var eventSource = client.sse(req)) {
             callback.setActiveConnection(eventSource);
+            // on the server-proxy endpoint the headers belong to our own server, not to the upstream
+            // provider, so they must not be recorded as provider ids
+            providerRequestId = LLMRetrySupport.isServerProxyEndpoint(req.uri)
+                    ? null : ProviderRequestIds.fromHeaders(eventSource.headers);
             for (var event : eventSource) {
                 if (callback.isCancelled()) break;
                 for (var payload : LiteLLMResponsesStreamState.responsePayloads(event.data())) {
@@ -161,7 +166,9 @@ final class LiteLLMResponsesBridge {
         } finally {
             state.finalizeResponse();
         }
-        return state.response();
+        var response = state.response();
+        response.providerRequestId = providerRequestId;
+        return response;
     }
 
     private void completeCallbacks(CompletionResponse response, StreamingCallback callback) {

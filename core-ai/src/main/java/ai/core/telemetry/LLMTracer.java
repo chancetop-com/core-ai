@@ -43,6 +43,11 @@ public class LLMTracer extends Tracer {
     private static final AttributeKey<Long> GEN_AI_USAGE_REASONING_TOKENS = AttributeKey.longKey("gen_ai.usage.reasoning_tokens");
     private static final AttributeKey<Double> GEN_AI_USAGE_COST_USD = AttributeKey.doubleKey("gen_ai.usage.cost_usd");
     private static final AttributeKey<String> GEN_AI_RESPONSE_FINISH_REASON = AttributeKey.stringKey("gen_ai.response.finish_reasons");
+    // The provider's own id for this completion (OpenAI/DeepSeek body id, Anthropic message id) and the
+    // request id from its response headers. Both are what a provider's support team asks for when
+    // investigating a slow or failed call, so they are kept on the span instead of being dropped.
+    private static final AttributeKey<String> GEN_AI_RESPONSE_ID = AttributeKey.stringKey("gen_ai.response.id");
+    private static final AttributeKey<String> PROVIDER_REQUEST_ID = AttributeKey.stringKey("provider.request_id");
     private static final AttributeKey<Long> GEN_AI_RESPONSE_TTFT_MS = AttributeKey.longKey("gen_ai.response.time_to_first_token_ms");
     private static final AttributeKey<Long> GEN_AI_RESPONSE_FIRST_CONTENT_MS = AttributeKey.longKey("gen_ai.response.first_content_ms");
     private static final AttributeKey<Boolean> CORE_AI_RESPONSE_NULL = AttributeKey.booleanKey("core_ai.response.null");
@@ -214,6 +219,12 @@ public class LLMTracer extends Tracer {
         var choice = firstChoice(response);
         if (choice != null && choice.finishReason != null) {
             span.setAttribute(GEN_AI_RESPONSE_FINISH_REASON, choice.finishReason.name());
+        }
+        if (response.responseId != null) {
+            span.setAttribute(GEN_AI_RESPONSE_ID, response.responseId);
+        }
+        if (response.providerRequestId != null) {
+            span.setAttribute(PROVIDER_REQUEST_ID, response.providerRequestId);
         }
         if (response.ttftMs != null) {
             span.setAttribute(GEN_AI_RESPONSE_TTFT_MS, response.ttftMs);

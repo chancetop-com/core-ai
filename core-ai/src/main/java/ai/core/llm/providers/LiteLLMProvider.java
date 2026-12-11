@@ -294,7 +294,13 @@ public class LiteLLMProvider extends LLMProvider {
                 return;
             }
             var body = LLMRetrySupport.bodyText(response.text());
-            var message = "LLM request rejected, statusCode=" + response.statusCode + ", body=" + body;
+            // the request id is the only handle the provider's support team can look the call up by,
+            // so it must survive into the error message that reaches the trace
+            var requestId = LLMRetrySupport.isServerProxyEndpoint(req.uri)
+                    ? null : ProviderRequestIds.fromHeaders(response.headers);
+            var message = "LLM request rejected, statusCode=" + response.statusCode
+                    + (requestId != null ? ", request_id=" + requestId : "")
+                    + ", body=" + body;
             if (ContextWindowErrors.matches(body)) {
                 throw new LLMContextWindowExceededException(message, error);
             }
@@ -366,6 +372,11 @@ public class LiteLLMProvider extends LLMProvider {
         boolean done = false;
         try (var eventSource = client.sse(req)) {
             callback.setActiveConnection(eventSource);
+            // on the server-proxy endpoint the headers belong to our own server (and any ingress in
+            // front of it), not to the upstream provider, so they must not be recorded as provider ids
+            var providerRequestId = LLMRetrySupport.isServerProxyEndpoint(req.uri)
+                    ? null : ProviderRequestIds.fromHeaders(eventSource.headers);
+            String responseId = null;
 
             for (var event : eventSource) {
                 if (callback.isCancelled()) break;
@@ -377,6 +388,7 @@ public class LiteLLMProvider extends LLMProvider {
                 }
 
                 var chunk = parseChunk(req.uri, data);
+                if (responseId == null && chunk.responseId != null) responseId = chunk.responseId;
                 if (chunk.usage != null && response != null) {
                     response.usage = chunk.usage;
                 }
@@ -396,6 +408,10 @@ public class LiteLLMProvider extends LLMProvider {
                     LiteLLMChunkMerger.initializeFinalChoiceMessage(response);
                 }
                 LiteLLMChunkMerger.mergeChunkIntoFinalResponse(response, chunk, callback);
+            }
+            if (response != null) {
+                response.responseId = responseId;
+                response.providerRequestId = providerRequestId;
             }
             if (callback.isCancelled()) return response;
             LiteLLMResponsesBridge.normalizeFinishReason(response);

@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -167,6 +168,26 @@ class LiteLLMProviderTest {
         var chunk = LiteLLMCompletionChunkParser.parse(json);
 
         assertEquals("thinking step by step", chunk.choices.getFirst().delta.reasoningContent);
+    }
+
+    @Test
+    void capturesResponseIdFromStreamChunk() {
+        String json = "{\"id\":\"88beaa90-17fd-45fc-939c-2ef75e2d913c\",\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}";
+
+        var chunk = LiteLLMCompletionChunkParser.parse(json);
+
+        assertEquals("88beaa90-17fd-45fc-939c-2ef75e2d913c", chunk.responseId);
+    }
+
+    @Test
+    void providerRequestIdPrefersTheHeaderProvidersQuoteInSupportRequests() {
+        var headers = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        headers.put("X-Request-Id", "req-1");
+        headers.put("apim-request-id", "req-2");
+
+        assertEquals("req-1", ProviderRequestIds.fromHeaders(headers));
+        assertNull(ProviderRequestIds.fromHeaders(null));
+        assertNull(ProviderRequestIds.fromHeaders(Map.of()));
     }
 
     @Test

@@ -1,5 +1,7 @@
 package ai.core.server.gateway;
 
+import ai.core.llm.providers.ProviderRequestIds;
+import ai.core.server.trace.TraceAttribute;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.Span;
@@ -23,6 +25,7 @@ final class GatewayProxyTrace {
     private static final AttributeKey<Long> GEN_AI_USAGE_REASONING_TOKENS = AttributeKey.longKey("gen_ai.usage.reasoning_tokens");
     private static final AttributeKey<Long> GEN_AI_RESPONSE_TTFT_MS = AttributeKey.longKey("gen_ai.response.time_to_first_token_ms");
     private static final AttributeKey<Long> GEN_AI_RESPONSE_FIRST_CONTENT_MS = AttributeKey.longKey("gen_ai.response.first_content_ms");
+    private static final AttributeKey<String> PROVIDER_REQUEST_ID = AttributeKey.stringKey(TraceAttribute.PROVIDER_REQUEST_ID);
     // cap the span output so a very long streaming response cannot inflate the stored span
     private static final int MAX_SPAN_OUTPUT_LENGTH = 200_000;
 
@@ -33,6 +36,17 @@ final class GatewayProxyTrace {
     static void markUpstreamStatus(Span span, int statusCode) {
         if (statusCode >= 400) span.setStatus(StatusCode.ERROR, "upstream returned " + statusCode);
         else span.setStatus(StatusCode.OK);
+    }
+
+    /**
+     * Records the provider's request id from the upstream response headers. It is the only handle the
+     * provider's support team can look a call up by, so it is kept on the span for both the streaming
+     * and the non-streaming proxy paths.
+     */
+    static void recordRequestId(Span span, Map<String, String> headers) {
+        if (span == null || !span.getSpanContext().isValid()) return;
+        var requestId = ProviderRequestIds.fromHeaders(headers);
+        if (requestId != null) span.setAttribute(PROVIDER_REQUEST_ID, requestId);
     }
 
     static void recordUsage(Span span, byte[] body) {
