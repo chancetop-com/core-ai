@@ -161,6 +161,48 @@ Cloud profile cookie sync reference: https://github.com/browser-use/browser-harn
 - Login walls: stop and ask. Exception: use available SSO automatically when Chrome is already signed in; still stop for passwords, MFA, consent, or ambiguous account choice.
 - Raw CDP is available with `cdp("Domain.method", ...)`.
 
+## Clicking an element you cannot name exactly
+
+When the target is described semantically — a row, a card, an icon, or a button whose exact
+label you do not know — do not call `ax_list` first. Write ONE script that finds the element
+at runtime and clicks it.
+
+```python
+result = js("""
+(() => {
+  const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
+  const rows = [...document.querySelectorAll('tr')]
+    .filter(r => norm(r.textContent).includes('ROW_TEXT'));
+  if (rows.length !== 1) {
+    return {error: 'expected exactly one row, got ' + rows.length,
+            seen: [...document.querySelectorAll('tr')].map(r => norm(r.textContent).slice(0, 80))};
+  }
+  const btn = [...rows[0].querySelectorAll('button')]
+    .find(b => norm(b.textContent) === 'Edit');
+  if (!btn) return {error: 'no Edit button in the row'};
+  const r = btn.getBoundingClientRect();
+  return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+})()
+""")
+if 'error' in result:
+    print(result)
+    raise SystemExit(1)
+click_at_xy(result['x'], result['y'])
+```
+
+Rules:
+
+1. Narrow with the strongest unique text first (row name, card title, section heading), then
+   pick the control inside it by role, text, `aria-label` or `title`.
+2. Assert exactly one candidate before clicking. Zero or several candidates is a correct
+   stop: print what you saw and exit non-zero — do not guess.
+3. Icon-only buttons: match `aria-label` / `title`, not text.
+4. Cross-language target: match any plausible label (the original word and its translation)
+   or a stable attribute; if you cannot name a label, print the candidates and stop.
+5. One script per click. Do not print the whole page.
+6. Never click a destructive or irreversible control unless the user's own instruction
+   names that action.
+
 ## Recordings and Videos
 
 Fresh installs do not record. Users can enable local background traces:
