@@ -39,7 +39,7 @@
 
 ### 2.3 Arm B（决策模型）
 
-- 固定原型（不是最终 Java 工具）：`browser-use` 枚举可见候选（role / name / ctx / pos）→ `core-ai-cli decision ask` 一次请求并行 3 题（`CHOICE + NONE_VISIBLE`、`NOUL intent_match`、`NOUL is_high_risk`）→ 五重门控（`choice != NONE`、`p1 >= 0.65`、`margin >= 0.20`、`noul >= 0.70`、高危拦截）→ 点击选中候选。
+- 固定原型（不是最终 Java 工具）：`browser-use` 枚举可见候选（role / name / ctx / pos）→ `core-ai-cli decision ask` 一次请求并行 3 题（`CHOICE + NONE_VISIBLE`、`NOUL intent_match`、`NOUL is_high_risk`）→ 五重门控（`choice != NONE`、`p1 >= 0.65`、`margin >= 0.20`、`noul >= 0.70`（含 `confidence >= 0.60`）、高危拦截）→ 点击选中候选。
 - 决策模型：dev 网关默认 `microsoft-decision-1.1`（`decision-1`）。
 - 只有 A2（删行）在任务表里标了 `high_risk=true`，按「用户已明确要求」传 `allow_high_risk=true`；其余任务（含负例 X3 删账户）均为 false。A2 的 `risk=0.996` 被放行是显式授权的结果，不是门控失效。
 
@@ -91,7 +91,7 @@
 1. **按预注册规则，不建 Java 工具。** Arm A 13/13，点估计 100%，高于 85% 门槛。
 2. **决策模型路径在同一夹具上没有准确率优势**（也是 13/13），却多约 1.1 s 决策延迟；执行侧总延迟 2.4 s，比 Arm A 多约 1.7 s。它的价值只剩「主模型少写代码」，而这是生成成本，不是轮次成本。
 3. **推荐把候选 `SKILL.md` 段落合入 `docs/skills/browser-use/SKILL.md`**（谓词模板 + 断言唯一 + 图标/跨语言规则 + 高危规则），不新增 `browser_click`。
-4. 设计文档的 D1 推荐应从「选项 A 建 Java 工具」改为「选项 D 只改 SKILL.md」；D2–D6 随之失效或降级（不再需要像素路径、进程方案、遥测开关等）。
+4. 设计文档的 D1 推荐应从「选项 A 建 Java 工具」改为「选项 D 只改 SKILL.md」；D2–D5 不再适用（不再需要像素路径、进程方案、遥测开关等），D6 的前置探针已完成。
 
 ## 5. 局限
 
