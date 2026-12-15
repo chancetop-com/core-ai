@@ -103,7 +103,7 @@ class EvalDatasetParserTest {
         assertEquals("Seattle is 15C", body.reference.contextDocuments.get(0));
         assertEquals(1, body.environment.mockResponses.size());
         assertEquals("get_weather", body.environment.mockResponses.get(0).toolName);
-        assertTrue(Boolean.TRUE.equals(body.environment.strictMock));
+        assertEquals(Boolean.TRUE, body.environment.strictMock);
     }
 
     @Test

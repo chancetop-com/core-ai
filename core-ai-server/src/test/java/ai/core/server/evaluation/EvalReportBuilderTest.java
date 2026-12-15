@@ -17,6 +17,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -104,7 +105,7 @@ class EvalReportBuilderTest {
         t3.gradingJson = gradingJson("traj", "ERROR", 0.0, Map.of("tool_precision", 0.0));
 
         var fullReport = pricedBuilder.build(spec(3), List.of(t1, t2, t3));
-        assertTrue(Boolean.TRUE.equals(fullReport.costKnown));
+        assertEquals(Boolean.TRUE, fullReport.costKnown);
         assertEquals(1.0, fullReport.costCoverage, 1e-9);
         assertEquals(0.036, fullReport.targetCostUsd, 1e-9);
         assertEquals(0.010, fullReport.judgeCostUsd, 1e-9);
@@ -123,7 +124,7 @@ class EvalReportBuilderTest {
         var tUnpriced = trial("c3", EvalEnums.TaskResult.SUCCESS);
         tUnpriced.usageJson = usageJson("unknown-model", 100, 20, null);
         var partialReport = pricedBuilder.build(spec(2), List.of(t1, tUnpriced));
-        assertFalse(Boolean.TRUE.equals(partialReport.costKnown));
+        assertNotEquals(Boolean.TRUE, partialReport.costKnown);
         assertEquals(0.5, partialReport.costCoverage, 1e-9);
         assertEquals(0.012, partialReport.targetCostUsd, 1e-9);
         assertTrue(partialReport.notes.stream().anyMatch(n -> n.contains("cost is partially known")));

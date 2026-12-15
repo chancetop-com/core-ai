@@ -109,7 +109,7 @@ class EvalRegradeServiceTest {
             () -> fixture.regradeService.regrade(fixture.evaluation.id, fixture.sourceRun.id, draft, "owner"));
 
         var judgeGateway = mock(EvalDecisionJudgeGateway.class);
-        when(judgeGateway.isAvailable()).thenReturn(true);
+        when(judgeGateway.isAvailable()).thenReturn(Boolean.TRUE);
         when(judgeGateway.currentRouteFingerprint("judge-fast")).thenReturn("fp-frozen-123");
 
         var suiteEngine = new EvalGraderEngine();
@@ -335,7 +335,7 @@ class EvalRegradeServiceTest {
                 for (int idx = 0; idx < list.size(); idx++) {
                     if (list.get(idx).id.equals(updated.id)) list.set(idx, updated);
                 }
-                return true;
+                return Boolean.TRUE;
             });
             when(runStore.countFinalTrials(anyString())).thenAnswer(i -> {
                 var list = trialsByRun.getOrDefault(i.getArgument(0), List.of());
@@ -344,12 +344,12 @@ class EvalRegradeServiceTest {
             when(runStore.finishRun(anyString(), any(), any())).thenAnswer(i -> {
                 EvalRunEntity updated = i.getArgument(1);
                 runs.put(updated.id, updated);
-                return true;
+                return Boolean.TRUE;
             });
             when(runStore.chooseBaseline(eq(evaluation.id), anyString(), anyInt(), anyInt(), any())).thenAnswer(i -> {
                 evaluation.baselineRunId = i.getArgument(1);
                 evaluation.baselineGeneration = i.getArgument(3);
-                return true;
+                return Boolean.TRUE;
             });
         }
 
