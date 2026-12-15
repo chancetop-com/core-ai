@@ -70,6 +70,7 @@ import { WorkspaceTrustStore } from './plugins/workspaceTrust';
 import { downloadRegistryPlugin, getRegistryPlugin } from './plugins/registryClient';
 import type { PluginView } from '../shared/pluginManifest';
 import { ScheduleWaker } from './schedule/ScheduleWaker';
+import { isSessionFile, sessionsDirOf } from './sessions/sessionDirs';
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
 import { installArgs, UpdateService } from './update/UpdateService';
 
@@ -379,7 +380,6 @@ function setChannelKeepAwake(enabled: boolean): void {
     console.log('[channels] released the IM bridge power request');
   }
 }
-function sessionsDirOf(workspace: string): string { return path.join(os.homedir(), '.core-ai', 'sessions', path.basename(workspace) || 'root'); }
 function firstTextPart(content: unknown): string | null {
   if (!Array.isArray(content)) return null;
   for (const part of content as Array<{ type?: unknown; text?: unknown }>) {
@@ -422,11 +422,12 @@ function summarizeWorkspace(workspace: string): WorkspaceSessionSummary {
   const summary: WorkspaceSessionSummary = { path: workspace, count: 0, latestSessionId: null, latestTitle: null, latestUpdatedAt: 0 };
   if (!existsSync(workspace)) return summary;
   try {
+    const sessionsDir = sessionsDirOf(workspace);
     let latestFile: string | null = null;
-    for (const name of readdirSync(sessionsDirOf(workspace))) {
-      if (!name.endsWith('.data')) continue;
+    for (const name of readdirSync(sessionsDir)) {
+      if (!isSessionFile(name)) continue;
       summary.count += 1;
-      const mtime = statSync(path.join(sessionsDirOf(workspace), name)).mtimeMs;
+      const mtime = statSync(path.join(sessionsDir, name)).mtimeMs;
       if (mtime > summary.latestUpdatedAt) {
         summary.latestUpdatedAt = mtime;
         latestFile = name;

@@ -26,6 +26,7 @@ const targets = [
   { entryPoints: ['src/main/mcp/mcpService.ts'], outfile: 'dist/test/mcpService.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
   { entryPoints: ['src/main/mcp/mcpSanitizer.ts'], outfile: 'dist/test/mcpSanitizer.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/schedule/ScheduleWaker.ts'], outfile: 'dist/test/scheduleWaker.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/sessions/sessionDirs.ts'], outfile: 'dist/test/sessionDirs.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/browser/CdpBridge.ts'], outfile: 'dist/test/cdpBridge.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/browser/BrowserManager.ts'], outfile: 'dist/test/browserManager.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
   { entryPoints: ['src/main/computer/managedSkill.ts'], outfile: 'dist/test/managedSkill.js', platform: 'node', target: 'node20', format: 'cjs' },
