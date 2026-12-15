@@ -13,6 +13,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ConcurrentModificationException;
+import java.util.List;
+
 /**
  * One live engine session: the agent, its {@link InProcessAgentSession} and the headless equivalents
  * of the REPL control-plane commands (stats / export / compact / undo).
@@ -49,6 +52,11 @@ public class EngineSession {
         lastActivityMillis = System.currentTimeMillis();
     }
 
+    /** Epoch millis of the last activity; a session with no snapshot yet is dated by it. */
+    long lastActivityAt() {
+        return lastActivityMillis;
+    }
+
     boolean idle(long cutoff) {
         return lastActivityMillis < cutoff && !running() && !session.hasPendingWork();
     }
@@ -76,6 +84,22 @@ public class EngineSession {
     /** Epoch millis when the running turn started; meaningless while the session is idle. */
     long turnStartedAt() {
         return session.turnStartedAtMillis();
+    }
+
+    /** A session with no work in flight and no user message is an empty shell the listing must skip. */
+    boolean started() {
+        if (running() || session.hasPendingWork()) return true;
+        try {
+            for (var message : List.copyOf(agent.getHistory())) {
+                if (message.role == RoleType.USER) return true;
+            }
+            for (var message : List.copyOf(agent.getMessages())) {
+                if (message.role == RoleType.USER) return true;
+            }
+        } catch (ConcurrentModificationException e) {
+            return true;
+        }
+        return false;
     }
 
     @SuppressWarnings("PMD.UseTryWithResources")

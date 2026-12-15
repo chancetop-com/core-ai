@@ -1,5 +1,7 @@
 package ai.core.cli.appserver;
 
+import ai.core.llm.domain.Message;
+import ai.core.llm.domain.RoleType;
 import ai.core.session.SessionLoadState;
 import ai.core.session.SessionManager;
 import ai.core.session.SessionPersistence;
@@ -7,11 +9,13 @@ import ai.core.session.SessionTitle;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.time.Instant;
+import java.util.ConcurrentModificationException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Resolves the display title for a session from its rename sidecar and its snapshot. */
+/** Resolves the display title for a session from its rename sidecar, its snapshot and its live agent. */
 final class SessionTitleResolver {
     private static final int MAX_TITLE_CHARS = 160;
 
@@ -69,11 +73,38 @@ final class SessionTitleResolver {
         }
         var renamed = titles.title(info.id());
         var parsed = sessionManager.title(info.id());
-        var text = renamed.orElseGet(() -> parsed.text() == null || parsed.text().isBlank()
-                ? info.id()
-                : truncate(parsed.text().strip(), MAX_TITLE_CHARS));
-        titleCache.put(info.id(), new CachedTitle(info.lastModified(), text, parsed.state()));
-        return new SessionTitle(text, parsed.state());
+        var live = sessions.get(info.id());
+        var text = renamed.orElseGet(() -> titleText(info.id(), parsed, live));
+        var state = live != null && parsed.state() != SessionLoadState.OK ? SessionLoadState.OK : parsed.state();
+        titleCache.put(info.id(), new CachedTitle(info.lastModified(), text, state));
+        return new SessionTitle(text, state);
+    }
+
+    private String titleText(String sessionId, SessionTitle parsed, EngineSession live) {
+        if (parsed.text() != null && !parsed.text().isBlank()) return truncate(parsed.text().strip(), MAX_TITLE_CHARS);
+        var unsaved = firstUserMessage(live);
+        return unsaved == null ? sessionId : truncate(unsaved, MAX_TITLE_CHARS);
+    }
+
+    /** A session with no snapshot yet still holds its first user message in the live agent. */
+    private String firstUserMessage(EngineSession session) {
+        if (session == null) return null;
+        try {
+            for (var message : List.copyOf(session.agent().getHistory())) {
+                if (message.role == RoleType.USER) return textOf(message);
+            }
+            for (var message : List.copyOf(session.agent().getMessages())) {
+                if (message.role == RoleType.USER) return textOf(message);
+            }
+        } catch (ConcurrentModificationException e) {
+            return null;
+        }
+        return null;
+    }
+
+    private String textOf(Message message) {
+        var content = message.getTextContent();
+        return content == null || content.isBlank() ? null : content.strip();
     }
 
     private record CachedTitle(Instant updatedAt, String text, SessionLoadState state) {

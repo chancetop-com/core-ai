@@ -42,4 +42,36 @@ class SessionListingTest {
         var listed = List.of(session("a", 3_000), session("b", 2_000), session("c", 1_000));
         assertSame(listed, SessionListing.runningTurnsFirst(listed, Map.of()));
     }
+
+    @Test
+    void unsavedLiveSessionLeadsTheList() {
+        var listed = List.of(session("saved", 3_000));
+        var ordered = SessionListing.unsavedFirst(Map.of("unsaved", 5_000L), listed);
+        assertEquals(List.of("unsaved", "saved"), ids(ordered));
+    }
+
+    @Test
+    void newestUnsavedSessionSortsAboveOlderOnes() {
+        var listed = List.of(session("saved", 3_000));
+        var ordered = SessionListing.unsavedFirst(Map.of("older", 2_000L, "newer", 9_000L), listed);
+        assertEquals(List.of("newer", "older", "saved"), ids(ordered));
+    }
+
+    @Test
+    void unsavedSessionIsDatedByItsLiveActivity() {
+        var ordered = SessionListing.unsavedFirst(Map.of("unsaved", 5_000L), List.of());
+        assertEquals(Instant.ofEpochMilli(5_000), ordered.getFirst().lastModified());
+    }
+
+    @Test
+    void savedListIsKeptWhenEveryLiveSessionIsSaved() {
+        var listed = List.of(session("a", 3_000), session("b", 2_000));
+        assertSame(listed, SessionListing.unsavedFirst(Map.of("a", 9_000L), listed));
+    }
+
+    @Test
+    void savedListIsKeptWhenNothingIsLive() {
+        var listed = List.of(session("a", 3_000));
+        assertSame(listed, SessionListing.unsavedFirst(Map.of(), listed));
+    }
 }
