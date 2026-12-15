@@ -3516,9 +3516,11 @@ export const api = {
       const qs = buildAnalyticsParams(params);
       return (await request<{ points: DimensionTrendPoint[] }>(`/api/admin/analytics/${dimension}/trend?${qs}&keys=${encodeURIComponent(params.keys)}`)).points;
     },
-    llmMetrics: (params: { minutes?: number; bucketMinutes?: number }) => {
+    llmMetrics: (params: { minutes?: number; bucketMinutes?: number; from?: string; to?: string }) => {
       const qs = new URLSearchParams();
       if (params.minutes !== undefined) qs.set('minutes', String(params.minutes));
+      if (params.from !== undefined) qs.set('from', params.from);
+      if (params.to !== undefined) qs.set('to', params.to);
       if (params.bucketMinutes !== undefined) qs.set('bucket_minutes', String(params.bucketMinutes));
       const suffix = qs.toString() ? `?${qs}` : '';
       return request<LlmMetrics>(`/api/admin/analytics/llm-metrics${suffix}`);

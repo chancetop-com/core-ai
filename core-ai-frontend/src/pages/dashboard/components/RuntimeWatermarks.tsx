@@ -12,7 +12,7 @@ import {
 } from 'recharts';
 import { api, type RuntimePods, type RuntimeSeries } from '../../../api/client';
 import MonitorToolbar from './MonitorToolbar';
-import { useMonitorData, type MonitorProps, type MonitorRange } from './useMonitorData';
+import { resolveMonitorRange, useMonitorData, type MonitorProps, type MonitorRange } from './useMonitorData';
 
 async function loadRuntime(range: MonitorRange) {
   const [pods, series] = await Promise.all([
@@ -28,11 +28,13 @@ async function loadRuntime(range: MonitorRange) {
  * reads — so the numbers survive the pod that produced them and can be looked at after the fact.
  */
 export default function RuntimeWatermarks(props: MonitorProps) {
-  const { data, range, ...status } = useMonitorData(props.hours, loadRuntime, 'Failed to load runtime watermarks');
+  const range = resolveMonitorRange(props.hours);
+  const { data, loading, updatedAt, error, refresh } = useMonitorData(range, loadRuntime, 'Failed to load runtime watermarks');
   return (
     <>
-      <MonitorToolbar {...props} {...status} bucket={data?.series.bucket_minutes ?? range.runtimeBucket} />
-      {!data && status.loading && (
+      <MonitorToolbar {...props} loading={loading} updatedAt={updatedAt} error={error} refresh={refresh}
+        bucket={data?.series.bucket_minutes ?? range.runtimeBucket} />
+      {!data && loading && (
         <p role="status" className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading runtime watermarks…</p>
       )}
       {data && <RuntimeSnapshot pods={data.pods} series={data.series} />}

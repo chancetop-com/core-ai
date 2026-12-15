@@ -38,7 +38,7 @@ class LlmMetricsServiceTest {
 
     @Test
     void defaultsToOneMinuteBucketsOverTheLastHour() {
-        var metrics = service.metrics(null, null);
+        var metrics = service.metrics(null, null, null, null);
 
         assertEquals(60, metrics.windowMinutes());
         assertEquals(1, metrics.bucketMinutes());
@@ -46,7 +46,7 @@ class LlmMetricsServiceTest {
 
     @Test
     void widensTheBucketSoLongWindowsStayWithinThePointBudget() {
-        var metrics = service.metrics(7 * 24 * 60, 1);
+        var metrics = service.metrics(7 * 24 * 60, 1, null, null);
 
         assertEquals(7 * 24 * 60, metrics.windowMinutes());
         assertEquals(6, metrics.bucketMinutes());
@@ -55,9 +55,9 @@ class LlmMetricsServiceTest {
 
     @Test
     void rejectsWindowsOutsideTheSupportedRange() {
-        assertThrows(BadRequestException.class, () -> service.metrics(0, 1));
-        assertThrows(BadRequestException.class, () -> service.metrics(LlmMetricsService.MAX_WINDOW_MINUTES + 1, 1));
-        assertThrows(BadRequestException.class, () -> service.metrics(60, 0));
+        assertThrows(BadRequestException.class, () -> service.metrics(0, 1, null, null));
+        assertThrows(BadRequestException.class, () -> service.metrics(LlmMetricsService.MAX_WINDOW_MINUTES + 1, 1, null, null));
+        assertThrows(BadRequestException.class, () -> service.metrics(60, 0, null, null));
     }
 
     @Test
@@ -76,7 +76,7 @@ class LlmMetricsServiceTest {
         row.thinkMs = 500L;
         when(spanStore.llmThroughput(any(), any(), anyInt())).thenReturn(List.of(row));
 
-        var metrics = service.metrics(60, 1);
+        var metrics = service.metrics(60, 1, null, null);
 
         var point = metrics.points().getFirst();
         assertEquals("2026-11-23T10:05:00Z", point.bucketStart());
@@ -95,7 +95,7 @@ class LlmMetricsServiceTest {
     void mapsModelRowsRoundingLatencyToWholeMilliseconds() {
         when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(modelRow()));
 
-        var metrics = service.metrics(60, 1);
+        var metrics = service.metrics(60, 1, null, null);
 
         var model = metrics.models().getFirst();
         assertEquals("gpt-5.6-terra", model.model());
@@ -118,7 +118,7 @@ class LlmMetricsServiceTest {
     void mapsModelRowsKeepingTheTimeTotals() {
         when(spanStore.llmModelMetrics(any(), any())).thenReturn(List.of(modelRow()));
 
-        var metrics = service.metrics(60, 1);
+        var metrics = service.metrics(60, 1, null, null);
 
         var model = metrics.models().getFirst();
         assertEquals(23450L, model.totalDurationMs());
@@ -159,12 +159,59 @@ class LlmMetricsServiceTest {
 
     @Test
     void queriesTheWindowEndingNow() {
-        service.metrics(120, 5);
+        service.metrics(120, 5, null, null);
 
         var from = org.mockito.ArgumentCaptor.forClass(ZonedDateTime.class);
         var to = org.mockito.ArgumentCaptor.forClass(ZonedDateTime.class);
         verify(spanStore).llmModelMetrics(from.capture(), to.capture());
         var windowMinutes = java.time.Duration.between(from.getValue(), to.getValue()).toMinutes();
         assertTrue(windowMinutes >= 119 && windowMinutes <= 120, "unexpected window: " + windowMinutes);
+    }
+
+    @Test
+    void queriesTheExplicitWindowAndDerivesItsLength() {
+        var from = ZonedDateTime.parse("2026-12-14T16:00:00Z");
+        var to = ZonedDateTime.parse("2026-12-15T16:00:00Z");
+
+        var metrics = service.metrics(60, 15, from, to);
+
+        assertEquals(1440, metrics.windowMinutes());
+        assertEquals(15, metrics.bucketMinutes());
+        verify(spanStore).llmThroughput(from, to, 15);
+        verify(spanStore).llmModelMetrics(from, to);
+    }
+
+    @Test
+    void roundsSubMinuteWindowsUpToOneMinute() {
+        var from = ZonedDateTime.parse("2026-12-15T10:00:00Z");
+        var to = ZonedDateTime.parse("2026-12-15T10:00:30Z");
+
+        var metrics = service.metrics(null, null, from, to);
+
+        assertEquals(1, metrics.windowMinutes());
+        assertEquals(1, metrics.bucketMinutes());
+    }
+
+    @Test
+    void widensTheBucketForAnExplicitWindowToo() {
+        var from = ZonedDateTime.parse("2026-12-08T00:00:00Z");
+        var to = from.plusDays(7);
+
+        var metrics = service.metrics(null, 1, from, to);
+
+        assertEquals(7 * 24 * 60, metrics.windowMinutes());
+        assertEquals(6, metrics.bucketMinutes());
+    }
+
+    @Test
+    void rejectsIncompleteUnorderedOrOversizedExplicitWindows() {
+        var from = ZonedDateTime.parse("2026-12-15T10:00:00Z");
+        var to = ZonedDateTime.parse("2026-12-15T12:00:00Z");
+
+        assertThrows(BadRequestException.class, () -> service.metrics(null, null, from, null));
+        assertThrows(BadRequestException.class, () -> service.metrics(null, null, null, to));
+        assertThrows(BadRequestException.class, () -> service.metrics(null, null, to, from));
+        assertThrows(BadRequestException.class, () -> service.metrics(null, null, from, from));
+        assertThrows(BadRequestException.class, () -> service.metrics(null, null, to, to.plusMinutes(LlmMetricsService.MAX_WINDOW_MINUTES + 1)));
     }
 }

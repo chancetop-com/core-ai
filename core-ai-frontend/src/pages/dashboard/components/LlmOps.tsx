@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { CalendarDays } from 'lucide-react';
 import {
   CartesianGrid,
   Legend,
@@ -11,14 +12,54 @@ import {
 } from 'recharts';
 import { api, type LlmMetrics, type LlmModelMetrics } from '../../../api/client';
 import { formatCompact } from '../../traces/traceViewModel';
+import LlmRangePicker from './LlmRangePicker';
+import { customBucketFor, defaultCustomDraft, toLocalInputValue, type CustomDraft } from './llmRangeInput';
 import MonitorToolbar from './MonitorToolbar';
-import { useMonitorData, type MonitorProps, type MonitorRange } from './useMonitorData';
+import { MONITOR_RANGES, useMonitorData, type MonitorProps } from './useMonitorData';
 
 const EMPTY_POINTS: LlmMetrics['points'] = [];
 const EMPTY_MODELS: LlmMetrics['models'] = [];
 
-function loadMetrics(range: MonitorRange) {
-  return api.adminAnalytics.llmMetrics({ minutes: range.hours * 60, bucketMinutes: range.llmBucket });
+interface LlmPresetRange {
+  kind: 'preset';
+  hours: number;
+  minutes: number;
+  bucket: number;
+}
+
+interface LlmCustomRange {
+  kind: 'custom';
+  from: string;
+  to: string;
+  minutes: number;
+  bucket: number;
+}
+
+type LlmRange = LlmPresetRange | LlmCustomRange;
+
+const LLM_PRESETS: LlmPresetRange[] = MONITOR_RANGES.map(range => ({
+  kind: 'preset',
+  hours: range.hours,
+  minutes: range.hours * 60,
+  bucket: range.llmBucket,
+}));
+
+function resolveLlmPreset(hours: number) {
+  return LLM_PRESETS.find(option => option.hours === hours) ?? LLM_PRESETS[1];
+}
+
+function loadMetrics(range: LlmRange) {
+  if (range.kind === 'preset') {
+    return api.adminAnalytics.llmMetrics({ minutes: range.minutes, bucketMinutes: range.bucket });
+  }
+  return api.adminAnalytics.llmMetrics({ from: range.from, to: range.to, bucketMinutes: range.bucket });
+}
+
+function formatWindowTime(iso: string) {
+  const date = new Date(iso);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const year = date.getFullYear() === new Date().getFullYear() ? '' : `${date.getFullYear()}-`;
+  return `${year}${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 /**
@@ -28,15 +69,78 @@ function loadMetrics(range: MonitorRange) {
  * is live operational health rather than history.
  */
 export default function LlmOps(props: MonitorProps) {
-  const { data, range, ...status } = useMonitorData(props.hours, loadMetrics, 'Failed to load LLM metrics');
-  const bucket = data?.bucketMinutes ?? range.llmBucket;
+  const [custom, setCustom] = useState<LlmCustomRange | null>(null);
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const range: LlmRange = custom ?? resolveLlmPreset(props.hours);
+  const { data, loading, updatedAt, error, refresh } = useMonitorData(range, loadMetrics, 'Failed to load LLM metrics', custom == null);
+  const bucket = data?.bucketMinutes ?? range.bucket;
+
+  function selectPreset(hours: number) {
+    setEditing(false);
+    setCustom(null);
+    props.onHoursChange(hours);
+  }
+
+  function closePicker() {
+    setEditing(false);
+    trigger.current?.focus();
+  }
+
+  function applyCustom(from: string, to: string) {
+    const fromMs = new Date(from).getTime();
+    const toMs = new Date(to).getTime();
+    const minutes = Math.max(1, Math.round((toMs - fromMs) / 60_000));
+    setEditing(false);
+    setCustom({
+      kind: 'custom',
+      from: new Date(fromMs).toISOString(),
+      to: new Date(toMs).toISOString(),
+      minutes,
+      bucket: customBucketFor(minutes),
+    });
+    trigger.current?.focus();
+  }
+
+  const draft: CustomDraft = custom
+    ? { from: toLocalInputValue(new Date(custom.from)), to: toLocalInputValue(new Date(custom.to)) }
+    : defaultCustomDraft();
+  const customControl = {
+    active: custom != null,
+    summary: custom ? `${formatWindowTime(custom.from)} – ${formatWindowTime(custom.to)}` : '',
+    action: (
+      <>
+        <button
+          ref={trigger}
+          type="button"
+          aria-pressed={custom != null}
+          aria-haspopup="dialog"
+          aria-expanded={editing}
+          onClick={() => setEditing(!editing)}
+        >
+          <CalendarDays size={14} aria-hidden="true" />Custom
+        </button>
+        {editing && (
+          <LlmRangePicker
+            initialFrom={draft.from}
+            initialTo={draft.to}
+            trigger={trigger}
+            onCancel={closePicker}
+            onDismiss={() => setEditing(false)}
+            onApply={applyCustom}
+          />
+        )}
+      </>
+    ),
+  };
   return (
     <>
-      <MonitorToolbar {...props} {...status} bucket={bucket} />
-      {!data && status.loading && (
+      <MonitorToolbar {...props} onHoursChange={selectPreset} loading={loading} updatedAt={updatedAt} error={error}
+        refresh={refresh} bucket={bucket} custom={customControl} />
+      {!data && loading && (
         <p role="status" className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading LLM metrics…</p>
       )}
-      {data && <Metrics metrics={data} bucket={bucket} windowMinutes={data.windowMinutes ?? range.hours * 60} />}
+      {data && <Metrics metrics={data} bucket={bucket} windowMinutes={data.windowMinutes ?? range.minutes} />}
     </>
   );
 }

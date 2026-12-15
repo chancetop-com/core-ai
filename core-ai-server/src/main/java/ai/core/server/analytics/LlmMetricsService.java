@@ -6,6 +6,7 @@ import ai.core.server.trace.SpanStore;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
 
+import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,6 +26,7 @@ public class LlmMetricsService {
     public static final int MAX_WINDOW_MINUTES = 7 * 24 * 60;
     // protects the dashboard from a minute-resolution query over a week (and the payload that follows)
     private static final int MAX_POINTS = 2000;
+    private static final Duration MAX_WINDOW = Duration.ofMinutes(MAX_WINDOW_MINUTES);
 
     private static long value(Long value) {
         return value != null ? value : 0L;
@@ -41,21 +43,36 @@ public class LlmMetricsService {
     @Inject
     SpanStore spanStore;
 
-    public AnalyticsModels.LlmMetrics metrics(Integer minutes, Integer bucketMinutes) {
-        int window = minutes == null ? 60 : minutes;
-        if (window < 1 || window > MAX_WINDOW_MINUTES) {
-            throw new BadRequestException("minutes must be between 1 and " + MAX_WINDOW_MINUTES);
+    public AnalyticsModels.LlmMetrics metrics(Integer minutes, Integer bucketMinutes, ZonedDateTime from, ZonedDateTime to) {
+        ZonedDateTime start;
+        ZonedDateTime end;
+        if (from != null || to != null) {
+            if (from == null || to == null) throw new BadRequestException("from and to must be provided together");
+            if (!to.isAfter(from)) throw new BadRequestException("to must be after from");
+            start = from;
+            end = to;
+        } else {
+            int window = minutes == null ? 60 : minutes;
+            if (window < 1 || window > MAX_WINDOW_MINUTES) {
+                throw new BadRequestException("minutes must be between 1 and " + MAX_WINDOW_MINUTES);
+            }
+            end = ZonedDateTime.now();
+            start = end.minusMinutes(window);
         }
+
+        var duration = Duration.between(start, end);
+        if (duration.compareTo(MAX_WINDOW) > 0) {
+            throw new BadRequestException("window must be at most " + MAX_WINDOW_MINUTES + " minutes");
+        }
+        int window = (int) Math.max(1, (duration.toMillis() + 59_999) / 60_000);
         int bucket = bucketMinutes == null ? 1 : bucketMinutes;
         if (bucket < 1) throw new BadRequestException("bucketMinutes must be at least 1");
         bucket = Math.max(bucket, (window + MAX_POINTS - 1) / MAX_POINTS);
         if (bucket > window) bucket = window;
 
-        var now = ZonedDateTime.now();
-        var from = now.minusMinutes(window);
         return new AnalyticsModels.LlmMetrics(window, bucket,
-            toPoints(spanStore.llmThroughput(from, now, bucket)),
-            toModels(spanStore.llmModelMetrics(from, now)));
+            toPoints(spanStore.llmThroughput(start, end, bucket)),
+            toModels(spanStore.llmModelMetrics(start, end)));
     }
 
     private List<AnalyticsModels.LlmThroughputPoint> toPoints(List<LlmThroughputRow> rows) {

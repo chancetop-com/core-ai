@@ -138,7 +138,7 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
     @Override
     public LlmMetricsView llmMetrics(LlmMetricsRequest request) {
         requireAdmin();
-        var metrics = llmMetricsService.metrics(request.minutes, request.bucketMinutes);
+        var metrics = llmMetricsService.metrics(request.minutes, request.bucketMinutes, request.from, request.to);
         var view = new LlmMetricsView();
         view.windowMinutes = metrics.windowMinutes();
         view.bucketMinutes = metrics.bucketMinutes();

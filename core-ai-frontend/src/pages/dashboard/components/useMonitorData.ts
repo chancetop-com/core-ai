@@ -16,17 +16,20 @@ export interface MonitorProps {
   onHoursChange: (hours: number) => void;
 }
 
-interface MonitorState<T> {
-  range: MonitorRange;
+export function resolveMonitorRange(hours: number): MonitorRange {
+  return MONITOR_RANGES.find(option => option.hours === hours) ?? MONITOR_RANGES[1];
+}
+
+interface MonitorState<T, R> {
+  range: R;
   loading: boolean;
   data?: T;
   updatedAt?: Date;
   error?: string;
 }
 
-export function useMonitorData<T>(hours: number, fetchData: (range: MonitorRange) => Promise<T>, fallbackError: string) {
-  const range = MONITOR_RANGES.find(option => option.hours === hours) ?? MONITOR_RANGES[1];
-  const [state, setState] = useState<MonitorState<T>>({ range, loading: true });
+export function useMonitorData<T, R = MonitorRange>(range: R, fetchData: (range: R) => Promise<T>, fallbackError: string, live = true) {
+  const [state, setState] = useState<MonitorState<T, R>>({ range, loading: true });
   if (state.range !== range) {
     setState({ range, loading: true });
   }
@@ -37,6 +40,7 @@ export function useMonitorData<T>(hours: number, fetchData: (range: MonitorRange
 
   useEffect(() => {
     if (!state.loading) {
+      if (!live) return undefined;
       const timer = window.setTimeout(refresh, REFRESH_SECONDS * 1000);
       return () => window.clearTimeout(timer);
     }
@@ -64,7 +68,7 @@ export function useMonitorData<T>(hours: number, fetchData: (range: MonitorRange
       cancelled = true;
       window.clearTimeout(timeout);
     };
-  }, [state.loading, range, fetchData, fallbackError]);
+  }, [state.loading, range, live, fetchData, fallbackError]);
 
   return { ...state, refresh };
 }
