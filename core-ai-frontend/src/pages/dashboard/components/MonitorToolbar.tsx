@@ -44,7 +44,7 @@ export default function MonitorToolbar({
         <div className="dashboard-refresh">
           <span className="dashboard-refresh-info text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {updatedAt && `Updated ${updatedAt.toTimeString().slice(0, 8)} · `}
-            bucket {bucket}m · {customActive ? custom.summary : `auto refresh ${REFRESH_SECONDS}s`}
+            bucket {bucket}m · {customActive ? custom?.summary : `auto refresh ${REFRESH_SECONDS}s`}
           </span>
           <button
             type="button"
