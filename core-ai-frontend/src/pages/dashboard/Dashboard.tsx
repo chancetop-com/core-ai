@@ -1,5 +1,6 @@
-import { useEffect, useState, useMemo } from 'react';
-import ModeTimeSelector from './components/ModeTimeSelector';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { Activity, ChartNoAxesCombined, Cpu } from 'lucide-react';
+import ModeTimeSelector, { type AnalyticsFilter } from './components/ModeTimeSelector';
 import RuntimeWatermarks from './components/RuntimeWatermarks';
 import LlmOps from './components/LlmOps';
 import GlobalSummaryCards from './components/GlobalSummaryCards';
@@ -12,291 +13,222 @@ import type {
   AnalyticsGlobal,
   TrendPoint,
   DimensionAnalytics,
-  AnalyticsMode,
   AnalyticsDimension,
   AnalyticsParams,
 } from '../../api/client';
+import './dashboard.css';
 
-type Range = '1d' | '7d' | '30d' | 'custom';
+const VIEWS = [
+  { key: 'analytics', label: 'Analytics', icon: ChartNoAxesCombined },
+  { key: 'runtime', label: 'Runtime', icon: Activity },
+  { key: 'llm', label: 'LLM Ops', icon: Cpu },
+] as const;
 
-interface DashboardState {
-  globalSummary: AnalyticsGlobal | null;
-  globalTrend: TrendPoint[];
-  dimensionData: DimensionAnalytics | null;
-  sparklines: Map<string, TrendPoint[]>;
-  dimensionTrend: Map<string, TrendPoint[]>;
-  loading: boolean;
-  error: string | null;
+type View = typeof VIEWS[number]['key'];
+
+interface AnalyticsResult {
+  params: AnalyticsParams;
+  summary: AnalyticsGlobal;
+  trend: TrendPoint[];
 }
 
-const EMPTY_GLOBAL: AnalyticsGlobal = {
-  totalInputTokens: 0, totalOutputTokens: 0, totalTokens: 0,
-  totalCachedTokens: 0, totalCostUsd: 0, totalCalls: 0,
-  avgTokensPerCall: 0, avgCostPerCall: 0,
-  maxTokensPerCall: 0, maxCostPerCall: 0, p90TokensPerCall: 0,
-  prevTotalTokens: null, prevTotalCostUsd: null,
-};
-
 export default function Dashboard() {
-  const [mode, setMode] = useState<AnalyticsMode>('history');
-  const [range, setRange] = useState<Range>('7d');
-  // custom range dates (yyyy-mm-dd); only sent to the API when range === 'custom'
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [view, setView] = useState<View>('analytics');
+  const [runtimeHours, setRuntimeHours] = useState(6);
+  const [llmHours, setLlmHours] = useState(6);
+  const [filter, setFilter] = useState<AnalyticsFilter>({ mode: 'history', period: { range: '7d' } });
   const [activeTab, setActiveTab] = useState<AnalyticsDimension>('source');
-  const [sort, setSort] = useState<string>('tokens');
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [state, setState] = useState<DashboardState>({
-    globalSummary: null, globalTrend: [], dimensionData: null,
-    sparklines: new Map(), dimensionTrend: new Map(),
-    loading: true, error: null,
-  });
+  const [sort, setSort] = useState('tokens');
+  const [result, setResult] = useState<AnalyticsResult>();
+  const [failure, setFailure] = useState<{ params: AnalyticsParams; message: string }>();
 
-  const params = useMemo((): AnalyticsParams => {
-    if (range === 'custom') return { mode, from: from || undefined, to: to || undefined, sort };
-    return { mode, range, sort };
-  }, [mode, range, from, to, sort]);
+  const { period } = filter;
+  const today = new Date().toISOString().slice(0, 10);
+  const from = period.range === 'custom' ? period.from : daysBefore(today, parseInt(period.range, 10));
+  const to = period.range === 'custom' ? period.to : daysBefore(today, 1);
 
-  // main fetch: global + trend + current tab dimension
+  const params = useMemo((): AnalyticsParams | null => {
+    if (view !== 'analytics') return null;
+    const { mode } = filter;
+    if (mode === 'realtime') return { mode };
+    if (period.range === 'custom') return { mode, from, to };
+    return { mode, range: period.range, from, to };
+  }, [view, filter, period.range, from, to]);
+
   useEffect(() => {
-    let cancelled = false;
+    if (view !== 'analytics' || (filter.mode === 'history' && period.range === 'custom')) return;
+    const untilMidnight = Date.parse(today) + 86400000 - Date.now();
+    const timer = window.setTimeout(() => setFilter(current => ({ ...current })), untilMidnight);
+    return () => window.clearTimeout(timer);
+  }, [today, view, filter.mode, period.range]);
 
-    function setError(err: unknown) {
-      if (cancelled) return;
-      setState(prev => ({
-        ...prev, loading: false,
-        error: err instanceof Error ? err.message : 'Failed to load analytics',
-      }));
-    }
-
-    async function load() {
-      setState(prev => ({ ...prev, loading: true, error: null }));
-
-      try {
-        const [globalData, trendData, dimData] = await Promise.all([
-          api.adminAnalytics.global(params),
-          api.adminAnalytics.trend(params),
-          fetchDimension(activeTab, params),
-        ]);
-        if (cancelled) return;
-
-        const topKeys = dimData.items.slice(0, 5).map(i => i.key);
-        const trendMap = await fetchSparklines(activeTab, params, topKeys);
-        if (cancelled) return;
-
-        setState({
-          globalSummary: globalData,
-          globalTrend: trendData,
-          dimensionData: dimData,
-          sparklines: trendMap,
-          dimensionTrend: trendMap,
-          loading: false,
-          error: null,
-        });
-      } catch (err) {
-        setError(err);
-      }
-    }
-
-    load();
-    return () => { cancelled = true; };
-  }, [mode, range, activeTab, params]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // fetch selected key trend
   useEffect(() => {
-    if (!selectedKey) return;
-    const key = selectedKey; // narrow type for async safety
+    if (!params) return;
     let cancelled = false;
-
-    async function load() {
-      try {
-        const data = await api.adminAnalytics.dimensionTrend(activeTab, {
-          ...params, keys: key,
-        });
-        if (cancelled) return;
-        setState(prev => {
-          const trend = new Map(prev.dimensionTrend);
-          trend.set(key, data);
-          return { ...prev, dimensionTrend: trend };
-        });
-      } catch {
-        // silently ignore trend fetch errors for detail view
-      }
-    }
-
-    load();
+    Promise.all([api.adminAnalytics.global(params), api.adminAnalytics.trend(params)])
+      .then(([summary, trend]) => {
+        if (!cancelled) setResult({ params, summary, trend });
+      })
+      .catch(error => {
+        if (!cancelled) setFailure({ params, message: error instanceof Error ? error.message : 'Failed to load analytics' });
+      });
     return () => { cancelled = true; };
-  }, [selectedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [params]);
 
-  const summary = state.globalSummary || EMPTY_GLOBAL;
+  const data = result?.params === params ? result : undefined;
+  const error = failure?.params === params ? failure.message : null;
 
-  const top5Trends = useMemo(() => {
-    const top5 = (state.dimensionData?.items || []).slice(0, 5).map(i => i.key);
-    const filtered = new Map<string, TrendPoint[]>();
-    for (const k of top5) {
-      if (state.dimensionTrend.has(k)) filtered.set(k, state.dimensionTrend.get(k)!);
+  function navigateViews(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let next: number;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + VIEWS.length - 1) % VIEWS.length; break;
+      case 'ArrowRight': next = (index + 1) % VIEWS.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = VIEWS.length - 1; break;
+      default: return;
     }
-    return filtered;
-  }, [state.dimensionData, state.dimensionTrend]);
-
-  const [view, setView] = useState<'analytics' | 'runtime' | 'llm'>('analytics');
-
-  const viewSwitch = (
-    <div className="flex items-center gap-2">
-      {([
-        { key: 'analytics', label: 'Analytics' },
-        { key: 'runtime', label: 'Runtime' },
-        { key: 'llm', label: 'LLM Ops' },
-      ] as const).map(candidate => (
-        <button
-          key={candidate.key}
-          onClick={() => setView(candidate.key)}
-          className="px-3 py-1.5 rounded-lg text-sm"
-          style={{
-            background: view === candidate.key ? 'var(--color-primary)' : 'var(--color-bg-tertiary)',
-            color: view === candidate.key ? '#fff' : 'var(--color-text)',
-          }}
-        >
-          {candidate.label}
-        </button>
-      ))}
-    </div>
-  );
-
-  if (view === 'llm') {
-    return (
-      <div className="p-6">
-        <div className="mb-5 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold">LLM Operations</h1>
-            <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Requests and tokens per minute, time spent inside LLM calls, plus per-model TTFT, latency and error metrics from the live LLM spans
-            </p>
-          </div>
-          {viewSwitch}
-        </div>
-        <LlmOps />
-      </div>
-    );
-  }
-
-  if (view === 'runtime') {
-    return (
-      <div className="p-6">
-        <div className="mb-5 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-          <div>
-            <h1 className="text-2xl font-semibold">Runtime Watermarks</h1>
-            <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Per-replica watermarks read from the persisted samples — every pod reports, and collection stays separate from display
-            </p>
-          </div>
-          {viewSwitch}
-        </div>
-        <RuntimeWatermarks />
-      </div>
-    );
+    event.preventDefault();
+    setView(VIEWS[next].key);
+    event.currentTarget.parentElement?.querySelectorAll('button')[next].focus();
   }
 
   return (
-    <div className="p-6">
-      <div className="mb-5 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Analytics Dashboard</h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            {mode === 'realtime'
-              ? 'Live token consumption · refreshed on load'
-              : range === 'custom'
-                ? 'Custom date range · pre-aggregated stats'
-                : `Last ${range === '1d' ? '1' : range === '7d' ? '7' : '30'} days · pre-aggregated stats`}
-          </p>
+    <div className="dashboard">
+      <header className="dashboard-header">
+        <h1>Dashboard</h1>
+        <div role="tablist" aria-label="Dashboard view" className="dashboard-views">
+          {VIEWS.map(({ key, label, icon: Icon }, index) => (
+            <button key={key} type="button" role="tab" id={`dashboard-${key}`}
+              aria-controls="dashboard-panel" aria-selected={view === key} tabIndex={view === key ? 0 : -1}
+              onKeyDown={event => navigateViews(event, index)} onClick={() => setView(key)}>
+              <Icon size={16} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-3">
-          {viewSwitch}
-          <ModeTimeSelector mode={mode} range={range} from={from} to={to}
-          onModeChange={m => { setMode(m); setSelectedKey(null); }}
-          onRangeChange={r => {
-            setRange(r as Range);
-            if (r === 'custom') {
-              // default to the same window as the 7 days preset; history stats end at yesterday
-              setFrom(dateInputValue(7));
-              setTo(dateInputValue(1));
-            } else {
-              setFrom('');
-              setTo('');
-            }
-            setSelectedKey(null);
-          }}
-          onCustomChange={(f, t) => {
-            setFrom(f);
-            setTo(t);
-            setSelectedKey(null);
-          }} />
-        </div>
+      </header>
+      <div role="tabpanel" id="dashboard-panel" aria-labelledby={`dashboard-${view}`}>
+        {view === 'runtime' && <RuntimeWatermarks hours={runtimeHours} onHoursChange={setRuntimeHours} />}
+        {view === 'llm' && <LlmOps hours={llmHours} onHoursChange={setLlmHours} />}
+        {params && (
+          <>
+            <ModeTimeSelector filter={filter} from={from} to={to} latest={daysBefore(today, 1)} onChange={setFilter} loading={!data && !error} />
+            {error ? (
+              <div role="alert" className="dashboard-error">
+                Could not load analytics. {error}
+                <button type="button" onClick={() => setFilter({ ...filter })}>Retry</button>
+              </div>
+            ) : (
+              <>
+                <GlobalSummaryCards summary={data?.summary} />
+                <div className="mt-4">
+                  <GlobalTrendChart mode={params.mode} data={data?.trend ?? []} loading={!data} />
+                </div>
+                <section className="mt-4 rounded-lg border overflow-hidden" style={{ background: 'var(--color-bg-secondary)' }}>
+                  <DimensionTabs active={activeTab} onChange={setActiveTab} />
+                  <DimensionResults params={params} dimension={activeTab} sort={sort} onSort={setSort} />
+                </section>
+              </>
+            )}
+          </>
+        )}
       </div>
+    </div>
+  );
+}
 
-      {state.error && (
-        <div className="mb-4 rounded-lg border px-4 py-3 text-sm"
-          style={{ background: '#fef2f2', borderColor: '#fecaca', color: '#b91c1c' }}>
-          Could not load analytics: {state.error}
+function daysBefore(utcDate: string, days: number) {
+  const date = new Date(utcDate);
+  date.setUTCDate(date.getUTCDate() - days);
+  return date.toISOString().slice(0, 10);
+}
+
+interface DimensionResultsProps {
+  params: AnalyticsParams;
+  dimension: AnalyticsDimension;
+  sort: string;
+  onSort: (sort: string) => void;
+}
+
+interface DimensionResult {
+  query: AnalyticsParams;
+  data?: DimensionAnalytics;
+  trends: Map<string, TrendPoint[]>;
+  error?: string;
+}
+
+function DimensionResults({ params, dimension, sort, onSort }: DimensionResultsProps) {
+  const query = useMemo(() => ({ ...params, sort, dimension }), [params, sort, dimension]);
+  const [result, setResult] = useState<DimensionResult>();
+  const [selection, setSelection] = useState<{ query: AnalyticsParams; key: string }>();
+  const selectedKey = selection?.query === query ? selection.key : null;
+  const current = result?.query === query ? result : null;
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const data = await fetchDimension(dimension, query);
+        if (cancelled) return;
+        const keys = data.items.slice(0, 5).map(item => item.key);
+        const trends = await fetchSparklines(dimension, query, keys);
+        if (!cancelled) setResult({ query, data, trends });
+      } catch (error) {
+        if (!cancelled) setResult({ query, trends: new Map(), error: error instanceof Error ? error.message : 'Failed to load rankings' });
+      }
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [dimension, query]);
+
+  if (current?.error) return <div className="dashboard-error" role="alert">{current.error}</div>;
+  if (!current) return <div role="status" className="py-12 text-center text-sm">Loading rankings…</div>;
+
+  return (
+    <>
+      <DimensionTable items={current.data?.items ?? []} dimension={dimension} sparklines={current.trends}
+        sort={sort} onSort={onSort} onSelect={key => setSelection({ query, key })} selectedKey={selectedKey} loading={false} />
+      {current.trends.size > 0 && (
+        <div className="border-t">
+          <h3 className="px-4 py-2 border-b text-sm font-semibold">Top 5 Trend</h3>
+          <DimensionTrendChart mode={params.mode} dimension={dimension} trends={current.trends} loading={false} />
         </div>
       )}
+      {selectedKey && (
+        <DimensionDetail key={selectedKey} item={selectedKey} dimension={dimension} params={params}
+          initial={current.trends.get(selectedKey)} onClose={() => setSelection(undefined)} />
+      )}
+    </>
+  );
+}
 
-      <GlobalSummaryCards summary={summary} loading={state.loading && !state.globalSummary} />
+function DimensionDetail({ item, dimension, params, initial, onClose }: {
+  item: string;
+  dimension: AnalyticsDimension;
+  params: AnalyticsParams;
+  initial?: TrendPoint[];
+  onClose: () => void;
+}) {
+  const [points, setPoints] = useState(initial);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (initial) return;
+    let cancelled = false;
+    api.adminAnalytics.dimensionTrend(dimension, { ...params, keys: item })
+      .then(data => { if (!cancelled) setPoints(data); })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [dimension, initial, item, params]);
 
-      <div className="mt-4">
-        <GlobalTrendChart data={state.globalTrend} loading={state.loading} />
+  return (
+    <div className="border-t">
+      <div className="px-4 py-2 flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold">{item} — Detail</h3>
+        <button type="button" onClick={onClose} className="text-xs font-medium cursor-pointer" style={{ color: 'var(--color-primary)' }}>Close</button>
       </div>
-
-      <section className="mt-4 rounded-lg border overflow-hidden"
-        style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-        <DimensionTabs active={activeTab} onChange={tab => { setActiveTab(tab); setSelectedKey(null); }} />
-
-        <DimensionTable
-          items={state.dimensionData?.items || []}
-          dimension={activeTab}
-          sparklines={state.sparklines}
-          sort={sort}
-          onSort={setSort}
-          onSelect={setSelectedKey}
-          selectedKey={selectedKey}
-          loading={state.loading}
-        />
-
-        {top5Trends.size > 0 && (
-          <div className="border-t" style={{ borderColor: 'var(--color-border)' }}>
-            <div className="px-4 py-2 border-b" style={{ borderColor: 'var(--color-border)' }}>
-              <h3 className="text-sm font-semibold">Top 5 Trend</h3>
-            </div>
-            <DimensionTrendChart dimension={activeTab} trends={top5Trends} loading={state.loading} />
-          </div>
-        )}
-
-        {selectedKey && (
-          <div className="border-t" style={{ borderColor: 'var(--color-border)' }}>
-            <div className="px-4 py-2 flex items-center justify-between gap-3"
-              style={{ borderColor: 'var(--color-border)' }}>
-              <h3 className="text-sm font-semibold">{selectedKey} — Detail</h3>
-              <button onClick={() => setSelectedKey(null)}
-                className="text-xs font-medium cursor-pointer"
-                style={{ color: 'var(--color-primary)' }}>
-                Close
-              </button>
-            </div>
-            {state.dimensionTrend.has(selectedKey) ? (
-              <DimensionTrendChart
-                dimension={activeTab}
-                trends={new Map([[selectedKey, state.dimensionTrend.get(selectedKey)!]])}
-                loading={false}
-              />
-            ) : (
-              <div className="py-8 text-center text-sm animate-pulse"
-                style={{ color: 'var(--color-text-secondary)' }}>
-                Loading...
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+      {failed ? <p role="alert" className="dashboard-error">Could not load this trend.</p> : (
+        <DimensionTrendChart mode={params.mode} dimension={dimension} trends={new Map([[item, points ?? []]])} loading={!points} />
+      )}
     </div>
   );
 }
@@ -326,11 +258,4 @@ async function fetchSparklines(dim: AnalyticsDimension, params: AnalyticsParams,
   } catch {
     return new Map();
   }
-}
-
-// yyyy-mm-dd (local date) for the custom range date inputs
-function dateInputValue(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

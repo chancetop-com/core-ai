@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { useMemo } from 'react';
 import {
   CartesianGrid,
   Legend,
@@ -12,104 +11,49 @@ import {
   YAxis,
 } from 'recharts';
 import { api, type RuntimePods, type RuntimeSeries } from '../../../api/client';
+import MonitorToolbar from './MonitorToolbar';
+import { useMonitorData, type MonitorProps, type MonitorRange } from './useMonitorData';
+
+async function loadRuntime(range: MonitorRange) {
+  const [pods, series] = await Promise.all([
+    api.runtime.pods(),
+    api.runtime.series(range.hours, range.runtimeBucket),
+  ]);
+  return { pods: pods ?? {}, series: series ?? {} };
+}
 
 /**
  * Runtime watermarks for the admin dashboard: one card per replica (every pod reports its own sample)
  * and the trend behind them. Everything here reads the persisted samples — the collector writes, this
  * reads — so the numbers survive the pod that produced them and can be looked at after the fact.
  */
-const RANGES = [
-  { hours: 1, bucket: 5, label: '1h' },
-  { hours: 6, bucket: 15, label: '6h' },
-  { hours: 24, bucket: 60, label: '24h' },
-  { hours: 168, bucket: 360, label: '7d' },
-];
-
-const REFRESH_MS = 60000;
-
-export default function RuntimeWatermarks() {
-  const [range, setRange] = useState(RANGES[1]);
-  const [pods, setPods] = useState<RuntimePods | null>(null);
-  const [series, setSeries] = useState<RuntimeSeries | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const [podsResult, seriesResult] = await Promise.all([
-        api.runtime.pods(),
-        api.runtime.series(range.hours, range.bucket),
-      ]);
-      setPods(podsResult);
-      setSeries(seriesResult);
-      setUpdatedAt(new Date());
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'failed to load runtime watermarks');
-    } finally {
-      setLoading(false);
-    }
-  }, [range]);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  const watermark = pods?.limits?.heap_watermark_percent ?? 85;
-  const points = series?.points ?? [];
-  const chartData = useMemo(
-    () => points.map(point => ({ ...point, label: formatTime(point.bucket_start) })),
-    [points],
+export default function RuntimeWatermarks(props: MonitorProps) {
+  const { data, range, ...status } = useMonitorData(props.hours, loadRuntime, 'Failed to load runtime watermarks');
+  return (
+    <>
+      <MonitorToolbar {...props} {...status} bucket={data?.series.bucket_minutes ?? range.runtimeBucket} />
+      {!data && status.loading && (
+        <p role="status" className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading runtime watermarks…</p>
+      )}
+      {data && <RuntimeSnapshot pods={data.pods} series={data.series} />}
+    </>
   );
+}
 
-  if (loading) {
-    return <p className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading runtime watermarks…</p>;
-  }
+function RuntimeSnapshot({ pods, series }: { pods: RuntimePods; series: RuntimeSeries }) {
+  const watermark = pods.limits?.heap_watermark_percent ?? 85;
+  const chartData = useMemo(
+    () => (series.points ?? []).map(point => ({ ...point, label: formatTime(point.bucket_start) })),
+    [series.points],
+  );
 
   return (
     <>
-      {error && (
-        <div className="text-sm px-3 py-2 rounded-lg mb-4" style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-danger, #dc2626)' }}>
-          {error}
-        </div>
-      )}
-
-      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-        <div className="flex items-center gap-2">
-          {RANGES.map(candidate => (
-            <button
-              key={candidate.label}
-              onClick={() => setRange(candidate)}
-              className="px-3 py-1.5 rounded-lg text-sm"
-              style={{
-                background: range.label === candidate.label ? 'var(--color-primary)' : 'var(--color-bg-tertiary)',
-                color: range.label === candidate.label ? '#fff' : 'var(--color-text)',
-              }}
-            >
-              {candidate.label}
-            </button>
-          ))}
-          <span className="text-xs ml-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            bucket {range.bucket}m · auto refresh 60s {updatedAt ? `· ${formatTime(updatedAt.toISOString())}` : ''}
-          </span>
-        </div>
-        <button
-          onClick={() => void load()}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm"
-          style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}
-        >
-          <RefreshCw size={14} /> Refresh
-        </button>
-      </div>
-
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {(pods?.pods ?? []).map(pod => (
+      <section className="grid gap-4 @min-[620px]:grid-cols-2 @min-[960px]:grid-cols-3">
+        {(pods.pods ?? []).map(pod => (
           <PodCard key={pod.pod} pod={pod} watermark={watermark} />
         ))}
-        {(pods?.pods ?? []).length === 0 && (
+        {(pods.pods ?? []).length === 0 && (
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
             No replica reported in the last 10 minutes. Samples are written once a minute.
           </p>

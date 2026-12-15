@@ -1,18 +1,15 @@
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { formatCompact } from '../../traces/traceViewModel';
-import type { TrendPoint } from '../../../api/client';
+import { formatCompact, formatCostUsd, formatTokenCount } from '../../traces/traceViewModel';
+import type { AnalyticsMode, TrendPoint } from '../../../api/client';
+import { compareTrendTime, formatTrendTime } from './trendTime';
 
 interface GlobalTrendChartProps {
+  mode: AnalyticsMode;
   data: TrendPoint[];
   loading: boolean;
 }
 
-export default function GlobalTrendChart({ data, loading }: GlobalTrendChartProps) {
-  const chartData = data.map(p => ({
-    ...p,
-    timestamp: formatTimestamp(p.timestamp, data.length > 48),
-  }));
-
+export default function GlobalTrendChart({ mode, data, loading }: GlobalTrendChartProps) {
   if (loading) {
     return (
       <ChartShell title="Usage Trend">
@@ -23,7 +20,7 @@ export default function GlobalTrendChart({ data, loading }: GlobalTrendChartProp
     );
   }
 
-  if (chartData.length === 0) {
+  if (data.length === 0) {
     return (
       <ChartShell title="Usage Trend">
         <div className="h-[240px] flex items-center justify-center">
@@ -44,7 +41,7 @@ export default function GlobalTrendChart({ data, loading }: GlobalTrendChartProp
         <Legend color="#f97316" label="Cost" />
       </div>
       <ResponsiveContainer width="100%" height={240}>
-        <AreaChart data={chartData} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
+        <AreaChart data={[...data].sort(compareTrendTime)} margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
           <defs>
             <linearGradient id="inputGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
@@ -58,6 +55,7 @@ export default function GlobalTrendChart({ data, loading }: GlobalTrendChartProp
           <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
           <XAxis dataKey="timestamp" axisLine={false} tickLine={false}
             tick={{ fontSize: 11, fill: 'var(--color-text-secondary)' }}
+            tickFormatter={ts => formatTrendTime(ts, mode, 'tick')}
             interval="preserveStartEnd" />
           <YAxis yAxisId="tokens" axisLine={false} tickLine={false}
             tick={{ fontSize: 11, fill: 'var(--color-text-secondary)' }}
@@ -65,10 +63,15 @@ export default function GlobalTrendChart({ data, loading }: GlobalTrendChartProp
           <YAxis yAxisId="cost" orientation="right" axisLine={false} tickLine={false}
             tick={{ fontSize: 11, fill: '#f97316' }}
             tickFormatter={v => `${Number(v).toFixed(2)}`} />
-          <Tooltip contentStyle={{
-            background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)',
-            borderRadius: 8, fontSize: 12,
-          }} />
+          <Tooltip
+            labelFormatter={ts => formatTrendTime(String(ts), mode, 'tooltip')}
+            formatter={(value, _, item) => item.dataKey === 'costUsd'
+              ? formatCostUsd(Number(value))
+              : formatTokenCount(Number(value))}
+            contentStyle={{
+              background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)',
+              borderRadius: 8, fontSize: 12,
+            }} />
           <Area yAxisId="tokens" type="monotone" dataKey="inputTokens" name="Input"
             stroke="#3b82f6" strokeWidth={1.5} fill="url(#inputGrad)" stackId="1" />
           <Area yAxisId="tokens" type="monotone" dataKey="outputTokens" name="Output"
@@ -102,17 +105,6 @@ function Legend({ color, label }: { color: string; label: string }) {
       {label}
     </span>
   );
-}
-
-function formatTimestamp(ts: string, longRange: boolean): string {
-  try {
-    const d = new Date(ts);
-    if (Number.isNaN(d.getTime())) return ts;
-    if (longRange) return `${d.getMonth() + 1}/${d.getDate()}`;
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return ts;
-  }
 }
 
 export { ChartShell };

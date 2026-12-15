@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { useMemo } from 'react';
 import {
   CartesianGrid,
   Legend,
@@ -12,6 +11,15 @@ import {
 } from 'recharts';
 import { api, type LlmMetrics, type LlmModelMetrics } from '../../../api/client';
 import { formatCompact } from '../../traces/traceViewModel';
+import MonitorToolbar from './MonitorToolbar';
+import { useMonitorData, type MonitorProps, type MonitorRange } from './useMonitorData';
+
+const EMPTY_POINTS: LlmMetrics['points'] = [];
+const EMPTY_MODELS: LlmMetrics['models'] = [];
+
+function loadMetrics(range: MonitorRange) {
+  return api.adminAnalytics.llmMetrics({ minutes: range.hours * 60, bucketMinutes: range.llmBucket });
+}
 
 /**
  * LLM operations view: request/token throughput per minute, time spent inside LLM calls
@@ -19,46 +27,23 @@ import { formatCompact } from '../../traces/traceViewModel';
  * The numbers come from the raw LLM spans (trace retention window), not the billing rollups, so this
  * is live operational health rather than history.
  */
-const RANGES = [
-  { minutes: 60, bucket: 1, label: '1h' },
-  { minutes: 360, bucket: 5, label: '6h' },
-  { minutes: 1440, bucket: 15, label: '24h' },
-  { minutes: 10080, bucket: 60, label: '7d' },
-];
+export default function LlmOps(props: MonitorProps) {
+  const { data, range, ...status } = useMonitorData(props.hours, loadMetrics, 'Failed to load LLM metrics');
+  const bucket = data?.bucketMinutes ?? range.llmBucket;
+  return (
+    <>
+      <MonitorToolbar {...props} {...status} bucket={bucket} />
+      {!data && status.loading && (
+        <p role="status" className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading LLM metrics…</p>
+      )}
+      {data && <Metrics metrics={data} bucket={bucket} windowMinutes={data.windowMinutes ?? range.hours * 60} />}
+    </>
+  );
+}
 
-const REFRESH_MS = 60000;
-const EMPTY_POINTS: LlmMetrics['points'] = [];
-const EMPTY_MODELS: LlmMetrics['models'] = [];
-
-export default function LlmOps() {
-  const [range, setRange] = useState(RANGES[1]);
-  const [metrics, setMetrics] = useState<LlmMetrics | null>(null);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const result = await api.adminAnalytics.llmMetrics({ minutes: range.minutes, bucketMinutes: range.bucket });
-      setMetrics(result);
-      setUpdatedAt(new Date());
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'failed to load LLM metrics');
-    } finally {
-      setLoading(false);
-    }
-  }, [range]);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  const bucket = metrics?.bucketMinutes ?? range.bucket;
-  const points = metrics?.points ?? EMPTY_POINTS;
-  const models = metrics?.models ?? EMPTY_MODELS;
+function Metrics({ metrics, bucket, windowMinutes }: { metrics: LlmMetrics; bucket: number; windowMinutes: number }) {
+  const points = metrics.points ?? EMPTY_POINTS;
+  const models = metrics.models ?? EMPTY_MODELS;
 
   const chartData = useMemo(
     () => points.map(point => {
@@ -121,50 +106,11 @@ export default function LlmOps() {
     };
   }, [models]);
 
-  const windowMinutes = metrics?.windowMinutes ?? range.minutes;
   const windowMs = windowMinutes * 60_000;
-
-  if (loading) {
-    return <p className="text-sm mt-6" style={{ color: 'var(--color-text-secondary)' }}>Loading LLM metrics…</p>;
-  }
 
   return (
     <>
-      {error && (
-        <div className="text-sm px-3 py-2 rounded-lg mb-4" style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-danger, #dc2626)' }}>
-          {error}
-        </div>
-      )}
-
-      <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
-        <div className="flex items-center gap-2">
-          {RANGES.map(candidate => (
-            <button
-              key={candidate.label}
-              onClick={() => setRange(candidate)}
-              className="px-3 py-1.5 rounded-lg text-sm"
-              style={{
-                background: range.label === candidate.label ? 'var(--color-primary)' : 'var(--color-bg-tertiary)',
-                color: range.label === candidate.label ? '#fff' : 'var(--color-text)',
-              }}
-            >
-              {candidate.label}
-            </button>
-          ))}
-          <span className="text-xs ml-1" style={{ color: 'var(--color-text-tertiary)' }}>
-            bucket {bucket}m · auto refresh 60s {updatedAt ? `· ${formatTime(updatedAt.toISOString())}` : ''}
-          </span>
-        </div>
-        <button
-          onClick={() => void load()}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm"
-          style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}
-        >
-          <RefreshCw size={14} /> Refresh
-        </button>
-      </div>
-
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <section className="grid gap-3 @min-[420px]:grid-cols-2 @min-[860px]:grid-cols-3">
         <StatCard label="Requests" value={formatCompact(totals.calls)}
           hint={`${formatRate(totals.calls / windowMinutes)} req/min avg`} />
         <StatCard label="Tokens" value={formatCompact(totals.inputTokens + totals.outputTokens)}
@@ -186,7 +132,7 @@ export default function LlmOps() {
           No LLM calls recorded in this window.
         </p>
       ) : (
-        <div className="grid gap-4 xl:grid-cols-2">
+        <div className="grid gap-4 @min-[960px]:grid-cols-2">
           <ChartCard title="Requests per minute" hint="LLM calls per minute, with failed calls split out">
             <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />

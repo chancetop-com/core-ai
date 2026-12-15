@@ -1,102 +1,162 @@
-import { Clock, History } from 'lucide-react';
-import { useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { CalendarDays, History, Radio, RefreshCw } from 'lucide-react';
 import type { AnalyticsMode } from '../../../api/client';
 
-interface ModeTimeSelectorProps {
-  mode: AnalyticsMode;
-  range: string;
-  from: string;
-  to: string;
-  onModeChange: (mode: AnalyticsMode) => void;
-  onRangeChange: (range: string) => void;
-  onCustomChange: (from: string, to: string) => void;
-}
-
-const RANGES = [
-  { key: '1d', label: 'Yesterday' },
-  { key: '7d', label: '7 days' },
-  { key: '30d', label: '30 days' },
-  { key: 'custom', label: 'Custom' },
+const PRESETS = [
+  { range: '1d', label: 'Yesterday' },
+  { range: '7d', label: '7 days' },
+  { range: '30d', label: '30 days' },
 ] as const;
 
-export default function ModeTimeSelector({ mode, range, from, to, onModeChange, onRangeChange, onCustomChange }: ModeTimeSelectorProps) {
-  const fromRef = useRef<HTMLInputElement>(null);
-  const toRef = useRef<HTMLInputElement>(null);
-  // clicking the field doesn't open the native picker in every browser/window state;
-  // force it inside the click gesture so the calendar always pops up
-  const openPicker = (ref: RefObject<HTMLInputElement | null>) => () => {
-    try {
-      ref.current?.showPicker();
-    } catch {
-      // already open or showPicker unsupported — native behavior still applies
-    }
-  };
+type Period = { range: typeof PRESETS[number]['range'] } | { range: 'custom'; from: string; to: string };
+
+export interface AnalyticsFilter {
+  mode: AnalyticsMode;
+  period: Period;
+}
+
+interface ModeTimeSelectorProps {
+  filter: AnalyticsFilter;
+  from: string;
+  to: string;
+  latest: string;
+  onChange: (filter: AnalyticsFilter) => void;
+  loading: boolean;
+}
+
+const dateFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+
+export default function ModeTimeSelector({ filter, from, to, latest, onChange, loading }: ModeTimeSelectorProps) {
+  const { mode, period } = filter;
+  const [editing, setEditing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  function changeMode(next: AnalyticsMode) {
+    if (next === mode) return;
+    setEditing(false);
+    onChange({ ...filter, mode: next });
+  }
+
+  function closePicker() {
+    setEditing(false);
+    trigger.current?.focus();
+  }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <div className="inline-flex rounded-lg border p-1"
-        style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-        <ModeButton active={mode === 'history'} onClick={() => onModeChange('history')}
-          icon={<History size={14} />} label="History" />
-        <ModeButton active={mode === 'realtime'} onClick={() => onModeChange('realtime')}
-          icon={<Clock size={14} />} label="Real-time" />
+    <div className="dashboard-toolbar">
+      <div className="dashboard-segment" role="group" aria-label="Data source">
+        <button type="button" aria-pressed={mode === 'history'} onClick={() => changeMode('history')}>
+          <History size={15} aria-hidden="true" />History
+        </button>
+        <button type="button" aria-pressed={mode === 'realtime'} onClick={() => changeMode('realtime')}>
+          <Radio size={15} aria-hidden="true" />Real-time
+        </button>
       </div>
-
-      {mode === 'history' && (
+      {mode === 'history' ? (
         <>
-          <div className="inline-flex rounded-lg border p-1"
-            style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-            {RANGES.map(r => (
-              <button key={r.key} onClick={() => onRangeChange(r.key)}
-                className="px-3 py-1.5 rounded-md text-sm cursor-pointer transition-colors"
-                style={{
-                  background: range === r.key ? 'var(--color-bg-tertiary)' : 'transparent',
-                  color: range === r.key ? 'var(--color-text)' : 'var(--color-text-secondary)',
-                  fontWeight: range === r.key ? 600 : 400,
+          <div className="dashboard-presets" role="group" aria-label="History range">
+            {PRESETS.map(({ range, label }) => (
+              <button type="button" key={range} aria-pressed={period.range === range}
+                onClick={() => {
+                  setEditing(false);
+                  if (period.range !== range) onChange({ mode, period: { range } });
                 }}>
-                {r.label}
+                {label}
               </button>
             ))}
+            <button ref={trigger} type="button" aria-pressed={period.range === 'custom'}
+              aria-haspopup="dialog" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+              <CalendarDays size={14} aria-hidden="true" />Custom
+            </button>
+            {editing && (
+              <DatePicker from={from} to={to} latest={latest} trigger={trigger} onCancel={closePicker}
+                onDismiss={() => setEditing(false)}
+                onApply={(start, end) => {
+                  closePicker();
+                  onChange({ mode, period: { range: 'custom', from: start, to: end } });
+                }} />
+            )}
           </div>
-
-          {range === 'custom' && (
-            <div className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1"
-              style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-              <input ref={fromRef} type="date" value={from} max={to || undefined}
-                onChange={event => onCustomChange(event.target.value, to)}
-                onClick={openPicker(fromRef)}
-                className="bg-transparent text-sm outline-none cursor-pointer"
-                style={{ color: 'var(--color-text)' }} />
-              <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>→</span>
-              <input ref={toRef} type="date" value={to} min={from || undefined}
-                onChange={event => onCustomChange(from, event.target.value)}
-                onClick={openPicker(toRef)}
-                className="bg-transparent text-sm outline-none cursor-pointer"
-                style={{ color: 'var(--color-text)' }} />
-            </div>
-          )}
+          <span className="dashboard-dates" data-custom={period.range === 'custom'}>
+            {dateFormat.formatRange(new Date(from), new Date(to))} UTC
+          </span>
         </>
+      ) : (
+        <div className="dashboard-refresh">
+          <span>Today (UTC)</span>
+          <button type="button" className="dashboard-refresh-button" aria-busy={loading} disabled={loading}
+            onClick={() => onChange({ ...filter })}>
+            <RefreshCw size={15} aria-hidden="true" />Refresh
+          </button>
+        </div>
       )}
     </div>
   );
 }
 
-function ModeButton({ active, onClick, icon, label }: {
-  active: boolean;
-  onClick: () => void;
-  icon: ReactNode;
-  label: string;
+function showCalendar(event: MouseEvent<HTMLInputElement>) {
+  try {
+    event.currentTarget.showPicker?.();
+  } catch {
+    event.currentTarget.focus();
+  }
+}
+
+function DatePicker({ from, to, latest, trigger, onCancel, onDismiss, onApply }: {
+  from: string;
+  to: string;
+  latest: string;
+  trigger: RefObject<HTMLButtonElement | null>;
+  onCancel: () => void;
+  onDismiss: () => void;
+  onApply: (start: string, end: string) => void;
 }) {
+  const form = useRef<HTMLFormElement>(null);
+  const [start, setStart] = useState(from);
+  const [end, setEnd] = useState(to);
+  const error = start.length !== 10 || end.length !== 10 ? 'Select both dates.'
+    : start > end ? 'Start date must be on or before end date.'
+      : end > latest ? 'History ends yesterday (UTC).' : '';
+
+  useEffect(() => {
+    function dismiss(event: Event) {
+      const target = event.target as Node;
+      if (!form.current?.contains(target) && !trigger.current?.contains(target)) onDismiss();
+    }
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [onDismiss, trigger]);
+
   return (
-    <button onClick={onClick}
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm cursor-pointer transition-colors"
-      style={{
-        background: active ? 'var(--color-bg-tertiary)' : 'transparent',
-        color: active ? 'var(--color-text)' : 'var(--color-text-secondary)',
-        fontWeight: active ? 600 : 400,
+    <form ref={form} role="dialog" aria-label="Custom date range" className="dashboard-picker" noValidate
+      onKeyDown={event => { if (event.key === 'Escape') onCancel(); }}
+      onSubmit={event => {
+        event.preventDefault();
+        if (!error) onApply(start, end);
       }}>
-      {icon}
-      {label}
-    </button>
+      <div className="flex justify-between items-center">
+        <strong>Custom date range</strong>
+        <span className="text-xs">UTC</span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <label>Start date
+          <input autoFocus type="date" required value={start} max={end && end < latest ? end : latest}
+            onClick={showCalendar} onChange={event => setStart(event.target.value)} />
+        </label>
+        <label>End date
+          <input type="date" required value={end} min={start} max={latest}
+            onClick={showCalendar} onChange={event => setEnd(event.target.value)} />
+        </label>
+      </div>
+      {error && <div role="alert">{error}</div>}
+      <div className="flex justify-end gap-2">
+        <button type="button" onClick={onCancel}>Cancel</button>
+        <button type="submit" disabled={!!error}>Apply</button>
+      </div>
+    </form>
   );
 }
