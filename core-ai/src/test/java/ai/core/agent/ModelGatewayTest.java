@@ -97,4 +97,57 @@ class ModelGatewayTest {
         assertEquals("ok", choice.message.content);
         assertEquals(1, recoveries.get());
     }
+
+    @Test
+    void agentTemperatureOverridesProviderDefault() {
+        var provider = new MockLLMProvider();
+        provider.addResponse(CompletionResponse.of(
+                List.of(Choice.of(FinishReason.STOP, Message.of(RoleType.ASSISTANT, "ok"))),
+                null));
+        var captured = new AtomicReference<CompletionRequest>();
+        var agent = Agent.builder()
+                .name("temp-override")
+                .systemPrompt("test")
+                .llmProvider(provider)
+                .model("gpt-5-mini")
+                .temperature(1.0)
+                .addAgentLifecycle(new AbstractLifecycle() {
+                    @Override
+                    public void beforeModel(CompletionRequest request, ExecutionContext context) {
+                        captured.set(request);
+                    }
+                })
+                .compression(false)
+                .build();
+
+        ModelGateway.handLLM(agent, List.of(Message.of(RoleType.USER, "hi")), List.of());
+
+        assertEquals(1.0, captured.get().temperature);
+    }
+
+    @Test
+    void nullAgentTemperatureFallsBackToProviderDefault() {
+        var provider = new MockLLMProvider();
+        provider.addResponse(CompletionResponse.of(
+                List.of(Choice.of(FinishReason.STOP, Message.of(RoleType.ASSISTANT, "ok"))),
+                null));
+        var captured = new AtomicReference<CompletionRequest>();
+        var agent = Agent.builder()
+                .name("temp-fallback")
+                .systemPrompt("test")
+                .llmProvider(provider)
+                .model("gpt-5-mini")
+                .addAgentLifecycle(new AbstractLifecycle() {
+                    @Override
+                    public void beforeModel(CompletionRequest request, ExecutionContext context) {
+                        captured.set(request);
+                    }
+                })
+                .compression(false)
+                .build();
+
+        ModelGateway.handLLM(agent, List.of(Message.of(RoleType.USER, "hi")), List.of());
+
+        assertEquals(0.7, captured.get().temperature);
+    }
 }

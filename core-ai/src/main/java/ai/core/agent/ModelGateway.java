@@ -32,7 +32,7 @@ final class ModelGateway {
         if (mediaStore != null && mediaKey != null) {
             LegacyImageMigration.migrate(messages, mediaStore, mediaKey);
         }
-        var req = CompletionRequest.of(new CompletionRequest.CompletionRequestOptions(messages, reqTools, agent.llmProvider.config == null ? 0.0 : agent.llmProvider.config.getTemperature(), effectiveModel, agent.getName(), null, null, reasoningEffort));
+        var req = CompletionRequest.of(new CompletionRequest.CompletionRequestOptions(messages, reqTools, resolveTemperature(agent), effectiveModel, agent.getName(), null, null, reasoningEffort));
         req.setSessionId(context.getSessionId());
         req.setMediaStore(mediaStore);
         req.setMediaKey(mediaKey);
@@ -44,6 +44,13 @@ final class ModelGateway {
         // Image understanding is delegated through caption_image when the main model is text-only.
         // The main agent loop must never be silently transferred to multiModalModel by message history.
         return agent.model;
+    }
+
+    static Double resolveTemperature(Agent agent) {
+        if (agent.getTemperature() != null) {
+            return agent.getTemperature();
+        }
+        return agent.llmProvider.config == null ? 0.0 : agent.llmProvider.config.getTemperature();
     }
 
     static Choice aroundLLM(Agent agent, Function<CompletionRequest, CompletionResponse> func, CompletionRequest request) {

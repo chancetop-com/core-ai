@@ -1,11 +1,19 @@
 package ai.core.server.evaluation.service;
 
+import core.framework.api.http.HTTPStatus;
+import core.framework.api.web.service.ResponseStatus;
+import core.framework.log.ErrorCode;
+import core.framework.log.Severity;
+
 import java.io.Serial;
 
 /**
+ * Signals client-side validation errors in evaluation definitions and requests.
+ *
  * @author stephen
  */
-public class EvalValidationException extends RuntimeException {
+@ResponseStatus(HTTPStatus.BAD_REQUEST)
+public class EvalValidationException extends RuntimeException implements ErrorCode {
     @Serial
     private static final long serialVersionUID = 1L;
 
@@ -19,5 +27,15 @@ public class EvalValidationException extends RuntimeException {
     public EvalValidationException(String field, String message, Throwable cause) {
         super(message, cause);
         this.field = field;
+    }
+
+    @Override
+    public Severity severity() {
+        return Severity.WARN;
+    }
+
+    @Override
+    public String errorCode() {
+        return "BAD_REQUEST";
     }
 }
