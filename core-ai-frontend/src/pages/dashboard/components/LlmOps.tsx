@@ -61,16 +61,21 @@ export default function LlmOps() {
   const models = metrics?.models ?? EMPTY_MODELS;
 
   const chartData = useMemo(
-    () => points.map(point => ({
-      label: formatTime(point.bucketStart),
-      rpm: round(point.calls / bucket),
-      errors: round(point.errors / bucket),
-      inputTpm: round(point.inputTokens / bucket),
-      outputTpm: round(point.outputTokens / bucket),
-      waitSec: round(point.ttftMs / bucket / 1000),
-      thinkSec: round(point.thinkMs / bucket / 1000),
-      answerSec: round(Math.max(0, point.streamMs - point.thinkMs) / bucket / 1000),
-    })),
+    () => points.map(point => {
+      const cacheHitPct = cacheHitPercent(point.cachedTokens, point.inputTokens);
+      return {
+        label: formatTime(point.bucketStart),
+        rpm: round(point.calls / bucket),
+        errors: round(point.errors / bucket),
+        inputTpm: round(point.inputTokens / bucket),
+        outputTpm: round(point.outputTokens / bucket),
+        cachedTpm: round(point.cachedTokens / bucket),
+        cacheHitPct: cacheHitPct != null ? round(cacheHitPct) : null,
+        waitSec: round(point.ttftMs / bucket / 1000),
+        thinkSec: round(point.thinkMs / bucket / 1000),
+        answerSec: round(Math.max(0, point.streamMs - point.thinkMs) / bucket / 1000),
+      };
+    }),
     [points, bucket],
   );
 
@@ -79,6 +84,7 @@ export default function LlmOps() {
     let errors = 0;
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedTokens = 0;
     let ttftWeighted = 0;
     let ttftCalls = 0;
     let callMs = 0;
@@ -90,6 +96,7 @@ export default function LlmOps() {
       errors += model.errors;
       inputTokens += model.inputTokens;
       outputTokens += model.outputTokens;
+      cachedTokens += model.cachedTokens;
       callMs += model.totalDurationMs;
       ttftMs += model.totalTtftMs;
       streamMs += model.totalStreamMs;
@@ -104,6 +111,7 @@ export default function LlmOps() {
       errors,
       inputTokens,
       outputTokens,
+      cachedTokens,
       avgTtftMs: ttftCalls > 0 ? ttftWeighted / ttftCalls : null,
       ttftCalls,
       callMs,
@@ -161,6 +169,8 @@ export default function LlmOps() {
           hint={`${formatRate(totals.calls / windowMinutes)} req/min avg`} />
         <StatCard label="Tokens" value={formatCompact(totals.inputTokens + totals.outputTokens)}
           hint={`${formatRate((totals.inputTokens + totals.outputTokens) / windowMinutes)} tok/min avg`} />
+        <StatCard label="Cache hit" value={formatCacheHit(totals.cachedTokens, totals.inputTokens)}
+          hint={`${formatCompact(totals.cachedTokens)} cached of ${formatCompact(totals.inputTokens)} input tokens`} />
         <StatCard label="Error rate" value={totals.calls > 0 ? `${((totals.errors / totals.calls) * 100).toFixed(1)}%` : '—'}
           hint={`${formatCompact(totals.errors)} failed calls`} />
         <StatCard label="Avg TTFT" value={totals.avgTtftMs != null ? formatMs(totals.avgTtftMs) : '—'}
@@ -189,7 +199,7 @@ export default function LlmOps() {
             </LineChart>
           </ChartCard>
 
-          <ChartCard title="Tokens per minute" hint="prompt and completion tokens per minute">
+          <ChartCard title="Tokens per minute" hint="input, output and cached prompt tokens per minute">
             <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
               <XAxis dataKey="label" tick={{ fontSize: 11 }} />
@@ -198,6 +208,18 @@ export default function LlmOps() {
               <Legend wrapperStyle={{ fontSize: 12 }} />
               <Line type="monotone" dataKey="inputTpm" name="input tok/min" stroke="#8b5cf6" dot={false} />
               <Line type="monotone" dataKey="outputTpm" name="output tok/min" stroke="#22c55e" dot={false} />
+              <Line type="monotone" dataKey="cachedTpm" name="cached tok/min" stroke="#14b8a6" dot={false} />
+            </LineChart>
+          </ChartCard>
+
+          <ChartCard title="Cache hit rate" hint="cached prompt tokens as a percentage of input tokens per bucket">
+            <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+              <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+              <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} tickFormatter={formatPercentAxis} />
+              <Tooltip formatter={value => formatPercentTooltip(value)} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Line type="monotone" dataKey="cacheHitPct" name="cache hit" stroke="#14b8a6" dot={false} />
             </LineChart>
           </ChartCard>
 
@@ -223,6 +245,7 @@ export default function LlmOps() {
             TTFT is measured from the provider request to the first content/reasoning token; Out tok/s and TOPT are the median
             answer speed and its per-token time (reasoning tokens and thinking time excluded, answer windows under 200 ms ignored).
             Time is the full request-to-last-token span; hover it for the wait/reasoning/answer split.
+            Cache hit is cached prompt tokens over input tokens; hover it for the token counts.
             Hover a value for the weighted average and p95.
           </p>
         </div>
@@ -241,6 +264,7 @@ export default function LlmOps() {
                 <Th label="Out tok/s" />
                 <Th label="TOPT ms/tok" />
                 <Th label="In / Out tokens" />
+                <Th label="Cache hit" />
                 <Th label="Cost" />
               </tr>
             </thead>
@@ -269,12 +293,15 @@ export default function LlmOps() {
                   <Td><span title={outputSpeedTitle(model)}>{formatTps(model.p50OutputTokensPerSecond)}</span></Td>
                   <Td><span title={toptTitle(model)}>{formatTopt(model.p50ToptMs)}</span></Td>
                   <Td>{formatCompact(model.inputTokens)} / {formatCompact(model.outputTokens)}</Td>
+                  <Td>
+                    <span title={cacheHitTitle(model)}>{formatCacheHit(model.cachedTokens, model.inputTokens)}</span>
+                  </Td>
                   <Td>${model.costUsd.toFixed(2)}</Td>
                 </tr>
               ))}
               {models.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+                  <td colSpan={13} className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-secondary)' }}>
                     No LLM calls recorded in this window.
                   </td>
                 </tr>
@@ -404,6 +431,30 @@ function formatRate(value: number) {
 
 function formatAxis(value: number) {
   return formatCompact(Math.round(value));
+}
+
+function formatPercentAxis(value: number) {
+  return `${Math.round(value)}%`;
+}
+
+function formatPercentTooltip(value: unknown) {
+  const numeric = Number(value);
+  return value != null && Number.isFinite(numeric) ? `${numeric}%` : '—';
+}
+
+function cacheHitPercent(cachedTokens: number, inputTokens: number) {
+  if (!inputTokens || inputTokens <= 0) return null;
+  return Math.min(100, (Math.max(0, cachedTokens) / inputTokens) * 100);
+}
+
+function formatCacheHit(cachedTokens: number, inputTokens: number) {
+  const percent = cacheHitPercent(cachedTokens, inputTokens);
+  return percent != null ? `${percent.toFixed(1)}%` : '—';
+}
+
+function cacheHitTitle(model: LlmModelMetrics) {
+  if (model.inputTokens <= 0) return 'no input tokens recorded for this model in this window';
+  return `cached ${formatCompact(model.cachedTokens)} of ${formatCompact(model.inputTokens)} input tokens`;
 }
 
 function round(value: number) {
