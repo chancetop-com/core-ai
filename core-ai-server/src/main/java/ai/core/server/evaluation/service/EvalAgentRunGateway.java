@@ -36,13 +36,13 @@ public class EvalAgentRunGateway {
 
     public String start(EvalBodies.CandidateSnapshotBody snapshot, String actorId, String input,
                         Map<String, String> variables, int maxTurns, int timeoutSeconds) {
-        return start(new DispatchRequest(snapshot, actorId, input, variables, null, maxTurns, timeoutSeconds));
+        return start(new DispatchRequest(snapshot, actorId, input, variables, null, null, maxTurns, timeoutSeconds));
     }
 
     public String start(DispatchRequest request) {
         var definition = snapshotBuilder.detachedDefinition(
             request.snapshot(), request.actorId(), request.maxTurns(), request.timeoutSeconds());
-        var merged = mergeVariables(request.variables(), request.evaluationClock());
+        var merged = mergeVariables(request.variables(), request.evaluationClock(), request.mockConfigJson());
         return agentRunner.runAs(definition, request.input(), TriggerType.MANUAL, request.actorId(), merged);
     }
 
@@ -66,6 +66,10 @@ public class EvalAgentRunGateway {
     }
 
     Map<String, String> mergeVariables(Map<String, String> variables, String evaluationClock) {
+        return mergeVariables(variables, evaluationClock, null);
+    }
+
+    Map<String, String> mergeVariables(Map<String, String> variables, String evaluationClock, String mockConfigJson) {
         var merged = new HashMap<String, String>();
         if (variables != null) {
             for (var entry : variables.entrySet()) {
@@ -76,6 +80,9 @@ public class EvalAgentRunGateway {
         }
         if (evaluationClock != null && !evaluationClock.isBlank()) {
             merged.put(SystemVariables.EVALUATION_CLOCK_KEY, evaluationClock);
+        }
+        if (mockConfigJson != null && !mockConfigJson.isBlank()) {
+            merged.put(EvalMockToolProvider.MOCK_CONFIG_VARIABLE, mockConfigJson);
         }
         return merged.isEmpty() ? Map.of() : merged;
     }
@@ -123,7 +130,8 @@ public class EvalAgentRunGateway {
     }
 
     public record DispatchRequest(EvalBodies.CandidateSnapshotBody snapshot, String actorId, String input,
-                                  Map<String, String> variables, String evaluationClock, int maxTurns, int timeoutSeconds) {
+                                  Map<String, String> variables, String evaluationClock, String mockConfigJson,
+                                  int maxTurns, int timeoutSeconds) {
     }
 
     public record Outcome(EvalEnums.ExecutionResult result, String output, String traceJson, String artifactsJson,

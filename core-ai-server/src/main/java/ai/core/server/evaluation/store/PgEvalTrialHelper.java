@@ -18,23 +18,28 @@ final class PgEvalTrialHelper {
     private static final String TRIAL_TABLE = "app.eval_trials";
     private static final String TRIAL_SELECT = "SELECT id, run_id, case_id, case_hash, repetition_index, split, weight, status, "
         + "execution_result, task_result, agent_run_id, owner, generation, lease_until, dispatch_token, actual_output, "
-        + "trace_json::text AS trace_json, artifacts_json::text AS artifacts_json, usage_json::text AS usage_json, "
-        + "grading_json::text AS grading_json, error, stop_requested_at, stop_confirmed_at, started_at, completed_at, "
-        + "created_at, data::text AS data FROM " + TRIAL_TABLE;
+        + "turn_count, active_grading_id, trace_json::text AS trace_json, artifacts_json::text AS artifacts_json, "
+        + "usage_json::text AS usage_json, simulator_usage_json::text AS simulator_usage_json, "
+        + "judge_usage_json::text AS judge_usage_json, grading_json::text AS grading_json, error, stop_requested_at, "
+        + "stop_confirmed_at, started_at, completed_at, created_at, data::text AS data FROM " + TRIAL_TABLE;
 
     static void insertTrials(Database database, List<EvalTrialEntity> trials) {
         for (var trial : trials) {
             database.execute("INSERT INTO " + TRIAL_TABLE + " (id, run_id, case_id, case_hash, repetition_index, split, weight, "
                     + "status, execution_result, task_result, agent_run_id, owner, generation, lease_until, dispatch_token, "
-                    + "actual_output, trace_json, artifacts_json, usage_json, grading_json, error, stop_requested_at, "
+                    + "actual_output, turn_count, active_grading_id, trace_json, artifacts_json, usage_json, "
+                    + "simulator_usage_json, judge_usage_json, grading_json, error, stop_requested_at, "
                     + "stop_confirmed_at, started_at, completed_at, created_at, data) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb)",
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, "
+                    + "?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb)",
                 trial.id, trial.runId, trial.caseId, trial.caseHash, trial.repetitionIndex, trial.split, trial.weight,
                 trial.status.name(), EvalRunRowMapper.enumName(trial.executionResult),
                 EvalRunRowMapper.enumName(trial.taskResult), trial.agentRunId, trial.owner, trial.generation,
-                trial.leaseUntil, trial.dispatchToken, trial.actualOutput, EvalRunRowMapper.jsonOrNull(trial.traceJson),
-                EvalRunRowMapper.jsonOrNull(trial.artifactsJson), EvalRunRowMapper.jsonOrNull(trial.usageJson),
-                EvalRunRowMapper.jsonOrNull(trial.gradingJson), trial.error, trial.stopRequestedAt, trial.stopConfirmedAt,
+                trial.leaseUntil, trial.dispatchToken, trial.actualOutput, trial.turnCount, trial.activeGradingId,
+                EvalRunRowMapper.jsonOrNull(trial.traceJson), EvalRunRowMapper.jsonOrNull(trial.artifactsJson),
+                EvalRunRowMapper.jsonOrNull(trial.usageJson), EvalRunRowMapper.jsonOrNull(trial.simulatorUsageJson),
+                EvalRunRowMapper.jsonOrNull(trial.judgeUsageJson), EvalRunRowMapper.jsonOrNull(trial.gradingJson),
+                trial.error, trial.stopRequestedAt, trial.stopConfirmedAt,
                 trial.startedAt, trial.completedAt, trial.createdAt, JsonSanitizer.json(JsonUtil.toJson(trial)));
         }
     }
@@ -63,13 +68,14 @@ final class PgEvalTrialHelper {
 
     static boolean markTrialExecutionTerminal(Database database, EvalTrialEntity trial) {
         return database.execute("UPDATE " + TRIAL_TABLE + " SET status = ?, execution_result = ?, actual_output = ?, "
-                + "trace_json = ?::jsonb, artifacts_json = ?::jsonb, usage_json = ?::jsonb, error = ?, "
-                + "stop_confirmed_at = ?, lease_until = ? WHERE id = ? AND generation = ? AND status = ?",
+                + "turn_count = ?, trace_json = ?::jsonb, artifacts_json = ?::jsonb, usage_json = ?::jsonb, "
+                + "simulator_usage_json = ?::jsonb, error = ?, stop_confirmed_at = ?, lease_until = ? "
+                + "WHERE id = ? AND generation = ? AND status = ?",
             EvalEnums.TrialStatus.EXECUTION_TERMINAL.name(), EvalRunRowMapper.enumName(trial.executionResult),
-            trial.actualOutput, EvalRunRowMapper.jsonOrNull(trial.traceJson),
+            trial.actualOutput, trial.turnCount, EvalRunRowMapper.jsonOrNull(trial.traceJson),
             EvalRunRowMapper.jsonOrNull(trial.artifactsJson), EvalRunRowMapper.jsonOrNull(trial.usageJson),
-            trial.error, trial.stopConfirmedAt, trial.leaseUntil, trial.id, trial.generation,
-            EvalEnums.TrialStatus.EXECUTING.name()) > 0;
+            EvalRunRowMapper.jsonOrNull(trial.simulatorUsageJson), trial.error, trial.stopConfirmedAt, trial.leaseUntil,
+            trial.id, trial.generation, EvalEnums.TrialStatus.EXECUTING.name()) > 0;
     }
 
     static boolean claimTrialForGrading(Database database, String id, int generation, String owner, ZonedDateTime leaseUntil) {

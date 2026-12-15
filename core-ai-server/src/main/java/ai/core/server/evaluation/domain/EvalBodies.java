@@ -33,6 +33,14 @@ public final class EvalBodies {
         public List<String> answers;
         public String rubric;
         public List<EvalAssertion> assertions;
+        public List<ExpectedToolCall> trajectory;
+        public List<String> contextDocuments;
+    }
+
+    public static class ExpectedToolCall {
+        public String toolName;
+        public String argsJson;
+        public String argMatchMode;
     }
 
     public static class EvalAssertion {
@@ -48,6 +56,17 @@ public final class EvalBodies {
     public static class CaseEnvironment {
         public String fixtureRef;
         public String clock;
+        public List<MockToolRule> mockResponses;
+        public Boolean strictMock;
+    }
+
+    public static class MockToolRule {
+        public String toolName;
+        public String argMatchMode;
+        public String argsJson;
+        public String argsPattern;
+        public String response;
+        public String error;
     }
 
     public static class CaseMetadata {
@@ -71,6 +90,7 @@ public final class EvalBodies {
         public Boolean defaultApplicable;
         public List<String> tagFilter;
         public String configJson;
+        public String expectedRouteFingerprint;
         public String normalization;
         public String pattern;
         public String contains;
@@ -113,7 +133,16 @@ public final class EvalBodies {
         public String responseSchema;
         public Boolean memoryEnabled;
         public Boolean modelVersionPinned;
+        public List<DeclaredTool> declaredTools;
         public List<String> capabilityNotes;
+    }
+
+    public static class DeclaredTool {
+        public String name;
+        public String description;
+        public String source;
+        public String parametersSchemaJson;
+        public String schemaHash;
     }
 
     public static class GradingBundle {
@@ -130,8 +159,17 @@ public final class EvalBodies {
         public String feedback;
         public List<MetricValue> metrics;
         public List<Evidence> evidence;
+        public JudgeUsage judgeUsage;
         public Long durationMs;
         public String error;
+    }
+
+    public static class JudgeUsage {
+        public String model;
+        public String routeFingerprint;
+        public Integer inputTokens;
+        public Integer outputTokens;
+        public Double costUsd;
     }
 
     public static class MetricValue {
@@ -166,6 +204,11 @@ public final class EvalBodies {
         public Long p95DurationMs;
         public Integer inputTokens;
         public Integer outputTokens;
+        public Double targetCostUsd;
+        public Double judgeCostUsd;
+        public Double simulatorCostUsd;
+        public Double totalCostUsd;
+        public Double costCoverage;
         public Boolean costKnown;
         public List<String> notes;
     }
@@ -193,8 +236,17 @@ public final class EvalBodies {
     }
 
     public static class TrialUsage {
+        public String model;
+        public String resolvedModel;
+        public String providerId;
         public Integer inputTokens;
         public Integer outputTokens;
+        public Integer cachedInputTokens;
+        public Double targetCostUsd;
+        public Integer judgeInputTokens;
+        public Integer judgeOutputTokens;
+        public Double judgeCostUsd;
+        public Double simulatorCostUsd;
     }
 
     public static class GraderReport {
@@ -208,6 +260,17 @@ public final class EvalBodies {
         public Integer error;
         public Integer notRunTargetFailed;
         public Double passRate;
+        public Double meanScore;
+        public Double p50Score;
+        public Double minScore;
+        public Double maxScore;
+        public List<MetricSummary> metricSummaries;
+    }
+
+    public static class MetricSummary {
+        public String name;
+        public Double mean;
+        public Integer count;
     }
 
     public static class ComparisonReport {
@@ -224,6 +287,18 @@ public final class EvalBodies {
         public Integer newHardFailures;
         public String statisticsVersion;
         public List<CaseDelta> cases;
+        public List<GraderDelta> graderDeltas;
+    }
+
+    public static class GraderDelta {
+        public String graderId;
+        public Integer pairedCases;
+        public Double baselineMeanScore;
+        public Double candidateMeanScore;
+        public Double meanDelta;
+        public Double ciLow;
+        public Double ciHigh;
+        public Integer regressions;
     }
 
     public static class EvalTrajectory {

@@ -100,6 +100,7 @@ class PgEvaluationStoresTest {
                 + "created_by text NOT NULL, created_at timestamptz NOT NULL, data jsonb NOT NULL)");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_runs (id text PRIMARY KEY, evaluation_id text NOT NULL, actor_id text NOT NULL, "
                 + "request_key text NOT NULL, request_hash text NOT NULL, spec_id text NOT NULL, snapshot_id text NOT NULL, purpose text NOT NULL, "
+                + "run_mode text NOT NULL DEFAULT 'OFFLINE', regrade_of_run_id text, "
                 + "experiment_label text, status text NOT NULL, planned_trials integer NOT NULL, started_trials integer NOT NULL DEFAULT 0, "
                 + "succeeded_trials integer NOT NULL DEFAULT 0, failed_trials integer NOT NULL DEFAULT 0, unmeasured_trials integer NOT NULL DEFAULT 0, "
                 + "cancel_requested_by text, cancel_requested_at timestamptz, deadline_at timestamptz NOT NULL, budget_json jsonb, report_json jsonb, "
@@ -108,7 +109,8 @@ class PgEvaluationStoresTest {
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_trials (id text PRIMARY KEY, run_id text NOT NULL, case_id text NOT NULL, "
                 + "case_hash text NOT NULL, repetition_index integer NOT NULL, split text NOT NULL, weight double precision NOT NULL, status text NOT NULL, "
                 + "execution_result text, task_result text, agent_run_id text, owner text, generation integer NOT NULL DEFAULT 0, lease_until timestamptz, "
-                + "dispatch_token text, actual_output text, trace_json jsonb, artifacts_json jsonb, usage_json jsonb, grading_json jsonb, error text, "
+                + "dispatch_token text, actual_output text, turn_count integer, active_grading_id text, trace_json jsonb, artifacts_json jsonb, "
+                + "usage_json jsonb, simulator_usage_json jsonb, judge_usage_json jsonb, grading_json jsonb, error text, "
                 + "stop_requested_at timestamptz, stop_confirmed_at timestamptz, started_at timestamptz, completed_at timestamptz, created_at timestamptz NOT NULL, data jsonb NOT NULL)");
             statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS eval_trials_test_unique ON app.eval_trials (run_id, case_id, repetition_index)");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_trial_attempts (id text PRIMARY KEY, trial_id text NOT NULL, attempt_no integer NOT NULL, "
@@ -345,6 +347,7 @@ class PgEvaluationStoresTest {
         entity.specId = "spec-1";
         entity.snapshotId = "snap-1";
         entity.purpose = EvalEnums.Purpose.FORMAL;
+        entity.runMode = EvalEnums.RunMode.OFFLINE;
         entity.status = EvalEnums.RunStatus.RUNNING;
         entity.plannedTrials = 2;
         entity.startedTrials = 0;

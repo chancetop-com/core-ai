@@ -24,6 +24,10 @@ public class PgRunRow {
     public String snapshotId;
     @Column(name = "purpose")
     public String purpose;
+    @Column(name = "run_mode")
+    public String runMode;
+    @Column(name = "regrade_of_run_id")
+    public String regradeOfRunId;
     @Column(name = "experiment_label")
     public String experimentLabel;
     @Column(name = "status")

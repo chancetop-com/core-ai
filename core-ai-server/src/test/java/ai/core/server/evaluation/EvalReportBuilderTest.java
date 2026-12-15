@@ -2,18 +2,28 @@ package ai.core.server.evaluation;
 
 import ai.core.server.evaluation.domain.EvalBodies;
 import ai.core.server.evaluation.domain.EvalEnums;
+import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
 import ai.core.server.evaluation.service.EvalReportBuilder;
+import ai.core.server.trace.service.ModelPricingService;
+import ai.core.server.web.EvaluationViews;
+import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * @author stephen
@@ -68,6 +78,116 @@ class EvalReportBuilderTest {
         assertNull(report.successLowerBound);
         assertNull(report.measuredSuccessRate);
         assertTrue(report.notes.stream().anyMatch(note -> note.contains("cost")));
+    }
+
+    @Test
+    void aggregatesContinuousScoresMetricSummariesAndPricingCoverage() {
+        var pricing = mock(ModelPricingService.class);
+        when(pricing.resolve(eq("gpt-5-mini"), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(new ModelPricingService.Price(0.012, "EXACT", "gpt-5-mini", null, null));
+        when(pricing.resolve(eq("unknown-model"), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(new ModelPricingService.Price(null, null, null, null, null));
+
+        var pricedBuilder = new EvalReportBuilder();
+        pricedBuilder.setModelPricingService(pricing);
+
+        var t1 = trial("c0", EvalEnums.TaskResult.SUCCESS);
+        t1.usageJson = usageJson("gpt-5-mini", 100, 50, 0.003);
+        t1.gradingJson = gradingJson("traj", "COMPLETED", 0.25, Map.of("tool_precision", 0.5, "step_count", 2.0));
+
+        var t2 = trial("c1", EvalEnums.TaskResult.SUCCESS);
+        t2.usageJson = usageJson("gpt-5-mini", 200, 100, 0.005);
+        t2.gradingJson = gradingJson("traj", "COMPLETED", 0.75, Map.of("tool_precision", 1.0, "step_count", 4.0));
+
+        var t3 = trial("c2", EvalEnums.TaskResult.UNMEASURED);
+        t3.usageJson = usageJson("gpt-5-mini", 50, 10, 0.002);
+        t3.gradingJson = gradingJson("traj", "ERROR", 0.0, Map.of("tool_precision", 0.0));
+
+        var fullReport = pricedBuilder.build(spec(3), List.of(t1, t2, t3));
+        assertTrue(Boolean.TRUE.equals(fullReport.costKnown));
+        assertEquals(1.0, fullReport.costCoverage, 1e-9);
+        assertEquals(0.036, fullReport.targetCostUsd, 1e-9);
+        assertEquals(0.010, fullReport.judgeCostUsd, 1e-9);
+        assertEquals(0.046, fullReport.totalCostUsd, 1e-9);
+
+        var grader = fullReport.graders.get(0);
+        assertEquals(0.50, grader.meanScore, 1e-9);
+        assertEquals(0.50, grader.p50Score, 1e-9);
+        assertEquals(0.25, grader.minScore, 1e-9);
+        assertEquals(0.75, grader.maxScore, 1e-9);
+        var precision = grader.metricSummaries.stream()
+            .filter(m -> "tool_precision".equals(m.name)).findFirst().orElseThrow();
+        assertEquals(0.75, precision.mean, 1e-9);
+        assertEquals(2, precision.count);
+
+        var tUnpriced = trial("c3", EvalEnums.TaskResult.SUCCESS);
+        tUnpriced.usageJson = usageJson("unknown-model", 100, 20, null);
+        var partialReport = pricedBuilder.build(spec(2), List.of(t1, tUnpriced));
+        assertFalse(Boolean.TRUE.equals(partialReport.costKnown));
+        assertEquals(0.5, partialReport.costCoverage, 1e-9);
+        assertEquals(0.012, partialReport.targetCostUsd, 1e-9);
+        assertTrue(partialReport.notes.stream().anyMatch(n -> n.contains("cost is partially known")));
+    }
+
+    @Test
+    void legacyV1JsonBodiesRemainReadableAndCompatible() {
+        var legacyReportJson = """
+            {"plannedTrials":2,"success":2,"failure":0,"unmeasured":0,"costKnown":false,"graders":[{"graderId":"exact","required":true,"applicable":2,"completed":2,"pass":2,"fail":0,"indeterminate":0,"error":0,"notRunTargetFailed":0,"passRate":1.0}]}
+            """;
+        var report = JsonUtil.fromJson(EvalBodies.RunReport.class, legacyReportJson);
+        assertEquals(2, report.plannedTrials);
+        assertNull(report.targetCostUsd);
+        assertNull(report.graders.get(0).meanScore);
+        assertNotNull(EvaluationViews.report(report));
+
+        var legacySnapshotJson = """
+            {"agentId":"a1","source":"PUBLISHED","model":"gpt-5-mini","memoryEnabled":false}
+            """;
+        var snapshot = JsonUtil.fromJson(EvalBodies.CandidateSnapshotBody.class, legacySnapshotJson);
+        assertEquals("a1", snapshot.agentId);
+        assertNull(snapshot.declaredTools);
+
+        var legacySuiteJson = """
+            {"graders":[{"id":"exact","kind":"EXACT_MATCH","required":true,"scoreType":"BOOLEAN"}]}
+            """;
+        var suite = JsonUtil.fromJson(EvalBodies.GraderSuiteBody.class, legacySuiteJson);
+        assertEquals(1, suite.graders.size());
+        assertNull(suite.graders.get(0).expectedRouteFingerprint);
+
+        var legacyRun = new EvalRunEntity();
+        legacyRun.id = "r1";
+        legacyRun.status = EvalEnums.RunStatus.COMPLETED;
+        var runView = EvaluationViews.run(legacyRun);
+        assertEquals("OFFLINE", runView.runMode);
+        assertNull(runView.regradeOfRunId);
+    }
+
+    private String usageJson(String model, int input, int output, Double judgeCost) {
+        var usage = new EvalBodies.TrialUsage();
+        usage.model = model;
+        usage.inputTokens = input;
+        usage.outputTokens = output;
+        usage.judgeCostUsd = judgeCost;
+        return JsonUtil.toJson(usage);
+    }
+
+    private String gradingJson(String graderId, String status, double score, Map<String, Double> metrics) {
+        var item = new EvalBodies.GraderResult();
+        item.graderId = graderId;
+        item.required = Boolean.TRUE;
+        item.status = status;
+        item.score = score;
+        item.verdict = "COMPLETED".equals(status) ? EvalEnums.Verdict.PASS.name() : null;
+        item.metrics = new ArrayList<>();
+        metrics.forEach((name, value) -> {
+            var metric = new EvalBodies.MetricValue();
+            metric.name = name;
+            metric.value = value;
+            item.metrics.add(metric);
+        });
+        var bundle = new EvalBodies.GradingBundle();
+        bundle.results = List.of(item);
+        return JsonUtil.toJson(bundle);
     }
 
     private EvalBodies.EvalSpecBody spec(int caseCount) {

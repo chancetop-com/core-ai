@@ -27,10 +27,12 @@ public class EvalDatasetParser {
     private static final Set<String> ROOT_FIELDS = Set.of("case_id", "input", "reference", "grader_refs",
         "grader_parameters_json", "environment", "metadata");
     private static final Set<String> INPUT_FIELDS = Set.of("text", "variables", "attachments");
-    private static final Set<String> REFERENCE_FIELDS = Set.of("output", "answers", "rubric", "assertions");
+    private static final Set<String> REFERENCE_FIELDS = Set.of(
+        "output", "answers", "rubric", "assertions", "trajectory", "context_documents", "contextDocuments");
     private static final Set<String> ASSERTION_FIELDS = Set.of("kind", "path", "json_pointer", "expected_number",
         "tolerance", "expected_string", "expected_boolean");
-    private static final Set<String> ENVIRONMENT_FIELDS = Set.of("fixture_ref", "clock");
+    private static final Set<String> ENVIRONMENT_FIELDS = Set.of(
+        "fixture_ref", "clock", "mock_responses", "mockResponses", "strict_mock", "strictMock");
     private static final Set<String> METADATA_FIELDS = Set.of("tags", "split", "weight", "source", "note");
     private static final Set<String> SPLITS = Set.of("DEV", "VALIDATION", "HOLDOUT");
 
@@ -155,8 +157,17 @@ public class EvalDatasetParser {
                 reference.assertions.add(parseAssertion(assertions.get(i), i));
             }
         }
-        if (reference.output == null && reference.answers == null && reference.rubric == null && reference.assertions == null) {
-            throw new EvalValidationException("reference", "reference requires output, answers, rubric or assertions");
+        if (node.has("trajectory") && !node.get("trajectory").isNull()) {
+            reference.trajectory = EvalDatasetExtensionParser.parseTrajectory(node.get("trajectory"));
+        }
+        var docsNode = node.has("context_documents") ? node.get("context_documents") : node.get("contextDocuments");
+        if (docsNode != null && !docsNode.isNull()) {
+            reference.contextDocuments = stringList(docsNode, "reference.context_documents", false);
+        }
+        if (reference.output == null && reference.answers == null && reference.rubric == null
+            && reference.assertions == null && reference.trajectory == null && reference.contextDocuments == null) {
+            throw new EvalValidationException("reference",
+                "reference requires output, answers, rubric, assertions, trajectory or context_documents");
         }
         return reference;
     }
@@ -222,6 +233,17 @@ public class EvalDatasetParser {
             } catch (DateTimeParseException e) {
                 throw new EvalValidationException("environment.clock", "must be ISO-8601 with offset", e);
             }
+        }
+        var mockNode = node.has("mock_responses") ? node.get("mock_responses") : node.get("mockResponses");
+        if (mockNode != null && !mockNode.isNull()) {
+            environment.mockResponses = EvalDatasetExtensionParser.parseMockResponses(mockNode);
+        }
+        var strictNode = node.has("strict_mock") ? node.get("strict_mock") : node.get("strictMock");
+        if (strictNode != null && !strictNode.isNull()) {
+            if (!strictNode.isBoolean()) {
+                throw new EvalValidationException("environment.strict_mock", "must be a boolean");
+            }
+            environment.strictMock = strictNode.booleanValue();
         }
         return environment;
     }

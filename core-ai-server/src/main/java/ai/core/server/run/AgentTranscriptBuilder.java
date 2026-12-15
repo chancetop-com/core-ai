@@ -1,10 +1,12 @@
 package ai.core.server.run;
 
 import ai.core.agent.Agent;
+import ai.core.agent.ExecutionContext;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.server.domain.TranscriptEntry;
+import ai.core.server.evaluation.service.EvalMockToolProvider;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -21,13 +23,14 @@ public final class AgentTranscriptBuilder {
 
     public static List<TranscriptEntry> fromAgent(Agent agent) {
         var transcript = new ArrayList<TranscriptEntry>();
+        var context = agent.getExecutionContext();
         for (var message : agent.getMessages()) {
-            appendMessage(transcript, message);
+            appendMessage(transcript, message, context);
         }
         return transcript;
     }
 
-    private static void appendMessage(List<TranscriptEntry> transcript, Message message) {
+    private static void appendMessage(List<TranscriptEntry> transcript, Message message, ExecutionContext context) {
         var content = extractContent(message);
         if (message.role == RoleType.ASSISTANT && message.toolCalls != null && !message.toolCalls.isEmpty()) {
             appendAssistantToolCalls(transcript, content, message.toolCalls);
@@ -40,7 +43,8 @@ public final class AgentTranscriptBuilder {
             entry.name = message.name;
             entry.result = content;
             entry.content = content;
-            entry.status = "COMPLETED";
+            var mockStatus = EvalMockToolProvider.consumeInvocationStatus(context, message.name);
+            entry.status = mockStatus != null ? mockStatus : "COMPLETED";
             transcript.add(entry);
             return;
         }

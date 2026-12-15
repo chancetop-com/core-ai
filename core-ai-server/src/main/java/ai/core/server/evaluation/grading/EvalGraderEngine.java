@@ -25,6 +25,10 @@ public class EvalGraderEngine {
 
     private EvalGraderRegistry fallbackRegistry;
 
+    public void setRegistry(EvalGraderRegistry registry) {
+        this.registry = registry;
+    }
+
     public EvalBodies.GradingBundle grade(EvalBodies.GraderSuiteBody suite, EvalBodies.CaseBody caseBody,
                                           String output, EvalEnums.ExecutionResult executionResult) {
         return grade(suite, GradingContext.ofOutput(caseBody, output, executionResult, null));

@@ -4,6 +4,7 @@ import ai.core.api.server.evaluation.request.CompareRunsRequest;
 import ai.core.api.server.evaluation.request.CreateEvaluationRequest;
 import ai.core.api.server.evaluation.request.CreateGraderSuiteRequest;
 import ai.core.api.server.evaluation.request.CreateSpecRequest;
+import ai.core.api.server.evaluation.request.EvalRegradeRunRequest;
 import ai.core.api.server.evaluation.request.GraderTestRequest;
 import ai.core.api.server.evaluation.request.ImportDatasetRequest;
 import ai.core.api.server.evaluation.request.ListCasesRequest;
@@ -21,6 +22,7 @@ import ai.core.api.server.evaluation.response.GraderSuiteView;
 import ai.core.api.server.evaluation.response.GraderTestView;
 import ai.core.api.server.evaluation.response.ListCasesResponse;
 import ai.core.api.server.evaluation.response.EvalDatasetListResponse;
+import ai.core.api.server.evaluation.response.EvalGraderCatalogResponse;
 import ai.core.api.server.evaluation.response.ListEvaluationsResponse;
 import ai.core.api.server.evaluation.response.ListGraderSuitesResponse;
 import ai.core.api.server.evaluation.response.EvalRunListResponse;
@@ -90,6 +92,10 @@ public interface EvaluationWebService {
     @Path("/api/evaluations/:id/grader-suites")
     ListGraderSuitesResponse listGraderSuites(@PathParam("id") String id);
 
+    @GET
+    @Path("/api/evaluations/:id/graders/catalog")
+    EvalGraderCatalogResponse graderCatalog(@PathParam("id") String id);
+
     @POST
     @Path("/api/evaluations/:id/spec-revisions")
     @ResponseStatus(HTTPStatus.OK)
@@ -128,6 +134,11 @@ public interface EvaluationWebService {
     @POST
     @Path("/api/evaluations/:id/runs/:runId/cancel")
     void cancel(@PathParam("id") String id, @PathParam("runId") String runId);
+
+    @POST
+    @Path("/api/evaluations/:id/runs/:runId/regrade")
+    @ResponseStatus(HTTPStatus.ACCEPTED)
+    RunView regradeRun(@PathParam("id") String id, @PathParam("runId") String runId, EvalRegradeRunRequest request);
 
     @PUT
     @Path("/api/evaluations/:id/baseline")

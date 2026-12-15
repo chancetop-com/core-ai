@@ -3,16 +3,21 @@ package ai.core.server.evaluation.service;
 import ai.core.server.evaluation.domain.EvalBodies;
 import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalRunEntity;
+import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.utils.JsonUtil;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.SplittableRandom;
 
 /**
- * Paired case-level comparison. The run loader supplies the frozen specs and reports; this class only
- * decides compatibility and computes statistics.
+ * Paired case-level and per-grader continuous-score comparison with judge route drift checks.
  *
  * @author stephen
  */
@@ -25,6 +30,7 @@ public class EvalComparator {
 
     public EvalBodies.ComparisonReport compare(ComparisonInput input) {
         var differences = differences(input.baselineSpec(), input.candidateSpec());
+        appendJudgeRouteDifferences(input, differences);
         if (!input.baselinePinned() || !input.candidatePinned()) {
             differences.add("model version is not pinned by the provider; comparison is exploratory");
         }
@@ -45,6 +51,7 @@ public class EvalComparator {
         var limits = bootstrap(stats.pairedDeltas, stats.pairedWeights);
         report.ciLow = limits[0];
         report.ciHigh = limits[1];
+        report.graderDeltas = computeGraderDeltas(input.baselineTrials(), input.candidateTrials());
         return report;
     }
 
@@ -59,6 +66,132 @@ public class EvalComparator {
             return EvalEnums.ComparisonGrade.EXPLORATORY.name();
         }
         return EvalEnums.ComparisonGrade.STRICT.name();
+    }
+
+    private void appendJudgeRouteDifferences(ComparisonInput input, List<String> differences) {
+        var baselineRoutes = collectJudgeRoutes(input.baselineSuite(), input.baselineTrials());
+        var candidateRoutes = collectJudgeRoutes(input.candidateSuite(), input.candidateTrials());
+        var sharedGraders = new LinkedHashSet<>(baselineRoutes.keySet());
+        sharedGraders.retainAll(candidateRoutes.keySet());
+        for (var graderId : sharedGraders) {
+            if (!Objects.equals(baselineRoutes.get(graderId), candidateRoutes.get(graderId))) {
+                differences.add("judge route fingerprint changed for grader: " + graderId);
+            }
+        }
+    }
+
+    private Map<String, Set<String>> collectJudgeRoutes(EvalBodies.GraderSuiteBody suite, List<EvalTrialEntity> trials) {
+        var routes = new LinkedHashMap<String, Set<String>>();
+        if (suite != null && suite.graders != null) {
+            for (var grader : suite.graders) {
+                if (grader != null && grader.id != null && grader.expectedRouteFingerprint != null
+                    && !grader.expectedRouteFingerprint.isBlank()) {
+                    routes.computeIfAbsent(grader.id, key -> new LinkedHashSet<>()).add(grader.expectedRouteFingerprint);
+                }
+            }
+        }
+        if (trials != null) {
+            for (var trial : trials) {
+                collectTrialJudgeRoutes(trial, routes);
+            }
+        }
+        return routes;
+    }
+
+    private void collectTrialJudgeRoutes(EvalTrialEntity trial, Map<String, Set<String>> routes) {
+        if (trial == null || trial.gradingJson == null || trial.gradingJson.isBlank()) return;
+        EvalBodies.GradingBundle bundle;
+        try {
+            bundle = JsonUtil.fromJson(EvalBodies.GradingBundle.class, trial.gradingJson);
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (bundle.results == null) return;
+        for (var result : bundle.results) {
+            if (result != null && result.graderId != null && result.judgeUsage != null
+                && result.judgeUsage.routeFingerprint != null && !result.judgeUsage.routeFingerprint.isBlank()) {
+                routes.computeIfAbsent(result.graderId, key -> new LinkedHashSet<>()).add(result.judgeUsage.routeFingerprint);
+            }
+        }
+    }
+
+    private List<EvalBodies.GraderDelta> computeGraderDeltas(List<EvalTrialEntity> baselineTrials,
+                                                             List<EvalTrialEntity> candidateTrials) {
+        if (baselineTrials == null || candidateTrials == null || baselineTrials.isEmpty() || candidateTrials.isEmpty()) {
+            return List.of();
+        }
+        var baselineScores = collectCaseGraderScores(baselineTrials);
+        var candidateScores = collectCaseGraderScores(candidateTrials);
+        var deltas = new ArrayList<EvalBodies.GraderDelta>();
+        for (var entry : baselineScores.entrySet()) {
+            var graderId = entry.getKey();
+            var candByCase = candidateScores.get(graderId);
+            if (candByCase == null) continue;
+            var delta = buildGraderDelta(graderId, entry.getValue(), candByCase);
+            if (delta != null) deltas.add(delta);
+        }
+        return deltas;
+    }
+
+    private EvalBodies.GraderDelta buildGraderDelta(String graderId, Map<String, CaseScoreSummary> baseByCase,
+                                                    Map<String, CaseScoreSummary> candByCase) {
+        var baseValues = new ArrayList<Double>();
+        var candValues = new ArrayList<Double>();
+        var diffValues = new ArrayList<Double>();
+        var weights = new ArrayList<Double>();
+        int regressions = 0;
+        for (var entry : baseByCase.entrySet()) {
+            var cand = candByCase.get(entry.getKey());
+            if (cand == null) continue;
+            double baseMean = entry.getValue().mean();
+            double candMean = cand.mean();
+            double diff = candMean - baseMean;
+            double weight = entry.getValue().weight;
+            baseValues.add(baseMean);
+            candValues.add(candMean);
+            diffValues.add(diff);
+            weights.add(weight);
+            if (diff < -1e-9) regressions++;
+        }
+        if (diffValues.isEmpty()) return null;
+        var delta = new EvalBodies.GraderDelta();
+        delta.graderId = graderId;
+        delta.pairedCases = diffValues.size();
+        delta.baselineMeanScore = weightedMean(baseValues, weights);
+        delta.candidateMeanScore = weightedMean(candValues, weights);
+        delta.meanDelta = weightedMean(diffValues, weights);
+        var limits = bootstrap(diffValues, weights);
+        delta.ciLow = limits[0];
+        delta.ciHigh = limits[1];
+        delta.regressions = regressions;
+        return delta;
+    }
+
+    private Map<String, Map<String, CaseScoreSummary>> collectCaseGraderScores(List<EvalTrialEntity> trials) {
+        var result = new LinkedHashMap<String, Map<String, CaseScoreSummary>>();
+        for (var trial : trials) {
+            if (trial == null || trial.caseId == null || trial.gradingJson == null || trial.gradingJson.isBlank()) continue;
+            collectTrialGraderScores(trial, result);
+        }
+        return result;
+    }
+
+    private void collectTrialGraderScores(EvalTrialEntity trial, Map<String, Map<String, CaseScoreSummary>> result) {
+        EvalBodies.GradingBundle bundle;
+        try {
+            bundle = JsonUtil.fromJson(EvalBodies.GradingBundle.class, trial.gradingJson);
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (bundle.results == null) return;
+        double weight = trial.weight == null ? 1.0 : trial.weight;
+        for (var item : bundle.results) {
+            if (item == null || item.graderId == null || item.score == null || !Double.isFinite(item.score)) continue;
+            if (!EvalEnums.GradingStatus.COMPLETED.name().equals(item.status)) continue;
+            result.computeIfAbsent(item.graderId, key -> new LinkedHashMap<>())
+                .computeIfAbsent(trial.caseId, key -> new CaseScoreSummary(weight))
+                .add(item.score);
+        }
     }
 
     private DeltaStats collect(EvalBodies.RunReport baselineReport, EvalBodies.RunReport candidateReport) {
@@ -139,14 +272,35 @@ public class EvalComparator {
             }
             means[i] = weightSum == 0 ? 0 : valueSum / weightSum;
         }
-        java.util.Arrays.sort(means);
+        Arrays.sort(means);
         return new double[]{means[CI_LOW_INDEX], means[CI_HIGH_INDEX]};
     }
 
     public record ComparisonInput(EvalRunEntity baseline, EvalRunEntity candidate,
                                   EvalBodies.EvalSpecBody baselineSpec, EvalBodies.EvalSpecBody candidateSpec,
                                   EvalBodies.RunReport baselineReport, EvalBodies.RunReport candidateReport,
-                                  boolean baselinePinned, boolean candidatePinned) {
+                                  boolean baselinePinned, boolean candidatePinned,
+                                  EvalBodies.GraderSuiteBody baselineSuite, EvalBodies.GraderSuiteBody candidateSuite,
+                                  List<EvalTrialEntity> baselineTrials, List<EvalTrialEntity> candidateTrials) {
+    }
+
+    private static final class CaseScoreSummary {
+        private final double weight;
+        private double sum;
+        private int count;
+
+        CaseScoreSummary(double weight) {
+            this.weight = weight;
+        }
+
+        void add(double score) {
+            sum += score;
+            count++;
+        }
+
+        double mean() {
+            return sum / count;
+        }
     }
 
     private static final class DeltaStats {

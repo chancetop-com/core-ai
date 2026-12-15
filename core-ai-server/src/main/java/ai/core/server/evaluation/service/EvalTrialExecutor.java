@@ -55,11 +55,12 @@ public class EvalTrialExecutor {
     }
 
     public void reconcileExecuting(EvalRunEntity run, ZonedDateTime now) {
+        var snapshotModel = loadSnapshotModel(run.snapshotId);
         for (var trial : runStore.listTrialsByStatus(run.id, EvalEnums.TrialStatus.EXECUTING, 100)) {
             if (trial.agentRunId == null || trial.agentRunId.isBlank()) continue;
             var polled = gateway.poll(trial.agentRunId);
             if (polled.isEmpty()) continue;
-            applyOutcome(trial, polled.get(), now);
+            applyOutcome(trial, polled.get(), snapshotModel, now);
         }
     }
 
@@ -76,8 +77,9 @@ public class EvalTrialExecutor {
         var variables = context.caseBody().input == null ? null : context.caseBody().input.variables;
         var input = context.caseBody().input == null ? "" : context.caseBody().input.text;
         var clock = effectiveClock(context.caseBody(), context.spec());
+        var mockConfigJson = buildMockConfigJson(context);
         var request = new EvalAgentRunGateway.DispatchRequest(context.snapshot(), run.actorId, input, variables,
-            clock, context.spec().trialMaxTurns, context.spec().trialDeadlineSeconds);
+            clock, mockConfigJson, context.spec().trialMaxTurns, context.spec().trialDeadlineSeconds);
         var agentRunId = gateway.start(request);
         trial.agentRunId = agentRunId;
         if (!runStore.attachAgentRun(trial.id, trial.generation, agentRunId)) {
@@ -95,11 +97,12 @@ public class EvalTrialExecutor {
         runStore.refreshRunCounts(trial.runId);
     }
 
-    private void applyOutcome(EvalTrialEntity trial, EvalAgentRunGateway.Outcome outcome, ZonedDateTime now) {
+    private void applyOutcome(EvalTrialEntity trial, EvalAgentRunGateway.Outcome outcome, String snapshotModel, ZonedDateTime now) {
         trial.actualOutput = outcome.output();
         trial.traceJson = outcome.traceJson();
+        trial.turnCount = extractTurnCount(outcome.traceJson());
         trial.artifactsJson = outcome.artifactsJson();
-        trial.usageJson = outcome.usageJson();
+        trial.usageJson = enrichUsageModel(outcome.usageJson(), snapshotModel);
         trial.executionResult = outcome.result();
         trial.error = truncate(outcome.error(), 8000);
         trial.stopConfirmedAt = outcome.result() == EvalEnums.ExecutionResult.TIMEOUT
@@ -107,6 +110,48 @@ public class EvalTrialExecutor {
         trial.leaseUntil = now.plusSeconds(GRADING_WAIT_LEASE_SECONDS);
         if (!runStore.markTrialExecutionTerminal(trial)) return;
         updateLatestAttempt(trial.id, "EXECUTION_TERMINAL", outcome.result().name(), now);
+    }
+
+    private String buildMockConfigJson(DispatchContext context) {
+        if (!EvalEnums.Profile.MOCK_TOOLS.name().equals(context.spec().profile)) return null;
+        var config = new EvalMockToolProvider.RuntimeConfig();
+        config.declaredTools = context.snapshot().declaredTools;
+        var env = context.caseBody().environment;
+        config.mockResponses = env == null ? null : env.mockResponses;
+        config.strictMock = env == null || !Boolean.FALSE.equals(env.strictMock);
+        return JsonUtil.toJson(config);
+    }
+
+    private String loadSnapshotModel(String snapshotId) {
+        if (snapshotId == null || snapshotId.isBlank()) return null;
+        return evaluationStore.getSnapshot(snapshotId)
+            .map(entity -> JsonUtil.fromJson(EvalBodies.CandidateSnapshotBody.class, entity.snapshotJson).model)
+            .orElse(null);
+    }
+
+    private Integer extractTurnCount(String traceJson) {
+        if (traceJson == null || traceJson.isBlank()) return null;
+        try {
+            var trajectory = JsonUtil.fromJson(EvalBodies.EvalTrajectory.class, traceJson);
+            return trajectory == null ? null : trajectory.turnCount;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private String enrichUsageModel(String usageJson, String snapshotModel) {
+        if (usageJson == null || snapshotModel == null || usageJson.isBlank() || snapshotModel.isBlank()) {
+            return usageJson;
+        }
+        try {
+            var usage = JsonUtil.fromJson(EvalBodies.TrialUsage.class, usageJson);
+            if (usage.model == null || usage.model.isBlank()) {
+                usage.model = snapshotModel;
+            }
+            return JsonUtil.toJson(usage);
+        } catch (RuntimeException e) {
+            return usageJson;
+        }
     }
 
     private boolean executable(EvalRunEntity run) {

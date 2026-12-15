@@ -168,7 +168,7 @@ public class EvalSpecService {
         if (profile == null || profile.isBlank()) return EvalEnums.Profile.OFFLINE_TEXT;
         try {
             var parsed = EvalEnums.Profile.valueOf(profile);
-            if (parsed != EvalEnums.Profile.OFFLINE_TEXT) {
+            if (parsed != EvalEnums.Profile.OFFLINE_TEXT && parsed != EvalEnums.Profile.MOCK_TOOLS) {
                 throw new EvalValidationException("profile", "profile is not available in this phase: " + profile);
             }
             return parsed;

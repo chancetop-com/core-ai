@@ -67,7 +67,7 @@ public class EvalRunService {
         var requestHash = requestHash(draft, spec);
         var existing = runStore.findByRequestKey(evaluationId, actorId, draft.requestKey()).orElse(null);
         if (existing != null) return requireSameRequest(existing, requestHash);
-        var snapshot = resolveSnapshot(evaluationId, draft, actorId);
+        var snapshot = resolveSnapshot(evaluationId, draft, body, actorId);
         var run = newRun(evaluationId, draft, actorId, spec, snapshot, body);
         var trials = planTrials(run, body, cases);
         try (var transaction = database.beginTransaction()) {
@@ -115,7 +115,8 @@ public class EvalRunService {
             "experimentLabel", draft.experimentLabel() == null ? "" : draft.experimentLabel()));
     }
 
-    private CandidateSnapshotEntity resolveSnapshot(String evaluationId, StartRunDraft draft, String actorId) {
+    private CandidateSnapshotEntity resolveSnapshot(String evaluationId, StartRunDraft draft,
+                                                    EvalBodies.EvalSpecBody body, String actorId) {
         if (draft.snapshotId() != null && !draft.snapshotId().isBlank()) {
             var snapshot = evaluationStore.getSnapshot(draft.snapshotId())
                 .orElseThrow(() -> new BadRequestException("candidate snapshot not found: " + draft.snapshotId()));
@@ -125,9 +126,19 @@ public class EvalRunService {
             return snapshot;
         }
         var source = parseSource(draft.source());
+        var profile = parseProfile(body == null ? null : body.profile);
         var evaluation = evaluationStore.getEvaluation(evaluationId)
             .orElseThrow(() -> new BadRequestException("evaluation not found: " + evaluationId));
-        return snapshotBuilder.build(evaluation, source, actorId);
+        return snapshotBuilder.build(evaluation, source, profile, actorId);
+    }
+
+    private EvalEnums.Profile parseProfile(String profile) {
+        if (profile == null || profile.isBlank()) return EvalEnums.Profile.OFFLINE_TEXT;
+        try {
+            return EvalEnums.Profile.valueOf(profile);
+        } catch (IllegalArgumentException e) {
+            throw new EvalValidationException("profile", "unsupported evaluation profile: " + profile, e);
+        }
     }
 
     private EvalRunEntity newRun(String evaluationId, StartRunDraft draft, String actorId,
@@ -142,6 +153,7 @@ public class EvalRunService {
         run.specId = spec.id;
         run.snapshotId = snapshot.id;
         run.purpose = parsePurpose(draft.purpose());
+        run.runMode = EvalEnums.RunMode.OFFLINE;
         run.experimentLabel = draft.experimentLabel();
         run.status = EvalEnums.RunStatus.RUNNING;
         run.plannedTrials = body.caseIds.size() * body.repetitions;
@@ -262,11 +274,22 @@ public class EvalRunService {
         var candidateSpec = evaluationStore.getSpecById(candidate.specId).orElseThrow();
         var baselineBody = JsonUtil.fromJson(EvalBodies.EvalSpecBody.class, baselineSpec.bodyJson);
         var candidateBody = JsonUtil.fromJson(EvalBodies.EvalSpecBody.class, candidateSpec.bodyJson);
-        var baselineReport = reportBuilder.build(baselineBody, runStore.listAllTrials(baselineRunId));
-        var candidateReport = reportBuilder.build(candidateBody, runStore.listAllTrials(candidateRunId));
+        var baselineTrials = runStore.listAllTrials(baselineRunId);
+        var candidateTrials = runStore.listAllTrials(candidateRunId);
+        var baselineReport = reportBuilder.build(baselineBody, baselineTrials);
+        var candidateReport = reportBuilder.build(candidateBody, candidateTrials);
         var input = new EvalComparator.ComparisonInput(baseline, candidate, baselineBody, candidateBody,
-            baselineReport, candidateReport, snapshotPinned(baseline), snapshotPinned(candidate));
+            baselineReport, candidateReport, snapshotPinned(baseline), snapshotPinned(candidate),
+            suiteBody(baselineBody.graderSuiteId), suiteBody(candidateBody.graderSuiteId),
+            baselineTrials, candidateTrials);
         return comparator.compare(input);
+    }
+
+    private EvalBodies.GraderSuiteBody suiteBody(String graderSuiteId) {
+        if (graderSuiteId == null || graderSuiteId.isBlank()) return null;
+        return evaluationStore.getGraderSuiteById(graderSuiteId)
+            .map(suite -> JsonUtil.fromJson(EvalBodies.GraderSuiteBody.class, suite.bodyJson))
+            .orElse(null);
     }
 
     public void finalizeIfDone(String runId) {

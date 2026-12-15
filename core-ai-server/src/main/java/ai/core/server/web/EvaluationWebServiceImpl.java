@@ -5,6 +5,7 @@ import ai.core.api.server.evaluation.request.CompareRunsRequest;
 import ai.core.api.server.evaluation.request.CreateEvaluationRequest;
 import ai.core.api.server.evaluation.request.CreateGraderSuiteRequest;
 import ai.core.api.server.evaluation.request.CreateSpecRequest;
+import ai.core.api.server.evaluation.request.EvalRegradeRunRequest;
 import ai.core.api.server.evaluation.request.GraderTestRequest;
 import ai.core.api.server.evaluation.request.ImportDatasetRequest;
 import ai.core.api.server.evaluation.request.ListCasesRequest;
@@ -16,6 +17,7 @@ import ai.core.api.server.evaluation.request.StartRunRequest;
 import ai.core.api.server.evaluation.request.UpdateEvaluationRequest;
 import ai.core.api.server.evaluation.response.ComparisonView;
 import ai.core.api.server.evaluation.response.DatasetRevisionView;
+import ai.core.api.server.evaluation.response.EvalGraderCatalogResponse;
 import ai.core.api.server.evaluation.response.EvalSpecView;
 import ai.core.api.server.evaluation.response.EvaluationView;
 import ai.core.api.server.evaluation.response.GraderSuiteView;
@@ -31,6 +33,8 @@ import ai.core.api.server.evaluation.response.RunReportView;
 import ai.core.api.server.evaluation.response.RunView;
 import ai.core.api.server.evaluation.response.TrialDetailView;
 import ai.core.server.apiuser.PermissionService;
+import ai.core.server.evaluation.service.EvalGraderCatalogService;
+import ai.core.server.evaluation.service.EvalRegradeService;
 import ai.core.server.evaluation.service.EvalRunService;
 import ai.core.server.evaluation.service.EvalSpecDraft;
 import ai.core.server.evaluation.service.EvaluationService;
@@ -53,6 +57,10 @@ public class EvaluationWebServiceImpl implements EvaluationWebService {
     EvaluationService evaluationService;
     @Inject
     EvalRunService runService;
+    @Inject
+    EvalRegradeService regradeService;
+    @Inject
+    EvalGraderCatalogService graderCatalogService;
     @Inject
     PermissionService permissionService;
 
@@ -150,6 +158,13 @@ public class EvaluationWebServiceImpl implements EvaluationWebService {
     }
 
     @Override
+    @PermissionsRequired(PermissionCodes.EVALUATION_VIEW)
+    public EvalGraderCatalogResponse graderCatalog(String id) {
+        evaluationService.requireVisible(id, actor());
+        return graderCatalogService.catalog();
+    }
+
+    @Override
     @PermissionsRequired(PermissionCodes.EVALUATION_MANAGE)
     public EvalSpecView createSpec(String id, CreateSpecRequest request) {
         var draft = new EvalSpecDraft(request.datasetId, request.graderSuiteId, request.profile,
@@ -173,6 +188,13 @@ public class EvaluationWebServiceImpl implements EvaluationWebService {
         var draft = new StartRunDraft(request.specId, request.source, request.snapshotId,
             request.purpose, request.experimentLabel, request.requestKey);
         return EvaluationViews.run(runService.start(id, draft, actor()));
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.EVALUATION_RUN)
+    public RunView regradeRun(String id, String runId, EvalRegradeRunRequest request) {
+        var draft = new EvalRegradeService.RegradeDraft(request.graderSuiteId, request.requestKey, request.experimentLabel);
+        return EvaluationViews.run(regradeService.regrade(id, runId, draft, actor()));
     }
 
     @Override

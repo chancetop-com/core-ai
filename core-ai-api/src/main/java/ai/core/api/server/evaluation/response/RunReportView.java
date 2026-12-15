@@ -50,6 +50,21 @@ public class RunReportView {
     @Property(name = "output_tokens")
     public Integer outputTokens;
 
+    @Property(name = "target_cost_usd")
+    public Double targetCostUsd;
+
+    @Property(name = "judge_cost_usd")
+    public Double judgeCostUsd;
+
+    @Property(name = "simulator_cost_usd")
+    public Double simulatorCostUsd;
+
+    @Property(name = "total_cost_usd")
+    public Double totalCostUsd;
+
+    @Property(name = "cost_coverage")
+    public Double costCoverage;
+
     @Property(name = "cost_known")
     public Boolean costKnown;
 

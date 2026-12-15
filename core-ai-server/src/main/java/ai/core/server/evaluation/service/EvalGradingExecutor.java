@@ -18,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -92,9 +93,12 @@ public class EvalGradingExecutor {
         if (run == null) return;
         try {
             var context = loadContext(run, trial);
-            var bundle = gradeAndRecord(context, trial);
-            trial.gradingJson = JsonUtil.toJson(bundle);
-            trial.taskResult = taskResult(trial.executionResult, bundle);
+            var recorded = gradeAndRecord(context, trial);
+            trial.activeGradingId = recorded.gradingId();
+            trial.gradingJson = JsonUtil.toJson(recorded.bundle());
+            trial.judgeUsageJson = aggregateJudgeUsageJson(recorded.bundle());
+            trial.usageJson = mergeJudgeUsage(trial.usageJson, recorded.bundle());
+            trial.taskResult = taskResult(trial.executionResult, recorded.bundle());
             trial.status = EvalEnums.TrialStatus.FINAL;
             trial.completedAt = ZonedDateTime.now();
             if (!runStore.completeTrial(trial)) {
@@ -112,17 +116,25 @@ public class EvalGradingExecutor {
     private GradingContext loadContext(EvalRunEntity run, EvalTrialEntity trial) {
         var specEntity = evaluationStore.getSpecById(run.specId).orElseThrow();
         var spec = JsonUtil.fromJson(EvalBodies.EvalSpecBody.class, specEntity.bodyJson);
+        var snapshot = loadSnapshot(run.snapshotId);
         var evalCase = findCase(spec, trial.caseId);
         var caseBody = JsonUtil.fromJson(EvalBodies.CaseBody.class, evalCase.bodyJson);
         var trajectory = parseTrajectory(trial.traceJson);
         var usage = parseUsage(trial.usageJson);
         var durationMs = trial.startedAt != null
             ? Math.max(0, Duration.between(trial.startedAt, ZonedDateTime.now()).toMillis()) : null;
-        return new GradingContext(caseBody, trial.executionResult, trial.actualOutput, trajectory,
+        return new GradingContext(caseBody, snapshot, trial.executionResult, trial.actualOutput, trajectory,
             trial.artifactsJson, usage, durationMs, spec.graderSuiteId);
     }
 
-    private EvalBodies.GradingBundle gradeAndRecord(GradingContext context, EvalTrialEntity trial) {
+    private EvalBodies.CandidateSnapshotBody loadSnapshot(String snapshotId) {
+        if (snapshotId == null || snapshotId.isBlank()) return null;
+        return evaluationStore.getSnapshot(snapshotId)
+            .map(entity -> JsonUtil.fromJson(EvalBodies.CandidateSnapshotBody.class, entity.snapshotJson))
+            .orElse(null);
+    }
+
+    private RecordedGrading gradeAndRecord(GradingContext context, EvalTrialEntity trial) {
         var suite = evaluationStore.getGraderSuiteById(context.graderSuiteId()).orElseThrow();
         var suiteBody = JsonUtil.fromJson(EvalBodies.GraderSuiteBody.class, suite.bodyJson);
         var bundle = graderEngine.grade(suiteBody, context);
@@ -137,7 +149,44 @@ public class EvalGradingExecutor {
         grading.createdAt = ZonedDateTime.now();
         grading.completedAt = grading.createdAt;
         runStore.insertGrading(grading);
-        return bundle;
+        return new RecordedGrading(grading.id, bundle);
+    }
+
+    private String aggregateJudgeUsageJson(EvalBodies.GradingBundle bundle) {
+        var usages = collectJudgeUsages(bundle);
+        return usages.isEmpty() ? null : JsonUtil.toJson(usages);
+    }
+
+    private String mergeJudgeUsage(String usageJson, EvalBodies.GradingBundle bundle) {
+        var usages = collectJudgeUsages(bundle);
+        if (usages.isEmpty()) return usageJson;
+        var usage = parseUsage(usageJson);
+        if (usage == null) usage = new EvalBodies.TrialUsage();
+        int inputTokens = 0;
+        int outputTokens = 0;
+        double costUsd = 0.0;
+        boolean hasCost = false;
+        for (var item : usages) {
+            if (item.inputTokens != null) inputTokens += item.inputTokens;
+            if (item.outputTokens != null) outputTokens += item.outputTokens;
+            if (item.costUsd != null) {
+                costUsd += item.costUsd;
+                hasCost = true;
+            }
+        }
+        usage.judgeInputTokens = inputTokens;
+        usage.judgeOutputTokens = outputTokens;
+        usage.judgeCostUsd = hasCost ? costUsd : null;
+        return JsonUtil.toJson(usage);
+    }
+
+    private List<EvalBodies.JudgeUsage> collectJudgeUsages(EvalBodies.GradingBundle bundle) {
+        if (bundle == null || bundle.results == null) return List.of();
+        var usages = new ArrayList<EvalBodies.JudgeUsage>();
+        for (var item : bundle.results) {
+            if (item != null && item.judgeUsage != null) usages.add(item.judgeUsage);
+        }
+        return usages;
     }
 
     private void failGrading(EvalTrialEntity trial, RuntimeException e) {
@@ -184,5 +233,8 @@ public class EvalGradingExecutor {
     private String truncate(String value, int max) {
         if (value == null) return null;
         return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private record RecordedGrading(String gradingId, EvalBodies.GradingBundle bundle) {
     }
 }

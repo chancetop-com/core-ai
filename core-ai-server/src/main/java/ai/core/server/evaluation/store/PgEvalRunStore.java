@@ -22,16 +22,17 @@ import java.util.Optional;
 public class PgEvalRunStore implements EvalRunStore {
     private static final String RUN_TABLE = "app.eval_runs";
     private static final String RUN_SELECT = "SELECT id, evaluation_id, actor_id, request_key, request_hash, spec_id, snapshot_id, "
-        + "purpose, experiment_label, status, planned_trials, started_trials, succeeded_trials, failed_trials, "
-        + "unmeasured_trials, cancel_requested_by, cancel_requested_at, deadline_at, report_json::text AS report_json, error, "
-        + "created_at, started_at, completed_at, data::text AS data FROM " + RUN_TABLE;
+        + "purpose, run_mode, regrade_of_run_id, experiment_label, status, planned_trials, started_trials, succeeded_trials, "
+        + "failed_trials, unmeasured_trials, cancel_requested_by, cancel_requested_at, deadline_at, report_json::text AS report_json, "
+        + "error, created_at, started_at, completed_at, data::text AS data FROM " + RUN_TABLE;
 
     private static final String TRIAL_TABLE = "app.eval_trials";
     private static final String TRIAL_SELECT = "SELECT id, run_id, case_id, case_hash, repetition_index, split, weight, status, "
         + "execution_result, task_result, agent_run_id, owner, generation, lease_until, dispatch_token, actual_output, "
-        + "trace_json::text AS trace_json, artifacts_json::text AS artifacts_json, usage_json::text AS usage_json, "
-        + "grading_json::text AS grading_json, error, stop_requested_at, stop_confirmed_at, started_at, completed_at, "
-        + "created_at, data::text AS data FROM " + TRIAL_TABLE;
+        + "turn_count, active_grading_id, trace_json::text AS trace_json, artifacts_json::text AS artifacts_json, "
+        + "usage_json::text AS usage_json, simulator_usage_json::text AS simulator_usage_json, "
+        + "judge_usage_json::text AS judge_usage_json, grading_json::text AS grading_json, error, stop_requested_at, "
+        + "stop_confirmed_at, started_at, completed_at, created_at, data::text AS data FROM " + TRIAL_TABLE;
 
     private static final String GRADING_TABLE = "app.eval_gradings";
     private static final String GRADING_SELECT = "SELECT id, trial_id, grader_suite_id, output_hash, generation, status, "
@@ -50,15 +51,16 @@ public class PgEvalRunStore implements EvalRunStore {
 
     @Override
     public void insertRun(EvalRunEntity run) {
+        var runMode = run.runMode == null ? EvalEnums.RunMode.OFFLINE : run.runMode;
         database.execute("INSERT INTO " + RUN_TABLE + " (id, evaluation_id, actor_id, request_key, request_hash, spec_id, "
-                + "snapshot_id, purpose, experiment_label, status, planned_trials, started_trials, succeeded_trials, "
-                + "failed_trials, unmeasured_trials, cancel_requested_by, cancel_requested_at, deadline_at, budget_json, "
-                + "report_json, error, created_at, started_at, completed_at, data) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?::jsonb)",
+                + "snapshot_id, purpose, run_mode, regrade_of_run_id, experiment_label, status, planned_trials, started_trials, "
+                + "succeeded_trials, failed_trials, unmeasured_trials, cancel_requested_by, cancel_requested_at, deadline_at, "
+                + "budget_json, report_json, error, created_at, started_at, completed_at, data) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?::jsonb)",
             run.id, run.evaluationId, run.actorId, run.requestKey, run.requestHash, run.specId, run.snapshotId,
-            run.purpose.name(), run.experimentLabel, run.status.name(), run.plannedTrials, run.startedTrials,
-            run.succeededTrials, run.failedTrials, run.unmeasuredTrials, run.cancelRequestedBy, run.cancelRequestedAt,
-            run.deadlineAt, run.budgetJson == null ? null : JsonSanitizer.json(run.budgetJson),
+            run.purpose.name(), runMode.name(), run.regradeOfRunId, run.experimentLabel, run.status.name(), run.plannedTrials,
+            run.startedTrials, run.succeededTrials, run.failedTrials, run.unmeasuredTrials, run.cancelRequestedBy,
+            run.cancelRequestedAt, run.deadlineAt, run.budgetJson == null ? null : JsonSanitizer.json(run.budgetJson),
             run.reportJson == null ? null : JsonSanitizer.json(run.reportJson), run.error, run.createdAt, run.startedAt,
             run.completedAt, JsonSanitizer.json(JsonUtil.toJson(run)));
     }
@@ -302,15 +304,17 @@ public class PgEvalRunStore implements EvalRunStore {
     @Override
     public boolean completeTrial(EvalTrialEntity trial) {
         return database.execute("UPDATE " + TRIAL_TABLE + " SET status = ?, execution_result = ?, task_result = ?, "
-                + "agent_run_id = ?, actual_output = ?, trace_json = ?::jsonb, artifacts_json = ?::jsonb, usage_json = ?::jsonb, "
-                + "grading_json = ?::jsonb, error = ?, stop_requested_at = ?, stop_confirmed_at = ?, completed_at = ? "
-                + "WHERE id = ? AND generation = ? AND status <> ?",
+                + "agent_run_id = ?, actual_output = ?, turn_count = ?, active_grading_id = ?, trace_json = ?::jsonb, "
+                + "artifacts_json = ?::jsonb, usage_json = ?::jsonb, simulator_usage_json = ?::jsonb, "
+                + "judge_usage_json = ?::jsonb, grading_json = ?::jsonb, error = ?, stop_requested_at = ?, "
+                + "stop_confirmed_at = ?, completed_at = ? WHERE id = ? AND generation = ? AND status <> ?",
             EvalEnums.TrialStatus.FINAL.name(), EvalRunRowMapper.enumName(trial.executionResult),
-            EvalRunRowMapper.enumName(trial.taskResult), trial.agentRunId, trial.actualOutput,
-            EvalRunRowMapper.jsonOrNull(trial.traceJson), EvalRunRowMapper.jsonOrNull(trial.artifactsJson),
-            EvalRunRowMapper.jsonOrNull(trial.usageJson), EvalRunRowMapper.jsonOrNull(trial.gradingJson),
-            trial.error, trial.stopRequestedAt, trial.stopConfirmedAt, trial.completedAt, trial.id, trial.generation,
-            EvalEnums.TrialStatus.FINAL.name()) > 0;
+            EvalRunRowMapper.enumName(trial.taskResult), trial.agentRunId, trial.actualOutput, trial.turnCount,
+            trial.activeGradingId, EvalRunRowMapper.jsonOrNull(trial.traceJson),
+            EvalRunRowMapper.jsonOrNull(trial.artifactsJson), EvalRunRowMapper.jsonOrNull(trial.usageJson),
+            EvalRunRowMapper.jsonOrNull(trial.simulatorUsageJson), EvalRunRowMapper.jsonOrNull(trial.judgeUsageJson),
+            EvalRunRowMapper.jsonOrNull(trial.gradingJson), trial.error, trial.stopRequestedAt, trial.stopConfirmedAt,
+            trial.completedAt, trial.id, trial.generation, EvalEnums.TrialStatus.FINAL.name()) > 0;
     }
 
     @Override

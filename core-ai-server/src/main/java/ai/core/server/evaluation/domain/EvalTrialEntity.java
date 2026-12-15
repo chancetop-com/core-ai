@@ -22,9 +22,13 @@ public class EvalTrialEntity {
     public ZonedDateTime leaseUntil;
     public String dispatchToken;
     public String actualOutput;
+    public Integer turnCount;
+    public String activeGradingId;
     public String traceJson;
     public String artifactsJson;
     public String usageJson;
+    public String simulatorUsageJson;
+    public String judgeUsageJson;
     public String gradingJson;
     public String error;
     public ZonedDateTime stopRequestedAt;

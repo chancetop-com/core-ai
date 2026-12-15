@@ -43,7 +43,11 @@ public final class EvalEnums {
     }
 
     public enum Profile {
-        OFFLINE_TEXT
+        OFFLINE_TEXT, MOCK_TOOLS
+    }
+
+    public enum RunMode {
+        OFFLINE, REGRADE
     }
 
     public enum Split {
@@ -55,7 +59,9 @@ public final class EvalEnums {
     }
 
     public enum GraderKind {
-        EXACT, CONTAINS, REGEX, JSON_ASSERTION
+        EXACT, CONTAINS, REGEX, JSON_ASSERTION,
+        TRAJECTORY_MATCH,
+        LLM_RUBRIC, TOOL_CALL_ACCURACY, INTENT_RESOLUTION, TASK_ADHERENCE, GROUNDEDNESS
     }
 
     public enum GraderMode {

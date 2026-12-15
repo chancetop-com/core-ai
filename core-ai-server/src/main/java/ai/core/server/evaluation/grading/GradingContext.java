@@ -8,11 +8,12 @@ import ai.core.server.evaluation.domain.EvalEnums;
  *
  * @author stephen
  */
-public record GradingContext(EvalBodies.CaseBody evalCase, EvalEnums.ExecutionResult executionResult,
-                             String actualOutput, EvalBodies.EvalTrajectory trajectory, String artifactsJson,
+public record GradingContext(EvalBodies.CaseBody evalCase, EvalBodies.CandidateSnapshotBody snapshot,
+                             EvalEnums.ExecutionResult executionResult, String actualOutput,
+                             EvalBodies.EvalTrajectory trajectory, String artifactsJson,
                              EvalBodies.TrialUsage usage, Long durationMs, String graderSuiteId) {
     public static GradingContext ofOutput(EvalBodies.CaseBody evalCase, String actualOutput,
                                           EvalEnums.ExecutionResult executionResult, String graderSuiteId) {
-        return new GradingContext(evalCase, executionResult, actualOutput, null, null, null, null, graderSuiteId);
+        return new GradingContext(evalCase, null, executionResult, actualOutput, null, null, null, null, graderSuiteId);
     }
 }

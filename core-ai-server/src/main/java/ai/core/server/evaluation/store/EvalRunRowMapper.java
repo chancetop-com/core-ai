@@ -23,6 +23,8 @@ public final class EvalRunRowMapper {
         entity.specId = row.specId;
         entity.snapshotId = row.snapshotId;
         entity.purpose = EvalEnums.parse(EvalEnums.Purpose.class, row.purpose);
+        entity.runMode = row.runMode == null ? EvalEnums.RunMode.OFFLINE : EvalEnums.parse(EvalEnums.RunMode.class, row.runMode);
+        entity.regradeOfRunId = row.regradeOfRunId;
         entity.experimentLabel = row.experimentLabel;
         entity.status = EvalEnums.parse(EvalEnums.RunStatus.class, row.status);
         entity.plannedTrials = row.plannedTrials;
@@ -59,9 +61,13 @@ public final class EvalRunRowMapper {
         entity.leaseUntil = row.leaseUntil;
         entity.dispatchToken = row.dispatchToken;
         entity.actualOutput = row.actualOutput;
+        entity.turnCount = row.turnCount;
+        entity.activeGradingId = row.activeGradingId;
         entity.traceJson = row.traceJson;
         entity.artifactsJson = row.artifactsJson;
         entity.usageJson = row.usageJson;
+        entity.simulatorUsageJson = row.simulatorUsageJson;
+        entity.judgeUsageJson = row.judgeUsageJson;
         entity.gradingJson = row.gradingJson;
         entity.error = row.error;
         entity.stopRequestedAt = row.stopRequestedAt;

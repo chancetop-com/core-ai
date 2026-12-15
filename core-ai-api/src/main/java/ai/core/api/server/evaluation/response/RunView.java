@@ -26,6 +26,12 @@ public class RunView {
     @Property(name = "purpose")
     public String purpose;
 
+    @Property(name = "run_mode")
+    public String runMode;
+
+    @Property(name = "regrade_of_run_id")
+    public String regradeOfRunId;
+
     @Property(name = "experiment_label")
     public String experimentLabel;
 

@@ -2,6 +2,8 @@ package ai.core.api.server.evaluation.response;
 
 import core.framework.api.json.Property;
 
+import java.util.List;
+
 /**
  * @author stephen
  */
@@ -35,4 +37,19 @@ public class GraderReportView {
 
     @Property(name = "pass_rate")
     public Double passRate;
+
+    @Property(name = "mean_score")
+    public Double meanScore;
+
+    @Property(name = "p50_score")
+    public Double p50Score;
+
+    @Property(name = "min_score")
+    public Double minScore;
+
+    @Property(name = "max_score")
+    public Double maxScore;
+
+    @Property(name = "metric_summaries")
+    public List<EvalMetricSummaryView> metricSummaries;
 }

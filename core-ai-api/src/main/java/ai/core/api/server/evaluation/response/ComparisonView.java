@@ -46,4 +46,7 @@ public class ComparisonView {
 
     @Property(name = "cases")
     public List<CaseDeltaView> cases;
+
+    @Property(name = "grader_deltas")
+    public List<EvalGraderDeltaView> graderDeltas;
 }

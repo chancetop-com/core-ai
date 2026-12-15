@@ -5,6 +5,8 @@ import ai.core.api.server.evaluation.response.CaseReportView;
 import ai.core.api.server.evaluation.response.ComparisonView;
 import ai.core.api.server.evaluation.response.DatasetRevisionView;
 import ai.core.api.server.evaluation.response.EvalCaseView;
+import ai.core.api.server.evaluation.response.EvalGraderDeltaView;
+import ai.core.api.server.evaluation.response.EvalMetricSummaryView;
 import ai.core.api.server.evaluation.response.EvalSpecView;
 import ai.core.api.server.evaluation.response.EvaluationView;
 import ai.core.api.server.evaluation.response.GraderReportView;
@@ -120,6 +122,8 @@ public final class EvaluationViews {
         view.specId = entity.specId;
         view.snapshotId = entity.snapshotId;
         view.purpose = entity.purpose == null ? null : entity.purpose.name();
+        view.runMode = entity.runMode == null ? "OFFLINE" : entity.runMode.name();
+        view.regradeOfRunId = entity.regradeOfRunId;
         view.experimentLabel = entity.experimentLabel;
         view.status = entity.status == null ? null : entity.status.name();
         view.plannedTrials = entity.plannedTrials;
@@ -188,6 +192,11 @@ public final class EvaluationViews {
         view.inputTokens = report.inputTokens;
         view.outputTokens = report.outputTokens;
         view.costKnown = report.costKnown;
+        view.targetCostUsd = report.targetCostUsd;
+        view.judgeCostUsd = report.judgeCostUsd;
+        view.simulatorCostUsd = report.simulatorCostUsd;
+        view.totalCostUsd = report.totalCostUsd;
+        view.costCoverage = report.costCoverage;
         view.notes = report.notes;
         view.cases = new ArrayList<>();
         if (report.cases != null) {
@@ -217,6 +226,10 @@ public final class EvaluationViews {
         view.cases = new ArrayList<>();
         if (report.cases != null) {
             for (var item : report.cases) view.cases.add(caseDelta(item));
+        }
+        view.graderDeltas = new ArrayList<>();
+        if (report.graderDeltas != null) {
+            for (var item : report.graderDeltas) view.graderDeltas.add(graderDelta(item));
         }
         return view;
     }
@@ -281,6 +294,35 @@ public final class EvaluationViews {
         view.error = report.error;
         view.notRunTargetFailed = report.notRunTargetFailed;
         view.passRate = report.passRate;
+        view.meanScore = report.meanScore;
+        view.p50Score = report.p50Score;
+        view.minScore = report.minScore;
+        view.maxScore = report.maxScore;
+        view.metricSummaries = new ArrayList<>();
+        if (report.metricSummaries != null) {
+            for (var item : report.metricSummaries) view.metricSummaries.add(metricSummary(item));
+        }
+        return view;
+    }
+
+    private static EvalMetricSummaryView metricSummary(EvalBodies.MetricSummary summary) {
+        var view = new EvalMetricSummaryView();
+        view.name = summary.name;
+        view.mean = summary.mean;
+        view.count = summary.count;
+        return view;
+    }
+
+    private static EvalGraderDeltaView graderDelta(EvalBodies.GraderDelta delta) {
+        var view = new EvalGraderDeltaView();
+        view.graderId = delta.graderId;
+        view.pairedCases = delta.pairedCases;
+        view.baselineMeanScore = delta.baselineMeanScore;
+        view.candidateMeanScore = delta.candidateMeanScore;
+        view.meanDelta = delta.meanDelta;
+        view.ciLow = delta.ciLow;
+        view.ciHigh = delta.ciHigh;
+        view.regressions = delta.regressions;
         return view;
     }
 

@@ -33,6 +33,7 @@ import ai.core.server.domain.SessionAttachmentRefRepository;
 import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.TranscriptEntry;
+import ai.core.server.evaluation.service.EvalMockToolProvider;
 import ai.core.server.file.FileDownloadUrlResolver;
 import ai.core.server.file.FileService;
 import ai.core.server.memory.AgentMemoryService;
@@ -48,6 +49,7 @@ import ai.core.server.session.SessionDatasetHelper;
 import ai.core.server.session.SessionReadService;
 import ai.core.server.session.SessionSearchService;
 import ai.core.tool.registry.ListToolProvider;
+import ai.core.tool.registry.ToolProvider;
 import ai.core.tool.registry.ToolRegistry;
 import ai.core.tool.tools.GenerateImageTool;
 import ai.core.tool.tools.GetVideoStatusTool;
@@ -152,11 +154,30 @@ public class AgentRunBuilder {
     Agent buildAgent(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox, Map<String, Object> variables,
                      List<LLMCallRequest.Attachment> attachments) {
         var config = definition.publishedConfig;
-        var registry = resolveToolRegistry(config, definition, runEntity);
+        var mockConfigJson = EvalMockToolProvider.extractConfig(variables);
+        var registry = mockConfigJson != null
+            ? EvalMockToolProvider.createIsolatedRegistry(mockConfigJson)
+            : resolveToolRegistry(config, definition, runEntity);
         var context = buildExecutionContext(runEntity, definition, sandbox, variables);
         if (attachments != null && !attachments.isEmpty()) {
             context.setAttachedContents(attachments.stream().map(this::toAttachedContent).toList());
         }
+        if (mockConfigJson == null) {
+            attachSkillsAndSubAgents(config, definition, registry, runEntity);
+            MemoryCapability.attach(registry, context, definition, agentMemoryService, sessionSearchService, sessionReadService);
+        }
+        var builder = createBaseBuilder(definition, registry, context);
+        configureAgentBuilder(builder, config, definition, runEntity, context, sandbox);
+        var agent = builder.build();
+        if (mockConfigJson != null) {
+            registry.unregisterProvider(ToolProvider.BUILTIN_MULTIMODAL);
+        }
+        agent.setAuthenticated(true);
+        return agent;
+    }
+
+    private void configureAgentBuilder(AgentBuilder builder, AgentPublishedConfig config, AgentDefinition definition,
+                                       AgentRun runEntity, ExecutionContext context, Sandbox sandbox) {
         var enableMemory = config != null ? config.enableMemory : definition.enableMemory;
         var systemPrompt = resolveSystemPromptWithPriority(config, definition, enableMemory);
         var model = resolveModel(config, definition);
@@ -164,9 +185,6 @@ public class AgentRunBuilder {
         var temperature = config != null ? config.temperature : definition.temperature;
         var thinkingEffort = resolveThinkingEffort(config, definition);
         var maxTurns = config != null ? config.maxTurns : definition.maxTurns;
-        attachSkillsAndSubAgents(config, definition, registry, runEntity);
-        MemoryCapability.attach(registry, context, definition, agentMemoryService, sessionSearchService, sessionReadService);
-        var builder = createBaseBuilder(definition, registry, context);
         if (systemPrompt != null) builder.systemPrompt(systemPrompt);
         if (model != null) builder.model(model);
         if (multiModalModel != null) {
@@ -181,24 +199,14 @@ public class AgentRunBuilder {
         if (thinkingEffort != null) builder.reasoningEffort(thinkingEffort);
         if (maxTurns != null) builder.maxTurn(maxTurns);
         var datasetVars = datasetHelper().buildDatasetSystemVars(AgentDefinitionService.resolveDatasetConfig(definition));
-        if (datasetVars != null) {
-            datasetVars.forEach(builder::extraSystemVariable);
-        }
-        if (AgentMemoryService.memoryEnabled(enableMemory)) {
-            attachMemoryExperiment(builder, definition, runEntity.id);
-        }
-        if (context.getPromptSections() != null) {
-            // execution context sections (caller identity, and any per-request context added later)
-            context.getPromptSections().forEach(builder::systemPromptSection);
-        }
+        if (datasetVars != null) datasetVars.forEach(builder::extraSystemVariable);
+        if (AgentMemoryService.memoryEnabled(enableMemory)) attachMemoryExperiment(builder, definition, runEntity.id);
+        if (context.getPromptSections() != null) context.getPromptSections().forEach(builder::systemPromptSection);
         if (sandbox != null) {
             builder.addAgentLifecycle(new SandboxLifecycle(fileService,
                     new AgentRunArtifactSink(runEntity.id, agentRunStore, artifactBinder), publicUrlConfiguration,
                     attachmentRepository));
         }
-        var agent = builder.build();
-        agent.setAuthenticated(true);
-        return agent;
     }
 
     private AttachedContent toAttachedContent(LLMCallRequest.Attachment attachment) {

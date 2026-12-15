@@ -14,6 +14,8 @@ public class EvalRunEntity {
     public String specId;
     public String snapshotId;
     public EvalEnums.Purpose purpose;
+    public EvalEnums.RunMode runMode;
+    public String regradeOfRunId;
     public String experimentLabel;
     public EvalEnums.RunStatus status;
     public Integer plannedTrials;

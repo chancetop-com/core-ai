@@ -40,12 +40,20 @@ public class PgTrialRow {
     public String dispatchToken;
     @Column(name = "actual_output")
     public String actualOutput;
+    @Column(name = "turn_count")
+    public Integer turnCount;
+    @Column(name = "active_grading_id")
+    public String activeGradingId;
     @Column(name = "trace_json")
     public String traceJson;
     @Column(name = "artifacts_json")
     public String artifactsJson;
     @Column(name = "usage_json")
     public String usageJson;
+    @Column(name = "simulator_usage_json")
+    public String simulatorUsageJson;
+    @Column(name = "judge_usage_json")
+    public String judgeUsageJson;
     @Column(name = "grading_json")
     public String gradingJson;
     @Column(name = "error")
