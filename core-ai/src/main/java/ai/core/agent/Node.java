@@ -21,6 +21,7 @@ import core.framework.util.Strings;
 
 import java.time.Instant;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -286,7 +287,21 @@ public abstract class Node<T extends Node<T>> {
     private void setupNodeSystemVariables(String query) {
         if (this.round != null) systemVariables.put(SystemVariables.NODE_CURRENT_ROUND, this.round);
         systemVariables.put(SystemVariables.NODE_CURRENT_INPUT, query);
-        systemVariables.put(SystemVariables.SYSTEM_CURRENT_TIME, ZonedDateTime.now());
+        systemVariables.put(SystemVariables.SYSTEM_CURRENT_TIME, resolveCurrentTime());
+    }
+
+    private ZonedDateTime resolveCurrentTime() {
+        if (executionContext == null) return ZonedDateTime.now();
+        var value = executionContext.getCustomVariables().get(SystemVariables.EVALUATION_CLOCK_KEY);
+        if (value instanceof ZonedDateTime clock) return clock;
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return ZonedDateTime.parse(text);
+            } catch (DateTimeParseException ignored) {
+                return ZonedDateTime.now();
+            }
+        }
+        return ZonedDateTime.now();
     }
 
     abstract String execute(String query, Map<String, Object> variables);

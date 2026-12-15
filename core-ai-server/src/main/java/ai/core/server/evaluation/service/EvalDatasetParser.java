@@ -88,7 +88,7 @@ public class EvalDatasetParser {
         if (!root.has("input")) throw new EvalValidationException("input", "input is required");
         body.input = parseInput(root.get("input"));
         if (root.has("reference") && !root.get("reference").isNull()) body.reference = parseReference(root.get("reference"));
-        body.graderRefs = stringList(root.get("grader_refs"), "grader_refs", true);
+        body.graderRefs = stringList(root.get("grader_refs"), "grader_refs", false);
         if (root.has("grader_parameters_json") && !root.get("grader_parameters_json").isNull()) {
             var text = requiredText(root, "grader_parameters_json");
             try {

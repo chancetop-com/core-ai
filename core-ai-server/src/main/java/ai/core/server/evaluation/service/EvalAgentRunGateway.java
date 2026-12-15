@@ -1,5 +1,7 @@
 package ai.core.server.evaluation.service;
 
+import ai.core.agent.ExecutionContext;
+import ai.core.prompt.SystemVariables;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
@@ -12,20 +14,18 @@ import core.framework.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.time.ZonedDateTime;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 /**
- * Executes a frozen candidate through the native Agent runtime and observes its durable run record.
- * The AgentRunner pool is process-local, so an unknown completion is reported as OUTCOME_UNKNOWN rather
- * than replayed automatically.
+ * Executes a frozen candidate through the native Agent runtime and polls its durable run record
+ * without blocking evaluation worker threads.
  *
  * @author stephen
  */
 public class EvalAgentRunGateway {
     private static final Logger LOGGER = LoggerFactory.getLogger(EvalAgentRunGateway.class);
-    private static final long POLL_MILLIS = 500;
-    private static final long GRACE_SECONDS = 15;
 
     @Inject
     AgentRunner agentRunner;
@@ -36,29 +36,24 @@ public class EvalAgentRunGateway {
 
     public String start(EvalBodies.CandidateSnapshotBody snapshot, String actorId, String input,
                         Map<String, String> variables, int maxTurns, int timeoutSeconds) {
-        var definition = snapshotBuilder.detachedDefinition(snapshot, actorId, maxTurns, timeoutSeconds);
-        return agentRunner.runAs(definition, input, TriggerType.MANUAL, actorId,
-            variables == null || variables.isEmpty() ? Map.of() : variables);
+        return start(new DispatchRequest(snapshot, actorId, input, variables, null, maxTurns, timeoutSeconds));
     }
 
-    public Outcome await(String agentRunId, ZonedDateTime deadline) {
-        var hardDeadline = deadline.plusSeconds(GRACE_SECONDS);
-        while (ZonedDateTime.now().isBefore(hardDeadline)) {
-            var run = agentRunStore.get(agentRunId).orElse(null);
-            if (run == null) return new Outcome(EvalEnums.ExecutionResult.PLATFORM_ERROR, null, null, "agent run record disappeared");
-            if (terminal(run.status)) return toOutcome(run);
-            try {
-                Thread.sleep(POLL_MILLIS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return new Outcome(EvalEnums.ExecutionResult.OUTCOME_UNKNOWN, null, null, "evaluation worker interrupted");
-            }
+    public String start(DispatchRequest request) {
+        var definition = snapshotBuilder.detachedDefinition(
+            request.snapshot(), request.actorId(), request.maxTurns(), request.timeoutSeconds());
+        var merged = mergeVariables(request.variables(), request.evaluationClock());
+        return agentRunner.runAs(definition, request.input(), TriggerType.MANUAL, request.actorId(), merged);
+    }
+
+    public Optional<Outcome> poll(String agentRunId) {
+        var run = agentRunStore.get(agentRunId).orElse(null);
+        if (run == null) {
+            return Optional.of(new Outcome(EvalEnums.ExecutionResult.PLATFORM_ERROR, null, null, null, null,
+                "agent run record disappeared"));
         }
-        var latest = agentRunStore.get(agentRunId).orElse(null);
-        if (latest != null && terminal(latest.status)) return toOutcome(latest);
-        agentRunner.cancel(agentRunId);
-        return new Outcome(EvalEnums.ExecutionResult.OUTCOME_UNKNOWN, null, null,
-            "runtime completion was not confirmed before the trial deadline");
+        if (!terminal(run.status)) return Optional.empty();
+        return Optional.of(toOutcome(run));
     }
 
     public void cancel(String agentRunId) {
@@ -68,6 +63,21 @@ public class EvalAgentRunGateway {
         } catch (RuntimeException e) {
             LOGGER.warn("failed to cancel agent run for evaluation, agentRunId={}", agentRunId, e);
         }
+    }
+
+    Map<String, String> mergeVariables(Map<String, String> variables, String evaluationClock) {
+        var merged = new HashMap<String, String>();
+        if (variables != null) {
+            for (var entry : variables.entrySet()) {
+                var key = entry.getKey();
+                if (key == null || key.startsWith(ExecutionContext.INTERNAL_VARIABLE_PREFIX)) continue;
+                merged.put(key, entry.getValue());
+            }
+        }
+        if (evaluationClock != null && !evaluationClock.isBlank()) {
+            merged.put(SystemVariables.EVALUATION_CLOCK_KEY, evaluationClock);
+        }
+        return merged.isEmpty() ? Map.of() : merged;
     }
 
     private boolean terminal(RunStatus status) {
@@ -82,26 +92,29 @@ public class EvalAgentRunGateway {
             usage.outputTokens = toInt(run.tokenUsage.output);
         }
         var usageJson = usage.inputTokens == null && usage.outputTokens == null ? null : JsonUtil.toJson(usage);
+        var trajectory = EvalTrajectoryExtractor.fromAgentRun(run);
+        var traceJson = trajectory == null ? null : JsonUtil.toJson(trajectory);
+        var artifactsJson = EvalTrajectoryExtractor.artifactsJson(run);
         var error = run.error;
         if (run.status == RunStatus.COMPLETED) {
             if (error != null && error.startsWith("max turns reached")) {
-                return new Outcome(EvalEnums.ExecutionResult.AGENT_FAILED, run.output, usageJson, error);
+                return new Outcome(EvalEnums.ExecutionResult.AGENT_FAILED, run.output, traceJson, artifactsJson, usageJson, error);
             }
-            return new Outcome(EvalEnums.ExecutionResult.SUCCEEDED, run.output, usageJson, null);
+            return new Outcome(EvalEnums.ExecutionResult.SUCCEEDED, run.output, traceJson, artifactsJson, usageJson, null);
         }
         if (run.status == RunStatus.TIMEOUT) {
-            return new Outcome(EvalEnums.ExecutionResult.TIMEOUT, null, usageJson, error);
+            return new Outcome(EvalEnums.ExecutionResult.TIMEOUT, null, traceJson, artifactsJson, usageJson, error);
         }
         if (run.status == RunStatus.CANCELLED) {
-            return new Outcome(EvalEnums.ExecutionResult.CANCELLED, null, usageJson, error);
+            return new Outcome(EvalEnums.ExecutionResult.CANCELLED, null, traceJson, artifactsJson, usageJson, error);
         }
         if (run.status == RunStatus.REJECTED) {
-            return new Outcome(EvalEnums.ExecutionResult.PLATFORM_ERROR, null, usageJson, error);
+            return new Outcome(EvalEnums.ExecutionResult.PLATFORM_ERROR, null, traceJson, artifactsJson, usageJson, error);
         }
         if (error != null && error.contains("CancellationException")) {
-            return new Outcome(EvalEnums.ExecutionResult.CANCELLED, null, usageJson, error);
+            return new Outcome(EvalEnums.ExecutionResult.CANCELLED, null, traceJson, artifactsJson, usageJson, error);
         }
-        return new Outcome(EvalEnums.ExecutionResult.AGENT_FAILED, null, usageJson, error);
+        return new Outcome(EvalEnums.ExecutionResult.AGENT_FAILED, null, traceJson, artifactsJson, usageJson, error);
     }
 
     private Integer toInt(Long value) {
@@ -109,6 +122,11 @@ public class EvalAgentRunGateway {
         return (int) Math.min(Integer.MAX_VALUE, Math.max(0, value));
     }
 
-    public record Outcome(EvalEnums.ExecutionResult result, String output, String usageJson, String error) {
+    public record DispatchRequest(EvalBodies.CandidateSnapshotBody snapshot, String actorId, String input,
+                                  Map<String, String> variables, String evaluationClock, int maxTurns, int timeoutSeconds) {
+    }
+
+    public record Outcome(EvalEnums.ExecutionResult result, String output, String traceJson, String artifactsJson,
+                          String usageJson, String error) {
     }
 }

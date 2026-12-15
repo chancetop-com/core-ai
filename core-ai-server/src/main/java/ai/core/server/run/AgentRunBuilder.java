@@ -60,7 +60,6 @@ import org.slf4j.LoggerFactory;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -71,7 +70,6 @@ import java.util.Map;
  */
 public class AgentRunBuilder {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentRunBuilder.class);
-    private static final int MAX_TRANSCRIPT_RESULT_LENGTH = 10240;
 
     static String safeNodeName(AgentDefinition definition) {
         var name = definition.name != null && !definition.name.isBlank() ? definition.name : "agent-" + definition.id;
@@ -334,20 +332,7 @@ public class AgentRunBuilder {
     }
 
     List<TranscriptEntry> buildTranscript(Agent agent) {
-        var transcript = new ArrayList<TranscriptEntry>();
-        for (var message : agent.getMessages()) {
-            var entry = new TranscriptEntry();
-            entry.timestamp = ZonedDateTime.now();
-            entry.role = message.role != null ? message.role.name().toLowerCase(Locale.ROOT) : "unknown";
-            var content = message.content != null && !message.content.isEmpty()
-                    ? message.content.getFirst().text : null;
-            if (content != null && content.length() > MAX_TRANSCRIPT_RESULT_LENGTH) {
-                content = content.substring(0, MAX_TRANSCRIPT_RESULT_LENGTH) + "...(truncated)";
-            }
-            entry.content = content;
-            transcript.add(entry);
-        }
-        return transcript;
+        return AgentTranscriptBuilder.fromAgent(agent);
     }
 
     List<TranscriptEntry> buildLLMCallTranscript(String systemPrompt, String input, String output) {

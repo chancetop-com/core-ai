@@ -89,16 +89,7 @@ public class EvalGraderSuiteService {
             errors.add("no applicable required grader for grader_refs");
         }
         for (var grader : applicable) {
-            var kind = grader.kind;
-            if (("EXACT".equals(kind) || "CONTAINS".equals(kind))
-                && (caseBody.reference == null
-                || caseBody.reference.output == null && (caseBody.reference.answers == null || caseBody.reference.answers.isEmpty()))) {
-                errors.add("grader " + grader.id + " requires reference.output or reference.answers");
-            }
-            if ("JSON_ASSERTION".equals(kind)
-                && (caseBody.reference == null || caseBody.reference.assertions == null || caseBody.reference.assertions.isEmpty())) {
-                errors.add("grader " + grader.id + " requires reference.assertions");
-            }
+            errors.addAll(graderEngine.validateCaseRequirements(grader, caseBody));
         }
         return errors;
     }

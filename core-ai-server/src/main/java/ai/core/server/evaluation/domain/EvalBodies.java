@@ -68,6 +68,9 @@ public final class EvalBodies {
         public String kind;
         public Boolean required;
         public String mode;
+        public Boolean defaultApplicable;
+        public List<String> tagFilter;
+        public String configJson;
         public String normalization;
         public String pattern;
         public String contains;
@@ -221,6 +224,34 @@ public final class EvalBodies {
         public Integer newHardFailures;
         public String statisticsVersion;
         public List<CaseDelta> cases;
+    }
+
+    public static class EvalTrajectory {
+        public String traceId;
+        public Integer turnCount;
+        public List<TrajectoryStep> steps;
+        public List<ToolCallRecord> toolCalls;
+    }
+
+    public static class TrajectoryStep {
+        public Integer stepIndex;
+        public Integer turnIndex;
+        public String timestamp;
+        public String role;
+        public String content;
+        public String toolName;
+        public String toolArgsJson;
+        public String toolStatus;
+        public String toolResult;
+    }
+
+    public static class ToolCallRecord {
+        public Integer sequenceIndex;
+        public Integer turnIndex;
+        public String toolName;
+        public String argsJson;
+        public String status;
+        public String result;
     }
 
     public static class CaseDelta {

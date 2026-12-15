@@ -52,6 +52,20 @@ class EvalDatasetParserTest {
     }
 
     @Test
+    void allowsOmittingGraderRefsButRejectsBlankEntries() {
+        var omitted = """
+            {"case_id":"a","input":{"text":"x"},"reference":{"output":"y"}}
+            """;
+        var parsed = parser.parse(omitted);
+        assertEquals(1, parsed.cases.size());
+
+        var blankEntry = """
+            {"case_id":"a","input":{"text":"x"},"grader_refs":[""]}
+            """;
+        assertThrows(EvalValidationException.class, () -> parser.parse(blankEntry));
+    }
+
+    @Test
     void rejectsAttachmentsInThisPhase() {
         var jsonl = """
             {"case_id":"a","input":{"text":"x","attachments":[{"path":"a.txt"}]},"reference":{"output":"y"},"grader_refs":["g"]}

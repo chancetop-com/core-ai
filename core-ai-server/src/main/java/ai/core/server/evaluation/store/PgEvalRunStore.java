@@ -157,20 +157,7 @@ public class PgEvalRunStore implements EvalRunStore {
 
     @Override
     public void insertTrials(List<EvalTrialEntity> trials) {
-        for (var trial : trials) {
-            database.execute("INSERT INTO " + TRIAL_TABLE + " (id, run_id, case_id, case_hash, repetition_index, split, weight, "
-                    + "status, execution_result, task_result, agent_run_id, owner, generation, lease_until, dispatch_token, "
-                    + "actual_output, trace_json, artifacts_json, usage_json, grading_json, error, stop_requested_at, "
-                    + "stop_confirmed_at, started_at, completed_at, created_at, data) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb)",
-                trial.id, trial.runId, trial.caseId, trial.caseHash, trial.repetitionIndex, trial.split, trial.weight,
-                trial.status.name(), EvalRunRowMapper.enumName(trial.executionResult),
-                EvalRunRowMapper.enumName(trial.taskResult), trial.agentRunId, trial.owner, trial.generation,
-                trial.leaseUntil, trial.dispatchToken, trial.actualOutput, EvalRunRowMapper.jsonOrNull(trial.traceJson),
-                EvalRunRowMapper.jsonOrNull(trial.artifactsJson), EvalRunRowMapper.jsonOrNull(trial.usageJson),
-                EvalRunRowMapper.jsonOrNull(trial.gradingJson), trial.error, trial.stopRequestedAt, trial.stopConfirmedAt,
-                trial.startedAt, trial.completedAt, trial.createdAt, JsonSanitizer.json(JsonUtil.toJson(trial)));
-        }
+        PgEvalTrialHelper.insertTrials(database, trials);
     }
 
     @Override
@@ -231,13 +218,13 @@ public class PgEvalRunStore implements EvalRunStore {
     }
 
     @Override
+    public List<EvalTrialEntity> listTrialsByStatus(String runId, EvalEnums.TrialStatus status, int limit) {
+        return PgEvalTrialHelper.listTrialsByStatus(database, runId, status, limit);
+    }
+
+    @Override
     public List<EvalTrialEntity> findExpiredLeases(ZonedDateTime now, int limit) {
-        return database.select(TRIAL_SELECT + " WHERE status IN (?, ?, ?, ?, ?) AND lease_until <= ? "
-                + "ORDER BY lease_until LIMIT ?",
-                PgTrialRow.class, EvalEnums.TrialStatus.LEASED.name(), EvalEnums.TrialStatus.PREPARING.name(),
-                EvalEnums.TrialStatus.EXECUTING.name(), EvalEnums.TrialStatus.EXECUTION_TERMINAL.name(),
-                EvalEnums.TrialStatus.GRADING.name(), now, Math.clamp(limit, 1, 200))
-            .stream().map(EvalRunRowMapper::toTrial).toList();
+        return PgEvalTrialHelper.findExpiredLeases(database, now, limit);
     }
 
     @Override
@@ -247,6 +234,11 @@ public class PgEvalRunStore implements EvalRunStore {
             EvalEnums.TrialStatus.LEASED.name(), EvalEnums.TrialStatus.PREPARING.name(),
             EvalEnums.TrialStatus.EXECUTING.name(), EvalEnums.TrialStatus.EXECUTION_TERMINAL.name(),
             EvalEnums.TrialStatus.GRADING.name()).map(row -> row.total.intValue()).orElse(0);
+    }
+
+    @Override
+    public int countExecutingTrials(String runId) {
+        return PgEvalTrialHelper.countExecutingTrials(database, runId);
     }
 
     @Override
@@ -290,6 +282,21 @@ public class PgEvalRunStore implements EvalRunStore {
     public boolean markTrialStatus(String id, int generation, String status) {
         return database.execute("UPDATE " + TRIAL_TABLE + " SET status = ? WHERE id = ? AND generation = ? AND status <> ?",
             status, id, generation, EvalEnums.TrialStatus.FINAL.name()) > 0;
+    }
+
+    @Override
+    public boolean markTrialExecutionTerminal(EvalTrialEntity trial) {
+        return PgEvalTrialHelper.markTrialExecutionTerminal(database, trial);
+    }
+
+    @Override
+    public boolean claimTrialForGrading(String id, int generation, String owner, ZonedDateTime leaseUntil) {
+        return PgEvalTrialHelper.claimTrialForGrading(database, id, generation, owner, leaseUntil);
+    }
+
+    @Override
+    public boolean resetExpiredGradingLease(String id, int generation, ZonedDateTime leaseUntil) {
+        return PgEvalTrialHelper.resetExpiredGradingLease(database, id, generation, leaseUntil);
     }
 
     @Override

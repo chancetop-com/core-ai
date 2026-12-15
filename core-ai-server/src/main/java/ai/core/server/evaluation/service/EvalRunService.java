@@ -10,6 +10,7 @@ import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
+import ai.core.server.evaluation.store.EvalAuditStore;
 import ai.core.server.evaluation.store.EvalRunStore;
 import ai.core.server.evaluation.store.EvaluationStore;
 import ai.core.utils.JsonUtil;
@@ -48,6 +49,8 @@ public class EvalRunService {
     @Inject
     EvalAgentRunGateway gateway;
     @Inject
+    EvalAuditStore auditStore;
+    @Inject
     Database database;
 
     public EvalRunEntity start(String evaluationId, StartRunDraft draft, String actorId) {
@@ -76,6 +79,7 @@ public class EvalRunService {
             if (raced != null) return requireSameRequest(raced, requestHash);
             throw e;
         }
+        recordAudit(evaluationId, run.id, actorId, "RUN_STARTED", run.specId);
         return run;
     }
 
@@ -218,6 +222,7 @@ public class EvalRunService {
         for (var trial : runStore.listActiveTrials(runId)) {
             gateway.cancel(trial.agentRunId);
         }
+        recordAudit(evaluationId, runId, actorId, "RUN_CANCELLED", null);
         finalizeIfDone(runId);
     }
 
@@ -245,6 +250,7 @@ public class EvalRunService {
         if (!runStore.chooseBaseline(evaluationId, runId, generation, generation + 1, history)) {
             throw new ConflictException("evaluation was modified by another request; refresh and retry");
         }
+        recordAudit(evaluationId, runId, actorId, "BASELINE_SELECTED", history.reason);
         return evaluationStore.getEvaluation(evaluationId).orElse(evaluation);
     }
 
@@ -374,6 +380,12 @@ public class EvalRunService {
     private String required(String value, String field) {
         if (value == null || value.isBlank()) throw new BadRequestException(field + " is required");
         return value;
+    }
+
+    private void recordAudit(String evaluationId, String runId, String actorId, String eventType, String detail) {
+        if (auditStore != null) {
+            auditStore.record(evaluationId, runId, actorId, eventType, detail);
+        }
     }
 
     public record TrialQuery(String status, String caseId, String taskResult, int offset, int limit) {

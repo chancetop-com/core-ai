@@ -2,6 +2,7 @@ package ai.core.server.evaluation.store;
 
 import ai.core.server.evaluation.domain.BaselineHistoryEntity;
 import ai.core.server.evaluation.domain.EvalAttemptEntity;
+import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalGradingEntity;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
@@ -56,9 +57,13 @@ public interface EvalRunStore {
 
     List<EvalTrialEntity> listActiveTrials(String runId);
 
+    List<EvalTrialEntity> listTrialsByStatus(String runId, EvalEnums.TrialStatus status, int limit);
+
     List<EvalTrialEntity> findExpiredLeases(ZonedDateTime now, int limit);
 
     int countActiveTrials(String runId);
+
+    int countExecutingTrials(String runId);
 
     int countTrialsByRun(String runId);
 
@@ -72,6 +77,12 @@ public interface EvalRunStore {
     boolean attachAgentRun(String id, int generation, String agentRunId);
 
     boolean markTrialStatus(String id, int generation, String status);
+
+    boolean markTrialExecutionTerminal(EvalTrialEntity trial);
+
+    boolean claimTrialForGrading(String id, int generation, String owner, ZonedDateTime leaseUntil);
+
+    boolean resetExpiredGradingLease(String id, int generation, ZonedDateTime leaseUntil);
 
     boolean completeTrial(EvalTrialEntity trial);
 

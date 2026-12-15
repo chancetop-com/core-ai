@@ -5,6 +5,7 @@ package ai.core.prompt;
  */
 public class SystemVariables {
     public static final String SYSTEM_CURRENT_TIME = "system.time";
+    public static final String EVALUATION_CLOCK_KEY = "__evaluation_clock";
     public static final String NODE_NAME = "system.node.name";
     public static final String NODE_DESCRIPTION = "system.node.description";
     public static final String NODE_CURRENT_ROUND = "system.node.current.round";

@@ -7,6 +7,7 @@ import ai.core.server.evaluation.domain.EvalCaseEntity;
 import ai.core.server.evaluation.domain.EvalSpecEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
 import ai.core.server.evaluation.domain.GraderSuiteEntity;
+import ai.core.server.evaluation.store.EvalAuditStore;
 import ai.core.server.evaluation.store.EvaluationStore;
 import ai.core.server.rbac.PermissionCodes;
 import core.framework.inject.Inject;
@@ -36,6 +37,8 @@ public class EvaluationService {
     EvalGraderSuiteService graderSuiteService;
     @Inject
     EvalSpecService specService;
+    @Inject
+    EvalAuditStore auditStore;
 
     public EvaluationEntity create(String agentId, String name, String description, String actorId) {
         requireHuman(actorId);
@@ -55,6 +58,7 @@ public class EvaluationService {
         entity.createdAt = ZonedDateTime.now();
         entity.updatedAt = entity.createdAt;
         evaluationStore.insertEvaluation(entity);
+        recordAudit(entity.id, actorId, "EVALUATION_CREATED", entity.name);
         return entity;
     }
 
@@ -107,6 +111,7 @@ public class EvaluationService {
         if (!evaluationStore.replaceEvaluation(entity)) {
             throw new NotFoundException("evaluation not found: " + id);
         }
+        recordAudit(entity.id, actorId, "EVALUATION_UPDATED", entity.name);
         return entity;
     }
 
@@ -115,6 +120,7 @@ public class EvaluationService {
         if (!evaluationStore.archiveEvaluation(entity.id)) {
             throw new NotFoundException("evaluation not found: " + id);
         }
+        recordAudit(entity.id, actorId, "EVALUATION_ARCHIVED", null);
     }
 
     public List<DatasetRevisionEntity> listDatasets(String id, String actorId) {
@@ -151,7 +157,9 @@ public class EvaluationService {
     public DatasetRevisionEntity importDataset(String id, String fileId, String name, String actorId) {
         var evaluation = requireManage(id, actorId);
         if (fileId == null || fileId.isBlank()) throw new BadRequestException("fileId is required");
-        return datasetImporter.importJsonl(evaluation, fileId, name, actorId);
+        var revision = datasetImporter.importJsonl(evaluation, fileId, name, actorId);
+        recordAudit(id, actorId, "DATASET_IMPORTED", revision.id);
+        return revision;
     }
 
     public String testGraderSuite(String id, String bodyJson, String actorId) {
@@ -161,12 +169,22 @@ public class EvaluationService {
 
     public GraderSuiteEntity createGraderSuite(String id, String bodyJson, String name, String actorId) {
         var evaluation = requireManage(id, actorId);
-        return graderSuiteService.create(evaluation, bodyJson, name, actorId);
+        var suite = graderSuiteService.create(evaluation, bodyJson, name, actorId);
+        recordAudit(id, actorId, "GRADER_SUITE_CREATED", suite.id);
+        return suite;
     }
 
     public EvalSpecEntity createSpec(String id, EvalSpecDraft draft, String actorId) {
         var evaluation = requireManage(id, actorId);
-        return specService.create(evaluation, draft, actorId);
+        var spec = specService.create(evaluation, draft, actorId);
+        recordAudit(id, actorId, "SPEC_CREATED", spec.id);
+        return spec;
+    }
+
+    private void recordAudit(String evaluationId, String actorId, String eventType, String detail) {
+        if (auditStore != null) {
+            auditStore.record(evaluationId, null, actorId, eventType, detail);
+        }
     }
 
     public void requireHuman(String actorId) {

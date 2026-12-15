@@ -3,6 +3,7 @@ package ai.core.server.evaluation;
 import ai.core.server.evaluation.domain.EvalBodies;
 import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.grading.EvalGraderEngine;
+import ai.core.server.evaluation.grading.GradingContext;
 import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +58,26 @@ class EvalGraderEngineTest {
         var bundle = engine.grade(suite, caseBody, null, EvalEnums.ExecutionResult.TIMEOUT);
         assertEquals(EvalEnums.GradingStatus.NOT_RUN_TARGET_FAILED.name(), bundle.results.get(0).status);
         assertNull(bundle.results.get(0).verdict);
+    }
+
+    @Test
+    void configJsonAndSuiteDefaultsWorkWithoutGraderRefs() {
+        var suite = suite("""
+            {"graders":[
+              {"id":"exact-ci","kind":"EXACT","required":true,"mode":"BOOLEAN","configJson":"{\\"normalization\\":\\"TRIM_LOWERCASE\\"}"},
+              {"id":"tag-regex","kind":"REGEX","required":false,"tagFilter":["math"],"configJson":"{\\"pattern\\":\\"^\\\\d+$\\"}"},
+              {"id":"opt-out","kind":"CONTAINS","required":false,"defaultApplicable":false}
+            ]}
+            """);
+        var caseBody = caseBody("""
+            {"caseId":"c1","input":{"text":"2+2"},"reference":{"output":"OK"},"metadata":{"tags":["general"]}}
+            """);
+        var context = GradingContext.ofOutput(caseBody, " ok ", EvalEnums.ExecutionResult.SUCCEEDED, "suite-123");
+        var bundle = engine.grade(suite, context);
+        assertEquals("suite-123", bundle.graderSuiteId);
+        assertEquals(1, bundle.results.size());
+        assertEquals("exact-ci", bundle.results.get(0).graderId);
+        assertEquals(EvalEnums.Verdict.PASS.name(), bundle.results.get(0).verdict);
     }
 
     @Test

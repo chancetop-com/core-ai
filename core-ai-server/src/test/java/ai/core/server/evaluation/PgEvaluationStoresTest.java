@@ -9,6 +9,7 @@ import ai.core.server.evaluation.domain.EvalSpecEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
 import ai.core.server.evaluation.domain.GraderSuiteEntity;
+import ai.core.server.evaluation.store.PgEvalAuditStore;
 import ai.core.server.evaluation.store.PgEvalRunStore;
 import ai.core.server.evaluation.store.PgEvaluationStore;
 import ai.core.server.evaluation.store.PgEvaluationRow;
@@ -117,6 +118,8 @@ class PgEvaluationStoresTest {
                 + "created_at timestamptz NOT NULL, completed_at timestamptz)");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_baseline_history (id text PRIMARY KEY, evaluation_id text NOT NULL, "
                 + "baseline_run_id text, previous_run_id text, generation integer NOT NULL, reason text, actor_id text NOT NULL, created_at timestamptz NOT NULL)");
+            statement.execute("CREATE TABLE IF NOT EXISTS app.eval_audit_events (id text PRIMARY KEY, evaluation_id text NOT NULL, "
+                + "run_id text, actor_id text NOT NULL, event_type text NOT NULL, detail text, created_at timestamptz NOT NULL)");
         } catch (SQLException e) {
             throw new IllegalStateException("failed to initialize evaluation test schema", e);
         }
@@ -129,7 +132,7 @@ class PgEvaluationStoresTest {
 
     @BeforeEach
     void clearTables() {
-        for (var table : List.of("app.eval_baseline_history", "app.eval_gradings", "app.eval_trial_attempts",
+        for (var table : List.of("app.eval_audit_events", "app.eval_baseline_history", "app.eval_gradings", "app.eval_trial_attempts",
             "app.eval_trials", "app.eval_runs", "app.eval_candidate_snapshots", "app.eval_spec_revisions",
             "app.eval_grader_suites", "app.eval_cases", "app.eval_dataset_revisions", "app.eval_evaluations")) {
             DATABASE.execute("DELETE FROM " + table);
@@ -214,6 +217,44 @@ class PgEvaluationStoresTest {
         assertTrue(runs.chooseBaseline("eval-1", "run-1", 0, 1, history));
         assertFalse(runs.chooseBaseline("eval-1", "run-1", 0, 1, history));
         assertEquals(1, runs.listBaselineHistory("eval-1").size());
+    }
+
+    @Test
+    void executionTerminalGradingLeaseAndAuditEvents() {
+        var store = new PgEvaluationStore();
+        store.database = DATABASE;
+        store.insertEvaluation(evaluation("eval-2"));
+        var runs = new PgEvalRunStore();
+        runs.database = DATABASE;
+        var now = ZonedDateTime.now();
+        runs.insertRun(run("run-2", "eval-2", now));
+        runs.insertTrials(List.of(trial("trial-e1", "run-2", "c1", 0)));
+
+        assertTrue(runs.claimTrial("trial-e1", 0, "worker-1", now.plusMinutes(1)));
+        assertEquals(1, runs.countExecutingTrials("run-2"));
+        assertTrue(runs.markTrialExecuting("trial-e1", 1, "agent-run-2", "disp-1", now, now.plusMinutes(5)));
+
+        var trial = runs.getTrial("trial-e1").orElseThrow();
+        trial.executionResult = EvalEnums.ExecutionResult.SUCCEEDED;
+        trial.actualOutput = "42";
+        trial.traceJson = "{\"traceId\":\"t1\",\"turnCount\":1,\"steps\":[],\"toolCalls\":[]}";
+        trial.leaseUntil = now.plusMinutes(2);
+        assertTrue(runs.markTrialExecutionTerminal(trial));
+        assertEquals(0, runs.countExecutingTrials("run-2"));
+        assertEquals(1, runs.listTrialsByStatus("run-2", EvalEnums.TrialStatus.EXECUTION_TERMINAL, 10).size());
+        assertTrue(runs.findExpiredLeases(now.plusHours(1), 10).isEmpty());
+
+        assertTrue(runs.claimTrialForGrading("trial-e1", 1, "worker-2", now.minusSeconds(5)));
+        assertEquals(1, runs.findExpiredLeases(now, 10).size());
+        assertTrue(runs.resetExpiredGradingLease("trial-e1", 2, now.plusMinutes(2)));
+        assertEquals(EvalEnums.TrialStatus.EXECUTION_TERMINAL, runs.getTrial("trial-e1").orElseThrow().status);
+
+        var auditStore = new PgEvalAuditStore();
+        auditStore.database = DATABASE;
+        auditStore.record("eval-2", "run-2", "owner", "RUN_STARTED", "spec-1");
+        var count = DATABASE.selectOne("SELECT count(*) AS total FROM app.eval_audit_events WHERE evaluation_id = ?",
+            PgEvalCountRow.class, "eval-2").orElseThrow().total;
+        assertEquals(1L, count);
     }
 
     private EvaluationEntity evaluation(String id) {
