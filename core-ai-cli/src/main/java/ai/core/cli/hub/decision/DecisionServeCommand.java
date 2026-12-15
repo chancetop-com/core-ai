@@ -58,12 +58,14 @@ class DecisionServeCommand extends HubCommandBase {
         var output = new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8));
         metadata("decision serve: reading NDJSON requests from stdin");
         try {
-            String line;
-            while ((line = input.readLine()) != null) {
-                if (line.isBlank()) continue;
-                output.print(handle(line, provider, seconds));
-                output.print('\n');
-                output.flush();
+            String line = input.readLine();
+            while (line != null) {
+                if (!line.isBlank()) {
+                    output.print(handle(line, provider, seconds));
+                    output.print('\n');
+                    output.flush();
+                }
+                line = input.readLine();
             }
         } catch (IOException e) {
             throw new HubCliError(HubExitCodes.TOOL_ERROR, "reading stdin failed: " + e.getMessage(), e);

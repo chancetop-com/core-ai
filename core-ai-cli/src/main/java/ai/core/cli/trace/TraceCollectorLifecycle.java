@@ -81,6 +81,16 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         else LOGGER.info("trace upload suppressed: {}", decision.reason());
     }
 
+    // The provider's response id and request id are the handles its support team asks for; keep them on
+    // the span so a slow or failed call can be traced back without asking the user for a timestamp.
+    private static Map<String, String> requestIds(CompletionResponse resp) {
+        if (resp == null) return null;
+        var attributes = new LinkedHashMap<String, String>();
+        if (resp.responseId != null) attributes.put("gen_ai.response.id", resp.responseId);
+        if (resp.providerRequestId != null) attributes.put("provider.request_id", resp.providerRequestId);
+        return attributes.isEmpty() ? null : attributes;
+    }
+
     private final TraceUploader uploader;
     private final String clientType;
     private final PlatformTraceGate gate;
@@ -277,16 +287,6 @@ public class TraceCollectorLifecycle extends AbstractLifecycle {
         span.cachedTokens = details != null ? (long) details.cachedTokens : 0L;
         var completionDetails = usage.getCompletionTokensDetails();
         span.reasoningTokens = completionDetails != null ? (long) completionDetails.reasoningTokens : 0L;
-    }
-
-    // The provider's response id and request id are the handles its support team asks for; keep them on
-    // the span so a slow or failed call can be traced back without asking the user for a timestamp.
-    private static Map<String, String> requestIds(CompletionResponse resp) {
-        if (resp == null) return null;
-        var attributes = new LinkedHashMap<String, String>();
-        if (resp.responseId != null) attributes.put("gen_ai.response.id", resp.responseId);
-        if (resp.providerRequestId != null) attributes.put("provider.request_id", resp.providerRequestId);
-        return attributes.isEmpty() ? null : attributes;
     }
 
     private record TurnDecision(boolean suppressed, String reason, boolean unexpected) {

@@ -23,18 +23,8 @@ import java.util.concurrent.Callable;
 @Command(name = "decision", description = "Ask a decision model (System One) for structured verdicts",
         subcommands = {DecisionAskCommand.class, DecisionServeCommand.class})
 public class DecisionCommand implements Callable<Integer> {
-    @Option(names = {"-h", "--help"}, usageHelp = true, description = "Show help")
-    boolean helpRequested;
-
-    @Override
-    public Integer call() {
-        ConsoleWriter.println("Usage: core-ai-cli decision <ask|serve> [options]");
-        ConsoleWriter.println("Run 'core-ai-cli decision <subcommand> --help' for details.");
-        return HubExitCodes.USAGE;
-    }
-
     /** The single response body {@code ask} prints and {@code serve} frames, matching the builtin {@code decide} tool. */
-    static LinkedHashMap<String, Object> decisionBody(DecisionResponse response, long elapsedMs) {
+    static Map<String, Object> decisionBody(DecisionResponse response, long elapsedMs) {
         var body = new LinkedHashMap<String, Object>();
         body.put("model", response.model());
         var answers = new LinkedHashMap<String, Object>();
@@ -62,6 +52,7 @@ public class DecisionCommand implements Callable<Integer> {
                 if (answer.probabilities() != null) value.put("probabilities", answer.probabilities());
                 if (answer.confidence() != null) value.put("confidence", answer.confidence());
             }
+            default -> throw new IllegalStateException("unsupported decision type: " + answer.type());
         }
         return value;
     }
@@ -110,5 +101,15 @@ public class DecisionCommand implements Callable<Integer> {
 
     private static String json(Object body) {
         return JsonUtil.toJson(body);
+    }
+
+    @Option(names = {"-h", "--help"}, usageHelp = true, description = "Show help")
+    boolean helpRequested;
+
+    @Override
+    public Integer call() {
+        ConsoleWriter.println("Usage: core-ai-cli decision <ask|serve> [options]");
+        ConsoleWriter.println("Run 'core-ai-cli decision <subcommand> --help' for details.");
+        return HubExitCodes.USAGE;
     }
 }
