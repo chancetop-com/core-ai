@@ -1034,7 +1034,7 @@ sequenceDiagram
 | 崩溃恢复与多副本抢占 | `WorkflowRunnerJob.java:41-48`（60s fixed-rate）+ 租约 `leaseUntil`/`claimedBy` | 模式可借鉴；Plan 需要同等的「Pod 死后归属」语义 |
 | 人工审批暂停/恢复 | `HumanInputExecutor` + `WorkflowRunService.resume(...):267`（`HUMAN_INPUT` → `WAITING` → `PAUSED`） | 仅节点级暂停；Plan 级审批发生在 Run 创建之前，另有语义 |
 | Agent 节点 = 解耦子 Run | `executor/AgentExecutor.java:60-81` + `StoreAgentRunGateway.java:98-127`（500ms 轮询、2h 上限、1800s stale） | 正是 D10 中「Plan 步骤 = child AgentRun」的现成实现 |
-| 上游输出注入下游 | `VariablePool` + `{{ nodes.x.output }}` 模板渲染 | 可对应 Step Artifact 传递 |
+| 上游输出注入下游 | `VariablePool` + <code v-pre>{{ nodes.x.output }}</code> 模板渲染 | 可对应 Step Artifact 传递 |
 | **不能直接用的部分** | ① `createRun` 必须钉住已发布版本（`WorkflowRunService.java:85-112`），Plan 是运行时生成的图；② AGENT 节点要求版本内嵌 agent 快照（`StoreAgentRunGateway.java:148-161`）；③ workflow 节点事件不进入会话 SSE（`run.sessionId` 仅用于通知，`WorkflowRunner.java:122,296,309`）；④ `PAUSED` 只由 `HUMAN_INPUT` 触发，不支持「用户中途发消息打断 Plan」 | 决定了「Plan ≠ WorkflowRun」；只复用纯核心 |
 
 > **D9 已拍板后的口径（2026-12-09）**：上表「可直接复用」的纯核已从 `ai.core.server.workflow.engine` 原样搬入 `core-ai` 的 `ai.core.workflow.engine`（2026-12-10 落地，见 §10.4），因此复用路径成立、只是包名变更；「不能直接用的部分」结论不变，`WorkflowAdvancer`/`WorkflowJournal`/executor 仍只属于 server。
