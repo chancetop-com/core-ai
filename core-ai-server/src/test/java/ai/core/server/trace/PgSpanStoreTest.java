@@ -283,14 +283,14 @@ class PgSpanStoreTest {
         assertEquals(400.0, m1.avgTtftMs, 1e-9);
         assertEquals(200.0, m1.p50TtftMs, 1e-9);
         assertEquals(1000.0, m1.p95TtftMs, 1e-9);
-        // answer speeds: 100 tokens/1s, (200-50)/3s = 50, (400-380)/2s = 10; weighted (100+150+20)/6s
-        assertEquals(45.0, m1.avgOutputTokensPerSecond, 0.01);
-        assertEquals(50.0, m1.p50OutputTokensPerSecond, 0.01);
-        assertEquals(100.0, m1.p95OutputTokensPerSecond, 0.01);
-        // per-token answer time: 10, 20, 100 ms; token-weighted mean is 6000 ms / 270 tokens
-        assertEquals(6000.0 / 270.0, m1.avgToptMs, 0.01);
-        assertEquals(20.0, m1.p50ToptMs, 0.01);
-        assertEquals(100.0, m1.p95ToptMs, 0.01);
+        // decode speeds over the whole generation window: 99/1s, 199/3s, 399/2.3s; weighted 697/6.3s
+        assertEquals(697000.0 / 6300.0, m1.avgOutputTokensPerSecond, 0.01);
+        assertEquals(99.0, m1.p50OutputTokensPerSecond, 0.01);
+        assertEquals(399000.0 / 2300.0, m1.p95OutputTokensPerSecond, 0.01);
+        // per-token decode time: 1000/99, 3000/199, 2300/399 ms; token-weighted mean is 6300 ms / 697 tokens
+        assertEquals(6300.0 / 697.0, m1.avgTpotMs, 0.01);
+        assertEquals(1000.0 / 99.0, m1.p50TpotMs, 0.01);
+        assertEquals(3000.0 / 199.0, m1.p95TpotMs, 0.01);
         assertEquals(8500L, m1.totalDurationMs);
         assertEquals(1600L, m1.totalTtftMs);
         assertEquals(6900L, m1.totalStreamMs);
@@ -301,7 +301,7 @@ class PgSpanStoreTest {
         assertEquals(0L, models.get(1).callsWithDecode);
         assertNull(models.get(1).p50TtftMs);
         assertNull(models.get(1).p50OutputTokensPerSecond);
-        assertNull(models.get(1).p50ToptMs);
+        assertNull(models.get(1).p50TpotMs);
         assertEquals(30L, models.get(1).totalDurationMs);
         assertEquals(0L, models.get(1).totalTtftMs);
         assertEquals(30L, models.get(1).totalStreamMs);

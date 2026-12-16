@@ -292,8 +292,9 @@ function Metrics({ metrics, bucket, windowMinutes }: { metrics: LlmMetrics; buck
         <div className="p-4 border-b" style={{ borderColor: 'var(--color-border)' }}>
           <h3 className="font-semibold text-sm">Per-model metrics</h3>
           <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-            TTFT is measured from the provider request to the first content/reasoning token; Out tok/s and TOPT are the median
-            answer speed and its per-token time (reasoning tokens and thinking time excluded, answer windows under 200 ms ignored).
+            TTFT is measured from the provider request to the first token (reasoning or answer). Out tok/s and TPOT are the median
+            decode speed and its per-token time over the whole generation window — every output token counts, including reasoning
+            and tool-call JSON (windows under 200 ms ignored).
             Time is the full request-to-last-token span; hover it for the wait/reasoning/answer split.
             Cache hit is cached prompt tokens over input tokens; hover it for the token counts.
             Hover a value for the weighted average and p95.
@@ -312,7 +313,7 @@ function Metrics({ metrics, bucket, windowMinutes }: { metrics: LlmMetrics; buck
                 <Th label="Latency p95" />
                 <Th label="Time" />
                 <Th label="Out tok/s" />
-                <Th label="TOPT ms/tok" />
+                <Th label="TPOT ms/tok" />
                 <Th label="In / Out tokens" />
                 <Th label="Cache hit" />
                 <Th label="Cost" />
@@ -341,7 +342,7 @@ function Metrics({ metrics, bucket, windowMinutes }: { metrics: LlmMetrics; buck
                     )}
                   </Td>
                   <Td><span title={outputSpeedTitle(model)}>{formatTps(model.p50OutputTokensPerSecond)}</span></Td>
-                  <Td><span title={toptTitle(model)}>{formatTopt(model.p50ToptMs)}</span></Td>
+                  <Td><span title={tpotTitle(model)}>{formatTpot(model.p50TpotMs)}</span></Td>
                   <Td>{formatCompact(model.inputTokens)} / {formatCompact(model.outputTokens)}</Td>
                   <Td>
                     <span title={cacheHitTitle(model)}>{formatCacheHit(model.cachedTokens, model.inputTokens)}</span>
@@ -418,24 +419,25 @@ function formatTps(value: number | null) {
 
 function outputSpeedTitle(model: LlmModelMetrics) {
   if (model.p50OutputTokensPerSecond == null) {
-    return 'no call in this window streamed an answer for at least 200 ms';
+    return 'no call in this window had a decode window of at least 200 ms';
   }
-  return `answer tokens/s · p50 ${formatTps(model.p50OutputTokensPerSecond)}`
+  return `output tokens/s over the whole generation window · p50 ${formatTps(model.p50OutputTokensPerSecond)}`
     + ` · weighted avg ${formatTps(model.avgOutputTokensPerSecond)}`
-    + ` · p95 ${formatTps(model.p95OutputTokensPerSecond)}`;
+    + ` · p95 ${formatTps(model.p95OutputTokensPerSecond)}`
+    + ` · ${formatCompact(model.callsWithDecode)} measured calls`;
 }
 
-function formatTopt(value: number | null) {
+function formatTpot(value: number | null) {
   return value != null ? value.toFixed(1) : '—';
 }
 
-function toptTitle(model: LlmModelMetrics) {
-  if (model.p50ToptMs == null) {
-    return 'no call in this window streamed an answer for at least 200 ms';
+function tpotTitle(model: LlmModelMetrics) {
+  if (model.p50TpotMs == null) {
+    return 'no call in this window had a decode window of at least 200 ms';
   }
-  return `time per answer token · p50 ${formatTopt(model.p50ToptMs)} ms`
-    + ` · weighted avg ${formatTopt(model.avgToptMs)} ms`
-    + ` · p95 ${formatTopt(model.p95ToptMs)} ms`
+  return `decode time per output token · p50 ${formatTpot(model.p50TpotMs)} ms`
+    + ` · weighted avg ${formatTpot(model.avgTpotMs)} ms`
+    + ` · p95 ${formatTpot(model.p95TpotMs)} ms`
     + ` · ${formatCompact(model.callsWithDecode)} measured calls`;
 }
 

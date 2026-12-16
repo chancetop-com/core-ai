@@ -33,7 +33,7 @@ final class TraceServiceHelper {
     static final String LEGACY_TTFT_MS = "core_ai.ttft_ms";
     /** Provider-side time to the first answer-content token (excludes reasoning and tool-call deltas). */
     static final String GEN_AI_FIRST_CONTENT_MS = "gen_ai.response.first_content_ms";
-    /** Reasoning tokens included in output_tokens; needed to keep a decode rate on the answer window. */
+    /** Reasoning tokens included in output_tokens; used to split reasoning time out of answer streaming time. */
     static final String GEN_AI_REASONING_TOKENS = "gen_ai.usage.reasoning_tokens";
 
     static Long resolveFirstContentMs(IngestSpanRequest request) {

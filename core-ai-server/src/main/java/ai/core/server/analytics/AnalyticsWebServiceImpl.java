@@ -183,9 +183,9 @@ public class AnalyticsWebServiceImpl implements AnalyticsWebService {
         modelView.avgOutputTokensPerSecond = model.avgOutputTokensPerSecond();
         modelView.p50OutputTokensPerSecond = model.p50OutputTokensPerSecond();
         modelView.p95OutputTokensPerSecond = model.p95OutputTokensPerSecond();
-        modelView.avgToptMs = model.avgToptMs();
-        modelView.p50ToptMs = model.p50ToptMs();
-        modelView.p95ToptMs = model.p95ToptMs();
+        modelView.avgTpotMs = model.avgTpotMs();
+        modelView.p50TpotMs = model.p50TpotMs();
+        modelView.p95TpotMs = model.p95TpotMs();
         modelView.totalDurationMs = model.totalDurationMs();
         modelView.totalTtftMs = model.totalTtftMs();
         modelView.totalStreamMs = model.totalStreamMs();

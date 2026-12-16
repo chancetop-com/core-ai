@@ -12,7 +12,7 @@ public class LlmModelMetricsRow {
     public Long calls;
     public Long errors;
     public Long callsWithTtft;
-    /** Calls whose answer window is long enough to measure a decode rate (and therefore a TOPT). */
+    /** Calls whose decode window is long enough to measure a speed (and therefore a TPOT). */
     public Long callsWithDecode;
     public Long inputTokens;
     public Long outputTokens;
@@ -24,14 +24,14 @@ public class LlmModelMetricsRow {
     public Double avgDurationMs;
     public Double p50DurationMs;
     public Double p95DurationMs;
-    /** Answer tokens per second in the decode window, token-weighted across the window's calls. */
+    /** Output tokens per second in the decode window, counting reasoning and tool-call tokens. */
     public Double avgOutputTokensPerSecond;
     public Double p50OutputTokensPerSecond;
     public Double p95OutputTokensPerSecond;
-    /** Answer time per output token (ms) in the same decode window; the reciprocal of the speed above. */
-    public Double avgToptMs;
-    public Double p50ToptMs;
-    public Double p95ToptMs;
+    /** Decode time per output token (ms) in the same window; the reciprocal of the speed above. */
+    public Double avgTpotMs;
+    public Double p50TpotMs;
+    public Double p95TpotMs;
     /** Total time inside this model's calls over the window. */
     public Long totalDurationMs;
     /** Total time to first token over the same calls. */

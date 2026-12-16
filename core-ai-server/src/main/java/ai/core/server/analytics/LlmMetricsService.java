@@ -97,7 +97,7 @@ public class LlmMetricsService {
                 round(row.avgTtftMs), round(row.p50TtftMs), round(row.p95TtftMs),
                 round(row.avgDurationMs), round(row.p50DurationMs), round(row.p95DurationMs),
                 row.avgOutputTokensPerSecond, row.p50OutputTokensPerSecond, row.p95OutputTokensPerSecond,
-                value(row.callsWithDecode), row.avgToptMs, row.p50ToptMs, row.p95ToptMs,
+                value(row.callsWithDecode), row.avgTpotMs, row.p50TpotMs, row.p95TpotMs,
                 value(row.totalDurationMs), value(row.totalTtftMs), value(row.totalStreamMs), value(row.totalThinkMs)));
         }
         return models;

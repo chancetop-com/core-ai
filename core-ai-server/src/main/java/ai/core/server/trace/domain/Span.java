@@ -55,7 +55,8 @@ public class Span {
     public Long cachedTokens;
 
     // Reasoning/thinking tokens included in output_tokens. They are generated before the answer starts,
-    // so a decode rate that divides output_tokens by the answer window has to subtract them.
+    // so the gap between TTFT and the first answer token splits their generation time out of the
+    // answer streaming time.
     public Long reasoningTokens;
 
     public Double costUsd;

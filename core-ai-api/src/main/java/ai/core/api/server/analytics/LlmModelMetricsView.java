@@ -5,10 +5,11 @@ import core.framework.api.json.Property;
 /**
  * One model's LLM call metrics over the requested window. Latency and TTFT are milliseconds.
  * <p>
- * The output speeds cover answer tokens only: reasoning/thinking tokens and the time spent on them are
- * excluded, and calls whose answer window is shorter than 200 ms are left out because they measure
- * chunk arrival rather than model speed. {@code avgOutputTokensPerSecond} is the token-weighted overall
- * rate, {@code p50OutputTokensPerSecond} the typical call.
+ * The output speeds cover the whole decode window, from the first streamed token to the end of the
+ * stream, and every output token — reasoning, tool-call JSON and answer text — so they compare with
+ * provider benchmarks and vLLM TPOT. Calls whose decode window is shorter than 200 ms are left out
+ * because they measure chunk arrival rather than model speed. {@code avgOutputTokensPerSecond} is the
+ * token-weighted overall rate, {@code p50OutputTokensPerSecond} the typical call.
  *
  * @author stephen
  */
@@ -26,7 +27,7 @@ public class LlmModelMetricsView {
     @Property(name = "callsWithTtft")
     public Long callsWithTtft;
 
-    /** Calls whose answer window is long enough to measure a decode rate (and therefore a TOPT). */
+    /** Calls whose decode window is long enough to measure a speed (and therefore a TPOT). */
     @Property(name = "callsWithDecode")
     public Long callsWithDecode;
 
@@ -69,15 +70,15 @@ public class LlmModelMetricsView {
     @Property(name = "p95OutputTokensPerSecond")
     public Double p95OutputTokensPerSecond;
 
-    /** Answer time per output token in milliseconds: the inverse of the speeds above, per call then aggregated. */
-    @Property(name = "avgToptMs")
-    public Double avgToptMs;
+    /** Decode time per output token in milliseconds: the inverse of the speeds above, per call then aggregated. */
+    @Property(name = "avgTpotMs")
+    public Double avgTpotMs;
 
-    @Property(name = "p50ToptMs")
-    public Double p50ToptMs;
+    @Property(name = "p50TpotMs")
+    public Double p50TpotMs;
 
-    @Property(name = "p95ToptMs")
-    public Double p95ToptMs;
+    @Property(name = "p95TpotMs")
+    public Double p95TpotMs;
 
     /** Total time inside this model's calls over the window. */
     @Property(name = "totalDurationMs")

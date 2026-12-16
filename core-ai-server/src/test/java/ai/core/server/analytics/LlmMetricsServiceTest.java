@@ -107,9 +107,9 @@ class LlmMetricsServiceTest {
         assertEquals(42.5, model.avgOutputTokensPerSecond());
         assertEquals(40.1, model.p50OutputTokensPerSecond());
         assertEquals(77.0, model.p95OutputTokensPerSecond());
-        assertEquals(22.2, model.avgToptMs());
-        assertEquals(20.0, model.p50ToptMs());
-        assertEquals(100.5, model.p95ToptMs());
+        assertEquals(22.2, model.avgTpotMs());
+        assertEquals(20.0, model.p50TpotMs());
+        assertEquals(100.5, model.p95TpotMs());
         assertEquals(8L, model.callsWithTtft());
         assertEquals(7L, model.callsWithDecode());
     }
@@ -147,9 +147,9 @@ class LlmMetricsServiceTest {
         row.avgOutputTokensPerSecond = 42.5;
         row.p50OutputTokensPerSecond = 40.1;
         row.p95OutputTokensPerSecond = 77.0;
-        row.avgToptMs = 22.2;
-        row.p50ToptMs = 20.0;
-        row.p95ToptMs = 100.5;
+        row.avgTpotMs = 22.2;
+        row.p50TpotMs = 20.0;
+        row.p95TpotMs = 100.5;
         row.totalDurationMs = 23450L;
         row.totalTtftMs = 8000L;
         row.totalStreamMs = 15450L;

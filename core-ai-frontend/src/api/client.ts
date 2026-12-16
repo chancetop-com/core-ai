@@ -3987,9 +3987,9 @@ export interface LlmModelMetrics {
   avgOutputTokensPerSecond: number | null;
   p50OutputTokensPerSecond: number | null;
   p95OutputTokensPerSecond: number | null;
-  avgToptMs: number | null;
-  p50ToptMs: number | null;
-  p95ToptMs: number | null;
+  avgTpotMs: number | null;
+  p50TpotMs: number | null;
+  p95TpotMs: number | null;
   totalDurationMs: number;
   totalTtftMs: number;
   totalStreamMs: number;

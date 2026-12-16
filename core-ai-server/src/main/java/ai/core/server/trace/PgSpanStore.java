@@ -41,14 +41,18 @@ public class PgSpanStore implements SpanStore {
     private static final int BULK_SIZE = 200;
     private static final long BULK_PAYLOAD_BYTES = 8L * 1024 * 1024;
 
-    // A decode rate needs a real window: a span whose answer arrived within a couple of chunks measures
+    // A decode rate needs a real window: a span whose output arrived within a couple of chunks measures
     // the transport's chunk granularity, not the model's speed, and would otherwise produce thousands of
     // tokens per second.
     private static final long MIN_DECODE_WINDOW_MS = 200;
-    private static final String DECODE_TOKENS = "GREATEST(output_tokens - COALESCE(reasoning_tokens, 0), 0)";
-    private static final String DECODE_WINDOW_MS = "(duration_ms - first_content_ms)";
-    private static final String DECODE_SAMPLE = "first_content_ms IS NOT NULL AND duration_ms > first_content_ms + "
-        + MIN_DECODE_WINDOW_MS + " AND output_tokens > COALESCE(reasoning_tokens, 0)";
+    // Decode speed covers every output token — reasoning, tool-call JSON and answer text — over the
+    // window from the first streamed token to the end of the stream, the same decode window that
+    // benchmarks and vLLM use for TPOT. The first token has already arrived at TTFT, so only
+    // output_tokens - 1 are decoded over the window.
+    private static final String DECODE_TOKENS = "(output_tokens - 1)";
+    private static final String DECODE_WINDOW_MS = "(duration_ms - ttft_ms)";
+    private static final String DECODE_SAMPLE = "ttft_ms IS NOT NULL AND output_tokens >= 2 AND duration_ms > ttft_ms + "
+        + MIN_DECODE_WINDOW_MS;
     private static final String DECODE_RATE = DECODE_TOKENS + " * 1000.0 / " + DECODE_WINDOW_MS;
 
     private static Span toSpan(PgSpanRow row) {
@@ -144,9 +148,9 @@ public class PgSpanStore implements SpanStore {
         value.avgOutputTokensPerSecond = row.avgOutputTokensPerSecond;
         value.p50OutputTokensPerSecond = row.p50OutputTokensPerSecond;
         value.p95OutputTokensPerSecond = row.p95OutputTokensPerSecond;
-        value.avgToptMs = row.avgToptMs;
-        value.p50ToptMs = row.p50ToptMs;
-        value.p95ToptMs = row.p95ToptMs;
+        value.avgTpotMs = row.avgTpotMs;
+        value.p50TpotMs = row.p50TpotMs;
+        value.p95TpotMs = row.p95TpotMs;
         value.totalDurationMs = row.totalDurationMs;
         value.totalTtftMs = row.totalTtftMs;
         value.totalStreamMs = row.totalStreamMs;
@@ -351,7 +355,7 @@ public class PgSpanStore implements SpanStore {
             + ", AVG(duration_ms)::float8 AS avg_duration_ms"
             + ", percentile_disc(0.5) WITHIN GROUP (ORDER BY duration_ms)::float8 AS p50_duration_ms"
             + ", percentile_disc(0.95) WITHIN GROUP (ORDER BY duration_ms)::float8 AS p95_duration_ms"
-            // overall answer throughput: answer tokens over the time actually spent producing them
+            // overall decode throughput: every output token over the time actually spent decoding them
             + ", (CASE WHEN SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_WINDOW_MS + " END) > 0"
             + " THEN SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_TOKENS + " END) * 1000.0"
             + " / SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_WINDOW_MS + " END) END)::float8 AS avg_output_tokens_per_second"
@@ -359,15 +363,15 @@ public class PgSpanStore implements SpanStore {
             + " AS p50_output_tokens_per_second"
             + ", percentile_disc(0.95) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_RATE + " END)::float8"
             + " AS p95_output_tokens_per_second"
-            // TOPT is per-call window/tokens, so its p95 is a separately ordered percentile, not the
+            // TPOT is per-call window/tokens, so its p95 is a separately ordered percentile, not the
             // reciprocal of p5 of the rate; the average stays the reciprocal of the weighted rate
             + ", (CASE WHEN SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_TOKENS + " END) > 0"
             + " THEN SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_WINDOW_MS + " END)::float8"
-            + " / SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_TOKENS + " END) END) AS avg_topt_ms"
+            + " / SUM(CASE WHEN " + DECODE_SAMPLE + " THEN " + DECODE_TOKENS + " END) END) AS avg_tpot_ms"
             + ", percentile_disc(0.5) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN "
-            + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p50_topt_ms"
+            + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p50_tpot_ms"
             + ", percentile_disc(0.95) WITHIN GROUP (ORDER BY CASE WHEN " + DECODE_SAMPLE + " THEN "
-            + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p95_topt_ms"
+            + DECODE_WINDOW_MS + "::float8 / " + DECODE_TOKENS + " END)::float8 AS p95_tpot_ms"
             // time spent inside this model's calls, split the same way as the throughput points
             + ", COALESCE(SUM(duration_ms), 0)::bigint AS total_duration_ms"
             + ", COALESCE(SUM(ttft_ms), 0)::bigint AS total_ttft_ms"

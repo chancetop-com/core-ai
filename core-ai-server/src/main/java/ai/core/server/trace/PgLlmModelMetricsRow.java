@@ -60,14 +60,14 @@ public class PgLlmModelMetricsRow {
     @Column(name = "p95_output_tokens_per_second")
     public Double p95OutputTokensPerSecond;
 
-    @Column(name = "avg_topt_ms")
-    public Double avgToptMs;
+    @Column(name = "avg_tpot_ms")
+    public Double avgTpotMs;
 
-    @Column(name = "p50_topt_ms")
-    public Double p50ToptMs;
+    @Column(name = "p50_tpot_ms")
+    public Double p50TpotMs;
 
-    @Column(name = "p95_topt_ms")
-    public Double p95ToptMs;
+    @Column(name = "p95_tpot_ms")
+    public Double p95TpotMs;
 
     @Column(name = "total_duration_ms")
     public Long totalDurationMs;
