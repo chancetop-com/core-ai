@@ -490,6 +490,8 @@ flowchart LR
 
 ### Phase 3：沙箱隔离、多轮仿真与生产闭环（P1/P2，预计 2–3 周）
 
+> **实施级技术设计**：详见 [design-agent-evaluation-v2-phase3.md](design-agent-evaluation-v2-phase3.md)（含基线 `88ce28598` 源码核对差异、多轮仿真实施细节、生产闭环、沙箱隔离、`V74` 迁移、API 增量与 `D-P3-*` 决策台账）。
+
 **改造内容**：
 1. **`ISOLATED_SANDBOX` & `PYTHON_SCRIPT`**：对接 `SandboxService` + `StagedFile`（每 Trial 严格 reset + 无网校验）；对接 K8s unbound Job 执行受限 Python Grader。
 2. **多轮仿真器**：实现 `ConversationScenario` 解析、`UserSimulator`（隔离 reference/oracle）与 `EvalMultiTurnRunner`。
