@@ -245,7 +245,7 @@ final class EvalMultiTurnDriver {
             }
             executor.runStore.upsertTrialTurn(lastTurn);
         }
-        var abortError = goalReached ? null : (reason == null || reason.isBlank() ? "simulator aborted" : "simulator aborted: " + reason);
+        var abortError = goalReached ? null : reason == null || reason.isBlank() ? "simulator aborted" : "simulator aborted: " + reason;
         var merged = EvalMultiTurnAggregator.mergeTurns(priorTurns, trial.simulatorUsageJson, snapshotModel);
         trial.actualOutput = merged.actualOutput();
         trial.traceJson = merged.traceJson();

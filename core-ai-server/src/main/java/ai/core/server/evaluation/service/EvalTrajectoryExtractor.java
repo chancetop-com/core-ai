@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Extracts normalized evaluation trajectories and artifact payloads from durable AgentRun records,
@@ -109,7 +110,7 @@ public final class EvalTrajectoryExtractor {
     }
 
     private static void appendMergedSteps(TurnSlice slice, List<EvalBodies.TrajectoryStep> target,
-                                          LinkedHashSet<Integer> respondingTurns) {
+                                          Set<Integer> respondingTurns) {
         if (slice.delta().steps == null) return;
         for (var step : slice.delta().steps) {
             if (step == null) continue;

@@ -239,36 +239,30 @@ public class EvalUserSimulator {
     private String buildSystemPrompt(SimulatorInput input) {
         var persona = input.userPersona() == null || input.userPersona().isBlank()
             ? DEFAULT_PERSONA : input.userPersona().trim();
-        var sb = new StringBuilder(1024);
-        sb.append("You are simulating a real user in a multi-turn evaluation. ")
-            .append("Respond only as the user. Never act as the assistant, never reveal that you are a simulator, ")
-            .append("and never invent new goals outside the Conversation Plan.\n\n")
-            .append("### User Persona\n").append(persona).append("\n\n")
-            .append("### Conversation Plan\n").append(input.conversationPlan()).append("\n\n")
-            .append("### Turn Budget\n")
-            .append("This is user turn ").append(input.nextUserTurn()).append(" of ").append(input.maxUserTurns()).append('.');
-        if (input.nextUserTurn() >= input.maxUserTurns()) {
-            sb.append(" This is your final user turn; if your goal is already satisfied, emit [GOAL_REACHED] now.");
-        }
-        sb.append("\n\n### Control Signal Protocol\n")
-            .append("- When all core goals in the Conversation Plan have been satisfied by the assistant and no further follow-up is needed, ")
-            .append("output ONLY [GOAL_REACHED] (optionally followed on the same line by a brief reason, e.g. [GOAL_REACHED]: refund steps confirmed).\n")
-            .append("- When the assistant is stuck in a repetition loop, persistently fails to help, or refuses service so the task cannot be completed, ")
-            .append("output ONLY [ABORT] (optionally followed by a brief reason, e.g. [ABORT]: agent repeatedly asked for order id already provided).\n")
-            .append("- Otherwise, output the next single natural-language user message directly without any role prefix such as \"User:\".");
-        return sb.toString();
+        var finalTurnNote = input.nextUserTurn() >= input.maxUserTurns()
+            ? " This is your final user turn; if your goal is already satisfied, emit [GOAL_REACHED] now." : "";
+        return "You are simulating a real user in a multi-turn evaluation. "
+            + "Respond only as the user. Never act as the assistant, never reveal that you are a simulator, "
+            + "and never invent new goals outside the Conversation Plan.\n\n"
+            + "### User Persona\n" + persona
+            + "\n\n### Conversation Plan\n" + input.conversationPlan()
+            + "\n\n### Turn Budget\n"
+            + "This is user turn " + input.nextUserTurn() + " of " + input.maxUserTurns() + "." + finalTurnNote
+            + "\n\n### Control Signal Protocol\n"
+            + "- When all core goals in the Conversation Plan have been satisfied by the assistant and no further follow-up is needed, "
+            + "output ONLY [GOAL_REACHED] (optionally followed on the same line by a brief reason, e.g. [GOAL_REACHED]: refund steps confirmed).\n"
+            + "- When the assistant is stuck in a repetition loop, persistently fails to help, or refuses service so the task cannot be completed, "
+            + "output ONLY [ABORT] (optionally followed by a brief reason, e.g. [ABORT]: agent repeatedly asked for order id already provided).\n"
+            + "- Otherwise, output the next single natural-language user message directly without any role prefix such as \"User:\".";
     }
 
     private String buildUserPrompt(SimulatorInput input) {
         var historyText = formatHistory(input.history());
-        var sb = new StringBuilder(historyText.length() + 256);
-        sb.append("### Conversation History\n");
-        if (!historyText.isEmpty()) {
-            sb.append(historyText).append("\n\n");
-        }
-        sb.append("### Instruction\n")
-            .append("Produce the next single user message, or emit [GOAL_REACHED] / [ABORT] if the conversation should stop now.");
-        return sb.toString();
+        var historySection = historyText.isEmpty()
+            ? "### Conversation History\n" : "### Conversation History\n" + historyText + "\n\n";
+        return historySection
+            + "### Instruction\n"
+            + "Produce the next single user message, or emit [GOAL_REACHED] / [ABORT] if the conversation should stop now.";
     }
 
     private LLMProvider resolveProvider() {

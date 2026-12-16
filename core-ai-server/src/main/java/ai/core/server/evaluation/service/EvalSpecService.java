@@ -133,8 +133,10 @@ public class EvalSpecService {
             if (body.simulatorModel == null) {
                 throw new EvalValidationException("simulatorModel", "simulator model is required for SIMULATED_SCENARIO cases");
             }
-            Double resolvedTemperature = draft.simulatorTemperature() == null
-                ? Double.valueOf(DEFAULT_SIMULATOR_TEMPERATURE) : draft.simulatorTemperature();
+            var resolvedTemperature = draft.simulatorTemperature();
+            if (resolvedTemperature == null) {
+                resolvedTemperature = DEFAULT_SIMULATOR_TEMPERATURE;
+            }
             body.simulatorTemperature = validateSimulatorTemperature(resolvedTemperature);
             return;
         }
