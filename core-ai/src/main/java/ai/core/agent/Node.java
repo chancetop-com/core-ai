@@ -271,17 +271,13 @@ public abstract class Node<T extends Node<T>> {
             throw e;
         } catch (Exception e) {
             updateNodeStatus(NodeStatus.FAILED);
-            throw new RuntimeException(Strings.format("Run node {}<{}> failed: {}, raw request/response: {}, {}",
-                this.name, this.id, e.getMessage(), getInput(), getFailedMessage()), e);
+            throw new RuntimeException(failureMessage(e), e);
         }
     }
-    private String getFailedMessage() {
-        var content = getRawOutput() == null ? getOutput() : getRawOutput();
-        if (!getMessages().isEmpty()) {
-            var lastToolCalls = getMessages().getLast().toolCalls;
-            if (lastToolCalls != null && !lastToolCalls.isEmpty() && Strings.isBlank(content)) content = lastToolCalls.getLast().function.name;
-        }
-        return content;
+
+    private String failureMessage(Exception e) {
+        var message = e.getMessage();
+        return Strings.isBlank(message) ? e.getClass().getSimpleName() : message;
     }
 
     private void setupNodeSystemVariables(String query) {
