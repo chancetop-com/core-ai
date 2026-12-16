@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpDown, Ban, Boxes, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, KeyRound, Pencil, PlugZap, Plus, Power, RefreshCw, Save, Star, Trash2, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpDown, Ban, Boxes, CheckCircle2, ChevronDown, ChevronUp, CircleAlert, KeyRound, Pencil, PlugZap, Plus, Power, RefreshCw, Route, Save, Search, Star, Trash2, X } from 'lucide-react';
 import { api, type GatewayDiscoveredModel, type GatewayModel, type GatewayModelRequest, type GatewayOverflowStats, type GatewayProvider, type GatewayProviderRequest, type GatewayRoutingPolicy } from '../../api/client';
+import TabbedPage from '../../components/TabbedPage';
 import { useListState } from '../../hooks/useListState';
 import { GatewayOverflowBanner, GatewayTrafficRouting } from './GatewayTrafficRouting';
+import './gateway.css';
 
 const PROVIDER_TYPES = [
   { value: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', prefix: 'openai/' },
@@ -71,7 +73,13 @@ const MODEL_MANAGEMENT_MODES = [
 
 const POOL_NAME_REGEX = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
-type Tab = 'providers' | 'models' | 'routing';
+const GATEWAY_TABS = [
+  { key: 'providers', label: 'Providers', icon: PlugZap },
+  { key: 'models', label: 'Models', icon: Boxes },
+  { key: 'routing', label: 'Traffic Routing', icon: Route },
+] as const;
+
+type Tab = typeof GATEWAY_TABS[number]['key'];
 
 type ModelBindingRow = {
   modelId: string;
@@ -227,14 +235,47 @@ const emptyModelForm: ModelFormState = {
   videoPricePerSecond: '',
 };
 
+function keepRoutingEdits(previous: GatewayRoutingPolicy, draft: GatewayRoutingPolicy, updated: GatewayRoutingPolicy) {
+  let conflict = false;
+  function merge<T extends object>(base: T, local: T, remote: T) {
+    const result = { ...remote };
+    for (const key of Object.keys(local) as (keyof T)[]) {
+      const original = JSON.stringify(base[key]);
+      const edited = JSON.stringify(local[key]);
+      const latest = JSON.stringify(remote[key]);
+      if (edited === original || edited === latest) continue;
+      if (original !== latest) conflict = true;
+      result[key] = local[key];
+    }
+    return result;
+  }
+
+  const { planes, overflowCircuitBreaker, ...fields } = draft;
+  const merged = {
+    ...merge(previous, fields, updated),
+    overflowCircuitBreaker: merge(previous.overflowCircuitBreaker, overflowCircuitBreaker, updated.overflowCircuitBreaker),
+    planes: updated.planes.map(rule => {
+      const base = previous.planes.find(item => item.plane === rule.plane);
+      const edited = planes.find(item => item.plane === rule.plane);
+      if (!base || !edited) return rule;
+      return merge(base, { ...edited, overflowEnabled: rule.overflowEnabled }, rule);
+    }),
+  };
+  return { draft: JSON.stringify(merged) === JSON.stringify(updated) ? null : merged, conflict };
+}
+
 export default function GatewayProviders() {
   const [activeTab, setActiveTab] = useState<Tab>('providers');
+  const listView = useRef<HTMLDivElement>(null);
+  const listOffsets = useRef({ providers: 0, models: 0 });
   const [providers, setProviders] = useState<GatewayProvider[]>([]);
   const [models, setModels] = useState<GatewayModel[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [error, setError] = useState('');
+  const [configError, setConfigError] = useState('');
+  const [tabErrors, setTabErrors] = useState<Partial<Record<Tab, string>>>({});
+  const setError = (message: string) => setTabErrors(current => ({ ...current, [activeTab]: message }));
   const [providerPanelOpen, setProviderPanelOpen] = useState(false);
   const [modelPanelOpen, setModelPanelOpen] = useState(false);
   const [discoveryPanelOpen, setDiscoveryPanelOpen] = useState(false);
@@ -246,11 +287,18 @@ export default function GatewayProviders() {
   const [providerForm, setProviderForm] = useState<ProviderFormState>(emptyProviderForm);
   const [modelForm, setModelForm] = useState<ModelFormState>(emptyModelForm);
   const [modalityBaseline, setModalityBaseline] = useState<{ supportsVision: string; supportsFile: string; supportsReasoningEffort: string } | null>(null);
+  const [providerSearch, setProviderSearch] = useState('');
+  const [modelSearch, setModelSearch] = useState('');
   const [modelSort, setModelSort] = useListState<ModelSort>('gateway.modelSort', 'default');
+  const [routingError, setRoutingError] = useState('');
+  const [routingDraft, setRoutingDraft] = useState<GatewayRoutingPolicy | null>(null);
   const [routingPolicy, setRoutingPolicy] = useState<GatewayRoutingPolicy | null>(null);
   const [routingLoading, setRoutingLoading] = useState(false);
   const [routingSaving, setRoutingSaving] = useState(false);
   const [routingSavedNotice, setRoutingSavedNotice] = useState('');
+  const overflowRequest = useRef(0);
+  const overflowWindow = useRef(60);
+  const [overflowError, setOverflowError] = useState('');
   const [overflowStats, setOverflowStats] = useState<GatewayOverflowStats | null>(null);
   const [overflowWindowMinutes, setOverflowWindowMinutes] = useState(60);
   const [overflowLoading, setOverflowLoading] = useState(false);
@@ -275,10 +323,27 @@ export default function GatewayProviders() {
 
   const providerModelsPanelProvider = providerModelsPanelId ? providerById.get(providerModelsPanelId) : undefined;
 
+  const visibleProviders = useMemo(() => {
+    const query = providerSearch.trim().toLowerCase();
+    return query ? providers.filter(provider =>
+      [provider.name, provider.type, provider.pool, provider.modelPrefix, provider.baseUrl]
+        .some(value => value?.toLowerCase().includes(query))) : providers;
+  }, [providers, providerSearch]);
+
   const sortedModels = useMemo(
     () => sortGatewayModels(models, modelSort, providerById),
     [models, modelSort, providerById],
   );
+
+  const visibleModels = useMemo(() => {
+    const query = modelSearch.trim().toLowerCase();
+    if (!query) return sortedModels;
+    return sortedModels.filter(model => {
+      const provider = providerById.get(model.providerId);
+      return [model.modelId, model.displayName, model.upstreamModel, model.providerName, provider?.name, provider?.pool]
+        .some(value => value?.toLowerCase().includes(query));
+    });
+  }, [sortedModels, modelSearch, providerById]);
 
   const toggleModelSort = (field: ModelSortField) => {
     const asc: ModelSort = `${field}_asc`;
@@ -288,7 +353,7 @@ export default function GatewayProviders() {
 
   const load = async () => {
     setLoading(true);
-    setError('');
+    setConfigError('');
     try {
       const [providerResponse, modelResponse] = await Promise.all([
         api.gateway.listProviders(),
@@ -297,57 +362,65 @@ export default function GatewayProviders() {
       setProviders(providerResponse.providers || []);
       setModels(modelResponse.models || []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load gateway config');
+      setConfigError(err instanceof Error ? err.message : 'Failed to load gateway config');
     } finally {
       setLoading(false);
     }
   };
 
-  const loadOverflowStats = async (windowMinutes = overflowWindowMinutes, surfaceError = false) => {
+  const loadOverflowStats = async () => {
+    const request = ++overflowRequest.current;
     setOverflowLoading(true);
+    setOverflowError('');
     try {
-      const stats = await api.gateway.overflowStats(windowMinutes);
-      setOverflowStats(stats);
+      const stats = await api.gateway.overflowStats(overflowWindow.current);
+      if (request === overflowRequest.current) setOverflowStats(stats);
     } catch (err) {
-      if (surfaceError) {
-        setError(err instanceof Error ? err.message : 'Failed to load overflow stats');
+      if (request === overflowRequest.current) {
+        setOverflowStats(null);
+        setOverflowError(err instanceof Error ? err.message : 'Failed to load overflow stats');
       }
     } finally {
-      setOverflowLoading(false);
+      if (request === overflowRequest.current) setOverflowLoading(false);
     }
   };
 
   const loadRoutingPolicy = async () => {
     setRoutingLoading(true);
-    setError('');
+    setRoutingError('');
     try {
       const policy = await api.gateway.getRoutingPolicy();
       setRoutingPolicy(policy);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load routing policy');
+      setRoutingError(err instanceof Error ? err.message : 'Failed to load routing policy');
     } finally {
       setRoutingLoading(false);
     }
   };
 
   const selectTab = (tab: Tab) => {
+    if (tab === activeTab) return;
+    if (activeTab !== 'routing' && listView.current) {
+      listOffsets.current[activeTab] = listView.current.scrollTop;
+    }
     setActiveTab(tab);
-    setError('');
-    setRoutingSavedNotice('');
-    if (tab === 'routing' && !routingPolicy && !routingLoading) {
+    if (tab === 'routing' && !routingPolicy && !routingLoading && !routingError && !overflowDisabling) {
       void loadRoutingPolicy();
     }
   };
 
+  const policy = routingDraft ?? routingPolicy;
+  const policyBusy = routingSaving || routingLoading || overflowDisabling;
+
   const saveRoutingPolicy = async () => {
-    if (!routingPolicy) return;
+    if (!policy || policyBusy) return;
     setRoutingSaving(true);
-    setError('');
+    setRoutingError('');
     setRoutingSavedNotice('');
     try {
       const payload: GatewayRoutingPolicy = {
-        ...routingPolicy,
-        planes: routingPolicy.planes.map(plane => (
+        ...policy,
+        planes: policy.planes.map(plane => (
           plane.plane === 'agent'
             ? {
                 ...plane,
@@ -366,39 +439,51 @@ export default function GatewayProviders() {
       await api.gateway.updateRoutingPolicy(payload);
       const reloaded = await api.gateway.getRoutingPolicy();
       setRoutingPolicy(reloaded);
+      setRoutingDraft(null);
       setRoutingSavedNotice('Routing policy saved.');
-      void loadOverflowStats(overflowWindowMinutes, false);
+      void loadOverflowStats();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save routing policy');
+      setRoutingError(err instanceof Error ? err.message : 'Failed to save routing policy');
     } finally {
       setRoutingSaving(false);
     }
   };
 
   const handleDisableOverflow = async () => {
+    if (policyBusy) return;
     setOverflowDisabling(true);
-    setError('');
+    setOverflowError('');
     try {
       const updatedPolicy = await api.gateway.disableOverflow();
       setRoutingPolicy(updatedPolicy);
-      await loadOverflowStats(overflowWindowMinutes, true);
+      const edits = routingDraft && routingPolicy && keepRoutingEdits(routingPolicy, routingDraft, updatedPolicy);
+      setRoutingDraft(edits?.draft ?? null);
+      setRoutingSavedNotice('');
+      setRoutingError(edits?.conflict ? 'Some settings you edited also changed on the server. Review your draft before saving.' : '');
+      await loadOverflowStats();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to disable overflow');
+      setOverflowError(err instanceof Error ? err.message : 'Failed to disable overflow');
+      if (!routingPolicy) await loadRoutingPolicy();
     } finally {
       setOverflowDisabling(false);
     }
   };
 
   const handleOverflowWindowChange = (minutes: number) => {
+    overflowWindow.current = minutes;
     setOverflowWindowMinutes(minutes);
-    void loadOverflowStats(minutes, true);
+    void loadOverflowStats();
   };
 
   useEffect(() => {
     void load();
-    void loadOverflowStats(60, false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadOverflowStats();
   }, []);
+
+  useLayoutEffect(() => {
+    if (activeTab === 'routing' || !listView.current) return;
+    listView.current.scrollTop = listOffsets.current[activeTab];
+  }, [activeTab]);
 
   const openCreateProvider = () => {
     setProviderForm(emptyProviderForm);
@@ -802,114 +887,128 @@ export default function GatewayProviders() {
     });
   };
 
+  const actions = (
+    <div className="gateway-actions">
+      {activeTab === 'routing' ? (
+        <>
+          {routingDraft && <span className="gateway-unsaved">Unsaved changes</span>}
+          <button className="gateway-primary" onClick={saveRoutingPolicy} disabled={!policy || policyBusy}>
+            <Save size={16} />{routingSaving ? 'Saving...' : 'Save Policy'}
+          </button>
+        </>
+      ) : activeTab === 'providers' ? (
+        <button className="gateway-primary" onClick={openCreateProvider}>
+          <Plus size={16} />Provider
+        </button>
+      ) : (
+        <>
+          <button onClick={openDiscoverModels} disabled={!providers.length}>
+            <RefreshCw size={15} />Sync
+          </button>
+          <button className="gateway-primary" onClick={openCreateModel}>
+            <Plus size={16} />Model
+          </button>
+        </>
+      )}
+    </div>
+  );
+
+  const overflow = (
+    <GatewayOverflowBanner
+      stats={overflowStats}
+      showSummary={activeTab === 'routing'}
+      windowMinutes={overflowWindowMinutes}
+      loading={overflowLoading}
+      disabling={overflowDisabling}
+      busy={policyBusy}
+      onWindowChange={handleOverflowWindowChange}
+      onRefresh={loadOverflowStats}
+      onDisableOverflow={handleDisableOverflow}
+    />
+  );
+
   return (
-    <div className="h-full overflow-auto">
-      <div className="px-6 py-5 border-b" style={{ borderColor: 'var(--color-border)' }}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">Gateway</h2>
-            <div className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              {providers.length} providers · {models.length} models
-            </div>
+    <div className="gateway-page h-full">
+      <TabbedPage id="gateway" title="Gateway" tabs={GATEWAY_TABS} value={activeTab} onChange={selectTab} action={actions}>
+        {configError && (
+          <div role="alert" className="gateway-error">
+            {configError}
+            <button className="underline cursor-pointer" onClick={load}>Retry</button>
           </div>
-          <div className="flex items-center gap-2">
-            <SegmentedButton active={activeTab === 'providers'} onClick={() => selectTab('providers')}>Providers</SegmentedButton>
-            <SegmentedButton active={activeTab === 'models'} onClick={() => selectTab('models')}>Models</SegmentedButton>
-            <SegmentedButton active={activeTab === 'routing'} onClick={() => selectTab('routing')}>Traffic Routing</SegmentedButton>
+        )}
+        {activeTab !== 'models' && overflowError && (
+          <div className="gateway-error" role="alert">{overflowError}</div>
+        )}
+        {activeTab !== 'routing' && (
+          <div key={activeTab} ref={listView} className="gateway-view">
+            {tabErrors[activeTab] && <div className="gateway-error" role="alert">{tabErrors[activeTab]}</div>}
             {activeTab === 'providers' ? (
-              <button
-                onClick={openCreateProvider}
-                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white cursor-pointer"
-                style={{ background: 'var(--color-primary)' }}>
-                <Plus size={16} />
-                Provider
-              </button>
-            ) : activeTab === 'models' ? (
               <>
-                <button
-                  onClick={openCreateModel}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white cursor-pointer"
-                  style={{ background: 'var(--color-primary)' }}>
-                  <Plus size={16} />
-                  Model
-                </button>
-                <button
-                  onClick={openDiscoverModels}
-                  disabled={providers.length === 0}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium cursor-pointer disabled:opacity-50"
-                  style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
-                  <RefreshCw size={16} />
-                  Sync
-                </button>
+                {overflow}
+                <GatewaySearch tab="providers" value={providerSearch} onChange={setProviderSearch}
+                  total={providers.length} count={visibleProviders.length} loading={loading} />
+                {renderProvidersTable({
+                  providers: visibleProviders,
+                  filtered: !!providerSearch.trim(),
+                  loading,
+                  testingId,
+                  modelCountByProvider,
+                  testProvider,
+                  openProviderModels,
+                  openEditProvider,
+                  removeProvider,
+                })}
               </>
-            ) : null}
-          </div>
-        </div>
-      </div>
-
-      <div className="p-6">
-        {error && (
-          <div className="mb-4 px-4 py-3 rounded-lg text-sm" style={{ background: '#ef444420', color: 'var(--color-error)' }}>
-            {error}
+            ) : (
+              <>
+                <GatewaySearch tab="models" value={modelSearch} onChange={setModelSearch}
+                  total={models.length} count={visibleModels.length} loading={loading} />
+                {renderModelsTable({
+                  models: visibleModels,
+                  filtered: !!modelSearch.trim(),
+                  loading,
+                  sort: modelSort,
+                  onSort: toggleModelSort,
+                  providerById,
+                  openEditModel,
+                  removeModel,
+                  setDefaultModel,
+                  toggleModel,
+                })}
+              </>
+            )}
           </div>
         )}
-
-        {activeTab === 'providers' ? (
-          <>
-            <GatewayOverflowBanner
-              stats={overflowStats}
-              windowMinutes={overflowWindowMinutes}
-              loading={overflowLoading}
-              disabling={overflowDisabling}
-              onWindowChange={handleOverflowWindowChange}
-              onRefresh={() => void loadOverflowStats(overflowWindowMinutes, true)}
-              onDisableOverflow={() => void handleDisableOverflow()}
+        {activeTab === 'routing' && routingError && (
+          <div role="alert" className="gateway-error">
+            {routingError}
+            {!policy && <button className="underline cursor-pointer" onClick={loadRoutingPolicy}>Retry</button>}
+          </div>
+        )}
+        {activeTab === 'routing' && routingSavedNotice && (
+          <div role="status" className="gateway-saved"><CheckCircle2 size={15} />{routingSavedNotice}</div>
+        )}
+        <div className="gateway-view" hidden={activeTab !== 'routing'}>
+          {activeTab === 'routing' && overflow}
+          {policy && routingPolicy ? (
+            <GatewayTrafficRouting
+              policy={policy}
+              savedPolicy={routingPolicy}
+              saving={policyBusy}
+              providers={providers}
+              models={models}
+              onPolicyChange={next => {
+                setRoutingDraft(JSON.stringify(next) === JSON.stringify(routingPolicy) ? null : next);
+                setRoutingSavedNotice('');
+                setRoutingError('');
+              }}
+              onPreviewRoute={params => api.gateway.previewRoute(params)}
             />
-            {renderProvidersTable({
-              providers,
-              loading,
-              testingId,
-              modelCountByProvider,
-              testProvider,
-              openProviderModels,
-              openEditProvider,
-              removeProvider,
-            })}
-          </>
-        ) : activeTab === 'models' ? renderModelsTable({
-          models: sortedModels,
-          loading,
-          sort: modelSort,
-          onSort: toggleModelSort,
-          providerById,
-          openEditModel,
-          removeModel,
-          setDefaultModel,
-          toggleModel,
-        }) : (
-          <GatewayTrafficRouting
-            policy={routingPolicy}
-            loading={routingLoading}
-            saving={routingSaving}
-            savedNotice={routingSavedNotice}
-            providers={providers}
-            models={models}
-            overflowStats={overflowStats}
-            overflowWindowMinutes={overflowWindowMinutes}
-            overflowLoading={overflowLoading}
-            overflowDisabling={overflowDisabling}
-            onPolicyChange={next => {
-              setRoutingPolicy(next);
-              if (routingSavedNotice) setRoutingSavedNotice('');
-            }}
-            onSavePolicy={() => void saveRoutingPolicy()}
-            onOverflowWindowChange={handleOverflowWindowChange}
-            onRefreshOverflow={() => void loadOverflowStats(overflowWindowMinutes, true)}
-            onDisableOverflow={() => void handleDisableOverflow()}
-            onPreviewRoute={params => api.gateway.previewRoute(params)}
-          />
-        )}
-      </div>
+          ) : policyBusy && (
+            <div role="status" className="py-10 text-center text-sm">Loading routing policy...</div>
+          )}
+        </div>
+      </TabbedPage>
 
       {providerPanelOpen && renderProviderPanel({
         form: providerForm,
@@ -959,7 +1058,30 @@ export default function GatewayProviders() {
   );
 }
 
+function GatewaySearch({ tab, value, onChange, count, total, loading }: {
+  tab: 'providers' | 'models';
+  value: string;
+  onChange: (value: string) => void;
+  count: number;
+  total: number;
+  loading: boolean;
+}) {
+  return (
+    <div className="gateway-search">
+      <label>
+        <Search size={16} aria-hidden="true" />
+        <input type="search" aria-label={`Search ${tab}`} value={value} onChange={e => onChange(e.target.value)}
+          placeholder={tab === 'providers' ? 'Search by provider, pool or URL' : 'Search by model, provider or pool'} />
+      </label>
+      <span role="status">
+        {!loading && <>{count !== total && `${count} of `}{total} {total === 1 ? tab.slice(0, -1) : tab}</>}
+      </span>
+    </div>
+  );
+}
+
 function renderProvidersTable(props: {
+  filtered: boolean;
   providers: GatewayProvider[];
   loading: boolean;
   testingId: string | null;
@@ -989,7 +1111,7 @@ function renderProvidersTable(props: {
           {loading ? (
             <EmptyRow colSpan={8}>Loading...</EmptyRow>
           ) : providers.length === 0 ? (
-            <EmptyRow colSpan={8}>No providers configured</EmptyRow>
+            <EmptyRow colSpan={8}>{props.filtered ? 'No matching providers' : 'No providers configured'}</EmptyRow>
           ) : providers.map(provider => (
             <tr key={provider.id} className="border-t" style={{ borderColor: 'var(--color-border)' }}>
               <td className="px-3 py-3">
@@ -1021,7 +1143,7 @@ function renderProvidersTable(props: {
               <td className="px-3 py-3 font-mono text-xs">{provider.modelPrefix || '-'}</td>
               <td className="px-3 py-3 max-w-[200px] 2xl:max-w-sm truncate" title={provider.baseUrl}>{provider.baseUrl}</td>
               <td className="px-3 py-3">
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                   <KeyRound size={14} style={{ color: provider.hasApiKey ? 'var(--color-success)' : 'var(--color-text-secondary)' }} />
                   {provider.apiKeyMasked || 'none'}
                 </span>
@@ -1069,6 +1191,7 @@ function renderProvidersTable(props: {
 }
 
 function renderModelsTable(props: {
+  filtered: boolean;
   models: GatewayModel[];
   loading: boolean;
   sort: ModelSort;
@@ -1100,7 +1223,7 @@ function renderModelsTable(props: {
           {loading ? (
             <EmptyRow colSpan={9}>Loading...</EmptyRow>
           ) : models.length === 0 ? (
-            <EmptyRow colSpan={9}>No models configured</EmptyRow>
+            <EmptyRow colSpan={9}>{props.filtered ? 'No matching models' : 'No models configured'}</EmptyRow>
           ) : models.map(model => {
             const provider = providerById.get(model.providerId);
             const isBindingsProvider = provider?.modelManagementMode === 'BINDINGS';
@@ -2009,20 +2132,6 @@ function PanelActions({ close, save, saving, disabled, saveLabel = 'Save' }: { c
         {saving ? 'Saving...' : saveLabel}
       </button>
     </div>
-  );
-}
-
-function SegmentedButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      className="px-3 py-2 rounded-lg text-sm font-medium cursor-pointer"
-      style={{
-        background: active ? 'var(--color-bg-tertiary)' : 'transparent',
-        color: active ? 'var(--color-text)' : 'var(--color-text-secondary)',
-      }}>
-      {children}
-    </button>
   );
 }
 

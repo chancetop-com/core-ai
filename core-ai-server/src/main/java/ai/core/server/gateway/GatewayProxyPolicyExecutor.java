@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static ai.core.server.gateway.GatewaySupport.hasText;
+import static ai.core.server.gateway.GatewayUpstreamErrorClassifier.nextOverflowReason;
 
 /**
  * Executes EXTERNAL-plane attempt plans for {@link GatewayProxyService}, providing per-attempt
@@ -194,7 +195,7 @@ final class GatewayProxyPolicyExecutor {
                 }
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(),
                         "statusCode=" + upstream.statusCode);
-                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
+                failureReason = nextOverflowReason(candidates.get(nextIndex), classification, failureReason);
                 index = nextIndex;
             } catch (RuntimeException e) {
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
@@ -203,7 +204,7 @@ final class GatewayProxyPolicyExecutor {
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(), e.getMessage());
-                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
+                failureReason = nextOverflowReason(candidates.get(nextIndex), classification, failureReason);
                 index = nextIndex;
             }
         }
@@ -233,9 +234,6 @@ final class GatewayProxyPolicyExecutor {
                 recordSuccess(service, context, attempt, failureReason);
                 return;
             } catch (RuntimeException e) {
-                // core-ng HTTPClientImpl.sse() discards the error body and only surfaces statusCode=<code>
-                // in HTTPClientException's message, so streaming classification relies on the status code
-                // and transport error type without issuing a second HTTP call.
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
                 recordFailure(service, context, attempt, classification);
                 if (emitted.isEmitted()) throw e;
@@ -243,7 +241,7 @@ final class GatewayProxyPolicyExecutor {
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(), e.getMessage());
-                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
+                failureReason = nextOverflowReason(candidates.get(nextIndex), classification, failureReason);
                 index = nextIndex;
             }
         }
@@ -267,7 +265,6 @@ final class GatewayProxyPolicyExecutor {
                 recordSuccess(service, context, attempt, failureReason);
                 return response;
             } catch (RuntimeException e) {
-                // core-ng HTTPClientImpl.sse() discards the error body; classify using parsed statusCode / exception type
                 var classification = GatewayUpstreamErrorClassifier.classify(e, context.quotaKeywords());
                 recordFailure(service, context, attempt, classification);
                 if (emitted.isEmitted()) throw e;
@@ -275,7 +272,7 @@ final class GatewayProxyPolicyExecutor {
                         candidates, index, classification, context.overflowTrigger(), GatewayTrafficPlane.EXTERNAL);
                 if (nextIndex < 0) throw e;
                 logSwitch(attempt, candidates.get(nextIndex), index, candidates.size(), context.endpoint(), e.getMessage());
-                failureReason = crossPoolReason(candidates.get(nextIndex), classification);
+                failureReason = nextOverflowReason(candidates.get(nextIndex), classification, failureReason);
                 index = nextIndex;
             }
         }
@@ -304,10 +301,6 @@ final class GatewayProxyPolicyExecutor {
     private GatewayRoutingTrace routing(PlanContext context, PlannedAttempt attempt, String failureReason) {
         return GatewayRoutingTrace.of(GatewayTrafficPlane.EXTERNAL, attempt, context.primaryPools(),
                 context.overflowReason(), failureReason);
-    }
-
-    private String crossPoolReason(PlannedAttempt next, GatewayUpstreamErrorClassifier.Classification classification) {
-        return next.crossPoolOverflow() ? GatewayUpstreamErrorClassifier.crossPoolReason(classification) : null;
     }
 
     private GatewayUpstreamCall buildCall(GatewayProxyService service, PlanContext context, PlannedAttempt attempt) {

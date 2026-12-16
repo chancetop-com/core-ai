@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -103,6 +104,52 @@ class GatewayLLMProviderFailoverIntegrationTest {
         assertThrows(RuntimeException.class, () -> gateway.completion(request("deepseek-v4")));
         assertEquals(1, failingCalls[0]);
         assertEquals(0, healthyCalls[0]);
+    }
+
+    @Test
+    void agentRetriesModelNotOpenUsingTheNextProvidersUpstreamModelOverHttp() throws IOException {
+        var calls = new CopyOnWriteArrayList<String>();
+        failingServer = server(exchange -> {
+            calls.add(GatewayJson.MAPPER.readTree(exchange.getRequestBody()).path("model").textValue());
+            var bytes = """
+                    {"error":{"code":"ModelNotOpen","message":"Model is not activated","type":"Not Found"}}
+                    """.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
+            exchange.sendResponseHeaders(404, bytes.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+        healthyServer = server(exchange -> {
+            calls.add(GatewayJson.MAPPER.readTree(exchange.getRequestBody()).path("model").textValue());
+            respond(exchange, """
+                    data: {"choices":[{"delta":{"role":"assistant","content":"hello"},"index":0}]}
+
+                    data: [DONE]
+
+                    """);
+        });
+        var first = provider("first", "http://127.0.0.1:" + failingServer.getAddress().getPort() + "/v1");
+        var second = provider("second", "http://127.0.0.1:" + healthyServer.getAddress().getPort() + "/v1");
+        first.pool = GatewayRoutingConstants.POOL_CODING;
+        second.pool = GatewayRoutingConstants.POOL_CODING;
+        var primary = model("deepseek-flash", first.id);
+        primary.id = "row-1";
+        primary.upstreamModel = "flash-a";
+        var backup = model("deepseek-flash", second.id);
+        backup.id = "row-2";
+        backup.upstreamModel = "flash-b";
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.TRUE;
+        GatewayAttemptPlanner.findRule(policy, GatewayTrafficPlane.AGENT).primaryPools = List.of(GatewayRoutingConstants.POOL_CODING);
+        var gateway = gateway(List.of(first, second), List.of(primary, backup), policy);
+        var request = request("deepseek-flash");
+
+        var response = gateway.completion(request);
+
+        assertEquals("hello", response.choices.getFirst().message.content);
+        assertEquals(List.of("flash-a", "flash-b"), calls);
+        assertEquals("deepseek-flash", request.model);
     }
 
     @Test

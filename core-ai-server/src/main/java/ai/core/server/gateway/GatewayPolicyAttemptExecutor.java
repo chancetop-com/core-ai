@@ -77,7 +77,7 @@ final class GatewayPolicyAttemptExecutor {
                 if (snapshot != null) snapshot.restore(request);
                 return invokeCandidate(request, attemptCallback, state, index, failureReason);
             } catch (RuntimeException e) {
-                var outcome = handleFailure(state, index, e, callback, tracking);
+                var outcome = handleFailure(state, index, e, callback, tracking, failureReason);
                 if (outcome.nextIndex() < 0) throw e;
                 index = outcome.nextIndex();
                 failureReason = outcome.crossPoolReason();
@@ -110,7 +110,8 @@ final class GatewayPolicyAttemptExecutor {
     }
 
     private FailureOutcome handleFailure(ExecutionState state, int index, RuntimeException error,
-                                         StreamingCallback callback, GatewayModelFailover.OutputTrackingCallback tracking) {
+                                         StreamingCallback callback, GatewayModelFailover.OutputTrackingCallback tracking,
+                                         String previousReason) {
         var attempt = state.candidates().get(index);
         var classification = GatewayUpstreamErrorClassifier.classify(error, state.settings().quotaKeywords());
         if (classification.shouldRecordCooldown()) {
@@ -131,7 +132,7 @@ final class GatewayPolicyAttemptExecutor {
                 state.candidates(), index, classification, state.settings().overflowTrigger(), state.plane());
         if (nextIndex < 0) return new FailureOutcome(-1, null);
         var next = state.candidates().get(nextIndex);
-        var crossPoolReason = next.crossPoolOverflow() ? GatewayUpstreamErrorClassifier.crossPoolReason(classification) : null;
+        var crossPoolReason = GatewayUpstreamErrorClassifier.nextOverflowReason(next, classification, previousReason);
         LOGGER.warn("gateway attempt failed before producing output, switching candidate, plane={}, fromPool={}, toPool={}, "
                         + "model={}, toModel={}, fromStage={}, toStage={}, crossPoolOverflow={}, attempt={}/{}, endpoint={}, reason={}, error={}",
                 state.plane().wireName(), attempt.pool(), next.pool(), attempt.modelId(), next.modelId(),

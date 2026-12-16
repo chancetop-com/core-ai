@@ -364,7 +364,8 @@ GatewayAttemptPlan plan(String requestedModel, GatewayEndpointType endpoint, Gat
 | `HTTP 429` | `QUOTA_OR_RATE_LIMIT` | 记 `(providerId, modelId)` 冷却 60s → 同池次选 Provider → **默认溢到官方池（同 `modelId`）** | 记 `(providerId, modelId)` 冷却 60s → 仅在官方池内切换次选 Provider / `fallbackModelIds`，**永不跨池** |
 | `HTTP 400 / 402 / 403` 且响应体命中可配置额度关键词（`insufficient_quota`、`credit balance`、`quota exceeded`、`billing hard limit`、余额不足、额度不足…） | `QUOTA_OR_RATE_LIMIT` | **同上**：按配额类错误处理，触发 EXTERNAL 换池溢出 | 官方池内切换，**永不跨池** |
 | `HTTP 401 / 403`（纯鉴权失败，未命中额度关键词） | `AUTH_ERROR` | **不换池**（配置/密钥错误换池无意义），直接失败 + 触发管理员告警 | **不换池**，直接失败 + 管理员告警 |
-| `HTTP 400 / 404 / 413 / 422`（纯请求非法，未命中额度关键词） | `CLIENT_ERROR` | **不换池**（换到哪都失败），原样返回 | **不换池**，原样返回 |
+| `HTTP 404` 且 JSON 中的 `error.code` 为 `ModelNotOpen` | `MODEL_NOT_OPEN` | 仅在尚未输出时尝试同一池内、同一 `modelId` 的其他供应商，不触发冷却或跨池溢出 | 同样限制，即使配置了多个主池也只尝试当前池 |
+| 其他 `HTTP 404`，或 `HTTP 400 / 413 / 422`（未命中额度关键词） | `CLIENT_ERROR` | 原样返回，不切换 | 原样返回，不切换 |
 | `HTTP 5xx` / 连接重置 / DNS / TLS / 读写超时 | `OUTAGE` | 记冷却 60s → 同池内重试/切换；**跨池仅在 `overflowTrigger = QUOTA_AND_OUTAGE` 时启用**（默认仅配额类溢出，可按需开启含 outage） | 官方池内切换，**永不跨池** |
 | 流已开始（已向调用方发送首个事件/chunk） | `MID_STREAM` | **不重试、不换池**，按原协议报错结束 | **不重试、不换池** |
 

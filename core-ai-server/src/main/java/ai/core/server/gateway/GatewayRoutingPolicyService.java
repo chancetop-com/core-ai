@@ -220,7 +220,7 @@ public class GatewayRoutingPolicyService {
 
         if (GatewayRoutingConstants.PLANE_AGENT.equals(plane)) {
             if (Boolean.TRUE.equals(rule.overflowEnabled) || !rule.overflowPools.isEmpty()) {
-                throw new BadRequestException("agent plane is fixed to the official pool and never overflows across pools");
+                throw new BadRequestException("agent plane only supports primary pools, disable overflow and clear overflowPools");
             }
         } else if (Boolean.TRUE.equals(rule.overflowEnabled) && rule.overflowPools.isEmpty()) {
             throw new BadRequestException("external plane requires non-empty overflowPools when overflowEnabled is true");

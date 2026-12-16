@@ -40,6 +40,7 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -859,6 +860,72 @@ class GatewayLLMProviderTest {
 
         assertThrows(RuntimeException.class, () -> agentGateway.completion(request("claude-sonnet")));
         assertTrue(agentGateway.upstream(coding.id).calledModels.isEmpty());
+    }
+
+    @Test
+    void agentRetriesModelNotOpenOnAnotherProviderInTheSamePool() {
+        var gateway = agentWithTwoPrimaryPools();
+        gateway.upstream("coding-1").fail("first-sonnet", modelNotOpen());
+        gateway.upstream("coding-2").reply("second-sonnet", "from second");
+        var request = request("claude-sonnet");
+
+        var response = gateway.completion(request);
+
+        assertEquals("from second", response.choices.getFirst().message.content);
+        assertEquals("claude-sonnet", request.model);
+        assertEquals(List.of("first-sonnet"), gateway.upstream("coding-1").calledModels);
+        assertEquals(List.of("second-sonnet"), gateway.upstream("coding-2").calledModels);
+        assertTrue(gateway.upstream("official-1").calledModels.isEmpty());
+    }
+
+    @Test
+    void agentDoesNotTryAnotherPrimaryPoolOrFallbackModelOnModelNotOpen() {
+        var gateway = agentWithTwoPrimaryPools();
+        gateway.upstream("coding-1").fail("first-sonnet", modelNotOpen());
+        var lastError = modelNotOpen();
+        gateway.upstream("coding-2").fail("second-sonnet", lastError);
+
+        var error = assertThrows(HTTPClientException.class, () -> gateway.completion(request("claude-sonnet")));
+
+        assertSame(lastError, error);
+        assertEquals(List.of("first-sonnet"), gateway.upstream("coding-1").calledModels);
+        assertEquals(List.of("second-sonnet"), gateway.upstream("coding-2").calledModels);
+        assertTrue(gateway.upstream("official-1").calledModels.isEmpty());
+        assertTrue(gateway.upstream("coding-3").calledModels.isEmpty());
+    }
+
+    @Test
+    void agentDoesNotRetryModelNotOpenAfterOutput() {
+        var gateway = agentWithTwoPrimaryPools();
+        var failure = modelNotOpen();
+        gateway.upstream("coding-1").emitThenFail("first-sonnet", "partial", failure);
+
+        var error = assertThrows(HTTPClientException.class, () -> gateway.completion(request("claude-sonnet")));
+
+        assertSame(failure, error);
+        assertTrue(gateway.upstream("coding-2").calledModels.isEmpty());
+        assertTrue(gateway.upstream("official-1").calledModels.isEmpty());
+    }
+
+    private ScriptedGateway agentWithTwoPrimaryPools() {
+        var first = pooledProvider("coding-1", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "first-sonnet"));
+        var second = pooledProvider("coding-2", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "second-sonnet"));
+        var other = pooledProvider("coding-3", "coding", GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var official = pooledProvider("official-1", "official", GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var canonical = model("claude-sonnet", official.id, "official-sonnet");
+        canonical.fallbackModelIds = List.of("other-model");
+        var policy = enabledPolicy(GatewayRoutingConstants.MISSING_MODEL_STRICT,
+                GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_ONLY, true);
+        GatewayAttemptPlanner.findRule(policy, GatewayTrafficPlane.AGENT).primaryPools = List.of("coding", "official");
+        return scriptedGatewayWithPolicy(List.of(first, second, other, official),
+                List.of(canonical, model("other-model", other.id, "other-upstream")), policy, null);
+    }
+
+    private HTTPClientException modelNotOpen() {
+        return new HTTPClientException("invalid sse response, statusCode=404, content-type=application/json; charset=utf-8, "
+                + "body={\"error\":{\"code\":\"ModelNotOpen\"}}", "HTTP_REQUEST_FAILED");
     }
 
     @Test

@@ -50,13 +50,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @SuppressFBWarnings("RFI_SET_ACCESSIBLE")
 class GatewayProxyTrafficRoutingTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final String MODEL_NOT_OPEN = "{\"error\":{\"code\":\"ModelNotOpen\"}}";
 
     private static byte[] json(Object value) {
         try {
@@ -131,6 +134,88 @@ class GatewayProxyTrafficRoutingTest {
         var second = service.proxyChatCompletions(chatBody("claude-sonnet", false), "user-1", null, null);
         assertEquals(HTTPStatus.OK, second.status());
         assertEquals(List.of("coding-1", "official-1", "official-1"), service.calledProviderIds);
+    }
+
+    @Test
+    void nonStreamingModelNotOpenRetriesTheSameModelInTheSamePool() throws Exception {
+        var service = serviceWithTwoCodingProviders();
+        service.enqueueHttp("coding-1", httpResponse(404, Map.of(), MODEL_NOT_OPEN));
+        service.enqueueHttp("coding-2", httpResponse(200, Map.of(), "{\"id\":\"chatcmpl-second\"}"));
+
+        var response = service.proxyChatCompletions(chatBody("claude-sonnet", false), "user-1", null, null);
+
+        assertEquals(HTTPStatus.OK, response.status());
+        assertEquals("chatcmpl-second", responseBody(response).get("id"));
+        assertEquals(List.of("coding-1", "coding-2"), service.calledProviderIds);
+        assertEquals("second-sonnet", MAPPER.readValue(service.capturedRequests.getLast().body, GatewaySupport.MAP_TYPE).get("model"));
+        assertFalse(service.modelFailover.isQuotaCooledDown("coding-1", "claude-sonnet"));
+    }
+
+    @Test
+    void nonStreamingModelNotOpenPreservesTheLast404WithoutOverflow() throws Exception {
+        var service = serviceWithTwoCodingProviders();
+        var lastBody = "{\"error\":{\"code\":\"ModelNotOpen\",\"message\":\"second provider\"}}";
+        service.enqueueHttp("coding-1", httpResponse(404, Map.of(), MODEL_NOT_OPEN));
+        service.enqueueHttp("coding-2", httpResponse(404, Map.of(), lastBody));
+
+        var response = service.proxyChatCompletions(chatBody("claude-sonnet", false), "user-1", null, null);
+
+        assertEquals(HTTPStatus.NOT_FOUND, response.status());
+        assertEquals(lastBody, responseText(response));
+        assertEquals(List.of("coding-1", "coding-2"), service.calledProviderIds);
+    }
+
+    @Test
+    void modelNotOpenWithinAnOverflowPoolKeepsTheOriginalQuotaReason() {
+        var coding = pooledProvider("coding", "openai", "https://coding.example.com/v1",
+                GatewayRoutingConstants.POOL_CODING, GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS, Map.of("flash", "coding-flash"));
+        var first = pooledProvider("official-1", "openai", "https://first.example.com/v1",
+                GatewayRoutingConstants.POOL_OFFICIAL, GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var second = pooledProvider("official-2", "openai", "https://second.example.com/v1",
+                GatewayRoutingConstants.POOL_OFFICIAL, GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var models = List.of(model("flash", first.id, "flash-1", List.of("chat.completions"), 100L),
+                model("flash", second.id, "flash-2", List.of("chat.completions"), 100L));
+        var policy = GatewayRoutingPolicyService.defaultPolicyConfig();
+        policy.enabled = Boolean.TRUE;
+        var service = scriptedService(List.of(coding, first, second), models, policy);
+        var alerts = mock(GatewayTrafficAlertService.class);
+        service.configureTrafficAlerts(alerts);
+        service.enqueueHttp(coding.id, httpResponse(429, Map.of(), "{}"));
+        service.enqueueHttp(first.id, httpResponse(404, Map.of(), MODEL_NOT_OPEN));
+        service.enqueueHttp(second.id, httpResponse(200, Map.of(), "{}"));
+
+        var response = service.proxyChatCompletions(chatBody("flash", false), "user-1", null, null);
+
+        assertEquals(HTTPStatus.OK, response.status());
+        assertEquals(List.of(coding.id, first.id, second.id), service.calledProviderIds);
+        verify(alerts).onOverflowServed(eq(GatewayTrafficPlane.EXTERNAL), any(), eq(GatewayRoutingConstants.FALLBACK_REASON_QUOTA_429));
+    }
+
+    @Test
+    void streamingModelNotOpenRetriesOnlyBeforeTheFirstEvent() {
+        var failure = new HTTPClientException("invalid sse response, statusCode=404, content-type=application/json; charset=utf-8, "
+                + "body=" + MODEL_NOT_OPEN, "HTTP_REQUEST_FAILED");
+        var service = serviceWithTwoCodingProviders();
+        service.enqueueSseFailure("coding-1", failure);
+        service.enqueueSseEvents("coding-2", List.of(
+                new EventSource.Event(null, null, "{\"choices\":[{\"delta\":{\"content\":\"from second\"}}]}"),
+                new EventSource.Event(null, null, "[DONE]")));
+        var events = new CopyOnWriteArrayList<String>();
+
+        service.streamToChannel(chatBody("claude-sonnet", true), GatewayEndpointType.CHAT_COMPLETIONS,
+                mockChannel(events), "user-1", null, null);
+
+        assertEquals(List.of("coding-1", "coding-2"), service.calledProviderIds);
+        assertTrue(events.stream().anyMatch(event -> event.contains("from second")));
+
+        var midStream = serviceWithTwoCodingProviders();
+        midStream.enqueueSseSource("coding-1", emitThenFailSource(
+                new EventSource.Event(null, null, "{\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}"), failure));
+        var partial = new CopyOnWriteArrayList<String>();
+        assertThrows(HTTPClientException.class, () -> midStream.streamToChannel(chatBody("claude-sonnet", true),
+                GatewayEndpointType.CHAT_COMPLETIONS, mockChannel(partial), "user-1", null, null));
+        assertEquals(List.of("coding-1"), midStream.calledProviderIds);
+        assertEquals(1, partial.size());
     }
 
     @Test
@@ -596,6 +681,21 @@ class GatewayProxyTrafficRoutingTest {
         var blocked = proxyService.proxyChatCompletions(chatBody("claude-sonnet", false), "user-1", null, null);
         assertEquals(HTTPStatus.TOO_MANY_REQUESTS, blocked.status());
         assertEquals(List.of("official-1", "coding-1"), proxyService.calledProviderIds);
+    }
+
+    private ScriptedProxyService serviceWithTwoCodingProviders() {
+        var first = pooledProvider("coding-1", "openai", "https://first.example.com/v1",
+                GatewayRoutingConstants.POOL_CODING, GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "first-sonnet"));
+        var second = pooledProvider("coding-2", "openai", "https://second.example.com/v1",
+                GatewayRoutingConstants.POOL_CODING, GatewayRoutingConstants.MODEL_MANAGEMENT_BINDINGS,
+                Map.of("claude-sonnet", "second-sonnet"));
+        var official = pooledProvider("official-1", "openai", "https://official.example.com/v1",
+                GatewayRoutingConstants.POOL_OFFICIAL, GatewayRoutingConstants.MODEL_MANAGEMENT_EXPLICIT_ROWS, null);
+        var canonical = model("claude-sonnet", official.id, "official-sonnet", List.of("chat.completions"), 100L);
+        var enabledPolicy = policy(true, true, GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_AND_OUTAGE,
+                GatewayRoutingConstants.MISSING_MODEL_STRICT, 3, 2);
+        return scriptedService(List.of(first, second, official), List.of(canonical), enabledPolicy);
     }
 
     private ScriptedProxyService scriptedService(List<GatewayProviderConfig> providers, List<GatewayModelConfig> models,

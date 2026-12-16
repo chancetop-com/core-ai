@@ -3,6 +3,8 @@ package ai.core.server.gateway;
 import ai.core.agent.CancellationException;
 import ai.core.api.server.gateway.GatewayRoutingConstants;
 import ai.core.llm.providers.LLMStreamException;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import core.framework.http.HTTPClientException;
 import core.framework.http.HTTPResponse;
 
@@ -49,6 +51,7 @@ final class GatewayUpstreamErrorClassifier {
         var bodyText = response.body == null || response.body.length == 0
                 ? ""
                 : new String(response.body, StandardCharsets.UTF_8);
+        if (statusCode == 404) return classifyNotFound(bodyText, retryAfter);
         var normalized = normalizedKeywords(quotaKeywords);
         var keywordMatched = matchesQuotaKeyword(bodyText, normalized);
         var balanceKeywordMatched = matchesTerminalBalanceKeyword(bodyText, normalized);
@@ -84,12 +87,42 @@ final class GatewayUpstreamErrorClassifier {
             }
         }
         if (statusCode != null) {
+            if (statusCode == 404) return classifyNotFound(notFoundBody(error), null);
             return classifyStatus(statusCode, keywordMatched, balanceKeywordMatched, null);
         }
         if (keywordMatched) {
             return new Classification(Category.QUOTA_OR_RATE_LIMIT, null, true, balanceKeywordMatched, null);
         }
         return classifyTransportFailure(error);
+    }
+
+    private static String notFoundBody(Throwable error) {
+        for (var cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HTTPClientException) {
+                var message = cause.getMessage();
+                if (message == null || !message.startsWith("invalid sse response, statusCode=404,")) return null;
+                var start = message.indexOf(", body=");
+                return start < 0 ? null : message.substring(start + ", body=".length());
+            }
+        }
+        return null;
+    }
+
+    private static Classification classifyNotFound(String body, String retryAfter) {
+        var category = isModelNotOpen(body) ? Category.MODEL_NOT_OPEN : Category.CLIENT_ERROR;
+        return new Classification(category, 404, false, false, retryAfter);
+    }
+
+    private static boolean isModelNotOpen(String body) {
+        if (!hasText(body)) return false;
+        try {
+            var root = GatewayJson.MAPPER.reader()
+                    .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                    .readTree(body);
+            return "ModelNotOpen".equals(root.path("error").path("code").textValue());
+        } catch (JsonProcessingException ignored) {
+            return false;
+        }
     }
 
     private static Classification classifyTransportFailure(Throwable error) {
@@ -135,6 +168,9 @@ final class GatewayUpstreamErrorClassifier {
     static boolean canAdvanceTo(PlannedAttempt current, PlannedAttempt next, Classification classification,
                                 String overflowTrigger, GatewayTrafficPlane plane) {
         if (classification == null) return false;
+        if (classification.category() == Category.MODEL_NOT_OPEN) {
+            return sameModelOnAnotherProvider(current, next);
+        }
         var isQuota = classification.isQuota();
         var isOutage = classification.isOutage();
         if (!isQuota && !isOutage) return false;
@@ -147,6 +183,15 @@ final class GatewayUpstreamErrorClassifier {
         return isQuota;
     }
 
+    private static boolean sameModelOnAnotherProvider(PlannedAttempt current, PlannedAttempt next) {
+        var from = GatewayModelFailover.providerKey(current.provider());
+        var to = GatewayModelFailover.providerKey(next.provider());
+        return hasText(current.pool()) && current.pool().equals(next.pool())
+                && hasText(current.modelId()) && current.modelId().equals(next.modelId())
+                && current.crossPoolOverflow() == next.crossPoolOverflow()
+                && hasText(from) && hasText(to) && !from.equals(to);
+    }
+
     static int nextEligibleAttemptIndex(List<PlannedAttempt> candidates, int currentIndex,
                                         Classification classification, String overflowTrigger,
                                         GatewayTrafficPlane plane) {
@@ -157,6 +202,11 @@ final class GatewayUpstreamErrorClassifier {
             }
         }
         return -1;
+    }
+
+    static String nextOverflowReason(PlannedAttempt next, Classification failure, String previousReason) {
+        if (!next.crossPoolOverflow()) return null;
+        return failure.category() == Category.MODEL_NOT_OPEN ? previousReason : crossPoolReason(failure);
     }
 
     /**
@@ -261,6 +311,7 @@ final class GatewayUpstreamErrorClassifier {
         SUCCESS,
         QUOTA_OR_RATE_LIMIT,
         AUTH_ERROR,
+        MODEL_NOT_OPEN,
         CLIENT_ERROR,
         OUTAGE,
         CANCELLED

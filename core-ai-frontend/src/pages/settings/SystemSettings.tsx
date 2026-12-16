@@ -393,8 +393,8 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
             <div className="p-5 border-b" style={{ borderColor: 'var(--color-border)' }}>
               <h2 className="font-semibold">Default LLM Model</h2>
               <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                The default text model used by agents when no model is specified in the agent definition.
-                Wins over the gateway default model; falls back to gateway routing and then to agent.properties when empty.
+                Agents use this model unless they specify their own. Gateway chooses the provider for each request.
+                Select Default to use the Gateway default model, with agent.properties as a fallback.
               </p>
             </div>
             <div className="p-5 space-y-5">
@@ -480,7 +480,7 @@ function SystemSettingsContent({ canManageSystem, canManageSnapshots }: { canMan
               <h2 className="font-semibold">Default Media &amp; Tool Models</h2>
               <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
                 Default models used by caption_image, summarize_pdf, image generation, video generation and video understanding
-                when no model is specified on the agent. Leave empty to fall back to gateway routing.
+                when no model is specified on the agent. Gateway chooses the provider. Leave empty to fall back to Gateway routing.
               </p>
             </div>
             <div className="p-5 space-y-5">
@@ -1020,6 +1020,23 @@ function SnapshotStatus({ label, active, activeText, inactiveText }: {
   );
 }
 
+function modelOptions(models: GatewayModel[]) {
+  const groups = new Map<string, { providerIds: Set<string>; displayName?: string }>();
+  for (const { modelId, providerId, displayName } of models) {
+    if (!modelId) continue;
+    const group = groups.get(modelId) ?? { providerIds: new Set<string>(), displayName };
+    if (providerId) group.providerIds.add(providerId);
+    if (group.displayName !== displayName) group.displayName = undefined;
+    groups.set(modelId, group);
+  }
+
+  return Array.from(groups, ([value, { providerIds, displayName }]) => {
+    if (providerIds.size > 1) return { value, label: `${value} (${providerIds.size} configured providers)` };
+    if (!displayName || displayName === value) return { value, label: value };
+    return { value, label: providerIds.size === 0 ? displayName : `${displayName} (${value})` };
+  });
+}
+
 function ModelSelect({ value, models, defaultModel, onChange }: {
   value: string;
   models: GatewayModel[];
@@ -1040,13 +1057,10 @@ function ModelSelect({ value, models, defaultModel, onChange }: {
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [open]);
 
-  const options = [
+  const options = useMemo(() => [
     { value: '', label: `Default (${defaultModel || 'not configured'})` },
-    ...models.map(model => ({
-      value: model.modelId,
-      label: `${model.displayName || model.modelId}${model.providerName ? ` · ${model.providerName}` : ''}`,
-    })),
-  ];
+    ...modelOptions(models),
+  ], [models, defaultModel]);
 
   // the stored model may be missing from the options because it was disabled on the gateway page;
   // keep naming it instead of showing an empty selection, and the value is saved back unchanged

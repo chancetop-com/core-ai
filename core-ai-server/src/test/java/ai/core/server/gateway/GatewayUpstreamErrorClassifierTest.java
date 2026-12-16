@@ -100,6 +100,55 @@ class GatewayUpstreamErrorClassifierTest {
     }
 
     @Test
+    void modelNotOpenOnlyAdvancesToAnotherProviderForTheSameModelInTheSamePool() {
+        var body = "{\"error\": {\"message\": \"not activated\", \"code\": \"ModelNotOpen\"}}";
+        var failure = GatewayUpstreamErrorClassifier.classify(httpResponse(404, Map.of(), body), DEFAULT_KEYWORDS);
+        var stream = new HTTPClientException("invalid sse response, statusCode=404, content-type=application/json; charset=utf-8, body=" + body,
+                "HTTP_REQUEST_FAILED");
+        assertEquals(failure, GatewayUpstreamErrorClassifier.classify(new RuntimeException("wrapped", stream), DEFAULT_KEYWORDS));
+        assertFalse(failure.shouldRecordCooldown());
+        assertFalse(failure.terminalQuotaExhaustion());
+        assertNull(GatewayUpstreamErrorClassifier.crossPoolReason(failure));
+        assertFalse(GatewayUpstreamErrorClassifier.retryableLegacy(stream));
+
+        var first = attempt("coding-1", "coding", false, AttemptStage.PRIMARY_POOL);
+        var other = attempt("coding-2", "coding", false, AttemptStage.PRIMARY_POOL);
+        var fallback = new PlannedAttempt(other.provider(), "other-model", "upstream", null, "coding", false, AttemptStage.IN_POOL_FALLBACK_MODEL);
+        var secondPool = attempt("official-1", "official", false, AttemptStage.PRIMARY_POOL);
+        var overflow = attempt("official-2", "official", true, AttemptStage.CROSS_POOL_OVERFLOW);
+        var trigger = GatewayRoutingConstants.OVERFLOW_TRIGGER_QUOTA_AND_OUTAGE;
+        for (var plane : GatewayTrafficPlane.values()) {
+            var candidates = List.of(first, first, fallback, secondPool, overflow, other);
+            assertEquals(5, GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(candidates, 0, failure, trigger, plane));
+            assertEquals(-1, GatewayUpstreamErrorClassifier.nextEligibleAttemptIndex(candidates.subList(0, 5), 0, failure, trigger, plane));
+        }
+    }
+
+    @Test
+    void requiresAnExactStructuredModelNotOpenCodeOn404() {
+        assertEquals(GatewayUpstreamErrorClassifier.Category.CLIENT_ERROR,
+                GatewayUpstreamErrorClassifier.classify(statusError(404), DEFAULT_KEYWORDS).category());
+        for (var body : List.of("", "ModelNotOpen", "{\"code\":\"ModelNotOpen\"}",
+                "{\"error\":{\"message\":\"ModelNotOpen\"}}", "{\"error\":{\"code\":\"ModelNotOpenYet\"}}",
+                "{\"error\":{\"code\":\"Other\",\"code\":\"ModelNotOpen\"}}",
+                "{\"error\":{\"code\":\"ModelNotOpen\"}", "{\"error\":{\"code\":\"ModelNotOpen\"}} trailing")) {
+            var response = httpResponse(404, Map.of(), body);
+            var stream = new HTTPClientException("invalid sse response, statusCode=404, body=" + body, "HTTP_REQUEST_FAILED");
+            assertEquals(GatewayUpstreamErrorClassifier.Category.CLIENT_ERROR,
+                    GatewayUpstreamErrorClassifier.classify(response, DEFAULT_KEYWORDS).category(), body);
+            assertEquals(GatewayUpstreamErrorClassifier.Category.CLIENT_ERROR,
+                    GatewayUpstreamErrorClassifier.classify(stream, DEFAULT_KEYWORDS).category(), body);
+        }
+        var body = "{\"error\":{\"code\":\"ModelNotOpen\"}}";
+        assertEquals(GatewayUpstreamErrorClassifier.Category.CLIENT_ERROR,
+                GatewayUpstreamErrorClassifier.classify(httpResponse(400, Map.of(), body), DEFAULT_KEYWORDS).category());
+        assertEquals(GatewayUpstreamErrorClassifier.Category.AUTH_ERROR,
+                GatewayUpstreamErrorClassifier.classify(httpResponse(403, Map.of(), body), DEFAULT_KEYWORDS).category());
+        assertEquals(GatewayUpstreamErrorClassifier.Category.CLIENT_ERROR,
+                GatewayUpstreamErrorClassifier.classify(new RuntimeException("statusCode=404, body=" + body), DEFAULT_KEYWORDS).category());
+    }
+
+    @Test
     void enforcesAdvanceRulesAcrossPoolsPlanesAndTriggers() {
         var primary = attempt("coding-1", "coding", false, AttemptStage.PRIMARY_POOL);
         var inPoolSecond = attempt("coding-2", "coding", false, AttemptStage.PRIMARY_POOL);

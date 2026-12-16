@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AuthContext } from '../../api/auth';
-import { api, type SystemSettings as SystemSettingsData } from '../../api/client';
+import { api, type GatewayModel, type SystemSettings as SystemSettingsData } from '../../api/client';
 import SystemSettings from './SystemSettings';
 
 function renderSettings() {
@@ -14,10 +14,10 @@ function renderSettings() {
   );
 }
 
-function mockLoad(settings: SystemSettingsData) {
+function mockLoad(settings: SystemSettingsData, models: GatewayModel[] = []) {
   vi.spyOn(api.sandboxSnapshotSettings, 'get').mockResolvedValue({ retention_days: 14 });
   vi.spyOn(api.systemSettings, 'get').mockResolvedValue(settings);
-  vi.spyOn(api.gateway, 'listModels').mockResolvedValue({ models: [] });
+  vi.spyOn(api.gateway, 'listModels').mockResolvedValue({ models });
 }
 
 async function openTab(name: string) {
@@ -52,6 +52,66 @@ describe('SystemSettings sub-tabs', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Desktop' }));
     expect(screen.getByText('Desktop direct conversations')).toBeTruthy();
+  });
+});
+
+describe('SystemSettings model selection', () => {
+  const models: GatewayModel[] = [
+    { id: 'm1', modelId: 'deepseek-flash', providerId: 'p1', providerName: 'honmaas', upstreamModel: 'flash-1', displayName: 'Honmaas Flash', supportsVision: false },
+    { id: 'm2', modelId: 'deepseek-flash', providerId: 'p2', providerName: 'ark-volces', upstreamModel: 'flash-2', supportsVision: true },
+    { id: 'm3', modelId: 'deepseek-flash', providerId: 'p3', providerName: 'deepseek', upstreamModel: 'flash-3', endpointTypes: ['responses'] },
+  ];
+
+  it('offers each model ID once, counts distinct providers and saves the ID', async () => {
+    mockLoad({}, [
+      ...models,
+      { ...models[1], id: 'm4', providerName: 'Ark', upstreamModel: 'another-alias' },
+      { ...models[1], id: 'm5', providerId: 'p4', enabled: false },
+      { ...models[1], id: 'm6', modelId: 'alpha', displayName: 'Alpha Chat' },
+    ]);
+    const update = vi.spyOn(api.systemSettings, 'update').mockResolvedValue({ llm_model: 'deepseek-flash' });
+
+    renderSettings();
+    const textModel = await screen.findByLabelText('Text model');
+    await userEvent.click(textModel);
+    const options = screen.getAllByRole('button', { name: /^(deepseek|honmaas|alpha)/i });
+    expect(options.map(option => option.textContent)).toEqual(['deepseek-flash (3 configured providers)', 'Alpha Chat (alpha)']);
+    await userEvent.click(options[0]);
+    expect(textModel.textContent).toBe('deepseek-flash (3 configured providers)');
+    await userEvent.click(screen.getByRole('button', { name: /save settings/i }));
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ llm_model: 'deepseek-flash' }));
+  });
+
+  it('groups only the providers eligible for each extraction and media field', async () => {
+    mockLoad({ has_azure_speech_key: true, azure_speech_region: 'eastus' }, [
+      ...models,
+      { ...models[1], id: 'm4', providerId: 'p4', endpointTypes: ['audio.speech'] },
+    ]);
+
+    renderSettings();
+    await userEvent.click(await screen.findByLabelText(/^Extraction model/));
+    expect(screen.getByRole('button', { name: 'deepseek-flash (3 configured providers)' })).toBeTruthy();
+    await openTab('Media & Tools');
+    await userEvent.click(screen.getByLabelText('Caption image model'));
+    expect(screen.getByRole('button', { name: 'deepseek-flash (2 configured providers)' })).toBeTruthy();
+    await userEvent.click(screen.getByLabelText(/^Text to speech model/));
+    expect(screen.getByRole('button', { name: 'deepseek-flash' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Azure Speech' })).toBeTruthy();
+  });
+
+  it('keeps a disabled stored ID and saves the default selection as null', async () => {
+    mockLoad({ memory_extraction_model: 'legacy', default_llm_model: 'fallback' }, [
+      { ...models[0], modelId: 'legacy', enabled: false },
+    ]);
+    const update = vi.spyOn(api.systemSettings, 'update').mockResolvedValue({});
+
+    renderSettings();
+    expect((await screen.findByLabelText(/^Extraction model/)).textContent).toBe('legacy (disabled)');
+    expect(screen.getByLabelText('Text model').textContent).toBe('Default (fallback)');
+    await userEvent.click(screen.getByRole('button', { name: /save settings/i }));
+
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ memory_extraction_model: 'legacy', llm_model: null }));
   });
 });
 

@@ -95,14 +95,14 @@ class GatewayRoutingPolicyServiceTest {
         agentWithOverflow.overflowEnabled = Boolean.TRUE;
         enabledOverflow.planes = List.of(externalRule(), agentWithOverflow);
         var error1 = assertThrows(BadRequestException.class, () -> service.save(enabledOverflow));
-        assertTrue(error1.getMessage().contains("agent plane is fixed to the official pool"));
+        assertTrue(error1.getMessage().contains("agent plane only supports primary pools"));
 
         var poolsOnly = validPolicy(false);
         var agentWithPools = agentRule();
         agentWithPools.overflowPools = List.of("coding");
         poolsOnly.planes = List.of(externalRule(), agentWithPools);
         var error2 = assertThrows(BadRequestException.class, () -> service.save(poolsOnly));
-        assertTrue(error2.getMessage().contains("agent plane is fixed to the official pool"));
+        assertTrue(error2.getMessage().contains("agent plane only supports primary pools"));
     }
 
     @Test
