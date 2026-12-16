@@ -3,6 +3,7 @@ package ai.core.api.server.evaluation.response;
 import core.framework.api.json.Property;
 
 import java.time.ZonedDateTime;
+import java.util.List;
 
 /**
  * @author stephen
@@ -67,4 +68,19 @@ public class TrialDetailView {
 
     @Property(name = "artifacts_json")
     public String artifactsJson;
+
+    @Property(name = "turn_count")
+    public Integer turnCount;
+
+    @Property(name = "completed_user_turns")
+    public Integer completedUserTurns;
+
+    @Property(name = "conversation_stop_reason")
+    public String conversationStopReason;
+
+    @Property(name = "simulator_usage_json")
+    public String simulatorUsageJson;
+
+    @Property(name = "turns")
+    public List<EvalTrialTurnView> turns;
 }

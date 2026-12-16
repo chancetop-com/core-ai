@@ -76,10 +76,11 @@ class EvalAgentRunGatewayTest {
     @Test
     void mergeVariablesStripsInternalKeysAndInjectsClock() {
         var merged = gateway.mergeVariables(
-            Map.of("city", "Seattle", "__evaluation_clock", "spoofed", "__other", "bad"),
-            "2026-06-01T12:00:00Z");
+            Map.of("city", "Seattle", "__evaluation_clock", "spoofed", "__eval_conversation_history", "spoofed", "__other", "bad"),
+            "2026-06-01T12:00:00Z", null, "[{\"role\":\"user\",\"content\":\"hi\"}]");
         assertEquals("Seattle", merged.get("city"));
         assertEquals("2026-06-01T12:00:00Z", merged.get(SystemVariables.EVALUATION_CLOCK_KEY));
+        assertEquals("[{\"role\":\"user\",\"content\":\"hi\"}]", merged.get(EvalConversationHistory.HISTORY_VARIABLE));
         assertFalse(merged.containsKey("__other"));
     }
 

@@ -105,7 +105,8 @@ public class EvalRegradeService {
         var specDraft = new EvalSpecDraft(sourceBody.datasetRevisionId, graderSuiteId, sourceBody.profile,
             sourceBody.repetitions, sourceBody.agentConcurrency, sourceBody.trialDeadlineSeconds,
             sourceBody.trialMaxTurns, sourceBody.runDeadlineSeconds, sourceBody.split,
-            sourceBody.caseIds, sourceBody.defaultEvaluationClock);
+            sourceBody.caseIds, sourceBody.defaultEvaluationClock,
+            sourceBody.simulatorModel, sourceBody.simulatorTemperature);
         return specService.create(evaluation, specDraft, actorId);
     }
 
@@ -151,6 +152,8 @@ public class EvalRegradeService {
             trial.executionResult = source.executionResult;
             trial.actualOutput = source.actualOutput;
             trial.turnCount = source.turnCount;
+            trial.completedUserTurns = source.completedUserTurns;
+            trial.conversationStopReason = source.conversationStopReason;
             trial.traceJson = source.traceJson;
             trial.artifactsJson = source.artifactsJson;
             trial.usageJson = stripPriorJudgeUsage(source.usageJson);

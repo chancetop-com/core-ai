@@ -9,6 +9,9 @@ import ai.core.server.evaluation.domain.EvalSpecEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
 import ai.core.server.evaluation.domain.GraderSuiteEntity;
 import ai.core.server.evaluation.store.EvaluationStore;
+import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
+import ai.core.server.settings.SystemSettingsService;
 import ai.core.utils.JsonUtil;
 import core.framework.inject.Inject;
 
@@ -37,11 +40,16 @@ public class EvalSpecService {
     public static final int MAX_TRIAL_MAX_TURNS = 100;
     public static final int DEFAULT_RUN_DEADLINE_SECONDS = 6 * 3600;
     public static final int MAX_RUN_DEADLINE_SECONDS = 24 * 3600;
+    public static final double DEFAULT_SIMULATOR_TEMPERATURE = 0.3;
 
     @Inject
     EvaluationStore evaluationStore;
     @Inject
     EvalGraderSuiteService graderSuiteService;
+    @Inject
+    SystemSettingsService systemSettingsService;
+    @Inject
+    GatewayRoutingEngine gatewayRoutingEngine;
 
     public EvalSpecEntity create(EvaluationEntity evaluation, EvalSpecDraft draft, String actorId) {
         var dataset = resolveDataset(evaluation, draft.datasetId());
@@ -114,7 +122,67 @@ public class EvalSpecService {
         for (var evalCase : selected) caseIds.add(evalCase.caseId);
         caseIds.sort(String::compareTo);
         body.caseIds = caseIds;
+        applySimulatorConfig(body, selected, draft);
         return body;
+    }
+
+    private void applySimulatorConfig(EvalBodies.EvalSpecBody body, List<EvalCaseEntity> selected, EvalSpecDraft draft) {
+        boolean hasSimulated = containsSimulatedScenario(selected);
+        if (hasSimulated) {
+            body.simulatorModel = resolveSimulatorModel(draft.simulatorModel());
+            if (body.simulatorModel == null) {
+                throw new EvalValidationException("simulatorModel", "simulator model is required for SIMULATED_SCENARIO cases");
+            }
+            Double resolvedTemperature = draft.simulatorTemperature() == null
+                ? Double.valueOf(DEFAULT_SIMULATOR_TEMPERATURE) : draft.simulatorTemperature();
+            body.simulatorTemperature = validateSimulatorTemperature(resolvedTemperature);
+            return;
+        }
+        var explicitModel = blankToNull(draft.simulatorModel());
+        if (explicitModel != null) {
+            body.simulatorModel = explicitModel;
+        }
+        if (draft.simulatorTemperature() != null) {
+            body.simulatorTemperature = validateSimulatorTemperature(draft.simulatorTemperature());
+        }
+    }
+
+    private boolean containsSimulatedScenario(List<EvalCaseEntity> selected) {
+        for (var evalCase : selected) {
+            if (evalCase == null || evalCase.bodyJson == null || evalCase.bodyJson.isBlank()) continue;
+            var caseBody = JsonUtil.fromJson(EvalBodies.CaseBody.class, evalCase.bodyJson);
+            if (caseBody.input != null && EvalEnums.InputMode.SIMULATED_SCENARIO.name().equals(caseBody.input.mode)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String resolveSimulatorModel(String draftModel) {
+        var model = blankToNull(draftModel);
+        if (model == null && systemSettingsService != null) {
+            model = blankToNull(systemSettingsService.configuredLlmModel());
+        }
+        if (model == null && gatewayRoutingEngine != null) {
+            model = blankToNull(gatewayRoutingEngine.defaultChatModelId(GatewayTrafficPlane.AGENT));
+        }
+        if (model == null && systemSettingsService != null) {
+            model = blankToNull(systemSettingsService.llmModel());
+        }
+        return model;
+    }
+
+    private Double validateSimulatorTemperature(Double temperature) {
+        if (temperature == null || !Double.isFinite(temperature) || temperature < 0.0 || temperature > 1.0) {
+            throw new EvalValidationException("simulatorTemperature", "must be between 0.0 and 1.0");
+        }
+        return temperature;
+    }
+
+    private String blankToNull(String value) {
+        if (value == null) return null;
+        var trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String fingerprint(EvalBodies.EvalSpecBody body, DatasetRevisionEntity dataset, GraderSuiteEntity suite) {

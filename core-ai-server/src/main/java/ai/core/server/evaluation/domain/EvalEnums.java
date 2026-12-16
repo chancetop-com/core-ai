@@ -19,7 +19,7 @@ public final class EvalEnums {
     }
 
     public enum TrialStatus {
-        PENDING, LEASED, PREPARING, EXECUTING, EXECUTION_TERMINAL, GRADING, FINAL
+        PENDING, LEASED, PREPARING, EXECUTING, AWAITING_NEXT_TURN, EXECUTION_TERMINAL, GRADING, FINAL
     }
 
     public enum ExecutionResult {
@@ -70,5 +70,9 @@ public final class EvalEnums {
 
     public enum ComparisonGrade {
         STRICT, EXPLORATORY, INCOMPATIBLE
+    }
+
+    public enum InputMode {
+        SINGLE_TURN, SCRIPTED_TURNS, SIMULATED_SCENARIO
     }
 }

@@ -6,6 +6,7 @@ import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalGradingEntity;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.server.evaluation.domain.EvalTrialTurnEntity;
 import ai.core.server.util.JsonSanitizer;
 import ai.core.utils.JsonUtil;
 import core.framework.db.Database;
@@ -26,13 +27,8 @@ public class PgEvalRunStore implements EvalRunStore {
         + "failed_trials, unmeasured_trials, cancel_requested_by, cancel_requested_at, deadline_at, report_json::text AS report_json, "
         + "error, created_at, started_at, completed_at, data::text AS data FROM " + RUN_TABLE;
 
-    private static final String TRIAL_TABLE = "app.eval_trials";
-    private static final String TRIAL_SELECT = "SELECT id, run_id, case_id, case_hash, repetition_index, split, weight, status, "
-        + "execution_result, task_result, agent_run_id, owner, generation, lease_until, dispatch_token, actual_output, "
-        + "turn_count, active_grading_id, trace_json::text AS trace_json, artifacts_json::text AS artifacts_json, "
-        + "usage_json::text AS usage_json, simulator_usage_json::text AS simulator_usage_json, "
-        + "judge_usage_json::text AS judge_usage_json, grading_json::text AS grading_json, error, stop_requested_at, "
-        + "stop_confirmed_at, started_at, completed_at, created_at, data::text AS data FROM " + TRIAL_TABLE;
+    private static final String TRIAL_TABLE = PgEvalTrialHelper.TRIAL_TABLE;
+    private static final String TRIAL_SELECT = PgEvalTrialHelper.TRIAL_SELECT;
 
     private static final String GRADING_TABLE = "app.eval_gradings";
     private static final String GRADING_SELECT = "SELECT id, trial_id, grader_suite_id, output_hash, generation, status, "
@@ -211,12 +207,7 @@ public class PgEvalRunStore implements EvalRunStore {
 
     @Override
     public List<EvalTrialEntity> listActiveTrials(String runId) {
-        return database.select(TRIAL_SELECT + " WHERE run_id = ? AND status IN (?, ?, ?, ?, ?) ORDER BY created_at",
-                PgTrialRow.class, runId,
-                EvalEnums.TrialStatus.LEASED.name(), EvalEnums.TrialStatus.PREPARING.name(),
-                EvalEnums.TrialStatus.EXECUTING.name(), EvalEnums.TrialStatus.EXECUTION_TERMINAL.name(),
-                EvalEnums.TrialStatus.GRADING.name())
-            .stream().map(EvalRunRowMapper::toTrial).toList();
+        return PgEvalTrialHelper.listActiveTrials(database, runId);
     }
 
     @Override
@@ -231,11 +222,7 @@ public class PgEvalRunStore implements EvalRunStore {
 
     @Override
     public int countActiveTrials(String runId) {
-        return database.selectOne("SELECT count(*) AS total FROM " + TRIAL_TABLE + " WHERE run_id = ? "
-                + "AND status IN (?, ?, ?, ?, ?)", PgEvalCountRow.class, runId,
-            EvalEnums.TrialStatus.LEASED.name(), EvalEnums.TrialStatus.PREPARING.name(),
-            EvalEnums.TrialStatus.EXECUTING.name(), EvalEnums.TrialStatus.EXECUTION_TERMINAL.name(),
-            EvalEnums.TrialStatus.GRADING.name()).map(row -> row.total.intValue()).orElse(0);
+        return PgEvalTrialHelper.countActiveTrials(database, runId);
     }
 
     @Override
@@ -267,10 +254,13 @@ public class PgEvalRunStore implements EvalRunStore {
     @Override
     public boolean markTrialExecuting(String id, int generation, String agentRunId, String dispatchToken,
                                       ZonedDateTime startedAt, ZonedDateTime leaseUntil) {
-        return database.execute("UPDATE " + TRIAL_TABLE + " SET status = ?, agent_run_id = ?, dispatch_token = ?, "
-                + "started_at = COALESCE(started_at, ?), lease_until = ? WHERE id = ? AND generation = ? AND status <> ?",
-            EvalEnums.TrialStatus.EXECUTING.name(), agentRunId, dispatchToken, startedAt, leaseUntil, id, generation,
-            EvalEnums.TrialStatus.FINAL.name()) > 0;
+        return PgEvalTrialHelper.markTrialExecuting(database, id, generation,
+            new TrialExecutionStart(agentRunId, dispatchToken, startedAt, leaseUntil, null));
+    }
+
+    @Override
+    public boolean markTrialExecuting(String id, int generation, TrialExecutionStart start) {
+        return PgEvalTrialHelper.markTrialExecuting(database, id, generation, start);
     }
 
     @Override
@@ -292,6 +282,52 @@ public class PgEvalRunStore implements EvalRunStore {
     }
 
     @Override
+    public boolean recordTurnAndAwaitNext(EvalTrialTurnEntity turn, String trialId, int generation,
+                                          int completedUserTurns, ZonedDateTime leaseUntil) {
+        return PgEvalTrialHelper.recordTurnAndAwaitNext(database, turn, trialId, generation, completedUserTurns, leaseUntil);
+    }
+
+    @Override
+    public boolean claimNextTurn(String id, int generation, String owner, ZonedDateTime leaseUntil) {
+        return PgEvalTrialHelper.claimNextTurn(database, id, generation, owner, leaseUntil);
+    }
+
+    @Override
+    public boolean resetExpiredNextTurnLease(String id, int generation, ZonedDateTime leaseUntil) {
+        return PgEvalTrialHelper.resetExpiredNextTurnLease(database, id, generation, leaseUntil);
+    }
+
+    @Override
+    public boolean recoverPreparingToExecuting(String id, int generation, String agentRunId, ZonedDateTime leaseUntil) {
+        return PgEvalTrialHelper.recoverPreparingToExecuting(database, id, generation, agentRunId, leaseUntil);
+    }
+
+    @Override
+    public boolean markAwaitingNextTurnCancelled(String runId, ZonedDateTime completedAt) {
+        return PgEvalTrialHelper.markAwaitingNextTurnCancelled(database, runId, completedAt);
+    }
+
+    @Override
+    public boolean updateTrialSimulatorUsage(String id, int generation, String simulatorUsageJson) {
+        return PgEvalTrialHelper.updateTrialSimulatorUsage(database, id, generation, simulatorUsageJson);
+    }
+
+    @Override
+    public void upsertTrialTurn(EvalTrialTurnEntity turn) {
+        PgEvalTrialHelper.upsertTrialTurn(database, turn);
+    }
+
+    @Override
+    public List<EvalTrialTurnEntity> listTrialTurns(String trialId) {
+        return PgEvalTrialHelper.listTrialTurns(database, trialId);
+    }
+
+    @Override
+    public Optional<EvalTrialTurnEntity> getTrialTurn(String trialId, int turnIndex) {
+        return PgEvalTrialHelper.getTrialTurn(database, trialId, turnIndex);
+    }
+
+    @Override
     public boolean claimTrialForGrading(String id, int generation, String owner, ZonedDateTime leaseUntil) {
         return PgEvalTrialHelper.claimTrialForGrading(database, id, generation, owner, leaseUntil);
     }
@@ -303,18 +339,7 @@ public class PgEvalRunStore implements EvalRunStore {
 
     @Override
     public boolean completeTrial(EvalTrialEntity trial) {
-        return database.execute("UPDATE " + TRIAL_TABLE + " SET status = ?, execution_result = ?, task_result = ?, "
-                + "agent_run_id = ?, actual_output = ?, turn_count = ?, active_grading_id = ?, trace_json = ?::jsonb, "
-                + "artifacts_json = ?::jsonb, usage_json = ?::jsonb, simulator_usage_json = ?::jsonb, "
-                + "judge_usage_json = ?::jsonb, grading_json = ?::jsonb, error = ?, stop_requested_at = ?, "
-                + "stop_confirmed_at = ?, completed_at = ? WHERE id = ? AND generation = ? AND status <> ?",
-            EvalEnums.TrialStatus.FINAL.name(), EvalRunRowMapper.enumName(trial.executionResult),
-            EvalRunRowMapper.enumName(trial.taskResult), trial.agentRunId, trial.actualOutput, trial.turnCount,
-            trial.activeGradingId, EvalRunRowMapper.jsonOrNull(trial.traceJson),
-            EvalRunRowMapper.jsonOrNull(trial.artifactsJson), EvalRunRowMapper.jsonOrNull(trial.usageJson),
-            EvalRunRowMapper.jsonOrNull(trial.simulatorUsageJson), EvalRunRowMapper.jsonOrNull(trial.judgeUsageJson),
-            EvalRunRowMapper.jsonOrNull(trial.gradingJson), trial.error, trial.stopRequestedAt, trial.stopConfirmedAt,
-            trial.completedAt, trial.id, trial.generation, EvalEnums.TrialStatus.FINAL.name()) > 0;
+        return PgEvalTrialHelper.completeTrial(database, trial);
     }
 
     @Override

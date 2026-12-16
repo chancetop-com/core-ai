@@ -222,6 +222,10 @@ public class EvalComparator {
         if (!baseline.trialDeadlineSeconds.equals(candidate.trialDeadlineSeconds)) differences.add("trial deadline changed");
         if (!baseline.trialMaxTurns.equals(candidate.trialMaxTurns)) differences.add("trial max turns changed");
         if (!baseline.defaultEvaluationClock.equals(candidate.defaultEvaluationClock)) differences.add("evaluation clock changed");
+        if (!Objects.equals(baseline.simulatorModel, candidate.simulatorModel)) differences.add("simulator model changed");
+        if (!Objects.equals(baseline.simulatorTemperature, candidate.simulatorTemperature)) {
+            differences.add("simulator temperature changed");
+        }
         return differences;
     }
 

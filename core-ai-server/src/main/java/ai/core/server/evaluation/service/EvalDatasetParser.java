@@ -26,7 +26,7 @@ public class EvalDatasetParser {
     public static final int MAX_CONTENT_BYTES = 20 * 1024 * 1024;
     private static final Set<String> ROOT_FIELDS = Set.of("case_id", "input", "reference", "grader_refs",
         "grader_parameters_json", "environment", "metadata");
-    private static final Set<String> INPUT_FIELDS = Set.of("text", "variables", "attachments");
+    private static final Set<String> INPUT_FIELDS = Set.of("text", "variables", "attachments", "mode", "turns", "scenario");
     private static final Set<String> REFERENCE_FIELDS = Set.of(
         "output", "answers", "rubric", "assertions", "trajectory", "context_documents", "contextDocuments");
     private static final Set<String> ASSERTION_FIELDS = Set.of("kind", "path", "json_pointer", "expected_number",
@@ -117,8 +117,14 @@ public class EvalDatasetParser {
         requireObject(node, "input");
         rejectUnknown(node, INPUT_FIELDS, "input");
         var input = new EvalBodies.CaseInput();
-        input.text = requiredText(node, "text");
-        if (input.text.isBlank()) throw new EvalValidationException("input.text", "input.text must not be blank");
+        input.mode = EvalDatasetExtensionParser.parseInputMode(node);
+        var effectiveMode = input.mode == null ? EvalEnums.InputMode.SINGLE_TURN : EvalEnums.InputMode.valueOf(input.mode);
+        switch (effectiveMode) {
+            case SINGLE_TURN -> parseSingleTurnInput(node, input);
+            case SCRIPTED_TURNS -> parseScriptedTurnsInput(node, input);
+            case SIMULATED_SCENARIO -> parseSimulatedScenarioInput(node, input);
+            default -> throw new EvalValidationException("input.mode", "unsupported mode: " + effectiveMode);
+        }
         if (node.has("variables") && !node.get("variables").isNull()) {
             var variablesNode = node.get("variables");
             requireObject(variablesNode, "input.variables");
@@ -140,6 +146,42 @@ public class EvalDatasetParser {
             }
         }
         return input;
+    }
+
+    private void parseSingleTurnInput(JsonNode node, EvalBodies.CaseInput input) {
+        if (hasNonNull(node, "turns")) {
+            throw new EvalValidationException("input.turns", "not allowed in SINGLE_TURN mode");
+        }
+        if (hasNonNull(node, "scenario")) {
+            throw new EvalValidationException("input.scenario", "not allowed in SINGLE_TURN mode");
+        }
+        input.text = requiredText(node, "text");
+        if (input.text.isBlank()) throw new EvalValidationException("input.text", "input.text must not be blank");
+    }
+
+    private void parseScriptedTurnsInput(JsonNode node, EvalBodies.CaseInput input) {
+        if (hasNonNull(node, "text")) {
+            throw new EvalValidationException("input.text", "input.text is mutually exclusive with SCRIPTED_TURNS");
+        }
+        if (hasNonNull(node, "scenario")) {
+            throw new EvalValidationException("input.scenario", "not allowed in SCRIPTED_TURNS mode");
+        }
+        input.turns = EvalDatasetExtensionParser.parseScriptedTurns(node.get("turns"));
+    }
+
+    private void parseSimulatedScenarioInput(JsonNode node, EvalBodies.CaseInput input) {
+        if (hasNonNull(node, "text")) {
+            throw new EvalValidationException("input.text",
+                "input.text is mutually exclusive with SIMULATED_SCENARIO; use input.scenario.starting_prompt");
+        }
+        if (hasNonNull(node, "turns")) {
+            throw new EvalValidationException("input.turns", "not allowed in SIMULATED_SCENARIO mode");
+        }
+        input.scenario = EvalDatasetExtensionParser.parseScenario(node.get("scenario"));
+    }
+
+    private boolean hasNonNull(JsonNode node, String field) {
+        return node.has(field) && !node.get(field).isNull();
     }
 
     private EvalBodies.CaseReference parseReference(JsonNode node) {

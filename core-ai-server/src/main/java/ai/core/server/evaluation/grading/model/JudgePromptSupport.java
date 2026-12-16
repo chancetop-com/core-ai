@@ -1,6 +1,7 @@
 package ai.core.server.evaluation.grading.model;
 
 import ai.core.server.evaluation.domain.EvalBodies;
+import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.grading.GradingContext;
 
 import java.util.List;
@@ -21,9 +22,58 @@ public final class JudgePromptSupport {
     }
 
     public static void appendInputAndOutput(StringBuilder sb, GradingContext context) {
-        var inputText = context.evalCase() == null || context.evalCase().input == null ? null : context.evalCase().input.text;
+        var input = context.evalCase() == null ? null : context.evalCase().input;
+        var mode = input == null ? null : input.mode;
+        boolean multiTurn = EvalEnums.InputMode.SCRIPTED_TURNS.name().equals(mode)
+            || EvalEnums.InputMode.SIMULATED_SCENARIO.name().equals(mode);
+        if (multiTurn) {
+            if (EvalEnums.InputMode.SIMULATED_SCENARIO.name().equals(mode) && input.scenario != null) {
+                appendSection(sb, "Conversation Scenario (Plan)", input.scenario.conversationPlan);
+            }
+            var transcript = formatConversationTranscript(context.trajectory());
+            if (transcript != null) {
+                appendSection(sb, "Conversation Transcript", transcript);
+            } else {
+                appendSection(sb, "User Input", fallbackMultiTurnInput(input));
+            }
+            appendSection(sb, "Agent Final Output", context.actualOutput());
+            return;
+        }
+        var inputText = input == null ? null : input.text;
         appendSection(sb, "User Input", inputText);
         appendSection(sb, "Agent Final Output", context.actualOutput());
+    }
+
+    private static String formatConversationTranscript(EvalBodies.EvalTrajectory trajectory) {
+        if (trajectory == null || trajectory.steps == null || trajectory.steps.isEmpty()) return null;
+        var transcript = new StringBuilder(1024);
+        for (var step : trajectory.steps) {
+            if (step == null || step.role == null || step.content == null || step.content.isBlank()) continue;
+            String label;
+            if ("user".equalsIgnoreCase(step.role)) {
+                label = "User";
+            } else if ("assistant".equalsIgnoreCase(step.role)) {
+                label = "Assistant";
+            } else {
+                continue;
+            }
+            int turnNumber = (step.turnIndex == null ? 0 : step.turnIndex) + 1;
+            if (!transcript.isEmpty()) transcript.append("\n\n");
+            transcript.append("[Turn ").append(turnNumber).append(" - ").append(label).append("]\n")
+                .append(truncate(step.content, MAX_ITEM_CHARS));
+        }
+        return transcript.isEmpty() ? null : transcript.toString();
+    }
+
+    private static String fallbackMultiTurnInput(EvalBodies.CaseInput input) {
+        if (input == null) return null;
+        if (input.turns != null && !input.turns.isEmpty() && EvalEnums.InputMode.SCRIPTED_TURNS.name().equals(input.mode)) {
+            return String.join("\n", input.turns);
+        }
+        if (input.scenario != null && EvalEnums.InputMode.SIMULATED_SCENARIO.name().equals(input.mode)) {
+            return input.scenario.startingPrompt;
+        }
+        return input.text;
     }
 
     public static void appendDeclaredTools(StringBuilder sb, EvalBodies.CandidateSnapshotBody snapshot) {

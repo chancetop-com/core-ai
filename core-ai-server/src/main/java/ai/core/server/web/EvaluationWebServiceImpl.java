@@ -169,7 +169,8 @@ public class EvaluationWebServiceImpl implements EvaluationWebService {
     public EvalSpecView createSpec(String id, CreateSpecRequest request) {
         var draft = new EvalSpecDraft(request.datasetId, request.graderSuiteId, request.profile,
             request.repetitions, request.agentConcurrency, request.trialDeadlineSeconds, request.trialMaxTurns,
-            request.runDeadlineSeconds, request.split, request.caseIds, request.defaultClock);
+            request.runDeadlineSeconds, request.split, request.caseIds, request.defaultClock,
+            request.simulatorModel, request.simulatorTemperature);
         return EvaluationViews.spec(evaluationService.createSpec(id, draft, actor()));
     }
 
@@ -242,7 +243,8 @@ public class EvaluationWebServiceImpl implements EvaluationWebService {
         var actorId = actor();
         var trial = runService.getTrial(id, runId, trialId, actorId);
         var evalCase = runService.caseForTrial(id, runId, trialId, actorId);
-        return EvaluationViews.trialDetail(trial, evalCase, canReadOracle());
+        var turns = runService.listTrialTurns(id, runId, trialId, actorId);
+        return EvaluationViews.trialDetail(trial, evalCase, turns, canReadOracle());
     }
 
     @Override

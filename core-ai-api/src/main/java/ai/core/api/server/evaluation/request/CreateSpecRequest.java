@@ -40,4 +40,10 @@ public class CreateSpecRequest {
 
     @Property(name = "default_clock")
     public String defaultClock;
+
+    @Property(name = "simulator_model")
+    public String simulatorModel;
+
+    @Property(name = "simulator_temperature")
+    public Double simulatorTemperature;
 }

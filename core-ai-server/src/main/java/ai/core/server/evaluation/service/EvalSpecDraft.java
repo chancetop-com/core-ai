@@ -15,5 +15,7 @@ public record EvalSpecDraft(String datasetId,
                             Integer runDeadlineSeconds,
                             String split,
                             List<String> caseIds,
-                            String defaultClock) {
+                            String defaultClock,
+                            String simulatorModel,
+                            Double simulatorTemperature) {
 }

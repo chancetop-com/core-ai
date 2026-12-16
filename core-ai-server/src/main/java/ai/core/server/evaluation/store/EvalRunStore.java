@@ -6,6 +6,7 @@ import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalGradingEntity;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.server.evaluation.domain.EvalTrialTurnEntity;
 
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -74,11 +75,32 @@ public interface EvalRunStore {
     boolean markTrialExecuting(String id, int generation, String agentRunId, String dispatchToken,
                                ZonedDateTime startedAt, ZonedDateTime leaseUntil);
 
+    boolean markTrialExecuting(String id, int generation, TrialExecutionStart start);
+
     boolean attachAgentRun(String id, int generation, String agentRunId);
 
     boolean markTrialStatus(String id, int generation, String status);
 
     boolean markTrialExecutionTerminal(EvalTrialEntity trial);
+
+    boolean recordTurnAndAwaitNext(EvalTrialTurnEntity turn, String trialId, int generation,
+                                   int completedUserTurns, ZonedDateTime leaseUntil);
+
+    boolean claimNextTurn(String id, int generation, String owner, ZonedDateTime leaseUntil);
+
+    boolean resetExpiredNextTurnLease(String id, int generation, ZonedDateTime leaseUntil);
+
+    boolean recoverPreparingToExecuting(String id, int generation, String agentRunId, ZonedDateTime leaseUntil);
+
+    boolean markAwaitingNextTurnCancelled(String runId, ZonedDateTime completedAt);
+
+    boolean updateTrialSimulatorUsage(String id, int generation, String simulatorUsageJson);
+
+    void upsertTrialTurn(EvalTrialTurnEntity turn);
+
+    List<EvalTrialTurnEntity> listTrialTurns(String trialId);
+
+    Optional<EvalTrialTurnEntity> getTrialTurn(String trialId, int turnIndex);
 
     boolean claimTrialForGrading(String id, int generation, String owner, ZonedDateTime leaseUntil);
 
@@ -108,4 +130,8 @@ public interface EvalRunStore {
     List<BaselineHistoryEntity> listBaselineHistory(String evaluationId);
 
     List<EvalRunEntity> findRunsForEvaluation(String evaluationId, List<String> runIds);
+
+    record TrialExecutionStart(String agentRunId, String dispatchToken, ZonedDateTime startedAt,
+                               ZonedDateTime leaseUntil, ZonedDateTime trialDeadlineAt) {
+    }
 }

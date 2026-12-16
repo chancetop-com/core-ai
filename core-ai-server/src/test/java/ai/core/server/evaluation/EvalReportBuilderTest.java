@@ -163,6 +163,62 @@ class EvalReportBuilderTest {
         assertNull(runView.regradeOfRunId);
     }
 
+    @Test
+    void resolvesSimulatorCostWithoutDoubleCountingAndTracksPricingCompleteness() {
+        var pricing = mock(ModelPricingService.class);
+        when(pricing.resolve(eq("gpt-5-mini"), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(new ModelPricingService.Price(0.010, "EXACT", "gpt-5-mini", null, null));
+        when(pricing.resolve(eq("sim-priced"), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(new ModelPricingService.Price(0.004, "EXACT", "sim-priced", null, null));
+        when(pricing.resolve(eq("sim-unpriced"), any(), any(), any(), any(), any(), any(), any()))
+            .thenReturn(new ModelPricingService.Price(null, null, null, null, null));
+
+        var pricedBuilder = new EvalReportBuilder();
+        pricedBuilder.setModelPricingService(pricing);
+
+        var t1 = trial("c0", EvalEnums.TaskResult.SUCCESS);
+        t1.usageJson = usageJson("gpt-5-mini", 100, 50, 0.002);
+        t1.simulatorUsageJson = """
+            [{"turnIndex":2,"model":"sim-priced","resolvedModel":"sim-priced","inputTokens":80,"outputTokens":20},
+             {"turnIndex":3,"model":"sim-priced","resolvedModel":"sim-priced","inputTokens":90,"outputTokens":25,"costUsd":0.003}]
+            """;
+
+        var fromJsonReport = pricedBuilder.build(spec(1), List.of(t1));
+        assertEquals(Boolean.TRUE, fromJsonReport.costKnown);
+        assertEquals(1.0, fromJsonReport.costCoverage, 1e-9);
+        assertEquals(0.007, fromJsonReport.simulatorCostUsd, 1e-9);
+        assertEquals(0.019, fromJsonReport.totalCostUsd, 1e-9);
+
+        var t2 = trial("c1", EvalEnums.TaskResult.SUCCESS);
+        var usageWithSimCost = new EvalBodies.TrialUsage();
+        usageWithSimCost.model = "gpt-5-mini";
+        usageWithSimCost.inputTokens = 100;
+        usageWithSimCost.outputTokens = 50;
+        usageWithSimCost.judgeCostUsd = 0.002;
+        usageWithSimCost.simulatorCostUsd = 0.006;
+        t2.usageJson = JsonUtil.toJson(usageWithSimCost);
+        t2.simulatorUsageJson = """
+            [{"turnIndex":2,"model":"sim-priced","inputTokens":80,"outputTokens":20,"costUsd":0.006}]
+            """;
+
+        var noDoubleReport = pricedBuilder.build(spec(1), List.of(t2));
+        assertEquals(Boolean.TRUE, noDoubleReport.costKnown);
+        assertEquals(0.006, noDoubleReport.simulatorCostUsd, 1e-9);
+        assertEquals(0.018, noDoubleReport.totalCostUsd, 1e-9);
+
+        var t3 = trial("c2", EvalEnums.TaskResult.SUCCESS);
+        t3.usageJson = usageJson("gpt-5-mini", 100, 50, 0.002);
+        t3.simulatorUsageJson = """
+            [{"turnIndex":2,"model":"sim-priced","inputTokens":80,"outputTokens":20,"costUsd":0.003},
+             {"turnIndex":3,"model":"sim-unpriced","inputTokens":90,"outputTokens":25}]
+            """;
+
+        var incompleteReport = pricedBuilder.build(spec(1), List.of(t3));
+        assertEquals(Boolean.FALSE, incompleteReport.costKnown);
+        assertEquals(0.0, incompleteReport.costCoverage, 1e-9);
+        assertEquals(0.003, incompleteReport.simulatorCostUsd, 1e-9);
+    }
+
     private String usageJson(String model, int input, int output, Double judgeCost) {
         var usage = new EvalBodies.TrialUsage();
         usage.model = model;

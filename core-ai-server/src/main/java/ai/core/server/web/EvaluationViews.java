@@ -8,6 +8,7 @@ import ai.core.api.server.evaluation.response.EvalCaseView;
 import ai.core.api.server.evaluation.response.EvalGraderDeltaView;
 import ai.core.api.server.evaluation.response.EvalMetricSummaryView;
 import ai.core.api.server.evaluation.response.EvalSpecView;
+import ai.core.api.server.evaluation.response.EvalTrialTurnView;
 import ai.core.api.server.evaluation.response.EvaluationView;
 import ai.core.api.server.evaluation.response.GraderReportView;
 import ai.core.api.server.evaluation.response.GraderSuiteView;
@@ -22,6 +23,7 @@ import ai.core.server.evaluation.domain.EvalCaseEntity;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalSpecEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.server.evaluation.domain.EvalTrialTurnEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
 import ai.core.server.evaluation.domain.GraderSuiteEntity;
 import ai.core.utils.JsonUtil;
@@ -70,9 +72,9 @@ public final class EvaluationViews {
         view.caseId = entity.caseId;
         view.split = entity.split;
         view.weight = entity.weight;
-        view.inputText = body.input == null ? null : body.input.text;
+        view.inputText = summarizeInputText(body.input);
         view.graderRefsJson = JsonUtil.toJson(body.graderRefs == null ? List.of() : body.graderRefs);
-        view.tagsJson = body.metadata == null ? null : JsonUtil.toJson(body.metadata.tags);
+        view.tagsJson = body.metadata == null || body.metadata.tags == null ? null : JsonUtil.toJson(body.metadata.tags);
         view.environmentJson = body.environment == null ? null : JsonUtil.toJson(body.environment);
         if (oracle) view.referenceJson = body.reference == null ? null : JsonUtil.toJson(body.reference);
         return view;
@@ -148,6 +150,11 @@ public final class EvaluationViews {
     }
 
     public static TrialDetailView trialDetail(EvalTrialEntity entity, EvalCaseEntity evalCase, boolean oracle) {
+        return trialDetail(entity, evalCase, List.of(), oracle);
+    }
+
+    public static TrialDetailView trialDetail(EvalTrialEntity entity, EvalCaseEntity evalCase,
+                                              List<EvalTrialTurnEntity> turns, boolean oracle) {
         var view = new TrialDetailView();
         view.id = entity.id;
         view.runId = entity.runId;
@@ -167,12 +174,51 @@ public final class EvaluationViews {
         view.completedAt = entity.completedAt;
         view.traceJson = entity.traceJson;
         view.artifactsJson = entity.artifactsJson;
+        view.turnCount = entity.turnCount;
+        view.completedUserTurns = entity.completedUserTurns;
+        view.conversationStopReason = entity.conversationStopReason;
+        view.simulatorUsageJson = entity.simulatorUsageJson;
+        if (turns != null && !turns.isEmpty()) {
+            view.turns = new ArrayList<>(turns.size());
+            for (var turn : turns) {
+                view.turns.add(trialTurn(turn));
+            }
+        }
         if (evalCase != null) {
             var body = JsonUtil.fromJson(EvalBodies.CaseBody.class, evalCase.bodyJson);
             view.caseInputJson = body.input == null ? null : JsonUtil.toJson(body.input);
             if (oracle) view.caseReferenceJson = body.reference == null ? null : JsonUtil.toJson(body.reference);
         }
         return view;
+    }
+
+    private static EvalTrialTurnView trialTurn(EvalTrialTurnEntity entity) {
+        var view = new EvalTrialTurnView();
+        view.id = entity.id;
+        view.turnIndex = entity.turnIndex;
+        view.userMessage = entity.userMessage;
+        view.userSource = entity.userSource;
+        view.agentRunId = entity.agentRunId;
+        view.executionResult = entity.executionResult == null ? null : entity.executionResult.name();
+        view.agentOutput = entity.agentOutput;
+        view.simulatorSignal = entity.simulatorSignal;
+        view.simulatorReason = entity.simulatorReason;
+        view.error = entity.error;
+        view.createdAt = entity.createdAt;
+        view.completedAt = entity.completedAt;
+        return view;
+    }
+
+    private static String summarizeInputText(EvalBodies.CaseInput input) {
+        if (input == null) return null;
+        if (input.text != null) return input.text;
+        if (input.turns != null && !input.turns.isEmpty() && "SCRIPTED_TURNS".equals(input.mode)) {
+            return input.turns.getFirst();
+        }
+        if (input.scenario != null && "SIMULATED_SCENARIO".equals(input.mode)) {
+            return input.scenario.startingPrompt;
+        }
+        return null;
     }
 
     public static RunReportView report(EvalBodies.RunReport report) {

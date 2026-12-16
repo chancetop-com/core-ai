@@ -19,6 +19,7 @@ import ai.core.server.evaluation.service.EvalSnapshotBuilder;
 import ai.core.server.evaluation.service.EvalSpecService;
 import ai.core.server.evaluation.service.EvalTrialExecutor;
 import ai.core.server.evaluation.service.EvaluationService;
+import ai.core.server.evaluation.simulator.EvalUserSimulator;
 import ai.core.server.evaluation.store.EvalAuditStore;
 import ai.core.server.evaluation.store.EvalRunStore;
 import ai.core.server.evaluation.store.EvaluationStore;
@@ -56,6 +57,7 @@ public class EvaluationModule extends Module {
         bind(EvalAgentRunGateway.class);
         bind(EvalRunService.class);
         bind(EvalRegradeService.class);
+        bind(EvalUserSimulator.class);
         bind(EvalTrialExecutor.class);
         bind(EvalGradingExecutor.class);
         schedule().fixedRate("evaluation-trial-scheduler", bind(EvalSchedulerJob.class), Duration.ofSeconds(2));

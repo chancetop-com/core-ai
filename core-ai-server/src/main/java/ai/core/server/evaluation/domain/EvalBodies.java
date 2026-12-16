@@ -24,8 +24,18 @@ public final class EvalBodies {
     }
 
     public static class CaseInput {
+        public String mode;
         public String text;
+        public List<String> turns;
+        public ConversationScenario scenario;
         public Map<String, String> variables;
+    }
+
+    public static class ConversationScenario {
+        public String startingPrompt;
+        public String conversationPlan;
+        public String userPersona;
+        public Integer maxUserTurns;
     }
 
     public static class CaseReference {
@@ -112,6 +122,8 @@ public final class EvalBodies {
         public String defaultEvaluationClock;
         public String split;
         public List<String> caseIds;
+        public String simulatorModel;
+        public Double simulatorTemperature;
     }
 
     public static class CandidateSnapshotBody {
@@ -169,6 +181,17 @@ public final class EvalBodies {
         public String routeFingerprint;
         public Integer inputTokens;
         public Integer outputTokens;
+        public Double costUsd;
+    }
+
+    public static class SimulatorUsage {
+        public Integer turnIndex;
+        public String model;
+        public String resolvedModel;
+        public String providerId;
+        public Integer inputTokens;
+        public Integer outputTokens;
+        public Integer cachedInputTokens;
         public Double costUsd;
     }
 
@@ -246,6 +269,8 @@ public final class EvalBodies {
         public Integer judgeInputTokens;
         public Integer judgeOutputTokens;
         public Double judgeCostUsd;
+        public Integer simulatorInputTokens;
+        public Integer simulatorOutputTokens;
         public Double simulatorCostUsd;
     }
 
@@ -303,6 +328,8 @@ public final class EvalBodies {
 
     public static class EvalTrajectory {
         public String traceId;
+        public List<String> agentRunIds;
+        public List<String> traceIds;
         public Integer turnCount;
         public List<TrajectoryStep> steps;
         public List<ToolCallRecord> toolCalls;

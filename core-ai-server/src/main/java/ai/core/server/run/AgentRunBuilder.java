@@ -33,6 +33,7 @@ import ai.core.server.domain.SessionAttachmentRefRepository;
 import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.TranscriptEntry;
+import ai.core.server.evaluation.service.EvalConversationHistory;
 import ai.core.server.evaluation.service.EvalMockToolProvider;
 import ai.core.server.file.FileDownloadUrlResolver;
 import ai.core.server.file.FileService;
@@ -169,6 +170,10 @@ public class AgentRunBuilder {
         var builder = createBaseBuilder(definition, registry, context);
         configureAgentBuilder(builder, config, definition, runEntity, context, sandbox);
         var agent = builder.build();
+        var evalHistoryJson = EvalConversationHistory.extractHistoryJson(variables);
+        if (evalHistoryJson != null) {
+            agent.restoreHistory(EvalConversationHistory.deserializeMessages(evalHistoryJson));
+        }
         if (mockConfigJson != null) {
             registry.unregisterProvider(ToolProvider.BUILTIN_MULTIMODAL);
         }

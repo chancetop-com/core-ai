@@ -16,6 +16,16 @@ import java.util.Set;
  * @author stephen
  */
 final class EvalDatasetExtensionParser {
+    static final Set<String> INPUT_MODES = Set.of("SINGLE_TURN", "SCRIPTED_TURNS", "SIMULATED_SCENARIO");
+    static final Set<String> SCENARIO_FIELDS = Set.of(
+        "starting_prompt", "startingPrompt", "conversation_plan", "conversationPlan",
+        "user_persona", "userPersona", "max_user_turns", "maxUserTurns");
+    static final int DEFAULT_MAX_USER_TURNS = 5;
+    static final int MIN_USER_TURNS = 1;
+    static final int MAX_USER_TURNS = 15;
+    static final int MAX_PROMPT_CHARS = 8000;
+    static final int MAX_PERSONA_CHARS = 2000;
+
     private static final Set<String> TRAJECTORY_FIELDS = Set.of(
         "tool_name", "toolName", "args_json", "argsJson", "arg_match_mode", "argMatchMode");
     private static final Set<String> ARG_MATCH_MODES = Set.of("EXACT", "SUBSET", "IGNORE");
@@ -23,6 +33,87 @@ final class EvalDatasetExtensionParser {
         "tool_name", "toolName", "arg_match_mode", "argMatchMode",
         "args_json", "argsJson", "args_pattern", "argsPattern", "response", "error");
     private static final Set<String> MOCK_MATCH_MODES = Set.of("EXACT", "SUBSET", "REGEX");
+
+    static String parseInputMode(JsonNode node) {
+        if (!node.has("mode") || node.get("mode").isNull()) return null;
+        var modeNode = node.get("mode");
+        if (!modeNode.isTextual()) {
+            throw new EvalValidationException("input.mode", "must be a string");
+        }
+        var mode = modeNode.textValue();
+        if (!INPUT_MODES.contains(mode)) {
+            throw new EvalValidationException("input.mode", "expected SINGLE_TURN|SCRIPTED_TURNS|SIMULATED_SCENARIO");
+        }
+        return mode;
+    }
+
+    static List<String> parseScriptedTurns(JsonNode node) {
+        if (node == null || node.isNull()) {
+            throw new EvalValidationException("input.turns", "turns is required for SCRIPTED_TURNS mode");
+        }
+        if (!node.isArray()) {
+            throw new EvalValidationException("input.turns", "must be an array of strings");
+        }
+        if (node.size() < MIN_USER_TURNS || node.size() > MAX_USER_TURNS) {
+            throw new EvalValidationException("input.turns",
+                "must contain between " + MIN_USER_TURNS + " and " + MAX_USER_TURNS + " turns");
+        }
+        var turns = new ArrayList<String>(node.size());
+        for (int i = 0; i < node.size(); i++) {
+            var item = node.get(i);
+            if (!item.isTextual() || item.textValue().isBlank()) {
+                throw new EvalValidationException("input.turns[" + i + "]", "must be a non-blank string");
+            }
+            var text = item.textValue();
+            if (text.length() > MAX_PROMPT_CHARS) {
+                throw new EvalValidationException("input.turns[" + i + "]",
+                    "must not exceed " + MAX_PROMPT_CHARS + " characters");
+            }
+            turns.add(text);
+        }
+        return turns;
+    }
+
+    static EvalBodies.ConversationScenario parseScenario(JsonNode node) {
+        var prefix = "input.scenario";
+        if (node == null || node.isNull()) {
+            throw new EvalValidationException(prefix, "scenario is required for SIMULATED_SCENARIO mode");
+        }
+        requireObject(node, prefix);
+        rejectUnknown(node, SCENARIO_FIELDS, prefix);
+        var scenario = new EvalBodies.ConversationScenario();
+        scenario.startingPrompt = requiredNonBlankText(node, "starting_prompt", "startingPrompt", prefix);
+        if (scenario.startingPrompt.length() > MAX_PROMPT_CHARS) {
+            throw new EvalValidationException(prefix + ".starting_prompt",
+                "must not exceed " + MAX_PROMPT_CHARS + " characters");
+        }
+        scenario.conversationPlan = requiredNonBlankText(node, "conversation_plan", "conversationPlan", prefix);
+        if (scenario.conversationPlan.length() > MAX_PROMPT_CHARS) {
+            throw new EvalValidationException(prefix + ".conversation_plan",
+                "must not exceed " + MAX_PROMPT_CHARS + " characters");
+        }
+        scenario.userPersona = optionalText(node, "user_persona", "userPersona", prefix);
+        if (scenario.userPersona != null && scenario.userPersona.length() > MAX_PERSONA_CHARS) {
+            throw new EvalValidationException(prefix + ".user_persona",
+                "must not exceed " + MAX_PERSONA_CHARS + " characters");
+        }
+        scenario.maxUserTurns = parseMaxUserTurns(node, prefix);
+        return scenario;
+    }
+
+    private static Integer parseMaxUserTurns(JsonNode node, String prefix) {
+        var child = firstPresent(node, "max_user_turns", "maxUserTurns");
+        if (child == null || child.isNull()) return DEFAULT_MAX_USER_TURNS;
+        if (!child.isIntegralNumber()) {
+            throw new EvalValidationException(prefix + ".max_user_turns", "must be an integer");
+        }
+        int value = child.intValue();
+        if (value < MIN_USER_TURNS || value > MAX_USER_TURNS) {
+            throw new EvalValidationException(prefix + ".max_user_turns",
+                "must be between " + MIN_USER_TURNS + " and " + MAX_USER_TURNS);
+        }
+        return value;
+    }
 
     static List<EvalBodies.ExpectedToolCall> parseTrajectory(JsonNode node) {
         if (!node.isArray()) {

@@ -5,10 +5,8 @@ import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
 import ai.core.server.trace.service.ModelPricingService;
 import ai.core.utils.JsonUtil;
-import com.fasterxml.jackson.core.type.TypeReference;
 import core.framework.inject.Inject;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -24,9 +22,6 @@ import java.util.TreeMap;
  * @author stephen
  */
 public class EvalReportBuilder {
-    private static final TypeReference<List<EvalBodies.JudgeUsage>> JUDGE_USAGE_LIST = new TypeReference<>() {
-    };
-
     @Inject
     ModelPricingService modelPricingService;
 
@@ -100,70 +95,24 @@ public class EvalReportBuilder {
                 || trial.executionResult == EvalEnums.ExecutionResult.TIMEOUT;
             if (executed) executedTrials++;
 
-            var targetCost = resolveTargetCost(trial, usage);
+            var targetCost = EvalCostResolver.resolveTargetCost(pricingService, trial, usage);
             if (targetCost != null) {
                 targetCostUsd += targetCost;
                 anyTargetCost = true;
             }
-            var judgeOutcome = resolveJudgeCost(trial, usage);
+            var judgeOutcome = EvalCostResolver.resolveJudgeCost(pricingService, trial, usage);
             if (judgeOutcome.costUsd() != null) {
                 judgeCostUsd += judgeOutcome.costUsd();
                 anyJudgeCost = true;
             }
-            if (usage != null && usage.simulatorCostUsd != null) {
-                simulatorCostUsd += usage.simulatorCostUsd;
+            var simulatorOutcome = EvalCostResolver.resolveSimulatorCost(pricingService, trial, usage);
+            if (simulatorOutcome.costUsd() != null) {
+                simulatorCostUsd += simulatorOutcome.costUsd();
                 anySimulatorCost = true;
             }
-            if (executed && targetCost != null && judgeOutcome.complete()) {
+            if (executed && targetCost != null && judgeOutcome.complete() && simulatorOutcome.complete()) {
                 costResolvedTrials++;
             }
-        }
-
-        private Double resolveTargetCost(EvalTrialEntity trial, EvalBodies.TrialUsage usage) {
-            if (usage == null) return null;
-            if (usage.targetCostUsd != null) return usage.targetCostUsd;
-            if (pricingService == null || usage.model == null || usage.model.isBlank()) return null;
-            if (usage.inputTokens == null && usage.outputTokens == null) return null;
-            var price = pricingService.resolve(usage.model, usage.resolvedModel, usage.providerId,
-                toLong(usage.inputTokens), toLong(usage.outputTokens), toLong(usage.cachedInputTokens),
-                trial.startedAt, null);
-            return price.costUsd();
-        }
-
-        private JudgeCostOutcome resolveJudgeCost(EvalTrialEntity trial, EvalBodies.TrialUsage usage) {
-            if (usage != null && usage.judgeCostUsd != null) {
-                return new JudgeCostOutcome(usage.judgeCostUsd, true);
-            }
-            var usages = parseJudgeUsages(trial.judgeUsageJson);
-            if (usages.isEmpty()) {
-                boolean hasInput = usage != null && usage.judgeInputTokens != null && usage.judgeInputTokens > 0;
-                boolean hasOutput = usage != null && usage.judgeOutputTokens != null && usage.judgeOutputTokens > 0;
-                boolean hasUnpricedJudgeTokens = hasInput || hasOutput;
-                return new JudgeCostOutcome(null, !hasUnpricedJudgeTokens);
-            }
-            double sum = 0.0;
-            boolean any = false;
-            boolean allResolved = true;
-            for (var item : usages) {
-                var itemCost = resolveOneJudgeCost(item, trial);
-                if (itemCost != null) {
-                    sum += itemCost;
-                    any = true;
-                } else {
-                    allResolved = false;
-                }
-            }
-            return new JudgeCostOutcome(any ? sum : null, allResolved);
-        }
-
-        private Double resolveOneJudgeCost(EvalBodies.JudgeUsage item, EvalTrialEntity trial) {
-            if (item == null) return null;
-            if (item.costUsd != null) return item.costUsd;
-            if (pricingService == null || item.model == null || item.model.isBlank()) return null;
-            if (item.inputTokens == null && item.outputTokens == null) return null;
-            var price = pricingService.resolve(item.model, item.model, null,
-                toLong(item.inputTokens), toLong(item.outputTokens), 0L, trial.completedAt, null);
-            return price.costUsd();
         }
 
         private void addGraders(EvalTrialEntity trial) {
@@ -236,20 +185,6 @@ public class EvalReportBuilder {
             }
         }
 
-        private List<EvalBodies.JudgeUsage> parseJudgeUsages(String json) {
-            if (json == null || json.isBlank()) return List.of();
-            try {
-                var parsed = JsonUtil.OBJECT_MAPPER.readValue(json, JUDGE_USAGE_LIST);
-                return parsed == null ? List.of() : parsed;
-            } catch (IOException | RuntimeException e) {
-                return List.of();
-            }
-        }
-
-        private Long toLong(Integer value) {
-            return value == null ? 0L : (long) value;
-        }
-
         private Double ratio(Integer numerator, Integer denominator) {
             if (denominator == null || denominator == 0) return null;
             return (double) numerator / denominator;
@@ -262,9 +197,6 @@ public class EvalReportBuilder {
             int index = (int) Math.ceil(percentile / 100.0 * sorted.size()) - 1;
             return sorted.get(Math.clamp(index, 0, sorted.size() - 1));
         }
-    }
-
-    private record JudgeCostOutcome(Double costUsd, boolean complete) {
     }
 
     private static class CaseAccumulator {

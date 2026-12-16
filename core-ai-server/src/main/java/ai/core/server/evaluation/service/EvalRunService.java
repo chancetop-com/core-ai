@@ -9,6 +9,7 @@ import ai.core.server.evaluation.domain.EvalSpecEntity;
 import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.server.evaluation.domain.EvalTrialTurnEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
 import ai.core.server.evaluation.store.EvalAuditStore;
 import ai.core.server.evaluation.store.EvalRunStore;
@@ -212,6 +213,11 @@ public class EvalRunService {
         return cases.isEmpty() ? null : cases.get(0);
     }
 
+    public List<EvalTrialTurnEntity> listTrialTurns(String evaluationId, String runId, String trialId, String actorId) {
+        getTrial(evaluationId, runId, trialId, actorId);
+        return runStore.listTrialTurns(trialId);
+    }
+
     public EvalBodies.RunReport report(String evaluationId, String runId, String actorId) {
         return buildReport(getRun(evaluationId, runId, actorId));
     }
@@ -229,9 +235,11 @@ public class EvalRunService {
         var run = getRun(evaluationId, runId, actorId);
         evaluationService.requireRun(evaluationId, actorId);
         if (isTerminal(run.status)) return;
-        runStore.requestCancel(runId, actorId, ZonedDateTime.now());
-        runStore.markPendingNotExecuted(runId, ZonedDateTime.now());
-        for (var trial : runStore.listActiveTrials(runId)) {
+        var now = ZonedDateTime.now();
+        runStore.requestCancel(runId, actorId, now);
+        runStore.markPendingNotExecuted(runId, now);
+        runStore.markAwaitingNextTurnCancelled(runId, now);
+        for (var trial : runStore.listTrialsByStatus(runId, EvalEnums.TrialStatus.EXECUTING, 200)) {
             gateway.cancel(trial.agentRunId);
         }
         recordAudit(evaluationId, runId, actorId, "RUN_CANCELLED", null);

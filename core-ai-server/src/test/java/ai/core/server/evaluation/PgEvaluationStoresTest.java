@@ -22,6 +22,7 @@ import ai.core.server.evaluation.store.PgRunRow;
 import ai.core.server.evaluation.store.PgSnapshotRow;
 import ai.core.server.evaluation.store.PgSpecRow;
 import ai.core.server.evaluation.store.PgTrialRow;
+import ai.core.server.evaluation.store.PgTrialTurnRow;
 import ai.core.server.evaluation.store.PgGradingRow;
 import ai.core.server.evaluation.store.PgAttemptRow;
 import ai.core.server.evaluation.store.PgBaselineRow;
@@ -64,6 +65,7 @@ class PgEvaluationStoresTest {
         database.view(PgSnapshotRow.class);
         database.view(PgRunRow.class);
         database.view(PgTrialRow.class);
+        database.view(PgTrialTurnRow.class);
         database.view(PgGradingRow.class);
         database.view(PgAttemptRow.class);
         database.view(PgBaselineRow.class);
@@ -109,10 +111,16 @@ class PgEvaluationStoresTest {
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_trials (id text PRIMARY KEY, run_id text NOT NULL, case_id text NOT NULL, "
                 + "case_hash text NOT NULL, repetition_index integer NOT NULL, split text NOT NULL, weight double precision NOT NULL, status text NOT NULL, "
                 + "execution_result text, task_result text, agent_run_id text, owner text, generation integer NOT NULL DEFAULT 0, lease_until timestamptz, "
-                + "dispatch_token text, actual_output text, turn_count integer, active_grading_id text, trace_json jsonb, artifacts_json jsonb, "
+                + "dispatch_token text, actual_output text, turn_count integer, completed_user_turns integer NOT NULL DEFAULT 0, "
+                + "conversation_stop_reason text, trial_deadline_at timestamptz, active_grading_id text, trace_json jsonb, artifacts_json jsonb, "
                 + "usage_json jsonb, simulator_usage_json jsonb, judge_usage_json jsonb, grading_json jsonb, error text, "
                 + "stop_requested_at timestamptz, stop_confirmed_at timestamptz, started_at timestamptz, completed_at timestamptz, created_at timestamptz NOT NULL, data jsonb NOT NULL)");
             statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS eval_trials_test_unique ON app.eval_trials (run_id, case_id, repetition_index)");
+            statement.execute("CREATE TABLE IF NOT EXISTS app.eval_trial_turns (id text PRIMARY KEY, trial_id text NOT NULL, turn_index integer NOT NULL, "
+                + "user_message text NOT NULL, user_source text NOT NULL, agent_run_id text, execution_result text, agent_output text, "
+                + "turn_trace_json jsonb, usage_json jsonb, simulator_usage_json jsonb, simulator_signal text, simulator_reason text, error text, "
+                + "created_at timestamptz NOT NULL, completed_at timestamptz)");
+            statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS eval_trial_turns_test_unique ON app.eval_trial_turns (trial_id, turn_index)");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_trial_attempts (id text PRIMARY KEY, trial_id text NOT NULL, attempt_no integer NOT NULL, "
                 + "dispatch_token text, status text NOT NULL, agent_run_id text, detail text, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL)");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_gradings (id text PRIMARY KEY, trial_id text NOT NULL, grader_suite_id text NOT NULL, "
@@ -135,7 +143,7 @@ class PgEvaluationStoresTest {
     @BeforeEach
     void clearTables() {
         for (var table : List.of("app.eval_audit_events", "app.eval_baseline_history", "app.eval_gradings", "app.eval_trial_attempts",
-            "app.eval_trials", "app.eval_runs", "app.eval_candidate_snapshots", "app.eval_spec_revisions",
+            "app.eval_trial_turns", "app.eval_trials", "app.eval_runs", "app.eval_candidate_snapshots", "app.eval_spec_revisions",
             "app.eval_grader_suites", "app.eval_cases", "app.eval_dataset_revisions", "app.eval_evaluations")) {
             DATABASE.execute("DELETE FROM " + table);
         }

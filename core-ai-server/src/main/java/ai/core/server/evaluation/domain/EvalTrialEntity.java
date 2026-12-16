@@ -23,6 +23,9 @@ public class EvalTrialEntity {
     public String dispatchToken;
     public String actualOutput;
     public Integer turnCount;
+    public Integer completedUserTurns;
+    public String conversationStopReason;
+    public ZonedDateTime trialDeadlineAt;
     public String activeGradingId;
     public String traceJson;
     public String artifactsJson;

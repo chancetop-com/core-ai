@@ -160,6 +160,7 @@ public class PostgresModule extends Module {
         db().view(ai.core.server.evaluation.store.PgSnapshotRow.class);
         db().view(ai.core.server.evaluation.store.PgRunRow.class);
         db().view(ai.core.server.evaluation.store.PgTrialRow.class);
+        db().view(ai.core.server.evaluation.store.PgTrialTurnRow.class);
         db().view(ai.core.server.evaluation.store.PgGradingRow.class);
         db().view(ai.core.server.evaluation.store.PgAttemptRow.class);
         db().view(ai.core.server.evaluation.store.PgBaselineRow.class);

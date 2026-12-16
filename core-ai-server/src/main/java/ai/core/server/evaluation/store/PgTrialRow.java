@@ -42,6 +42,12 @@ public class PgTrialRow {
     public String actualOutput;
     @Column(name = "turn_count")
     public Integer turnCount;
+    @Column(name = "completed_user_turns")
+    public Integer completedUserTurns;
+    @Column(name = "conversation_stop_reason")
+    public String conversationStopReason;
+    @Column(name = "trial_deadline_at")
+    public ZonedDateTime trialDeadlineAt;
     @Column(name = "active_grading_id")
     public String activeGradingId;
     @Column(name = "trace_json")

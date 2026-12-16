@@ -11,26 +11,41 @@ import ai.core.server.evaluation.domain.EvalGradingEntity;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalSpecEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.server.evaluation.domain.EvalTrialTurnEntity;
 import ai.core.server.evaluation.domain.EvaluationEntity;
 import ai.core.server.evaluation.domain.GraderSuiteEntity;
 import ai.core.server.evaluation.grading.EvalGraderEngine;
+import ai.core.server.evaluation.simulator.EvalSimulatorException;
+import ai.core.server.evaluation.simulator.EvalUserSimulator;
+import ai.core.server.evaluation.simulator.SimulatorDecision;
+import ai.core.server.evaluation.simulator.SimulatorInput;
 import ai.core.server.evaluation.store.EvalRunStore;
 import ai.core.server.evaluation.store.EvaluationStore;
+import ai.core.server.gateway.GatewayRoutingEngine;
+import ai.core.server.gateway.GatewayTrafficPlane;
+import ai.core.server.settings.SystemSettingsService;
 import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * @author stephen
@@ -166,6 +181,323 @@ class EvalNonBlockingExecutionTest {
         assertNotNull(recoveredExecuting.completedAt);
     }
 
+    @Test
+    void scriptedMultiTurnAdvancesThroughAwaitingNextTurnAndMergesHistory() {
+        var harness = new Harness();
+        harness.setCaseJson("{\"caseId\":\"c1\",\"input\":{\"mode\":\"SCRIPTED_TURNS\",\"turns\":[\"Turn 1\",\"Turn 2\"]},"
+            + "\"reference\":{\"output\":\"Final 42\"}}");
+        var gateway = new ScriptedGateway();
+        harness.wire(gateway);
+
+        assertTrue(harness.runStore.claimTrial("trial-1", 0, "worker-1", ZonedDateTime.now().plusMinutes(2)));
+        harness.trialExecutor.dispatch("trial-1", "worker-1");
+        assertEquals(1, gateway.dispatched.size());
+        assertEquals("Turn 1", gateway.dispatched.getFirst().input());
+        assertNull(gateway.dispatched.getFirst().conversationHistoryJson());
+
+        harness.trialExecutor.reconcileExecuting(harness.run, ZonedDateTime.now());
+        var awaiting = harness.runStore.getTrial("trial-1").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.AWAITING_NEXT_TURN, awaiting.status);
+        assertEquals(1, awaiting.completedUserTurns);
+        assertEquals(1, harness.runStore.countExecutingTrials(harness.run.id));
+
+        assertTrue(harness.runStore.claimNextTurn("trial-1", awaiting.generation, "worker-2", ZonedDateTime.now().plusMinutes(2)));
+        harness.trialExecutor.advanceNextTurn("trial-1", "worker-2");
+        assertEquals(2, gateway.dispatched.size());
+        assertEquals("Turn 2", gateway.dispatched.get(1).input());
+        assertNotNull(gateway.dispatched.get(1).conversationHistoryJson());
+        assertTrue(gateway.dispatched.get(1).conversationHistoryJson().contains("Need more details"));
+
+        harness.trialExecutor.reconcileExecuting(harness.run, ZonedDateTime.now());
+        var terminal = harness.runStore.getTrial("trial-1").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.EXECUTION_TERMINAL, terminal.status);
+        assertEquals("SCRIPT_COMPLETED", terminal.conversationStopReason);
+        assertEquals("Final 42", terminal.actualOutput);
+        assertEquals(2, terminal.turnCount);
+        var mergedUsage = JsonUtil.fromJson(EvalBodies.TrialUsage.class, terminal.usageJson);
+        assertEquals(30, mergedUsage.inputTokens);
+        assertEquals(13, mergedUsage.outputTokens);
+
+        assertTrue(harness.runStore.claimTrialForGrading("trial-1", terminal.generation, "worker-3", ZonedDateTime.now().plusMinutes(2)));
+        harness.gradingExecutor.gradeTrial("trial-1", "worker-3");
+        var graded = harness.runStore.getTrial("trial-1").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.FINAL, graded.status);
+        assertEquals(EvalEnums.TaskResult.SUCCESS, graded.taskResult);
+    }
+
+    @Test
+    void simulatedScenarioHandlesGoalAbortAndSimulatorLoopSemantics() {
+        var harness = new Harness();
+        harness.setSimulatedCase("{\"caseId\":\"c1\",\"input\":{\"mode\":\"SIMULATED_SCENARIO\",\"scenario\":{\"starting_prompt\":\"Refund?\",\"conversation_plan\":\"Finish refund\",\"max_user_turns\":5}},\"reference\":{\"output\":\"Done\"}}");
+        var gateway = new SingleReplyGateway("Done");
+        var simUsage = sampleSimulatorUsage();
+        var simulator = mock(EvalUserSimulator.class);
+        when(simulator.nextTurn(any(SimulatorInput.class), any(), any()))
+            .thenReturn(SimulatorDecision.abort("agent stuck in loop").withUsages(List.of(simUsage)));
+        harness.wire(gateway);
+        harness.trialExecutor.userSimulator = simulator;
+
+        runTurnOneAndAbort(harness, gateway);
+        runSimulatorLoopFailure(harness, simulator, simUsage);
+    }
+
+    private void runTurnOneAndAbort(Harness harness, SingleReplyGateway gateway) {
+        harness.runStore.claimTrial("trial-1", 0, "worker-1", ZonedDateTime.now().plusMinutes(2));
+        harness.trialExecutor.dispatch("trial-1", "worker-1");
+        harness.trialExecutor.reconcileExecuting(harness.run, ZonedDateTime.now());
+        var awaiting = harness.runStore.getTrial("trial-1").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.AWAITING_NEXT_TURN, awaiting.status);
+
+        harness.runStore.claimNextTurn("trial-1", awaiting.generation, "worker-2", ZonedDateTime.now().plusMinutes(2));
+        harness.trialExecutor.advanceNextTurn("trial-1", "worker-2");
+        assertEquals(1, gateway.dispatchedCount.get());
+
+        var afterAbort = harness.runStore.getTrial("trial-1").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.EXECUTION_TERMINAL, afterAbort.status);
+        assertEquals(EvalEnums.ExecutionResult.SUCCEEDED, afterAbort.executionResult);
+        assertEquals("ABORT", afterAbort.conversationStopReason);
+        assertTrue(afterAbort.error.contains("agent stuck in loop"));
+        assertNotNull(afterAbort.simulatorUsageJson);
+
+        harness.runStore.claimTrialForGrading("trial-1", afterAbort.generation, "worker-3", ZonedDateTime.now().plusMinutes(2));
+        harness.gradingExecutor.gradeTrial("trial-1", "worker-3");
+        var gradedAbort = harness.runStore.getTrial("trial-1").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.FINAL, gradedAbort.status);
+        assertEquals(EvalEnums.TaskResult.SUCCESS, gradedAbort.taskResult);
+    }
+
+    private void runSimulatorLoopFailure(Harness harness, EvalUserSimulator simulator, EvalBodies.SimulatorUsage simUsage) {
+        var loopTrial = harness.newTrial("trial-loop", 1);
+        loopTrial.status = EvalEnums.TrialStatus.PREPARING;
+        loopTrial.owner = "worker-loop";
+        loopTrial.generation = 2;
+        loopTrial.completedUserTurns = 1;
+        loopTrial.trialDeadlineAt = ZonedDateTime.now().plusMinutes(5);
+        harness.runStore.trials.put(loopTrial.id, loopTrial);
+        when(simulator.nextTurn(any(SimulatorInput.class), any(), any()))
+            .thenThrow(new EvalSimulatorException(EvalUserSimulator.REASON_SIMULATOR_LOOP, "looped", List.of(simUsage)));
+
+        harness.trialExecutor.advanceNextTurn("trial-loop", "worker-loop");
+        var afterLoop = harness.runStore.getTrial("trial-loop").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.FINAL, afterLoop.status);
+        assertEquals(EvalEnums.ExecutionResult.PLATFORM_ERROR, afterLoop.executionResult);
+        assertEquals(EvalEnums.TaskResult.UNMEASURED, afterLoop.taskResult);
+        assertEquals("SIMULATOR_LOOP", afterLoop.conversationStopReason);
+    }
+
+    private EvalBodies.SimulatorUsage sampleSimulatorUsage() {
+        var simUsage = new EvalBodies.SimulatorUsage();
+        simUsage.turnIndex = 2;
+        simUsage.model = "sim-model";
+        simUsage.inputTokens = 40;
+        simUsage.outputTokens = 10;
+        simUsage.costUsd = 0.001;
+        return simUsage;
+    }
+
+    @Test
+    void leaseRecoveryAndTurnTransitionPureDecisionsCoverAllMultiTurnBranches() {
+        var now = ZonedDateTime.now();
+
+        var preparingTurn1 = new EvalTrialEntity();
+        preparingTurn1.status = EvalEnums.TrialStatus.PREPARING;
+        preparingTurn1.completedUserTurns = 0;
+        assertEquals(EvalSchedulerJob.LeaseRecoveryAction.RESET_TO_PENDING,
+            EvalSchedulerJob.decideLeaseRecovery(preparingTurn1, null, now));
+
+        var preparingMidTurnNoRun = new EvalTrialEntity();
+        preparingMidTurnNoRun.status = EvalEnums.TrialStatus.PREPARING;
+        preparingMidTurnNoRun.completedUserTurns = 2;
+        preparingMidTurnNoRun.trialDeadlineAt = now.plusMinutes(5);
+        assertEquals(EvalSchedulerJob.LeaseRecoveryAction.RESET_TO_AWAITING_NEXT_TURN,
+            EvalSchedulerJob.decideLeaseRecovery(preparingMidTurnNoRun, null, now));
+
+        var dispatchedTurn = new EvalTrialTurnEntity();
+        dispatchedTurn.turnIndex = 3;
+        dispatchedTurn.agentRunId = "agent-run-already-started";
+        assertEquals(EvalSchedulerJob.LeaseRecoveryAction.RECOVER_TO_EXECUTING,
+            EvalSchedulerJob.decideLeaseRecovery(preparingMidTurnNoRun, dispatchedTurn, now));
+
+        var preparingPastDeadline = new EvalTrialEntity();
+        preparingPastDeadline.status = EvalEnums.TrialStatus.PREPARING;
+        preparingPastDeadline.completedUserTurns = 2;
+        preparingPastDeadline.trialDeadlineAt = now.minusSeconds(1);
+        assertEquals(EvalSchedulerJob.LeaseRecoveryAction.FAIL_DEADLINE_EXCEEDED,
+            EvalSchedulerJob.decideLeaseRecovery(preparingPastDeadline, null, now));
+
+        var awaitingExpired = new EvalTrialEntity();
+        awaitingExpired.status = EvalEnums.TrialStatus.AWAITING_NEXT_TURN;
+        awaitingExpired.leaseUntil = now.minusSeconds(1);
+        assertEquals(EvalSchedulerJob.LeaseRecoveryAction.FAIL_DEADLINE_EXCEEDED,
+            EvalSchedulerJob.decideLeaseRecovery(awaitingExpired, null, now));
+
+        var keepGoing = EvalTrialExecutor.decideTurnTransition(new EvalTrialExecutor.TurnTransitionInput(
+            EvalEnums.InputMode.SIMULATED_SCENARIO, EvalEnums.ExecutionResult.SUCCEEDED,
+            EvalEnums.RunStatus.RUNNING, 2, 5, now, now.plusMinutes(2)));
+        assertFalse(keepGoing.terminal());
+
+        var maxTurns = EvalTrialExecutor.decideTurnTransition(new EvalTrialExecutor.TurnTransitionInput(
+            EvalEnums.InputMode.SIMULATED_SCENARIO, EvalEnums.ExecutionResult.SUCCEEDED,
+            EvalEnums.RunStatus.RUNNING, 5, 5, now, now.plusMinutes(2)));
+        assertTrue(maxTurns.terminal());
+        assertEquals("MAX_USER_TURNS", maxTurns.stopReason());
+
+        var deadlineHit = EvalTrialExecutor.decideTurnTransition(new EvalTrialExecutor.TurnTransitionInput(
+            EvalEnums.InputMode.SIMULATED_SCENARIO, EvalEnums.ExecutionResult.SUCCEEDED,
+            EvalEnums.RunStatus.RUNNING, 2, 5, now, now.minusSeconds(1)));
+        assertTrue(deadlineHit.terminal());
+        assertEquals(EvalEnums.ExecutionResult.TIMEOUT, deadlineHit.executionResult());
+        assertEquals("DEADLINE_EXCEEDED", deadlineHit.stopReason());
+    }
+
+    @Test
+    void schedulerRecoversPreparingMidTurnAndExpiredAwaitingNextTurnLeases() {
+        var harness = new Harness();
+        harness.wire(new EvalAgentRunGateway() {
+        });
+        harness.runStore.trials.remove("trial-1");
+        harness.runStore.runs.clear();
+
+        var now = ZonedDateTime.now();
+        seedRecoveryTrials(harness, now);
+
+        harness.schedulerJob.execute(null);
+
+        assertEquals(EvalEnums.TrialStatus.AWAITING_NEXT_TURN,
+            harness.runStore.getTrial("t-prep-await").orElseThrow().status);
+        var recoveredExec = harness.runStore.getTrial("t-prep-exec").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.EXECUTING, recoveredExec.status);
+        assertEquals("agent-run-recovered", recoveredExec.agentRunId);
+
+        var timedOut = harness.runStore.getTrial("t-await-timeout").orElseThrow();
+        assertEquals(EvalEnums.TrialStatus.FINAL, timedOut.status);
+        assertEquals(EvalEnums.ExecutionResult.TIMEOUT, timedOut.executionResult);
+        assertEquals(EvalEnums.TaskResult.FAILURE, timedOut.taskResult);
+        assertEquals("DEADLINE_EXCEEDED", timedOut.conversationStopReason);
+    }
+
+    private void seedRecoveryTrials(Harness harness, ZonedDateTime now) {
+        var prepToAwait = harness.newTrial("t-prep-await", 0);
+        prepToAwait.status = EvalEnums.TrialStatus.PREPARING;
+        prepToAwait.completedUserTurns = 1;
+        prepToAwait.leaseUntil = now.minusSeconds(5);
+        prepToAwait.trialDeadlineAt = now.plusMinutes(5);
+        harness.runStore.trials.put(prepToAwait.id, prepToAwait);
+
+        var prepToExec = harness.newTrial("t-prep-exec", 1);
+        prepToExec.status = EvalEnums.TrialStatus.PREPARING;
+        prepToExec.completedUserTurns = 1;
+        prepToExec.leaseUntil = now.minusSeconds(5);
+        prepToExec.trialDeadlineAt = now.plusMinutes(5);
+        harness.runStore.trials.put(prepToExec.id, prepToExec);
+
+        var turn2 = new EvalTrialTurnEntity();
+        turn2.id = "turn-2";
+        turn2.trialId = prepToExec.id;
+        turn2.turnIndex = 2;
+        turn2.userMessage = "Next";
+        turn2.userSource = "SIMULATED";
+        turn2.agentRunId = "agent-run-recovered";
+        turn2.createdAt = now.minusSeconds(10);
+        harness.runStore.upsertTrialTurn(turn2);
+
+        var awaitingTimeout = harness.newTrial("t-await-timeout", 2);
+        awaitingTimeout.status = EvalEnums.TrialStatus.AWAITING_NEXT_TURN;
+        awaitingTimeout.completedUserTurns = 2;
+        awaitingTimeout.leaseUntil = now.minusSeconds(5);
+        awaitingTimeout.trialDeadlineAt = now.minusSeconds(5);
+        harness.runStore.trials.put(awaitingTimeout.id, awaitingTimeout);
+    }
+
+    @Test
+    void specServiceResolvesAndFreezesSimulatorModelAndTemperature() {
+        var harness = new Harness();
+        harness.setSimulatedCase("{\"caseId\":\"c1\",\"input\":{\"mode\":\"SIMULATED_SCENARIO\",\"scenario\":{\"starting_prompt\":\"Hi\",\"conversation_plan\":\"Plan\"}}}");
+        var settings = mock(SystemSettingsService.class);
+        var routing = mock(GatewayRoutingEngine.class);
+        when(settings.configuredLlmModel()).thenReturn("settings-model");
+        when(routing.defaultChatModelId(GatewayTrafficPlane.AGENT)).thenReturn("gateway-model");
+        when(settings.llmModel()).thenReturn("legacy-model");
+
+        var evalStore = mock(EvaluationStore.class);
+        var dataset = new DatasetRevisionEntity();
+        dataset.id = "data-1";
+        dataset.evaluationId = "eval-1";
+        dataset.contentHash = "hash-1";
+        when(evalStore.getDatasetRevisionById("data-1")).thenReturn(Optional.of(dataset));
+        when(evalStore.getGraderSuiteById("suite-1")).thenReturn(Optional.of(harness.evalStore.suites.get("suite-1")));
+        when(evalStore.listCasesByIds("data-1", List.of("c1"))).thenReturn(harness.evalStore.cases);
+        when(evalStore.findSpecByFingerprint(any(), any())).thenReturn(Optional.empty());
+        when(evalStore.nextSpecRevision("eval-1")).thenReturn(1);
+
+        var suiteService = mock(EvalGraderSuiteService.class);
+        when(suiteService.validateCaseCoverage(any(), any())).thenReturn(List.of());
+
+        var specService = new EvalSpecService();
+        specService.evaluationStore = evalStore;
+        specService.graderSuiteService = suiteService;
+        specService.systemSettingsService = settings;
+        specService.gatewayRoutingEngine = routing;
+
+        var eval = new EvaluationEntity();
+        eval.id = "eval-1";
+
+        var draftDefault = new EvalSpecDraft("data-1", "suite-1", "OFFLINE_TEXT", 1, 1, 60, 5, 300,
+            "DEV", List.of("c1"), null, null, null);
+        var created = specService.create(eval, draftDefault, "actor-1");
+        var body = JsonUtil.fromJson(EvalBodies.EvalSpecBody.class, created.bodyJson);
+        assertEquals("settings-model", body.simulatorModel);
+        assertEquals(0.3, body.simulatorTemperature, 1e-9);
+
+        var badTempDraft = new EvalSpecDraft("data-1", "suite-1", "OFFLINE_TEXT", 1, 1, 60, 5, 300,
+            "DEV", List.of("c1"), null, "custom-sim", 1.5);
+        assertThrows(EvalValidationException.class, () -> specService.create(eval, badTempDraft, "actor-1"));
+    }
+
+    private static final class ScriptedGateway extends EvalAgentRunGateway {
+        private final List<DispatchRequest> dispatched = new ArrayList<>();
+        private final AtomicInteger runCounter = new AtomicInteger();
+
+        @Override
+        public String start(DispatchRequest request) {
+            dispatched.add(request);
+            return "agent-run-" + runCounter.incrementAndGet();
+        }
+
+        @Override
+        public Optional<Outcome> poll(String agentRunId, int userTurnIndex) {
+            if ("agent-run-1".equals(agentRunId)) {
+                return Optional.of(new Outcome(EvalEnums.ExecutionResult.SUCCEEDED, "Need more details",
+                    "{\"traceId\":\"t-1\",\"turnCount\":1,\"steps\":[{\"stepIndex\":0,\"turnIndex\":0,\"role\":\"user\",\"content\":\"Turn 1\"},{\"stepIndex\":1,\"turnIndex\":0,\"role\":\"assistant\",\"content\":\"Need more details\"}],\"toolCalls\":[]}",
+                    null, "{\"inputTokens\":10,\"outputTokens\":5}", null));
+            }
+            return Optional.of(new Outcome(EvalEnums.ExecutionResult.SUCCEEDED, "Final 42",
+                "{\"traceId\":\"t-2\",\"turnCount\":1,\"steps\":[{\"stepIndex\":0,\"turnIndex\":1,\"role\":\"user\",\"content\":\"Turn 2\"},{\"stepIndex\":1,\"turnIndex\":1,\"role\":\"assistant\",\"content\":\"Final 42\"}],\"toolCalls\":[]}",
+                null, "{\"inputTokens\":20,\"outputTokens\":8}", null));
+        }
+    }
+
+    private static final class SingleReplyGateway extends EvalAgentRunGateway {
+        private final AtomicInteger dispatchedCount = new AtomicInteger();
+        private final String reply;
+
+        SingleReplyGateway(String reply) {
+            this.reply = reply;
+        }
+
+        @Override
+        public String start(DispatchRequest request) {
+            return "agent-run-" + dispatchedCount.incrementAndGet();
+        }
+
+        @Override
+        public Optional<Outcome> poll(String agentRunId, int userTurnIndex) {
+            return Optional.of(new Outcome(EvalEnums.ExecutionResult.SUCCEEDED, reply,
+                "{\"traceId\":\"t-1\",\"turnCount\":1,\"steps\":[{\"stepIndex\":0,\"turnIndex\":0,\"role\":\"user\",\"content\":\"Refund?\"},{\"stepIndex\":1,\"turnIndex\":0,\"role\":\"assistant\",\"content\":\"" + reply + "\"}],\"toolCalls\":[]}",
+                null, "{\"inputTokens\":12,\"outputTokens\":6}", null));
+        }
+    }
+
     private static final class Harness {
         private final InMemoryRunStore runStore = new InMemoryRunStore();
         private final InMemoryEvaluationStore evalStore = new InMemoryEvaluationStore();
@@ -254,11 +586,24 @@ class EvalNonBlockingExecutionTest {
             trial.createdAt = ZonedDateTime.now();
             return trial;
         }
+
+        private void setCaseJson(String bodyJson) {
+            evalStore.cases.getFirst().bodyJson = bodyJson;
+        }
+
+        private void setSimulatedCase(String bodyJson) {
+            evalStore.cases.getFirst().bodyJson = bodyJson;
+            evalStore.specs.get("spec-1").bodyJson = "{\"datasetRevisionId\":\"data-1\",\"graderSuiteId\":\"suite-1\",\"profile\":\"OFFLINE_TEXT\","
+                + "\"repetitions\":1,\"agentConcurrency\":2,\"trialDeadlineSeconds\":60,\"trialMaxTurns\":5,"
+                + "\"runDeadlineSeconds\":300,\"defaultEvaluationClock\":\"2026-01-01T00:00:00Z\",\"split\":\"DEV\","
+                + "\"caseIds\":[\"c1\"],\"simulatorModel\":\"sim-model\",\"simulatorTemperature\":0.3}";
+        }
     }
 
     private static final class InMemoryRunStore implements EvalRunStore {
         private final Map<String, EvalRunEntity> runs = new LinkedHashMap<>();
         private final Map<String, EvalTrialEntity> trials = new LinkedHashMap<>();
+        private final Map<String, Map<Integer, EvalTrialTurnEntity>> turnsByTrial = new LinkedHashMap<>();
         private final List<EvalAttemptEntity> attempts = new ArrayList<>();
         private final List<EvalGradingEntity> gradings = new ArrayList<>();
 
@@ -397,7 +742,8 @@ class EvalNonBlockingExecutionTest {
             return (int) trials.values().stream()
                 .filter(t -> t.status == EvalEnums.TrialStatus.LEASED
                     || t.status == EvalEnums.TrialStatus.PREPARING
-                    || t.status == EvalEnums.TrialStatus.EXECUTING)
+                    || t.status == EvalEnums.TrialStatus.EXECUTING
+                    || t.status == EvalEnums.TrialStatus.AWAITING_NEXT_TURN)
                 .count();
         }
 
@@ -427,13 +773,22 @@ class EvalNonBlockingExecutionTest {
         @Override
         public boolean markTrialExecuting(String id, int generation, String agentRunId, String dispatchToken,
                                           ZonedDateTime startedAt, ZonedDateTime leaseUntil) {
+            return markTrialExecuting(id, generation,
+                new TrialExecutionStart(agentRunId, dispatchToken, startedAt, leaseUntil, null));
+        }
+
+        @Override
+        public boolean markTrialExecuting(String id, int generation, TrialExecutionStart start) {
             var trial = trials.get(id);
             if (trial == null || !trial.generation.equals(generation)) return false;
             trial.status = EvalEnums.TrialStatus.EXECUTING;
-            trial.agentRunId = agentRunId;
-            trial.dispatchToken = dispatchToken;
-            trial.startedAt = startedAt;
-            trial.leaseUntil = leaseUntil;
+            trial.agentRunId = start.agentRunId();
+            trial.dispatchToken = start.dispatchToken();
+            if (trial.startedAt == null) trial.startedAt = start.startedAt();
+            trial.leaseUntil = start.leaseUntil();
+            if (trial.trialDeadlineAt == null && start.trialDeadlineAt() != null) {
+                trial.trialDeadlineAt = start.trialDeadlineAt();
+            }
             return true;
         }
 
@@ -456,17 +811,131 @@ class EvalNonBlockingExecutionTest {
         @Override
         public boolean markTrialExecutionTerminal(EvalTrialEntity updated) {
             var trial = trials.get(updated.id);
-            if (trial == null || trial.status != EvalEnums.TrialStatus.EXECUTING) return false;
+            if (trial == null || trial.status != EvalEnums.TrialStatus.EXECUTING
+                && trial.status != EvalEnums.TrialStatus.PREPARING) {
+                return false;
+            }
             trial.status = EvalEnums.TrialStatus.EXECUTION_TERMINAL;
             trial.executionResult = updated.executionResult;
             trial.actualOutput = updated.actualOutput;
+            trial.turnCount = updated.turnCount;
+            if (updated.completedUserTurns != null) trial.completedUserTurns = updated.completedUserTurns;
+            if (updated.conversationStopReason != null) trial.conversationStopReason = updated.conversationStopReason;
             trial.traceJson = updated.traceJson;
             trial.artifactsJson = updated.artifactsJson;
             trial.usageJson = updated.usageJson;
+            trial.simulatorUsageJson = updated.simulatorUsageJson;
             trial.error = updated.error;
             trial.stopConfirmedAt = updated.stopConfirmedAt;
             trial.leaseUntil = updated.leaseUntil;
             return true;
+        }
+
+        @Override
+        public boolean recordTurnAndAwaitNext(EvalTrialTurnEntity turn, String trialId, int generation,
+                                              int completedUserTurns, ZonedDateTime leaseUntil) {
+            var trial = trials.get(trialId);
+            if (trial == null || trial.status != EvalEnums.TrialStatus.EXECUTING || !trial.generation.equals(generation)) {
+                return false;
+            }
+            upsertTrialTurn(turn);
+            trial.status = EvalEnums.TrialStatus.AWAITING_NEXT_TURN;
+            trial.completedUserTurns = completedUserTurns;
+            trial.owner = null;
+            trial.leaseUntil = leaseUntil;
+            trial.generation = generation + 1;
+            return true;
+        }
+
+        @Override
+        public boolean claimNextTurn(String id, int generation, String owner, ZonedDateTime leaseUntil) {
+            var trial = trials.get(id);
+            if (trial == null || trial.status != EvalEnums.TrialStatus.AWAITING_NEXT_TURN || !trial.generation.equals(generation)) {
+                return false;
+            }
+            trial.status = EvalEnums.TrialStatus.PREPARING;
+            trial.owner = owner;
+            trial.leaseUntil = leaseUntil;
+            trial.generation = generation + 1;
+            return true;
+        }
+
+        @Override
+        public boolean resetExpiredNextTurnLease(String id, int generation, ZonedDateTime leaseUntil) {
+            var trial = trials.get(id);
+            if (trial == null || trial.status != EvalEnums.TrialStatus.PREPARING || !trial.generation.equals(generation)) {
+                return false;
+            }
+            trial.status = EvalEnums.TrialStatus.AWAITING_NEXT_TURN;
+            trial.owner = null;
+            trial.leaseUntil = leaseUntil;
+            trial.generation = generation + 1;
+            return true;
+        }
+
+        @Override
+        public boolean recoverPreparingToExecuting(String id, int generation, String agentRunId, ZonedDateTime leaseUntil) {
+            var trial = trials.get(id);
+            if (trial == null || trial.status != EvalEnums.TrialStatus.PREPARING || !trial.generation.equals(generation)) {
+                return false;
+            }
+            trial.status = EvalEnums.TrialStatus.EXECUTING;
+            trial.owner = null;
+            trial.agentRunId = agentRunId;
+            trial.leaseUntil = leaseUntil;
+            trial.generation = generation + 1;
+            return true;
+        }
+
+        @Override
+        public boolean markAwaitingNextTurnCancelled(String runId, ZonedDateTime completedAt) {
+            boolean changed = false;
+            for (var trial : trials.values()) {
+                if (runId.equals(trial.runId) && trial.status == EvalEnums.TrialStatus.AWAITING_NEXT_TURN) {
+                    trial.status = EvalEnums.TrialStatus.FINAL;
+                    trial.executionResult = EvalEnums.ExecutionResult.CANCELLED;
+                    trial.taskResult = EvalEnums.TaskResult.UNMEASURED;
+                    trial.conversationStopReason = "CANCELLED";
+                    trial.completedAt = completedAt;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        @Override
+        public boolean updateTrialSimulatorUsage(String id, int generation, String simulatorUsageJson) {
+            var trial = trials.get(id);
+            if (trial == null || !trial.generation.equals(generation) || trial.status == EvalEnums.TrialStatus.FINAL) {
+                return false;
+            }
+            trial.simulatorUsageJson = simulatorUsageJson;
+            return true;
+        }
+
+        @Override
+        public void upsertTrialTurn(EvalTrialTurnEntity turn) {
+            turnsByTrial.computeIfAbsent(turn.trialId, k -> new LinkedHashMap<>())
+                .put(turn.turnIndex, JsonUtil.fromJson(EvalTrialTurnEntity.class, JsonUtil.toJson(turn)));
+        }
+
+        @Override
+        public List<EvalTrialTurnEntity> listTrialTurns(String trialId) {
+            var map = turnsByTrial.get(trialId);
+            if (map == null || map.isEmpty()) return List.of();
+            return map.values().stream()
+                .sorted(Comparator.comparingInt(t -> t.turnIndex == null ? 0 : t.turnIndex))
+                .map(t -> JsonUtil.fromJson(EvalTrialTurnEntity.class, JsonUtil.toJson(t)))
+                .toList();
+        }
+
+        @Override
+        public Optional<EvalTrialTurnEntity> getTrialTurn(String trialId, int turnIndex) {
+            var map = turnsByTrial.get(trialId);
+            if (map == null) return Optional.empty();
+            var found = map.get(turnIndex);
+            return found == null ? Optional.empty()
+                : Optional.of(JsonUtil.fromJson(EvalTrialTurnEntity.class, JsonUtil.toJson(found)));
         }
 
         @Override
@@ -503,7 +972,9 @@ class EvalNonBlockingExecutionTest {
             trial.status = EvalEnums.TrialStatus.FINAL;
             trial.executionResult = updated.executionResult;
             trial.taskResult = updated.taskResult;
+            if (updated.conversationStopReason != null) trial.conversationStopReason = updated.conversationStopReason;
             trial.gradingJson = updated.gradingJson;
+            trial.simulatorUsageJson = updated.simulatorUsageJson;
             trial.error = updated.error;
             trial.completedAt = updated.completedAt;
             return true;

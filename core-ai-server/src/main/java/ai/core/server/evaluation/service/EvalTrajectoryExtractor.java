@@ -6,11 +6,13 @@ import ai.core.server.evaluation.domain.EvalBodies;
 import ai.core.utils.JsonUtil;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * Extracts normalized evaluation trajectories and artifact payloads from durable AgentRun records.
+ * Extracts normalized evaluation trajectories and artifact payloads from durable AgentRun records,
+ * supporting both single-turn extraction and incremental multi-turn merging.
  *
  * @author stephen
  */
@@ -29,9 +31,134 @@ public final class EvalTrajectoryExtractor {
         return trajectory;
     }
 
+    public static EvalBodies.EvalTrajectory extractTurnDelta(AgentRun run, int userTurnIndex) {
+        if (run == null) return null;
+        int normalizedTurn = Math.max(0, userTurnIndex);
+        var hasTraceId = run.traceId != null && !run.traceId.isBlank();
+        var hasTranscript = run.transcript != null && !run.transcript.isEmpty();
+        if (!hasTraceId && !hasTranscript) return null;
+
+        var slice = sliceForTurn(run.transcript, normalizedTurn);
+        var trajectory = new EvalBodies.EvalTrajectory();
+        trajectory.traceId = hasTraceId ? run.traceId : null;
+        trajectory.steps = new ArrayList<>(slice.size());
+        trajectory.toolCalls = new ArrayList<>();
+        boolean hasAgentResponse = false;
+        for (int i = 0; i < slice.size(); i++) {
+            var entry = slice.get(i);
+            if ("assistant".equalsIgnoreCase(entry.role) || "tool_call".equalsIgnoreCase(entry.role)) {
+                hasAgentResponse = true;
+            }
+            trajectory.steps.add(toStep(i, normalizedTurn, entry));
+            appendToolCall(entry, normalizedTurn, trajectory.toolCalls);
+        }
+        trajectory.turnCount = hasAgentResponse ? 1 : 0;
+        return trajectory;
+    }
+
+    public static EvalBodies.EvalTrajectory mergeTurns(List<TurnSlice> slices) {
+        if (slices == null || slices.isEmpty()) return null;
+        var merged = new EvalBodies.EvalTrajectory();
+        merged.steps = new ArrayList<>();
+        merged.toolCalls = new ArrayList<>();
+        var agentRunIds = new ArrayList<String>();
+        var traceIds = new ArrayList<String>();
+        var respondingTurns = new LinkedHashSet<Integer>();
+
+        for (var slice : slices) {
+            if (slice == null) continue;
+            if (slice.agentRunId() != null && !slice.agentRunId().isBlank()) {
+                agentRunIds.add(slice.agentRunId());
+            }
+            var traceId = firstNonBlank(slice.traceId(), slice.delta() == null ? null : slice.delta().traceId);
+            if (traceId != null) {
+                traceIds.add(traceId);
+                if (merged.traceId == null) {
+                    merged.traceId = traceId;
+                }
+            }
+            if (slice.delta() == null) continue;
+            appendMergedSteps(slice, merged.steps, respondingTurns);
+            appendMergedToolCalls(slice, merged.toolCalls);
+        }
+
+        merged.turnCount = respondingTurns.size();
+        merged.agentRunIds = agentRunIds.isEmpty() ? null : agentRunIds;
+        merged.traceIds = traceIds.isEmpty() ? null : traceIds;
+        return merged;
+    }
+
     public static String artifactsJson(AgentRun run) {
         if (run == null || run.artifacts == null || run.artifacts.isEmpty()) return null;
         return JsonUtil.toJson(run.artifacts);
+    }
+
+    private static List<TranscriptEntry> sliceForTurn(List<TranscriptEntry> transcript, int userTurnIndex) {
+        if (transcript == null || transcript.isEmpty()) return List.of();
+        if (userTurnIndex == 0) return transcript;
+        int lastUserIdx = -1;
+        for (int i = transcript.size() - 1; i >= 0; i--) {
+            var entry = transcript.get(i);
+            if (entry != null && "user".equalsIgnoreCase(entry.role)) {
+                lastUserIdx = i;
+                break;
+            }
+        }
+        if (lastUserIdx < 0) return List.of();
+        return transcript.subList(lastUserIdx, transcript.size());
+    }
+
+    private static void appendMergedSteps(TurnSlice slice, List<EvalBodies.TrajectoryStep> target,
+                                          LinkedHashSet<Integer> respondingTurns) {
+        if (slice.delta().steps == null) return;
+        for (var step : slice.delta().steps) {
+            if (step == null) continue;
+            var copy = copyStep(step, target.size(), step.turnIndex != null ? step.turnIndex : slice.userTurnIndex());
+            if ("assistant".equalsIgnoreCase(copy.role) || "tool_call".equalsIgnoreCase(copy.role)) {
+                respondingTurns.add(copy.turnIndex);
+            }
+            target.add(copy);
+        }
+    }
+
+    private static void appendMergedToolCalls(TurnSlice slice, List<EvalBodies.ToolCallRecord> target) {
+        if (slice.delta().toolCalls == null) return;
+        for (var call : slice.delta().toolCalls) {
+            if (call == null) continue;
+            var copy = copyToolCall(call, target.size(), call.turnIndex != null ? call.turnIndex : slice.userTurnIndex());
+            target.add(copy);
+        }
+    }
+
+    private static EvalBodies.TrajectoryStep copyStep(EvalBodies.TrajectoryStep source, int stepIndex, int turnIndex) {
+        var copy = new EvalBodies.TrajectoryStep();
+        copy.stepIndex = stepIndex;
+        copy.turnIndex = turnIndex;
+        copy.timestamp = source.timestamp;
+        copy.role = source.role;
+        copy.content = source.content;
+        copy.toolName = source.toolName;
+        copy.toolArgsJson = source.toolArgsJson;
+        copy.toolStatus = source.toolStatus;
+        copy.toolResult = source.toolResult;
+        return copy;
+    }
+
+    private static EvalBodies.ToolCallRecord copyToolCall(EvalBodies.ToolCallRecord source, int sequenceIndex, int turnIndex) {
+        var copy = new EvalBodies.ToolCallRecord();
+        copy.sequenceIndex = sequenceIndex;
+        copy.turnIndex = turnIndex;
+        copy.toolName = source.toolName;
+        copy.argsJson = source.argsJson;
+        copy.status = source.status;
+        copy.result = source.result;
+        return copy;
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        if (first != null && !first.isBlank()) return first;
+        if (second != null && !second.isBlank()) return second;
+        return null;
     }
 
     private static int extractSteps(List<TranscriptEntry> transcript,
@@ -115,5 +242,8 @@ public final class EvalTrajectoryExtractor {
     }
 
     private EvalTrajectoryExtractor() {
+    }
+
+    public record TurnSlice(int userTurnIndex, String agentRunId, String traceId, EvalBodies.EvalTrajectory delta) {
     }
 }

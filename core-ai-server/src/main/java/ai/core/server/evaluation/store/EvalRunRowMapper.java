@@ -6,6 +6,7 @@ import ai.core.server.evaluation.domain.EvalEnums;
 import ai.core.server.evaluation.domain.EvalGradingEntity;
 import ai.core.server.evaluation.domain.EvalRunEntity;
 import ai.core.server.evaluation.domain.EvalTrialEntity;
+import ai.core.server.evaluation.domain.EvalTrialTurnEntity;
 import ai.core.server.util.JsonSanitizer;
 import ai.core.utils.JsonUtil;
 
@@ -62,6 +63,9 @@ public final class EvalRunRowMapper {
         entity.dispatchToken = row.dispatchToken;
         entity.actualOutput = row.actualOutput;
         entity.turnCount = row.turnCount;
+        entity.completedUserTurns = row.completedUserTurns;
+        entity.conversationStopReason = row.conversationStopReason;
+        entity.trialDeadlineAt = row.trialDeadlineAt;
         entity.activeGradingId = row.activeGradingId;
         entity.traceJson = row.traceJson;
         entity.artifactsJson = row.artifactsJson;
@@ -75,6 +79,27 @@ public final class EvalRunRowMapper {
         entity.startedAt = row.startedAt;
         entity.completedAt = row.completedAt;
         entity.createdAt = row.createdAt;
+        return entity;
+    }
+
+    public static EvalTrialTurnEntity toTrialTurn(PgTrialTurnRow row) {
+        var entity = new EvalTrialTurnEntity();
+        entity.id = row.id;
+        entity.trialId = row.trialId;
+        entity.turnIndex = row.turnIndex;
+        entity.userMessage = row.userMessage;
+        entity.userSource = row.userSource;
+        entity.agentRunId = row.agentRunId;
+        entity.executionResult = EvalEnums.parse(EvalEnums.ExecutionResult.class, row.executionResult);
+        entity.agentOutput = row.agentOutput;
+        entity.turnTraceJson = row.turnTraceJson;
+        entity.usageJson = row.usageJson;
+        entity.simulatorUsageJson = row.simulatorUsageJson;
+        entity.simulatorSignal = row.simulatorSignal;
+        entity.simulatorReason = row.simulatorReason;
+        entity.error = row.error;
+        entity.createdAt = row.createdAt;
+        entity.completedAt = row.completedAt;
         return entity;
     }
 

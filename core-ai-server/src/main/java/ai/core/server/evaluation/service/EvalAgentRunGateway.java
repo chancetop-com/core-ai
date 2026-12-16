@@ -36,13 +36,14 @@ public class EvalAgentRunGateway {
 
     public String start(EvalBodies.CandidateSnapshotBody snapshot, String actorId, String input,
                         Map<String, String> variables, int maxTurns, int timeoutSeconds) {
-        return start(new DispatchRequest(snapshot, actorId, input, variables, null, null, maxTurns, timeoutSeconds));
+        return start(new DispatchRequest(snapshot, actorId, input, variables, null, null, null, maxTurns, timeoutSeconds));
     }
 
     public String start(DispatchRequest request) {
         var definition = snapshotBuilder.detachedDefinition(
             request.snapshot(), request.actorId(), request.maxTurns(), request.timeoutSeconds());
-        var merged = mergeVariables(request.variables(), request.evaluationClock(), request.mockConfigJson());
+        var merged = mergeVariables(request.variables(), request.evaluationClock(),
+            request.mockConfigJson(), request.conversationHistoryJson());
         return agentRunner.runAs(definition, request.input(), TriggerType.MANUAL, request.actorId(), merged);
     }
 
@@ -56,6 +57,19 @@ public class EvalAgentRunGateway {
         return Optional.of(toOutcome(run));
     }
 
+    public Optional<Outcome> poll(String agentRunId, int userTurnIndex) {
+        if (userTurnIndex <= 0 || agentRunStore == null) {
+            return poll(agentRunId);
+        }
+        var run = agentRunStore.get(agentRunId).orElse(null);
+        if (run == null) {
+            return Optional.of(new Outcome(EvalEnums.ExecutionResult.PLATFORM_ERROR, null, null, null, null,
+                "agent run record disappeared"));
+        }
+        if (!terminal(run.status)) return Optional.empty();
+        return Optional.of(toOutcome(run, userTurnIndex));
+    }
+
     public void cancel(String agentRunId) {
         if (agentRunId == null) return;
         try {
@@ -66,10 +80,15 @@ public class EvalAgentRunGateway {
     }
 
     Map<String, String> mergeVariables(Map<String, String> variables, String evaluationClock) {
-        return mergeVariables(variables, evaluationClock, null);
+        return mergeVariables(variables, evaluationClock, null, null);
     }
 
     Map<String, String> mergeVariables(Map<String, String> variables, String evaluationClock, String mockConfigJson) {
+        return mergeVariables(variables, evaluationClock, mockConfigJson, null);
+    }
+
+    Map<String, String> mergeVariables(Map<String, String> variables, String evaluationClock,
+                                       String mockConfigJson, String conversationHistoryJson) {
         var merged = new HashMap<String, String>();
         if (variables != null) {
             for (var entry : variables.entrySet()) {
@@ -84,6 +103,9 @@ public class EvalAgentRunGateway {
         if (mockConfigJson != null && !mockConfigJson.isBlank()) {
             merged.put(EvalMockToolProvider.MOCK_CONFIG_VARIABLE, mockConfigJson);
         }
+        if (conversationHistoryJson != null && !conversationHistoryJson.isBlank()) {
+            merged.put(EvalConversationHistory.HISTORY_VARIABLE, conversationHistoryJson);
+        }
         return merged.isEmpty() ? Map.of() : merged;
     }
 
@@ -93,13 +115,19 @@ public class EvalAgentRunGateway {
     }
 
     Outcome toOutcome(AgentRun run) {
+        return toOutcome(run, -1);
+    }
+
+    Outcome toOutcome(AgentRun run, int userTurnIndex) {
         var usage = new EvalBodies.TrialUsage();
         if (run.tokenUsage != null) {
             usage.inputTokens = toInt(run.tokenUsage.input);
             usage.outputTokens = toInt(run.tokenUsage.output);
         }
         var usageJson = usage.inputTokens == null && usage.outputTokens == null ? null : JsonUtil.toJson(usage);
-        var trajectory = EvalTrajectoryExtractor.fromAgentRun(run);
+        var trajectory = userTurnIndex < 0
+            ? EvalTrajectoryExtractor.fromAgentRun(run)
+            : EvalTrajectoryExtractor.extractTurnDelta(run, userTurnIndex);
         var traceJson = trajectory == null ? null : JsonUtil.toJson(trajectory);
         var artifactsJson = EvalTrajectoryExtractor.artifactsJson(run);
         var error = run.error;
@@ -131,7 +159,7 @@ public class EvalAgentRunGateway {
 
     public record DispatchRequest(EvalBodies.CandidateSnapshotBody snapshot, String actorId, String input,
                                   Map<String, String> variables, String evaluationClock, String mockConfigJson,
-                                  int maxTurns, int timeoutSeconds) {
+                                  String conversationHistoryJson, int maxTurns, int timeoutSeconds) {
     }
 
     public record Outcome(EvalEnums.ExecutionResult result, String output, String traceJson, String artifactsJson,
