@@ -1,18 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CSSProperties,
+} from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  Bot,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
   ExternalLink,
   FlaskConical,
-  GitBranch,
   Loader2,
   Play,
-  Users,
   Wrench,
 } from 'lucide-react';
 import {
@@ -21,11 +26,9 @@ import {
   type ReplayRun,
   type ReplayRunSummary,
   type ReplaySample,
-  type Span,
 } from '../../api/client';
 import { usePermission } from '../../api/permissions';
 import {
-  buildSpanTree,
   extractAssistantContent,
   formatCostUsd,
   formatDuration,
@@ -34,26 +37,7 @@ import {
   type ExtractedAssistantOutput,
 } from '../traces/traceViewModel';
 
-interface SnapshotSpan {
-  span_id?: string;
-  parent_span_id?: string;
-  name?: string;
-  type?: string;
-  model?: string;
-  status?: string;
-  error_message?: string;
-  duration_ms?: number;
-  started_at?: string;
-  completed_at?: string;
-  input_tokens?: number;
-  output_tokens?: number;
-  cost_usd?: number;
-  attributes?: Record<string, string>;
-}
-
 const TERMINAL_RUN_STATUSES = new Set(['COMPLETED', 'PARTIAL', 'ERROR', 'CANCELLED']);
-const SPAN_ICONS: Record<string, typeof Brain> = { LLM: Brain, AGENT: Bot, TOOL: Wrench, FLOW: GitBranch, GROUP: Users };
-const SPAN_COLORS: Record<string, string> = { LLM: '#7c3aed', AGENT: '#4f46e5', TOOL: '#d97706', FLOW: '#0891b2', GROUP: '#db2777' };
 
 interface RawMessage {
   role?: string;
@@ -236,18 +220,6 @@ export default function ReplayWorkbench() {
 
   const requestValid = requestRaw !== null && Array.isArray(requestRaw.messages);
 
-  const traceSpans = useMemo(() => {
-    if (!experiment?.trace_snapshot) return [];
-    try {
-      const parsed = JSON.parse(experiment.trace_snapshot) as { spans?: SnapshotSpan[] };
-      return buildSpanTree((parsed.spans ?? []) as unknown as Span[]);
-    } catch {
-      return [];
-    }
-  }, [experiment]);
-
-  const targetSpanId = experiment?.span_id;
-
   const commitDraft = (nextRaw: Record<string, unknown>, keys: string[]) => {
     const next = JSON.stringify(nextRaw, null, 2);
     setDraft(next);
@@ -401,9 +373,9 @@ export default function ReplayWorkbench() {
         {message.tool_call_id && <span className="font-mono text-[10px] opacity-70">{message.tool_call_id}</span>}
       </div>
       <div className="p-2 space-y-2">
-        <textarea
-          className="w-full rounded-md p-2 text-xs font-mono resize-y"
-          style={{ background: 'var(--color-bg-tertiary)', minHeight: '48px' }}
+        <AutoResizeTextarea
+          className="w-full rounded-md p-2 text-xs font-mono resize-none"
+          style={{ background: 'var(--color-bg-tertiary)', minHeight: '48px', overflowY: 'hidden' }}
           value={messageText(message)}
           placeholder={hasNonTextParts(message) ? '(image/file parts shown as placeholders)' : ''}
           onChange={event => editMessageContent(index, event.target.value)}
@@ -494,28 +466,8 @@ export default function ReplayWorkbench() {
       )}
 
       {experiment && (
-        <div className="grid grid-cols-12 gap-3" style={{ gridTemplateColumns: isPlayground ? '1fr 1fr' : '280px 1fr 1fr' }}>
-          {!isPlayground && (
-            <>
-              {/* ── Left: trace context tree ── */}
-              <div className="rounded-lg border overflow-hidden min-w-0" style={{ borderColor: 'var(--color-border)' }}>
-                <div className="px-3 py-2 text-xs font-medium border-b" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)' }}>
-                  Trace context
-                </div>
-                <div className="p-2 max-h-[calc(100vh-220px)] overflow-auto">
-                  {traceSpans.length === 0 && (
-                    <div className="text-xs p-2" style={{ color: 'var(--color-text-secondary)' }}>No trace snapshot</div>
-                  )}
-                  {traceSpans.map(node => <TraceNode key={node.spanId} node={node} targetSpanId={targetSpanId} />)}
-                  <div className="mt-2 text-[10px] px-1" style={{ color: 'var(--color-text-secondary)' }}>
-                    Dimmed spans happened after the replayed call.
-                  </div>
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* ── Middle: request editor ── */}
+        <div className="grid grid-cols-12 gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          {/* ── Left: request editor ── */}
           <div className="rounded-lg border overflow-hidden min-w-0" style={{ borderColor: 'var(--color-border)' }}>
             <div className="px-3 py-2 border-b flex items-center justify-between" style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)' }}>
               <div className="flex items-center gap-1">
@@ -806,28 +758,42 @@ export default function ReplayWorkbench() {
 
 // ── Sub components ──
 
-function TraceNode({ node, targetSpanId }: { node: ReturnType<typeof buildSpanTree>[number]; targetSpanId?: string }) {
-  const Icon = SPAN_ICONS[node.type ?? ''] ?? Bot;
-  const color = SPAN_COLORS[node.type ?? ''] ?? '#64748b';
-  const isTarget = node.spanId === targetSpanId;
-  const [open, setOpen] = useState(true);
+function AutoResizeTextarea({ value, onChange, className, style, placeholder }: {
+  value: string;
+  onChange: (event: ChangeEvent<HTMLTextAreaElement>) => void;
+  className?: string;
+  style?: CSSProperties;
+  placeholder?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const resize = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }, []);
+  useLayoutEffect(resize, [resize, value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === lastWidth) return;
+      lastWidth = el.clientWidth;
+      resize();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [resize]);
   return (
-    <div>
-      <div
-        className="flex items-center gap-1.5 px-1.5 py-1 rounded text-[11px] cursor-pointer hover:opacity-90"
-        style={{
-          paddingLeft: `${8 + node.depth * 14}px`,
-          background: isTarget ? 'rgba(124,58,237,0.12)' : undefined,
-          outline: isTarget ? '1px solid rgba(124,58,237,0.4)' : undefined,
-        }}
-        onClick={() => setOpen(prev => !prev)}>
-        {node.children.length > 0 ? (open ? <ChevronDown size={10} /> : <ChevronRight size={10} />) : <span className="w-[10px]" />}
-        <Icon size={11} style={{ color }} />
-        <span className="truncate" style={{ fontWeight: isTarget ? 600 : 400 }}>{node.name || node.type}</span>
-        {node.status === 'ERROR' && <span className="text-[9px]" style={{ color: '#dc2626' }}>!</span>}
-      </div>
-      {open && node.children.map(child => <TraceNode key={child.spanId} node={child} targetSpanId={targetSpanId} />)}
-    </div>
+    <textarea
+      ref={ref}
+      className={className}
+      style={style}
+      value={value}
+      placeholder={placeholder}
+      onChange={onChange}
+    />
   );
 }
 
