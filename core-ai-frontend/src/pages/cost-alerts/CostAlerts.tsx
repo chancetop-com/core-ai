@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Plus, Edit2, Trash2, X, Bell, Radio, Copy, Check } from 'lucide-react';
+import { Plus, Edit2, Trash2, X, Bell, History, Copy, Check } from 'lucide-react';
 import { api } from '../../api/client';
+import TabbedPage from '../../components/TabbedPage';
 import type { CostAlertRuleView, CostAlertEventView, CostAlertTarget, ChannelView } from '../../api/client';
+
+const VIEWS = [
+  { key: 'rules', label: 'Rules', icon: Bell },
+  { key: 'events', label: 'Alert History', icon: History },
+] as const;
+
+type View = typeof VIEWS[number]['key'];
 
 interface TargetRow {
   type: 'notification' | 'channel';
@@ -66,40 +74,80 @@ function targetsToJson(targets: TargetRow[]): CostAlertTarget[] {
     : { type: 'channel', channelId: t.channelId.trim(), recipient: t.recipient.trim() });
 }
 
+function ListStatus({ error, retry }: { error?: string; retry: () => void }) {
+  return (
+    <div className="flex items-center justify-center gap-3 min-h-40 text-sm text-(--color-text-secondary)"
+      role={error ? 'alert' : 'status'}>
+      {error ? (
+        <>
+          {error}
+          <button type="button" className="cursor-pointer font-medium text-(--page-accent)" onClick={retry}>Retry</button>
+        </>
+      ) : 'Loading…'}
+    </div>
+  );
+}
+
 export default function CostAlerts() {
-  const [tab, setTab] = useState<'rules' | 'events'>('rules');
-  const [rules, setRules] = useState<CostAlertRuleView[]>([]);
-  const [events, setEvents] = useState<CostAlertEventView[]>([]);
+  const [tab, setTab] = useState<View>('rules');
+  const [rules, setRules] = useState<CostAlertRuleView[]>();
+  const [rulesError, setRulesError] = useState<string>();
+  const [rulesVersion, setRulesVersion] = useState(0);
   const [channels, setChannels] = useState<ChannelView[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [editor, setEditor] = useState<EditorState>(emptyEditor());
-  const [eventRuleFilter, setEventRuleFilter] = useState('');
-  const [eventDateFrom, setEventDateFrom] = useState('');
-  const [eventDateTo, setEventDateTo] = useState('');
+  const [editor, setEditor] = useState<EditorState>(emptyEditor);
+  const [filters, setFilters] = useState({ ruleId: '', dateFrom: '', dateTo: '' });
+  const [events, setEvents] = useState<CostAlertEventView[]>();
+  const [eventsError, setEventsError] = useState<string>();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const loadRules = () => {
-    setLoading(true);
+  function loadRules() {
+    setRules(undefined);
+    setRulesError(undefined);
+    setRulesVersion(v => v + 1);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
     Promise.all([api.costAlerts.listRules(), api.channels.list()])
       .then(([rulesRes, channelsRes]) => {
+        if (cancelled) return;
         setRules(rulesRes.rules || []);
         setChannels(channelsRes.channels || []);
       })
-      .finally(() => setLoading(false));
-  };
+      .catch(() => {
+        if (!cancelled) setRulesError('Could not load alert rules.');
+      });
+    return () => { cancelled = true; };
+  }, [rulesVersion]);
 
-  const loadEvents = () => {
+  function changeTab(next: View) {
+    if (next === tab) return;
+    setTab(next);
+    setEvents(undefined);
+    setEventsError(undefined);
+  }
+
+  function filterEvents(patch: Partial<typeof filters>) {
+    setFilters(prev => ({ ...prev, ...patch }));
+    setEvents(undefined);
+    setEventsError(undefined);
+  }
+
+  useEffect(() => {
+    if (tab !== 'events') return;
+    let cancelled = false;
     api.costAlerts.listEvents({
-      ruleId: eventRuleFilter || undefined,
-      dateFrom: eventDateFrom || undefined,
-      dateTo: eventDateTo || undefined,
+      ruleId: filters.ruleId || undefined,
+      dateFrom: filters.dateFrom || undefined,
+      dateTo: filters.dateTo || undefined,
       limit: 200,
-    })
-      .then(res => setEvents(res.events || []));
-  };
-
-  useEffect(() => { loadRules(); }, []);
-  useEffect(() => { if (tab === 'events') loadEvents(); }, [tab, eventRuleFilter, eventDateFrom, eventDateTo]);
+    }).then(res => {
+      if (!cancelled) setEvents(res.events || []);
+    }).catch(() => {
+      if (!cancelled) setEventsError('Could not load alert history.');
+    });
+    return () => { cancelled = true; };
+  }, [tab, filters]);
 
   const openNew = () => setEditor({ ...emptyEditor(), open: true, targets: [{ type: 'notification', userId: '', channelId: '', recipient: '' }] });
 
@@ -200,47 +248,25 @@ export default function CostAlerts() {
     return targets.map(t => t.type === 'notification' ? `User ${t.userId}` : `Channel ${t.channelId}`).join(', ');
   };
 
-  return (
-    <div className="p-6">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-semibold">Cost Alerts</h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Alert when daily token/cost usage exceeds thresholds, delivered to in-app users or channels
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="flex rounded-lg border overflow-hidden" style={{ borderColor: 'var(--color-border)' }}>
-            <button onClick={() => setTab('rules')}
-              className="px-4 py-2 text-sm font-medium cursor-pointer"
-              style={{ background: tab === 'rules' ? 'var(--color-primary)' : 'var(--color-bg-tertiary)', color: tab === 'rules' ? '#fff' : 'var(--color-text-secondary)' }}>
-              Rules
-            </button>
-            <button onClick={() => setTab('events')}
-              className="px-4 py-2 text-sm font-medium cursor-pointer"
-              style={{ background: tab === 'events' ? 'var(--color-primary)' : 'var(--color-bg-tertiary)', color: tab === 'events' ? '#fff' : 'var(--color-text-secondary)' }}>
-              Alert History
-            </button>
-          </div>
-          {tab === 'rules' && (
-            <button onClick={openNew}
-              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-white cursor-pointer"
-              style={{ background: 'var(--color-primary)' }}>
-              <Plus size={16} /> New Rule
-            </button>
-          )}
-        </div>
-      </div>
-
+  const page = (
+    <TabbedPage id="cost-alerts" title="Cost Alerts" tabs={VIEWS} value={tab} onChange={changeTab}
+      action={tab === 'rules' && (
+        <button type="button" onClick={openNew}
+          className="flex items-center gap-2 px-3 h-9 rounded-lg text-sm font-medium whitespace-nowrap text-white cursor-pointer bg-(--color-primary-hover) hover:brightness-90">
+          <Plus size={16} aria-hidden="true" /> New Rule
+        </button>
+      )}>
       {tab === 'rules' ? (
-        <div className="rounded-xl border overflow-x-auto"
-          style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-          {loading ? (
-            <div className="text-center py-12" style={{ color: 'var(--color-text-secondary)' }}>Loading...</div>
+        <div className="mt-4 rounded-xl border overflow-x-auto bg-(--color-bg-secondary)">
+          {!rules ? (
+            <ListStatus error={rulesError} retry={loadRules} />
           ) : rules.length === 0 ? (
-            <div className="text-center py-12" style={{ color: 'var(--color-text-secondary)' }}>
-              <Bell size={32} className="mx-auto mb-3 opacity-30" />
-              No cost alert rules yet. Create one to get notified on usage spikes.
+            <div className="px-4 py-12 text-center">
+              <Bell size={24} className="mx-auto mb-3 text-(--page-accent)" aria-hidden="true" />
+              <h2 className="text-sm font-semibold">No cost alert rules yet</h2>
+              <p className="mt-1 text-sm text-(--color-text-secondary)">
+                Create a rule to get notified in the app or a channel when daily cost, tokens, or calls exceed a limit.
+              </p>
             </div>
           ) : (
             <table className="w-full text-sm">
@@ -285,7 +311,7 @@ export default function CostAlerts() {
                       </div>
                     </td>
                     <td className="px-3 py-3">
-                      <button onClick={() => toggleEnabled(r)}
+                      <button type="button" role="switch" aria-checked={r.enabled} aria-label={r.name} onClick={() => toggleEnabled(r)}
                         className="relative inline-flex items-center w-10 h-5 rounded-full cursor-pointer transition-colors"
                         style={{ background: r.enabled ? 'var(--color-primary)' : 'var(--color-bg-tertiary)' }}>
                         <span className="absolute w-4 h-4 bg-white rounded-full transition-transform"
@@ -312,24 +338,25 @@ export default function CostAlerts() {
         </div>
       ) : (
         <div>
-          <div className="flex items-center gap-3 mb-4 flex-wrap">
-            <input value={eventRuleFilter} onChange={e => setEventRuleFilter(e.target.value)} placeholder="Filter by rule id"
-              className="px-3 py-2 rounded-lg border text-sm"
-              style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)' }} />
-            <input type="date" value={eventDateFrom} onChange={e => setEventDateFrom(e.target.value)}
-              className="px-3 py-2 rounded-lg border text-sm"
-              style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)' }} />
-            <span className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>to</span>
-            <input type="date" value={eventDateTo} onChange={e => setEventDateTo(e.target.value)}
-              className="px-3 py-2 rounded-lg border text-sm"
-              style={{ borderColor: 'var(--color-border)', background: 'var(--color-bg-secondary)', color: 'var(--color-text)' }} />
+          <div className="flex items-center gap-3 my-4 flex-wrap">
+            <input aria-label="Rule ID" value={filters.ruleId} onChange={e => filterEvents({ ruleId: e.target.value })}
+              placeholder="Filter by rule id" className="px-3 h-9 rounded-lg border text-sm @max-[530px]:w-full bg-(--color-bg-secondary)" />
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm @max-[530px]:w-full @max-[340px]:grid-cols-[auto_1fr] [.dark_&]:scheme-dark">
+              <span className="@[340px]:hidden text-(--color-text-secondary)">From</span>
+              <input type="date" aria-label="Start date" value={filters.dateFrom} onChange={e => filterEvents({ dateFrom: e.target.value })}
+                className="px-2 h-9 min-w-0 rounded-lg border bg-(--color-bg-secondary)" />
+              <span className="text-(--color-text-secondary) @max-[340px]:capitalize">to</span>
+              <input type="date" aria-label="End date" value={filters.dateTo} onChange={e => filterEvents({ dateTo: e.target.value })}
+                className="px-2 h-9 min-w-0 rounded-lg border bg-(--color-bg-secondary)" />
+            </div>
           </div>
-          <div className="rounded-xl border overflow-x-auto"
-            style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-            {events.length === 0 ? (
-              <div className="text-center py-12" style={{ color: 'var(--color-text-secondary)' }}>
-                <Radio size={32} className="mx-auto mb-3 opacity-30" />
-                No alerts fired yet.
+          <div className="rounded-xl border overflow-x-auto bg-(--color-bg-secondary)">
+            {!events ? (
+              <ListStatus error={eventsError} retry={() => filterEvents({})} />
+            ) : events.length === 0 ? (
+              <div className="text-center py-12 text-sm text-(--color-text-secondary)">
+                <History size={24} className="mx-auto mb-3 text-(--page-accent)" aria-hidden="true" />
+                {filters.ruleId || filters.dateFrom || filters.dateTo ? 'No alerts match these filters.' : 'No alerts fired yet.'}
               </div>
             ) : (
               <table className="w-full text-sm">
@@ -349,12 +376,12 @@ export default function CostAlerts() {
                   {events.map(e => (
                     <tr key={e.id} style={{ borderTop: '1px solid var(--color-border)' }}>
                       <td className="px-3 py-3" style={{ color: 'var(--color-text-secondary)' }}>{formatDate(e.created_at)}</td>
-                      <td className="px-3 py-3">{String(e.date).slice(0, 10)}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{String(e.date).slice(0, 10)}</td>
                       <td className="px-3 py-3 font-medium">{e.rule_name}</td>
                       <td className="px-3 py-3" style={{ color: 'var(--color-text-secondary)' }}>
                         {e.scope === 'GLOBAL' ? 'Global' : `${e.scope}: ${e.scope_value}`}
                       </td>
-                      <td className="px-3 py-3">{METRIC_LABELS[e.metric] || e.metric}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{METRIC_LABELS[e.metric] || e.metric}</td>
                       <td className="px-3 py-3 font-medium">{formatValue(e.metric, e.actual_value)}</td>
                       <td className="px-3 py-3" style={{ color: 'var(--color-text-secondary)' }}>{formatValue(e.metric, e.threshold)}</td>
                       <td className="px-3 py-3">
@@ -371,7 +398,12 @@ export default function CostAlerts() {
           </div>
         </div>
       )}
+    </TabbedPage>
+  );
 
+  return (
+    <>
+      {page}
       {editor.open && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
           onClick={close}>
@@ -504,6 +536,6 @@ export default function CostAlerts() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

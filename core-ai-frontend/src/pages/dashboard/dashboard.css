@@ -1,33 +1,11 @@
-.dashboard {
-  container-type: inline-size;
-  padding: 0 clamp(12px, 2vw, 24px) 24px;
-  --dashboard-accent: color-mix(in srgb, var(--color-primary) 78%, var(--color-text));
-}
-
-.dashboard-header,
-.dashboard-views,
 .dashboard-toolbar,
 .dashboard-segment,
-.dashboard-presets,
 .dashboard-refresh {
   display: flex;
   align-items: center;
 }
 
-.dashboard-header {
-  gap: 32px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-.dashboard-header h1 {
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-}
-
-.dashboard-views { gap: 12px; }
-
-.dashboard :is(.dashboard-header, .dashboard-toolbar, .dashboard-error) button {
+.dashboard :is(.dashboard-toolbar, .dashboard-error) button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -48,32 +26,9 @@
   outline-offset: 2px;
 }
 
-.dashboard :is(.dashboard-header, .dashboard-toolbar, .dashboard-error) button:disabled {
+.dashboard :is(.dashboard-toolbar, .dashboard-error) button:disabled {
   opacity: .55;
   cursor: default;
-}
-
-.dashboard .dashboard-views button {
-  position: relative;
-  height: 62px;
-  font-size: 14px;
-  gap: 8px;
-  border-radius: 0;
-}
-
-.dashboard .dashboard-views button:is(:hover, [aria-selected="true"]) {
-  color: var(--color-text);
-}
-
-.dashboard-views button[aria-selected="true"] svg { color: var(--dashboard-accent); }
-
-.dashboard-views button[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 2px -1px;
-  height: 3px;
-  background: var(--color-primary);
-  border-radius: 2px 2px 0 0;
 }
 
 .dashboard-toolbar {
@@ -90,30 +45,17 @@
   box-shadow: inset 0 0 0 1px var(--color-border);
 }
 
-.dashboard .dashboard-toolbar button:enabled:not([aria-pressed="true"]):hover,
-.dashboard .dashboard-segment button[aria-pressed="true"] {
+.dashboard .dashboard-toolbar button:enabled:not([aria-pressed="true"]):is(:hover, [aria-expanded="true"]) {
   background: var(--color-bg-tertiary);
   color: var(--color-text);
 }
 
-.dashboard-presets {
-  position: relative;
-  gap: 2px;
-  padding-left: 12px;
-}
-
-.dashboard-presets::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  height: 18px;
-  border-left: 1px solid var(--color-border);
-}
-
-.dashboard .dashboard-presets > button:is([aria-pressed="true"], [aria-expanded="true"]) {
-  color: var(--dashboard-accent);
+.dashboard .dashboard-segment > button[aria-pressed="true"] {
+  color: var(--page-accent);
   background: var(--color-primary-bg);
 }
+
+.dashboard-presets { position: relative; }
 
 .dashboard-dates, .dashboard-refresh {
   margin-left: auto;
@@ -151,12 +93,16 @@
   font-size: 14px;
 }
 
+.dashboard-presets:first-child .dashboard-picker { left: 0; right: auto; }
+
 .dashboard-picker label {
   flex: 1 1 136px;
   color: var(--color-text-secondary);
   font-size: 12px;
   min-width: 0;
 }
+
+.dashboard-picker label:has(input[type="datetime-local"]) { flex-basis: 100%; }
 
 .dashboard-picker input {
   display: block;
@@ -174,7 +120,7 @@
 .dark .dashboard-picker input { color-scheme: dark; }
 
 .dashboard .dashboard-picker button[type="submit"], .dashboard .dashboard-error button {
-  color: var(--dashboard-accent);
+  color: var(--page-accent);
   background: var(--color-primary-bg);
 }
 
@@ -197,18 +143,12 @@
 }
 
 @container (width < 580px) {
-  .dashboard-header { gap: 12px; }
-  .dashboard-views { gap: 4px; }
   .dashboard-toolbar { gap: 8px; }
-  .dashboard-presets { padding-left: 0; }
-  .dashboard-presets::before, .dashboard-refresh-info { display: none; }
+  .dashboard-refresh-info { display: none; }
   .dashboard .dashboard-toolbar button { padding-inline: 8px; }
 }
 
 @container (width < 500px) {
-  .dashboard-header { flex-direction: column; align-items: stretch; gap: 0; }
-  .dashboard-header h1 { padding-top: 14px; font-size: 20px; }
-  .dashboard .dashboard-views button { flex: 1; height: 44px; padding-inline: 4px; font-size: 13px; gap: 5px; }
   .dashboard-dates { margin-left: 0; }
   .dashboard-toolbar { margin-block: 12px; }
   .dashboard-presets { width: 100%; }
@@ -217,7 +157,7 @@
 }
 
 @container (width < 330px) {
-  .dashboard-views svg, .dashboard-presets > button svg { display: none; }
+  .dashboard-presets > button svg { display: none; }
   .dashboard .dashboard-presets > button { font-size: 12px; }
 }
 

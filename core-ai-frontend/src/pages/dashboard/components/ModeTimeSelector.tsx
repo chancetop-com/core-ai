@@ -54,7 +54,7 @@ export default function ModeTimeSelector({ filter, from, to, latest, onChange, l
       </div>
       {mode === 'history' ? (
         <>
-          <div className="dashboard-presets" role="group" aria-label="History range">
+          <div className="dashboard-segment dashboard-presets" role="group" aria-label="History range">
             {PRESETS.map(({ range, label }) => (
               <button type="button" key={range} aria-pressed={period.range === range}
                 onClick={() => {

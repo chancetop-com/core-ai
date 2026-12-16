@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, ChartNoAxesCombined, Cpu } from 'lucide-react';
 import ModeTimeSelector, { type AnalyticsFilter } from './components/ModeTimeSelector';
 import RuntimeWatermarks from './components/RuntimeWatermarks';
@@ -16,6 +16,7 @@ import type {
   AnalyticsDimension,
   AnalyticsParams,
 } from '../../api/client';
+import TabbedPage from '../../components/TabbedPage';
 import './dashboard.css';
 
 const VIEWS = [
@@ -78,36 +79,9 @@ export default function Dashboard() {
   const data = result?.params === params ? result : undefined;
   const error = failure?.params === params ? failure.message : null;
 
-  function navigateViews(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    let next: number;
-    switch (event.key) {
-      case 'ArrowLeft': next = (index + VIEWS.length - 1) % VIEWS.length; break;
-      case 'ArrowRight': next = (index + 1) % VIEWS.length; break;
-      case 'Home': next = 0; break;
-      case 'End': next = VIEWS.length - 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    setView(VIEWS[next].key);
-    event.currentTarget.parentElement?.querySelectorAll('button')[next].focus();
-  }
-
   return (
-    <div className="dashboard">
-      <header className="dashboard-header">
-        <h1>Dashboard</h1>
-        <div role="tablist" aria-label="Dashboard view" className="dashboard-views">
-          {VIEWS.map(({ key, label, icon: Icon }, index) => (
-            <button key={key} type="button" role="tab" id={`dashboard-${key}`}
-              aria-controls="dashboard-panel" aria-selected={view === key} tabIndex={view === key ? 0 : -1}
-              onKeyDown={event => navigateViews(event, index)} onClick={() => setView(key)}>
-              <Icon size={16} aria-hidden="true" />
-              {label}
-            </button>
-          ))}
-        </div>
-      </header>
-      <div role="tabpanel" id="dashboard-panel" aria-labelledby={`dashboard-${view}`}>
+    <TabbedPage id="dashboard" title="Dashboard" tabs={VIEWS} value={view} onChange={setView}>
+      <div className="dashboard">
         {view === 'runtime' && <RuntimeWatermarks hours={runtimeHours} onHoursChange={setRuntimeHours} />}
         {view === 'llm' && <LlmOps hours={llmHours} onHoursChange={setLlmHours} />}
         {params && (
@@ -133,7 +107,7 @@ export default function Dashboard() {
           </>
         )}
       </div>
-    </div>
+    </TabbedPage>
   );
 }
 

@@ -69,6 +69,7 @@ describe('LlmOps custom time range', () => {
       bucketMinutes: 15,
     }));
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Time range' }).contains(button('Custom'))).toBe(true);
     expect(button('Custom').getAttribute('aria-pressed')).toBe('true');
     expect(button('6h').getAttribute('aria-pressed')).toBe('false');
     const info = await screen.findByText(/bucket 15m/);

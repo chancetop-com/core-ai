@@ -24,7 +24,7 @@ export default function MonitorToolbar({
   return (
     <>
       <div className="dashboard-toolbar">
-        <div className="dashboard-segment" role="group" aria-label="Time range">
+        <div className={custom ? 'dashboard-segment dashboard-presets' : 'dashboard-segment'} role="group" aria-label="Time range">
           {MONITOR_RANGES.map(range => (
             <button
               key={range.hours}
@@ -35,12 +35,8 @@ export default function MonitorToolbar({
               {range.label}
             </button>
           ))}
+          {custom?.action}
         </div>
-        {custom && (
-          <div className="dashboard-presets" role="group" aria-label="Custom time range">
-            {custom.action}
-          </div>
-        )}
         <div className="dashboard-refresh">
           <span className="dashboard-refresh-info text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             {updatedAt && `Updated ${updatedAt.toTimeString().slice(0, 8)} · `}

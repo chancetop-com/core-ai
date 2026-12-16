@@ -1,11 +1,12 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
-import { Activity, Bell, Brain, ChevronRight, ClipboardCheck, Cpu, Download, Files, FlaskConical, FolderKanban, Gauge, GitCompare, Library, LogOut, MessageCircle, Moon, PanelLeft, Play, PlugZap, RotateCcw, ShieldCheck, Star, Sun, Terminal, Settings } from 'lucide-react';
+import { Activity, Brain, ChevronRight, ClipboardCheck, Cpu, Files, FlaskConical, FolderKanban, Gauge, GitCompare, Library, MessageCircle, PanelLeft, Play, PlugZap, RotateCcw, Star, Terminal } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 import { useCapabilities } from '../api/capabilities';
 import { useAuth } from '../api/auth';
 import { getSystemSettingsAccess, hasPermission } from '../api/permissions';
 import QuickActionDialog from './QuickActionDialog';
+import SidebarFooter from './SidebarFooter';
 
 interface NavItem {
   to: string;
@@ -26,7 +27,7 @@ function isRegistryPath(pathname: string): boolean {
 export default function Layout() {
   const { dark, toggle } = useTheme();
   const caps = useCapabilities();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
@@ -102,9 +103,7 @@ export default function Layout() {
     if (to === '/observability') return pathname === '/traces' || pathname.startsWith('/traces/') || pathname === '/generations' || pathname.startsWith('/generations/') || pathname === '/calls';
     if (to === '/registry') return isRegistryPath(pathname);
     if (to === '/gateway') return pathname === '/gateway' || pathname === '/settings/gateway';
-    if (to === '/admin') return pathname === '/admin' || pathname.startsWith('/admin/');
     if (to === '/tasks') return pathname === '/admin/tasks' || pathname.startsWith('/runs/');
-    if (to === '/settings') return pathname === '/settings' || pathname === '/settings/api-keys';
     if (to === '/projects') return pathname === '/projects' || pathname.startsWith('/projects/');
     if (to === '/for-you') return pathname === '/for-you' || pathname.startsWith('/for-you/');
     if (to === '/experiments') return pathname === '/experiments' || pathname.startsWith('/experiments/');
@@ -139,17 +138,9 @@ export default function Layout() {
     { to: '/gateway', icon: PlugZap, label: 'Gateway', show: true, permission: 'gateway.manage' },
   ].filter(item => item.show && (!item.permission || hasPermission(user?.permissions, item.permission)));
 
-  const footerActive = (to: string) => {
-    const active = isRouteActive(to, location.pathname);
-    return {
-      color: active ? 'var(--color-primary)' : 'var(--color-text-secondary)',
-      background: active ? 'var(--color-primary-bg)' : 'transparent',
-    };
-  };
-
   return (
     <div className="flex h-screen">
-      <aside className="flex flex-col border-r transition-all duration-200"
+      <aside className="flex flex-col shrink-0 border-r transition-[width] duration-200 motion-reduce:transition-none"
         style={{
           width: collapsed ? '60px' : '224px',
           background: 'var(--color-bg-secondary)',
@@ -246,56 +237,7 @@ export default function Layout() {
           })}
         </nav>
 
-        {/* Footer */}
-        <div className="p-2 border-t space-y-1 shrink-0" style={{ borderColor: 'var(--color-border)' }}>
-          {user && !collapsed && (
-            <div className="px-3 py-1.5 text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>
-              {user.name || user.userId}
-            </div>
-          )}
-          <button onClick={() => navigate('/notifications')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm w-full transition-colors cursor-pointer ${collapsed ? 'justify-center' : ''}`}
-            style={{ color: 'var(--color-text-secondary)' }}>
-            <Bell size={16} />
-            {!collapsed && 'Notifications'}
-          </button>
-          <button onClick={() => navigate('/settings')}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm w-full transition-colors cursor-pointer ${collapsed ? 'justify-center' : ''}`}
-            style={footerActive('/settings')}>
-            <Settings size={16} />
-            {!collapsed && 'Settings'}
-          </button>
-          {canSeeAdmin && (
-            <button onClick={() => navigate('/admin')}
-              className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm w-full transition-colors cursor-pointer ${collapsed ? 'justify-center' : ''}`}
-              style={footerActive('/admin')}>
-              <ShieldCheck size={16} />
-              {!collapsed && 'Admin'}
-            </button>
-          )}
-          <button onClick={toggle}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm w-full transition-colors cursor-pointer ${collapsed ? 'justify-center' : ''}`}
-            style={{ color: 'var(--color-text-secondary)' }}>
-            {dark ? <Sun size={16} /> : <Moon size={16} />}
-            {!collapsed && (dark ? 'Light Mode' : 'Dark Mode')}
-          </button>
-          <button onClick={logout}
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm w-full transition-colors cursor-pointer ${collapsed ? 'justify-center' : ''}`}
-            style={{ color: 'var(--color-text-secondary)' }}>
-            <LogOut size={16} />
-            {!collapsed && 'Sign Out'}
-          </button>
-          <a href="/downloads/desktop"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Download core-ai-desktop"
-            title="Download core-ai-desktop (Windows x64 / macOS Apple Silicon)"
-            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium text-white w-full transition-opacity cursor-pointer hover:opacity-90 ${collapsed ? 'justify-center' : ''}`}
-            style={{ background: 'var(--color-primary)' }}>
-            <Download size={16} />
-            {!collapsed && 'Download Desktop'}
-          </a>
-        </div>
+        <SidebarFooter collapsed={collapsed} canSeeAdmin={canSeeAdmin} dark={dark} onToggleTheme={toggle} />
       </aside>
       <main className="flex-1 overflow-auto" style={{ background: 'var(--color-bg)' }}>
         <Outlet />

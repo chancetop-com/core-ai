@@ -1,0 +1,111 @@
+.sidebar-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 8px;
+  color: var(--color-text);
+}
+
+.sidebar-footer :is(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.sidebar-footer > a { overflow: hidden; }
+.sidebar-footer > a svg { flex-shrink: 0; }
+
+.sidebar-footer :is(a, button):hover,
+.sidebar-account > button[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-bg-tertiary);
+}
+
+.sidebar-footer a[aria-current="page"],
+.sidebar-avatar {
+  color: color-mix(in srgb, var(--color-primary) 78%, var(--color-text));
+  background: var(--color-primary-bg);
+  font-weight: 500;
+}
+
+.sidebar-footer :is(a, button):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.sidebar-profile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.sidebar-account {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebar-account > button {
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 6px;
+  gap: 9px;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.sidebar-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  font-weight: 600;
+}
+
+.sidebar-profile > a {
+  justify-content: center;
+  width: 36px;
+  padding-inline: 0;
+}
+
+.sidebar-account-actions {
+  position: absolute;
+  z-index: 40;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: 206px;
+  padding: 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+  box-shadow: 0 6px 22px rgb(0 0 0 / 12%);
+}
+
+.sidebar-account-actions button {
+  width: 100%;
+  color: var(--color-text);
+}
+
+.sidebar-footer[data-collapsed="true"] > a,
+.sidebar-footer[data-collapsed="true"] .sidebar-account > button {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.sidebar-footer[data-collapsed="true"] .sidebar-account-actions {
+  bottom: 0;
+  left: calc(100% + 14px);
+}
