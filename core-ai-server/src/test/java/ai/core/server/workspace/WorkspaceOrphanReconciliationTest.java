@@ -127,12 +127,17 @@ class WorkspaceOrphanReconciliationTest {
 
         var waking = activeWorkspace("ws-waking");
         waking.runtimeStatus = WorkspaceRuntimeStatus.PROVISIONING;
+        waking.runtimeGeneration = 2L;
         workspaces.put(waking);
         bindings.upsert(WorkspaceBindingRecord.create(waking.id, "ws-waking-1", "kubernetes", 1L));
 
         scanner.sandboxes.add(sandbox("ws-ready-2", ready.id, minutesAgo(60)));
         scanner.sandboxes.add(sandbox("ws-ready-1", ready.id, minutesAgo(60)));
         scanner.sandboxes.add(sandbox("ws-waking-1", waking.id, minutesAgo(60)));
+        var initializing = sandbox("ws-waking-2", waking.id, minutesAgo(40));
+        initializing.metadata.labels = Map.of("core-ai/component", "workspace", "core-ai/workspace-id", waking.id,
+                "core-ai/runtime-generation", "2");
+        scanner.sandboxes.add(initializing);
         scanner.sandboxes.add(sandbox("ws-orphan-1", "ws-gone", minutesAgo(60)));
         scanner.sandboxes.add(sandbox("ws-young-1", "ws-gone", minutesAgo(5)));
         scanner.sandboxes.add(nonWorkspaceSandbox("chat-sandbox-1", minutesAgo(60)));

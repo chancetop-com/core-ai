@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import java.time.ZonedDateTime;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Starts a workspace runtime, executes bootstrap.sh (once per volume) and start.sh (every wake)
@@ -45,124 +46,176 @@ class WorkspaceRuntimeStarter {
         this.wakeExecutor = deps.wakeExecutor();
     }
 
-    void start(WorkspaceRecord workspace, String ownerUserId, WorkspaceVolumeRecord volume, boolean forceRerunBootstrap) {
-        var id = workspace.id;
-        var runtimeGeneration = workspace.runtimeStatus == WorkspaceRuntimeStatus.PROVISIONING
-                ? workspace.runtimeGeneration
-                : workspace.runtimeGeneration + 1;
-        workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.PROVISIONING, runtimeGeneration, null, null);
-        var runtime = runtimeSpec(workspace, ownerUserId, volume, runtimeGeneration);
-        var sandboxName = runtimes.name(runtime);
+    boolean claim(String id, WorkspaceRuntimeStatus expected, long generation) {
+        return expected != WorkspaceRuntimeStatus.PROVISIONING
+                && workspaces.transitionRuntime(id, generation - 1, expected,
+                    () -> workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.PROVISIONING, generation, null, null));
+    }
+
+    void schedule(WorkspaceRecord workspace, long generation, Runnable start) {
         try {
-            runtimes.create(runtime);
-            runtimes.waitReady(sandboxName, config.wakeTimeoutSeconds);
+            wakeExecutor.execute(() -> startInBackground(workspace.id, generation, start));
         } catch (RuntimeException e) {
-            runtimeLifecycle.deleteQuietly(sandboxName);
-            workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.ERROR, runtimeGeneration,
-                    WorkspaceException.WAKE_FAILED, e.getMessage());
-            throw new WorkspaceException(WorkspaceException.WAKE_FAILED,
-                    "workspace runtime failed to start: " + e.getMessage(), e);
+            throw fail(workspace, generation, e);
         }
+    }
 
-        if (discardWhenDeleted(id, sandboxName)) return;
-        if (bootstrapRunner != null) {
-            runInitialization(workspace, ownerUserId, sandboxName, runtimeGeneration, forceRerunBootstrap);
+    private void startInBackground(String id, long generation, Runnable start) {
+        try {
+            start.run();
+        } catch (RuntimeException e) {
+            LOGGER.warn("background workspace start failed, workspace={}, generation={}", id, generation, e);
         }
-        if (discardWhenDeleted(id, sandboxName)) return;
+    }
 
-        var now = ZonedDateTime.now();
-        var binding = WorkspaceBindingRecord.create(id, sandboxName, provisioner.provider(), runtimeGeneration);
-        binding.runtimeStartedAt = now;
-        bindings.upsert(binding);
-        workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.READY, runtimeGeneration, null, null);
-        workspaces.touchWoken(id, now);
-        workspaces.touchLastUsed(id, now);
-        audit.append(id, "woken", ownerUserId, Map.of("sandboxId", sandboxName, "runtimeGeneration", runtimeGeneration));
+    WorkspaceRecord await(String id, long generation) {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WorkspaceRuntimeLifecycle.startupTimeoutSeconds(config));
+        while (true) {
+            var current = workspaces.get(id).orElseThrow(() -> new WorkspaceException(WorkspaceException.NOT_FOUND, "workspace not found: " + id));
+            if (current.deleted()) throw new WorkspaceException(WorkspaceException.DELETED, "workspace is deleted: " + id);
+            if (current.runtimeGeneration != generation) {
+                throw new WorkspaceException(WorkspaceException.REPLACED, "workspace wake superseded: " + id);
+            }
+            if (current.runtimeStatus == WorkspaceRuntimeStatus.READY) return current;
+            if (current.runtimeStatus == WorkspaceRuntimeStatus.ERROR) {
+                throw new WorkspaceException(current.errorCode != null ? current.errorCode : WorkspaceException.WAKE_FAILED,
+                        current.errorMessage != null ? current.errorMessage : "workspace wake failed");
+            }
+            if (current.runtimeStatus != WorkspaceRuntimeStatus.PROVISIONING) {
+                throw new WorkspaceException(WorkspaceException.REPLACED, "workspace wake cancelled: " + id);
+            }
+            if (runtimeLifecycle.expireAbandonedStart(current, config)) continue;
+            if (System.nanoTime() >= deadline) throw new WorkspaceException(WorkspaceException.WAKING, "workspace is still waking");
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new WorkspaceException(WorkspaceException.WAKING, "interrupted while waiting for workspace wake", e);
+            }
+        }
+    }
+
+    void start(WorkspaceRecord workspace, WorkspaceVolumeRecord volume, long generation, boolean forceRerunBootstrap) {
+        var id = workspace.id;
+        var sandboxName = createRuntime(workspace, volume, generation);
+        try {
+            requireOwnership(id, generation);
+            var state = initialize(workspace, sandboxName, forceRerunBootstrap);
+            publish(id, sandboxName, generation, state);
+        } catch (RuntimeException e) {
+            discardUnbound(id, sandboxName);
+            if (e instanceof WorkspaceException error && WorkspaceException.REPLACED.equals(error.errorCode)
+                    && workspaces.get(id).map(WorkspaceRecord::deleted).orElse(Boolean.TRUE)) return;
+            throw e;
+        }
+        audit.append(id, "woken", workspace.ownerUserId, Map.of("sandboxId", sandboxName, "runtimeGeneration", generation));
         sampleUsageAsync(id);
     }
 
-    StartedRuntime startRaw(WorkspaceRecord workspace, String ownerUserId, WorkspaceVolumeRecord volume) {
-        var runtimeGeneration = workspace.runtimeGeneration + 1;
-        var runtime = runtimeSpec(workspace, ownerUserId, volume, runtimeGeneration);
-        var sandboxName = runtimes.name(runtime);
+    private String createRuntime(WorkspaceRecord workspace, WorkspaceVolumeRecord volume, long generation) {
+        var runtime = runtimeSpec(workspace, volume, generation);
+        String sandboxName = null;
         try {
-            runtimes.create(runtime);
+            sandboxName = runtimes.create(runtime);
             runtimes.waitReady(sandboxName, config.wakeTimeoutSeconds);
+            return sandboxName;
         } catch (RuntimeException e) {
-            runtimeLifecycle.deleteQuietly(sandboxName);
+            discardUnbound(workspace.id, sandboxName);
             throw new WorkspaceException(WorkspaceException.WAKE_FAILED,
                     "workspace runtime failed to start: " + e.getMessage(), e);
         }
-        var host = runtimes.endpointHost(sandboxName).orElse(null);
-        if (host == null) {
-            runtimeLifecycle.deleteQuietly(sandboxName);
-            throw new WorkspaceException(WorkspaceException.WAKE_FAILED,
-                    "workspace runtime endpoint unavailable: " + sandboxName);
-        }
-        return new StartedRuntime(sandboxName, host, runtimeGeneration);
     }
 
-    void finalizeRestored(WorkspaceRecord workspace, String ownerUserId, StartedRuntime started) {
+    private void discardUnbound(String id, String sandboxName) {
+        if (sandboxName == null || bindings.get(id).filter(binding -> sandboxName.equals(binding.sandboxId)).isPresent()) return;
+        runtimeLifecycle.deleteQuietly(sandboxName);
+    }
+
+    void requireOwnership(String id, long generation) {
+        var current = workspaces.get(id).orElse(null);
+        if (current == null || current.deleted() || current.runtimeStatus != WorkspaceRuntimeStatus.PROVISIONING
+                || current.runtimeGeneration != generation) {
+            throw new WorkspaceException(WorkspaceException.REPLACED, "workspace wake superseded: " + id);
+        }
+    }
+
+    WorkspaceException fail(WorkspaceRecord workspace, long generation, RuntimeException cause) {
         var id = workspace.id;
-        if (discardWhenDeleted(id, started.sandboxName())) return;
-        var now = ZonedDateTime.now();
-        var binding = WorkspaceBindingRecord.create(id, started.sandboxName(), provisioner.provider(), started.runtimeGeneration());
-        binding.runtimeStartedAt = now;
-        bindings.upsert(binding);
-        workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.READY, started.runtimeGeneration(), null, null);
-        workspaces.touchWoken(id, now);
-        workspaces.touchLastUsed(id, now);
-        sampleUsageAsync(id);
+        var failure = cause instanceof WorkspaceException e ? e
+                : new WorkspaceException(WorkspaceException.WAKE_FAILED, "workspace wake failed: " + cause.getMessage(), cause);
+        var recorded = workspaces.transitionRuntime(id, generation, WorkspaceRuntimeStatus.PROVISIONING, () -> {
+            if (failure.getCause() instanceof WorkspaceBootstrapRunner.BootstrapFailure initFailure) {
+                workspaces.updateBootstrapState(id, initFailure.state);
+            }
+            workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.ERROR, generation, failure.errorCode, failure.getMessage());
+        });
+        if (recorded && isInitFailure(failure.errorCode)) {
+            var eventType = WorkspaceException.BOOTSTRAP_FAILED.equals(failure.errorCode) ? "bootstrap_failed" : "start_failed";
+            audit.append(id, eventType, workspace.ownerUserId,
+                    Map.of("errorCode", failure.errorCode, "message", failure.getMessage()));
+        }
+        return failure;
     }
 
-    void abortRaw(StartedRuntime started) {
-        if (started != null) {
-            runtimeLifecycle.deleteQuietly(started.sandboxName());
-        }
-    }
-
-    private void runInitialization(WorkspaceRecord workspace, String ownerUserId, String sandboxName,
-                                   long runtimeGeneration, boolean forceRerunBootstrap) {
-        var id = workspace.id;
-        var host = runtimes.endpointHost(sandboxName).orElse(null);
-        if (host == null) {
-            runtimeLifecycle.deleteQuietly(sandboxName);
-            var msg = "workspace runtime endpoint unavailable for bootstrap: " + sandboxName;
-            workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.ERROR, runtimeGeneration,
-                    WorkspaceException.WAKE_FAILED, msg);
-            throw new WorkspaceException(WorkspaceException.WAKE_FAILED, msg);
-        }
+    private WorkspaceBootstrapState initialize(WorkspaceRecord workspace, String sandboxName, boolean forceRerunBootstrap) {
+        if (bootstrapRunner == null) return null;
+        var host = runtimes.endpointHost(sandboxName).orElseThrow(() -> new WorkspaceException(WorkspaceException.WAKE_FAILED,
+                "workspace runtime endpoint unavailable for bootstrap: " + sandboxName));
         try {
-            var state = bootstrapRunner.prepare(workspace, host, forceRerunBootstrap);
-            workspaces.updateBootstrapState(id, state);
+            return bootstrapRunner.prepare(workspace, host, forceRerunBootstrap);
         } catch (WorkspaceBootstrapRunner.BootstrapFailure e) {
-            runtimeLifecycle.deleteQuietly(sandboxName);
-            workspaces.updateBootstrapState(id, e.state);
-            workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.ERROR, runtimeGeneration,
-                    e.errorCode, e.getMessage());
-            var eventType = WorkspaceException.BOOTSTRAP_FAILED.equals(e.errorCode) ? "bootstrap_failed" : "start_failed";
-            audit.append(id, eventType, ownerUserId, Map.of("errorCode", e.errorCode, "message", e.getMessage()));
             throw new WorkspaceException(e.errorCode, e.getMessage(), e);
         } catch (RuntimeException e) {
-            runtimeLifecycle.deleteQuietly(sandboxName);
-            workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.ERROR, runtimeGeneration,
-                    WorkspaceException.BOOTSTRAP_FAILED, e.getMessage());
-            audit.append(id, "bootstrap_failed", ownerUserId, Map.of("errorCode", WorkspaceException.BOOTSTRAP_FAILED));
             throw new WorkspaceException(WorkspaceException.BOOTSTRAP_FAILED,
                     "workspace initialization failed: " + e.getMessage(), e);
         }
     }
 
-    /**
-     * A wake races with delete: the row can be soft-deleted while the runtime is still coming up.
-     * The runtime must not outlive the workspace, so drop it instead of writing a binding that
-     * makes the orphan reconciler treat the sandbox as live.
-     */
-    private boolean discardWhenDeleted(String id, String sandboxName) {
-        if (workspaces.get(id).map(row -> !row.deleted()).orElse(Boolean.FALSE)) return false;
-        LOGGER.info("workspace deleted while waking, discarding runtime, workspace={}, sandbox={}", id, sandboxName);
-        runtimeLifecycle.deleteQuietly(sandboxName);
-        return true;
+    private void publish(String id, String sandboxName, long generation, WorkspaceBootstrapState state) {
+        var now = ZonedDateTime.now();
+        var binding = WorkspaceBindingRecord.create(id, sandboxName, provisioner.provider(), generation);
+        binding.runtimeStartedAt = now;
+        var published = workspaces.transitionRuntime(id, generation, WorkspaceRuntimeStatus.PROVISIONING, () -> {
+            if (state != null) workspaces.updateBootstrapState(id, state);
+            bindings.upsert(binding);
+            workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.READY, generation, null, null);
+            workspaces.touchWoken(id, now);
+            workspaces.touchLastUsed(id, now);
+        });
+        if (!published) throw new WorkspaceException(WorkspaceException.REPLACED, "workspace wake superseded: " + id);
+    }
+
+    StartedRuntime startRaw(WorkspaceRecord workspace, WorkspaceVolumeRecord volume) {
+        var generation = workspace.runtimeGeneration + 1;
+        if (!claim(workspace.id, WorkspaceRuntimeStatus.NONE, generation)) {
+            throw new WorkspaceException(WorkspaceException.REPLACED, "workspace changed before restore: " + workspace.id);
+        }
+        String sandboxName = null;
+        try {
+            sandboxName = createRuntime(workspace, volume, generation);
+            requireOwnership(workspace.id, generation);
+            var host = requireRuntimeHost(sandboxName);
+            return new StartedRuntime(sandboxName, host, generation);
+        } catch (RuntimeException e) {
+            discardUnbound(workspace.id, sandboxName);
+            throw fail(workspace, generation, e);
+        }
+    }
+
+    private String requireRuntimeHost(String sandboxName) {
+        return runtimes.endpointHost(sandboxName).orElseThrow(() -> new WorkspaceException(WorkspaceException.WAKE_FAILED,
+                "workspace runtime endpoint unavailable: " + sandboxName));
+    }
+
+    void finalizeRestored(WorkspaceRecord workspace, StartedRuntime started) {
+        publish(workspace.id, started.sandboxName(), started.runtimeGeneration(), null);
+        sampleUsageAsync(workspace.id);
+    }
+
+    void abortRaw(WorkspaceRecord workspace, StartedRuntime started, WorkspaceException failure) {
+        if (started == null) return;
+        discardUnbound(workspace.id, started.sandboxName());
+        fail(workspace, started.runtimeGeneration(), failure);
     }
 
     private void sampleUsageAsync(String id) {
@@ -174,11 +227,10 @@ class WorkspaceRuntimeStarter {
         }
     }
 
-    private WorkspaceRuntimeSpec runtimeSpec(WorkspaceRecord workspace, String ownerUserId,
-                                             WorkspaceVolumeRecord volume, long runtimeGeneration) {
+    private WorkspaceRuntimeSpec runtimeSpec(WorkspaceRecord workspace, WorkspaceVolumeRecord volume, long runtimeGeneration) {
         var runtime = new WorkspaceRuntimeSpec();
         runtime.workspaceId = workspace.id;
-        runtime.ownerUserId = ownerUserId;
+        runtime.ownerUserId = workspace.ownerUserId;
         runtime.image = workspace.image != null ? workspace.image : config.image;
         runtime.pvcName = volume.pvcName;
         runtime.runtimeGeneration = runtimeGeneration;

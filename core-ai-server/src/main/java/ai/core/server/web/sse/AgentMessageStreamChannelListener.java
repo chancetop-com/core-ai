@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.UUID;
 
 /**
  * Single-request endpoint that combines message sending with SSE streaming.
@@ -66,7 +67,8 @@ public class AgentMessageStreamChannelListener implements ChannelListener<SseBas
         // SessionChannelService.send() finds the session and delivers events directly.
         // Without this ordering, the old two-request flow had a race where RUNNING events
         // could arrive before the SSE channel was registered and be silently dropped.
-        sessionChannelService.connect(channel, sessionId);
+        var streamId = UUID.randomUUID().toString();
+        sessionChannelService.connect(channel, sessionId, streamId);
         channel.context().put(SESSION_ID_KEY, sessionId);
         channel.join(sessionId);
         logger.info("SSE stream connected, sessionId={}", sessionId);
@@ -77,7 +79,7 @@ public class AgentMessageStreamChannelListener implements ChannelListener<SseBas
         var message = AttachmentMessageHelper.buildMessageWithAttachments(sendRequest);
         var variables = sendRequest.variables != null ? new HashMap<String, Object>(sendRequest.variables) : null;
         var command = SessionCommand.sendMessage(sessionId, userId, message, variables, pendingFiles, multimodalAttachments);
-        commandPublisher.publish(command);
+        commandPublisher.publish(command.withRequestId(streamId));
     }
 
     @Override

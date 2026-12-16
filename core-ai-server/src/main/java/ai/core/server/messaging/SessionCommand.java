@@ -29,7 +29,9 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
         return new SessionCommand(type, sessionId, userId, payload, requestId);
     }
 
-    // --- Existing command factories (no requestId) ---
+    public SessionCommand withRequestId(String id) {
+        return new SessionCommand(type, sessionId, userId, payload, id);
+    }
 
     public static SessionCommand sendMessage(String sessionId, String userId, String message, Map<String, Object> variables) {
         return sendMessage(sessionId, userId, message, variables, null);

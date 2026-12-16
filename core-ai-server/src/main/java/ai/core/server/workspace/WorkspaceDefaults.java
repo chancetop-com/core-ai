@@ -23,7 +23,7 @@ public final class WorkspaceDefaults {
     public static final int MIN_RUNTIME_SECONDS = 300;
     public static final int MAX_RUNTIME_SECONDS = 8 * 3600;
     public static final int PROVISION_TIMEOUT_SECONDS = 300;
-    public static final int WAKE_TIMEOUT_SECONDS = 180;
+    public static final int WAKE_TIMEOUT_SECONDS = 300;
     public static final int BOOTSTRAP_TIMEOUT_SECONDS = 1800;
     public static final int START_TIMEOUT_SECONDS = 600;
     public static final int PURGE_AFTER_DAYS = 7;

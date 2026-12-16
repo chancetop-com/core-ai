@@ -91,11 +91,16 @@ public class DirectedSessionDelivery {
     }
 
     public void connect(Channel<SseBaseEvent> channel, String sessionId) {
+        connect(channel, sessionId, null);
+    }
+
+    public void connect(Channel<SseBaseEvent> channel, String sessionId, String streamId) {
         var state = states.computeIfAbsent(sessionId, k -> new State());
         synchronized (state) {
             channelService.connect(channel, sessionId);
             stopRelay(state);
             state.channel = channel;
+            state.streamId = streamId;
             state.generation++;
             state.lastStatus = SessionStatus.IDLE;
             state.relayActive = false;
@@ -229,7 +234,7 @@ public class DirectedSessionDelivery {
             }
             state.relay = relay;
         }
-        relay.run();
+        relay.run(state.streamId);
         synchronized (state) {
             if (!current(sessionId, state, generation)) return false;
             if (state.relay == relay) state.relay = null;
@@ -241,7 +246,7 @@ public class DirectedSessionDelivery {
 
     private void subscribeLocalHub(String sessionId, State state, long generation) {
         var hub = hubRegistry.getOrCreate(sessionId);
-        var subscription = hub.subscribe(0, (seq, event) -> deliver(sessionId, state, generation, seq, event));
+        var subscription = hub.subscribe(0, state.streamId, (seq, event) -> deliver(sessionId, state, generation, seq, event));
         synchronized (state) {
             if (!current(sessionId, state, generation)) {
                 subscription.close();
@@ -258,6 +263,7 @@ public class DirectedSessionDelivery {
     private boolean deliver(String sessionId, State state, long generation, long seq, SseBaseEvent event) {
         synchronized (state) {
             if (!current(sessionId, state, generation)) return false;
+            if (!(event instanceof SseTaskStatusEvent)) state.streamId = null;
             if (event instanceof SseStatusChangeEvent statusChange && statusChange.status != null) {
                 state.lastStatus = statusChange.status;
             } else if (event instanceof SseTurnCompleteEvent) {
@@ -267,8 +273,8 @@ public class DirectedSessionDelivery {
             } else if (!(event instanceof SseTaskStatusEvent)) {
                 state.lastStatus = SessionStatus.RUNNING;
             }
+            return channelService.send(sessionId, seq > 0 ? String.valueOf(seq) : null, event);
         }
-        return channelService.send(sessionId, seq > 0 ? String.valueOf(seq) : null, event);
     }
 
     private void flushPending(String sessionId, State state, long generation) {
@@ -428,6 +434,7 @@ public class DirectedSessionDelivery {
     private static final class State {
         final Deque<SseBaseEvent> pending = new ArrayDeque<>();
         volatile Channel<SseBaseEvent> channel;
+        volatile String streamId;
         volatile String owner;
         volatile Thread resolver;
         volatile SessionRelayClient relay;

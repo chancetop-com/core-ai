@@ -139,40 +139,41 @@ public class PgWorkspaceStore implements WorkspaceStore {
 
     @Override
     public void update(WorkspaceRecord workspace) {
-        database.execute("UPDATE " + TABLE + " SET name = ?, agent_id = ?, is_default = ?, volume_status = ?, "
-                        + "runtime_status = ?, active_volume_generation = ?, size_gb = ?, storage_class = ?, profile = ?, "
-                        + "mount_path = ?, image = ?, runtime_version = ?, env_json = ?::jsonb, bootstrap_script = ?, "
-                        + "start_script = ?, bootstrap_completed_at = ?, bootstrap_script_hash = ?, start_script_hash = ?, "
-                        + "last_bootstrap_log = ?, env_file_present = ?, network_enabled = ?, network_profile = ?, "
-                        + "idle_sleep_minutes = ?, runtime_generation = ?, last_used_at = ?, last_provisioned_at = ?, "
-                        + "last_woken_at = ?, last_slept_at = ?, error_code = ?, error_message = ?, deleted_at = ?, "
-                        + "updated_at = ? WHERE id = ?",
-                workspace.name, workspace.agentId, workspace.isDefault, workspace.volumeStatus.name(),
-                workspace.runtimeStatus.name(), workspace.activeVolumeGeneration, workspace.sizeGb,
-                workspace.storageClass, workspace.profile.id, workspace.mountPath, workspace.image,
-                workspace.runtimeVersion, JsonUtil.toJson(workspace.env), workspace.bootstrapScript,
-                workspace.startScript, workspace.bootstrapCompletedAt, workspace.bootstrapScriptHash,
-                workspace.startScriptHash, workspace.lastBootstrapLog, workspace.envFilePresent,
-                workspace.networkEnabled, workspace.networkProfile, workspace.idleSleepMinutes,
-                workspace.runtimeGeneration, workspace.lastUsedAt, workspace.lastProvisionedAt,
-                workspace.lastWokenAt, workspace.lastSleptAt, workspace.errorCode,
-                workspace.errorMessage, workspace.deletedAt, ZonedDateTime.now(), workspace.id);
+        database.execute("UPDATE " + TABLE + " SET name = ?, image = ?, bootstrap_script = ?, start_script = ?, "
+                        + "idle_sleep_minutes = ?, updated_at = now() WHERE id = ? AND deleted_at IS NULL",
+                workspace.name, workspace.image, workspace.bootstrapScript, workspace.startScript,
+                workspace.idleSleepMinutes, workspace.id);
+    }
+
+    @Override
+    public boolean transitionRuntime(String id, long generation, WorkspaceRuntimeStatus expected, Runnable transition) {
+        try (var transaction = database.beginTransaction()) {
+            var locked = database.selectOne(SELECT + " WHERE id = ? AND runtime_generation = ? AND runtime_status = ? "
+                    + "AND deleted_at IS NULL FOR UPDATE", PgWorkspaceRow.class, id, generation, expected.name());
+            if (locked.isPresent()) transition.run();
+            transaction.commit();
+            return locked.isPresent();
+        }
     }
 
     @Override
     public void updateVolumeState(String id, WorkspaceVolumeStatus status, Long activeVolumeGeneration,
                                   String errorCode, String errorMessage) {
-        database.execute("UPDATE " + TABLE + " SET volume_status = ?, active_volume_generation = ?, error_code = ?, "
-                + "error_message = ?, updated_at = now() WHERE id = ?",
-                status.name(), activeVolumeGeneration, errorCode, errorMessage, id);
+        database.execute("UPDATE " + TABLE + " SET volume_status = ?, active_volume_generation = ?, "
+                + "error_code = CASE WHEN runtime_status = ? AND ? THEN error_code ELSE ? END, "
+                + "error_message = CASE WHEN runtime_status = ? AND ? THEN error_message ELSE ? END, "
+                + "updated_at = now() WHERE id = ?",
+                status.name(), activeVolumeGeneration, WorkspaceRuntimeStatus.ERROR.name(), errorCode == null, errorCode,
+                WorkspaceRuntimeStatus.ERROR.name(), errorCode == null, errorMessage, id);
     }
 
     @Override
     public void updateRuntimeState(String id, WorkspaceRuntimeStatus status, long runtimeGeneration,
                                    String errorCode, String errorMessage) {
         database.execute("UPDATE " + TABLE + " SET runtime_status = ?, runtime_generation = ?, error_code = ?, "
-                + "error_message = ?, updated_at = now() WHERE id = ?",
-                status.name(), runtimeGeneration, errorCode, errorMessage, id);
+                + "error_message = ?, last_provisioned_at = CASE WHEN ? THEN now() ELSE last_provisioned_at END, "
+                + "updated_at = now() WHERE id = ?",
+                status.name(), runtimeGeneration, errorCode, errorMessage, status == WorkspaceRuntimeStatus.PROVISIONING, id);
     }
 
     @Override

@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -32,6 +33,24 @@ import java.util.List;
 import java.util.Map;
 
 class InProcessCommandHandlerTest {
+    @Test
+    void streamingSendPublishesEarlyFailureForItsOwnRequest() {
+        var manager = mock(AgentSessionManager.class);
+        var events = mock(EventPublisher.class);
+        doThrow(new IllegalStateException("session missing")).when(manager).touchActivity("s-1");
+        var deps = new SessionCommandDependencies(manager, null, null, null, events, null, null, null, null);
+        var handler = new InProcessCommandHandler(deps, new CommandRpcDependencies(null, null, null, null, null));
+
+        handler.handle(SessionCommand.sendMessage("s-1", "u-1", "hello", null).withRequestId("new"));
+
+        var ordered = inOrder(events);
+        ordered.verify(events).beginMessage("s-1", "new");
+        ordered.verify(events).publish(eq("s-1"), argThat(event ->
+                event instanceof SseErrorEvent error && "session missing".equals(error.message)));
+        ordered.verify(events).publish(eq("s-1"), argThat(event ->
+                event instanceof SseStatusChangeEvent status && status.status == SessionStatus.ERROR));
+    }
+
     @Test
     void publishesSseErrorWhenSendMessageCommandFails() {
         var sessionManager = mock(AgentSessionManager.class);

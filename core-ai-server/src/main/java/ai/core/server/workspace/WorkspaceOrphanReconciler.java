@@ -161,12 +161,12 @@ class WorkspaceOrphanReconciler {
             return false;
         }
         if (!pastGracePeriod(cr.metadata.creationTimestamp, cutoff, "sandbox", sandboxName)) return false;
-        return deleteSandboxIfOrphan(sandboxName, workspaceId);
+        return deleteSandboxIfOrphan(sandboxName, workspaceId, labels.get("core-ai/runtime-generation"));
     }
 
-    private boolean deleteSandboxIfOrphan(String sandboxName, String workspaceId) {
+    private boolean deleteSandboxIfOrphan(String sandboxName, String workspaceId, String generation) {
         try {
-            var reason = sandboxOrphanReason(sandboxName, workspaceId);
+            var reason = sandboxOrphanReason(sandboxName, workspaceId, generation);
             if (reason == null) return false;
             scanner.deleteSandbox(sandboxName);
             LOGGER.info("deleted orphan workspace sandbox, sandbox={}, workspace={}, reason={}",
@@ -179,11 +179,13 @@ class WorkspaceOrphanReconciler {
         }
     }
 
-    private String sandboxOrphanReason(String sandboxName, String workspaceId) {
+    private String sandboxOrphanReason(String sandboxName, String workspaceId, String generation) {
         var workspace = workspaces.get(workspaceId).orElse(null);
         if (workspace == null) return "workspace missing";
         // a soft-deleted workspace keeps its volume for the retention window, but never a runtime
         if (workspace.deleted()) return "workspace deleted";
+        if (workspace.runtimeStatus == WorkspaceRuntimeStatus.PROVISIONING
+                && Long.toString(workspace.runtimeGeneration).equals(generation)) return null;
         var binding = bindings.get(workspaceId).orElse(null);
         if (binding != null && sandboxName.equals(binding.sandboxId)) return null;
         return "superseded sandbox";

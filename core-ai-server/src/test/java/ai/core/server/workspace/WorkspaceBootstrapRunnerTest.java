@@ -10,10 +10,18 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -155,6 +163,173 @@ class WorkspaceBootstrapRunnerTest {
         assertNotNull(recovered.lastWokenAt);
     }
 
+    @Test
+    void queuedWakeIsSharedWithAnotherReplicaUntilInitializationCompletes() throws Exception {
+        var test = new WakeTest();
+        var owner = test.replica(test.queue::add);
+        var other = test.replica(Runnable::run);
+        var id = owner.create("user-1", "dev", null, 16, null).id;
+        owner.update("user-1", id, null, null, "echo boot", "echo start");
+        assertEquals(WorkspaceRuntimeStatus.PROVISIONING, owner.wakeAsync("user-1", id).runtimeStatus);
+        other.wakeAsync("user-1", id);
+        assertEquals(1, test.queue.size());
+
+        var waiter = test.waitForRuntime(other, id);
+        try {
+            test.queue.getFirst().run();
+            var binding = waiter.get(3, TimeUnit.SECONDS);
+            assertEquals(1L, binding.runtimeGeneration);
+            assertEquals(WorkspaceRuntimeStatus.READY, owner.get("user-1", id).runtimeStatus);
+            assertEquals(1, test.runtimes.starts);
+            assertEquals(2, test.scripts.size());
+            assertEquals(0, test.runtimes.deletes);
+        } finally {
+            waiter.cancel(true);
+        }
+    }
+
+    @Test
+    void concurrentWakeReportsOriginalTimeoutAndOnlyOwnerCleansUp() throws Exception {
+        var test = new WakeTest();
+        var owner = test.replica(test.queue::add);
+        var other = test.replica(Runnable::run);
+        var id = owner.create("user-1", "dev", null, 16, null).id;
+        test.runtimes.onWait = () -> {
+            throw new IllegalStateException("disk attach timed out");
+        };
+        owner.wakeAsync("user-1", id);
+        var waiter = test.waitForRuntime(other, id);
+        try {
+            test.queue.getFirst().run();
+            var failure = assertThrows(ExecutionException.class, () -> waiter.get(3, TimeUnit.SECONDS));
+            var cause = assertInstanceOf(WorkspaceException.class, failure.getCause());
+            assertEquals(WorkspaceException.WAKE_FAILED, cause.errorCode);
+            assertTrue(cause.getMessage().contains("disk attach timed out"));
+            assertTrue(owner.get("user-1", id).errorMessage.contains("disk attach timed out"));
+            assertEquals(1, test.runtimes.starts);
+            assertEquals(1, test.runtimes.deletes);
+        } finally {
+            waiter.cancel(true);
+        }
+    }
+
+    @Test
+    void expiredWakeCannotReplaceNewerBindingOrBootstrapState() {
+        var test = new WakeTest();
+        var service = test.replica(test.queue::add);
+        var id = service.create("user-1", "dev", null, 16, null).id;
+        test.runtimes.onWait = () -> {
+            test.workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.READY, 2L, null, null);
+            test.bindings.upsert(WorkspaceBindingRecord.create(id, "new-sandbox", "fake", 2L));
+            test.runtimes.hosts.put("new-sandbox", "10.0.0.100");
+        };
+        service.wakeAsync("user-1", id);
+        test.queue.getFirst().run();
+
+        assertEquals(2L, service.get("user-1", id).runtimeGeneration);
+        assertEquals("new-sandbox", test.bindings.get(id).orElseThrow().sandboxId);
+        assertNull(service.get("user-1", id).bootstrapCompletedAt);
+        assertEquals(Map.of("new-sandbox", "10.0.0.100"), test.runtimes.hosts);
+        assertEquals(1, test.runtimes.deletes);
+    }
+
+    @Test
+    void lateFailureNeverCleansUpAnAlreadyPublishedRuntime() {
+        var test = new WakeTest();
+        var service = test.replica(test.queue::add);
+        var id = service.create("user-1", "dev", null, 16, null).id;
+        test.runtimes.onWait = () -> {
+            var name = test.runtimes.hosts.keySet().iterator().next();
+            test.bindings.upsert(WorkspaceBindingRecord.create(id, name, "fake", 1L));
+            test.workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.READY, 1L, null, null);
+            throw new IllegalStateException("delayed timeout");
+        };
+        service.wakeAsync("user-1", id);
+        test.queue.getFirst().run();
+        assertEquals(WorkspaceRuntimeStatus.READY, service.get("user-1", id).runtimeStatus);
+        assertEquals(0, test.runtimes.deletes);
+        assertEquals(1L, service.ensureRuntime("user-1", id).runtimeGeneration);
+    }
+
+    @Test
+    void lateFailureCannotOverwriteFirstError() {
+        var test = new WakeTest();
+        var service = test.replica(test.queue::add);
+        var id = service.create("user-1", "dev", null, 16, null).id;
+        test.runtimes.onWait = () -> {
+            test.workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.ERROR, 1L, WorkspaceException.WAKE_FAILED, "first failure");
+            throw new IllegalStateException("sandbox not found");
+        };
+        service.wakeAsync("user-1", id);
+        test.queue.getFirst().run();
+        assertEquals("first failure", service.get("user-1", id).errorMessage);
+    }
+
+    @Test
+    void rejectedWakeAndFailedPreflightDoNotLeaveProvisioningStuck() {
+        var test = new WakeTest();
+        var service = test.replica(command -> {
+            throw new RejectedExecutionException("executor stopped");
+        });
+        var id = service.create("user-1", "dev", null, 16, null).id;
+        assertThrows(RuntimeException.class, () -> service.wakeAsync("user-1", id));
+        assertEquals(WorkspaceRuntimeStatus.ERROR, service.get("user-1", id).runtimeStatus);
+        test.config.maxRunningPerUser = 0;
+        var retry = test.replica(Runnable::run);
+        retry.retryAsync("user-1", id, false);
+        assertEquals(WorkspaceException.QUOTA_EXCEEDED, retry.get("user-1", id).errorCode);
+        assertEquals(WorkspaceRuntimeStatus.ERROR, retry.get("user-1", id).runtimeStatus);
+        assertEquals(0, test.runtimes.starts);
+    }
+
+    @Test
+    void sweeperExpiresAbandonedWakeAndQueuedWorkerCannotRestartIt() {
+        var test = new WakeTest();
+        var service = test.replica(test.queue::add);
+        var id = service.create("user-1", "dev", null, 16, null).id;
+        service.wakeAsync("user-1", id);
+        test.workspaces.get(id).orElseThrow().updatedAt = ZonedDateTime.now().minusHours(2);
+        service.runLifecycleSweep();
+        assertEquals(WorkspaceRuntimeStatus.ERROR, service.get("user-1", id).runtimeStatus);
+        test.queue.getFirst().run();
+        assertEquals(0, test.runtimes.starts);
+        assertEquals(WorkspaceRuntimeStatus.READY, service.retry("user-1", id, false).runtimeStatus);
+        assertEquals(2, service.get("user-1", id).runtimeGeneration);
+    }
+
+    private static final class WakeTest {
+        private final InMemoryWorkspaces workspaces = new InMemoryWorkspaces();
+        private final InMemoryBindings bindings = new InMemoryBindings();
+        private final WorkspaceStores stores = new WorkspaceStores(workspaces, new InMemoryVolumes(), bindings,
+                new InMemoryEvents(), new InMemoryLeases(), new InMemoryUsage());
+        private final WorkspaceConfig config = new WorkspaceConfig();
+        private final List<String> scripts = new ArrayList<>();
+        private final List<Runnable> queue = new ArrayList<>();
+        private final FakeRuntimeManager runtimes = new FakeRuntimeManager();
+
+        private WorkspaceService replica(Executor executor) {
+            config.enabled = true;
+            var runner = new WorkspaceBootstrapRunner(
+                    host -> new FakeRuntimeClient(scripts, false, false, true), 1800, 600, 10L);
+            return new WorkspaceService(stores, new WorkspaceService.RuntimeDeps(new InMemoryProvisioner(), runtimes, null, runner),
+                    config, executor);
+        }
+
+        private FutureTask<WorkspaceBindingRecord> waitForRuntime(WorkspaceService replica, String id) throws InterruptedException {
+            var waiter = new FutureTask<>(() -> replica.ensureRuntime("user-1", id));
+            var observed = workspaces.observeRead();
+            Thread.startVirtualThread(waiter);
+            try {
+                assertTrue(observed.await(3, TimeUnit.SECONDS));
+                assertThrows(TimeoutException.class, () -> waiter.get(150, TimeUnit.MILLISECONDS));
+                return waiter;
+            } catch (Throwable failure) {
+                waiter.cancel(true);
+                throw failure;
+            }
+        }
+    }
+
     private static final class FakeRuntimeClient implements WorkspaceBootstrapRunner.RuntimeClient {
         private final List<String> asyncCommands;
         private final boolean failBootstrap;
@@ -223,6 +398,9 @@ class WorkspaceBootstrapRunnerTest {
 
     private static final class FakeRuntimeManager extends WorkspaceRuntimeManager {
         private final Map<String, String> hosts = new HashMap<>();
+        private int starts;
+        private int deletes;
+        private Runnable onWait;
 
         private FakeRuntimeManager() {
             super(null, null, null);
@@ -235,6 +413,7 @@ class WorkspaceBootstrapRunnerTest {
 
         @Override
         public String create(WorkspaceRuntimeSpec spec) {
+            starts++;
             var name = name(spec);
             hosts.put(name, "10.0.0.99");
             return name;
@@ -242,10 +421,12 @@ class WorkspaceBootstrapRunnerTest {
 
         @Override
         public void waitReady(String name, int timeoutSeconds) {
+            if (onWait != null) onWait.run();
         }
 
         @Override
         public void delete(String name) {
+            deletes++;
             hosts.remove(name);
         }
 
@@ -262,10 +443,21 @@ class WorkspaceBootstrapRunnerTest {
 
     private static final class InMemoryWorkspaces implements WorkspaceStore {
         private final Map<String, WorkspaceRecord> rows = new HashMap<>();
+        private CountDownLatch observed;
+
+        CountDownLatch observeRead() {
+            synchronized (this) {
+                observed = new CountDownLatch(1);
+                return observed;
+            }
+        }
 
         @Override
         public Optional<WorkspaceRecord> get(String id) {
-            return Optional.ofNullable(rows.get(id));
+            synchronized (this) {
+                if (observed != null) observed.countDown();
+                return Optional.ofNullable(rows.get(id));
+            }
         }
 
         @Override

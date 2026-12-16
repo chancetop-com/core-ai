@@ -29,7 +29,12 @@ public final class SandboxLifecycle extends AbstractLifecycle {
             # Persistent workspace
 
             This session is backed by a persistent workspace mounted at `/workspace` (project files, installed packages, and `/workspace/home` persist across sessions).
-            Before starting work, read `/workspace/AGENTS.md` and `/workspace/.core-ai/NOTES.md` if present to follow workspace conventions, environment setup (`/workspace/.core-ai/env`), and prior notes.
+            Reply directly to standalone greetings, casual conversation, and general questions you can answer without tools.
+            Do not call tools, start a sandbox, or read files just to prepare for a conversation or personalize a reply.
+
+            Only when the current request requires workspace files or sandbox execution, even if it starts with a greeting,
+            first read `/workspace/AGENTS.md` and `/workspace/.core-ai/NOTES.md` if present to follow workspace conventions,
+            environment setup (`/workspace/.core-ai/env`), and prior notes.
             """;
 
     private static final String HUB_INSTRUCTIONS = """

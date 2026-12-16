@@ -41,22 +41,22 @@ class WorkspaceArchiveRestorer {
         }
         WorkspaceRuntimeStarter.StartedRuntime started = null;
         try {
-            started = access.runtimeStarter().startRaw(target, ownerUserId, volume);
+            started = access.runtimeStarter().startRaw(target, volume);
             // the target volume was provisioned for this restore and always carries scaffold files (AGENTS.md, .core-ai/NOTES.md),
             // which the runtime counts as content, so restoring into it must be allowed to overwrite
             var options = new WorkspaceArchiveClient.RestoreOptions(archive.volumeGeneration, archive.workspaceId, true);
             client.restoreFromFile(started.host(), SandboxConstants.RUNTIME_PORT, archiveFile, options);
-            access.runtimeStarter().finalizeRestored(target, ownerUserId, started);
+            access.runtimeStarter().finalizeRestored(target, started);
             access.audit().append(target.id, "restored_from_archive", ownerUserId, Map.of(
                     "sourceWorkspaceId", source.id, "archiveId", archive.id, "volumeGeneration", archive.volumeGeneration));
             access.audit().append(source.id, "archive_restored", ownerUserId, Map.of(
                     "targetWorkspaceId", target.id, "archiveId", archive.id));
             return workspaceService.get(ownerUserId, target.id);
         } catch (WorkspaceException e) {
-            failNewWorkspaceRestore(access, target, started, e.errorCode, e.getMessage());
+            failRestore(access, target, started, e.errorCode, e.getMessage());
             throw e;
         } catch (RuntimeException e) {
-            failNewWorkspaceRestore(access, target, started, WorkspaceException.ARCHIVE_FAILED, e.getMessage());
+            failRestore(access, target, started, WorkspaceException.ARCHIVE_FAILED, e.getMessage());
             throw new WorkspaceException(WorkspaceException.ARCHIVE_FAILED, "failed to restore archive: " + e.getMessage(), e);
         }
     }
@@ -89,22 +89,23 @@ class WorkspaceArchiveRestorer {
         var newVolume = access.volumeManager().provisionForRecovery(workspace, previousActive, previousStatus);
         WorkspaceRuntimeStarter.StartedRuntime started = null;
         try {
-            started = access.runtimeStarter().startRaw(workspace, ownerUserId, newVolume);
+            started = access.runtimeStarter().startRaw(workspace, newVolume);
             var options = new WorkspaceArchiveClient.RestoreOptions(archive.volumeGeneration, archive.workspaceId, true);
             client.restoreFromFile(started.host(), SandboxConstants.RUNTIME_PORT, archiveFile, options);
+            access.runtimeStarter().requireOwnership(workspace.id, started.runtimeGeneration());
             access.volumeManager().commitRecoveryVolume(workspace, newVolume, previousActive);
-            access.runtimeStarter().finalizeRestored(workspace, ownerUserId, started);
+            access.runtimeStarter().finalizeRestored(workspace, started);
             access.audit().append(workspace.id, "restored_from_archive", ownerUserId, Map.of(
                     "archiveId", archive.id,
                     "sourceGeneration", archive.volumeGeneration,
                     "volumeGeneration", newVolume.volumeGeneration));
             return workspaceService.get(ownerUserId, workspace.id);
         } catch (WorkspaceException e) {
-            access.runtimeStarter().abortRaw(started);
+            failRestore(access, workspace, started, e.errorCode, e.getMessage());
             access.volumeManager().rollbackRecoveryVolume(workspace, newVolume, previousActive, previousStatus);
             throw e;
         } catch (RuntimeException e) {
-            access.runtimeStarter().abortRaw(started);
+            failRestore(access, workspace, started, WorkspaceException.ARCHIVE_FAILED, e.getMessage());
             access.volumeManager().rollbackRecoveryVolume(workspace, newVolume, previousActive, previousStatus);
             throw new WorkspaceException(WorkspaceException.ARCHIVE_FAILED, "failed to restore archive in-place: " + e.getMessage(), e);
         }
@@ -121,12 +122,13 @@ class WorkspaceArchiveRestorer {
         workspace.image = fromImage;
         WorkspaceRuntimeStarter.StartedRuntime started = null;
         try {
-            started = access.runtimeStarter().startRaw(workspace, ownerUserId, activeVolume);
+            started = access.runtimeStarter().startRaw(workspace, activeVolume);
             var options = new WorkspaceArchiveClient.RestoreOptions(archive.volumeGeneration, archive.workspaceId, true);
             client.restoreFromFile(started.host(), SandboxConstants.RUNTIME_PORT, archiveFile, options);
+            access.runtimeStarter().requireOwnership(workspace.id, started.runtimeGeneration());
             workspace.updatedAt = ZonedDateTime.now();
             access.stores().workspaces().update(workspace);
-            access.runtimeStarter().finalizeRestored(workspace, ownerUserId, started);
+            access.runtimeStarter().finalizeRestored(workspace, started);
             access.audit().append(workspace.id, "image_rollback", ownerUserId, Map.of(
                     "archiveId", archive.id,
                     "fromImage", originalImage == null ? "" : originalImage,
@@ -134,21 +136,18 @@ class WorkspaceArchiveRestorer {
             return workspaceService.get(ownerUserId, workspace.id);
         } catch (WorkspaceException e) {
             workspace.image = originalImage;
-            access.runtimeStarter().abortRaw(started);
+            failRestore(access, workspace, started, e.errorCode, e.getMessage());
             throw e;
         } catch (RuntimeException e) {
             workspace.image = originalImage;
-            access.runtimeStarter().abortRaw(started);
+            failRestore(access, workspace, started, WorkspaceException.ARCHIVE_FAILED, e.getMessage());
             throw new WorkspaceException(WorkspaceException.ARCHIVE_FAILED, "failed to rollback workspace upgrade: " + e.getMessage(), e);
         }
     }
 
-    private void failNewWorkspaceRestore(WorkspaceArchiveAccess access, WorkspaceRecord target,
-                                         WorkspaceRuntimeStarter.StartedRuntime started, String code, String message) {
-        access.runtimeStarter().abortRaw(started);
-        var generation = started != null ? started.runtimeGeneration() : target.runtimeGeneration + 1;
-        access.stores().workspaces().updateRuntimeState(target.id, WorkspaceRuntimeStatus.ERROR,
-                generation, code, truncateReason(message));
+    private void failRestore(WorkspaceArchiveAccess access, WorkspaceRecord target,
+                             WorkspaceRuntimeStarter.StartedRuntime started, String code, String message) {
+        access.runtimeStarter().abortRaw(target, started, new WorkspaceException(code, truncateReason(message)));
     }
 
     private boolean isVolumeHealthy(WorkspaceArchiveAccess access, WorkspaceRecord workspace,

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../api/auth';
+import { api, type WorkspaceView } from '../../api/client';
 import { sessionApi, SessionHttpError, type HistoryMessage, type SseEvent } from '../../api/session';
 import Chat from './Chat';
 
@@ -11,6 +12,23 @@ const question = 'Create a post';
 const partial = 'Preparing the image';
 const finalAnswer = 'The post is ready to review.';
 const otherAnswer = 'A different conversation.';
+
+function workspace(runtime: string, volume = 'READY'): WorkspaceView {
+  return {
+    id: 'ws-1', name: 'default', is_default: true,
+    volume_status: volume, runtime_status: runtime, runtime_generation: 1,
+    size_gb: 32, storage_class: 'managed-csi', profile: 'workspace-default',
+    mount_path: '/workspace', network_enabled: true, idle_sleep_minutes: 15,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  };
+}
+
+function bindWorkspace(view: WorkspaceView) {
+  vi.mocked(sessionApi.getInfo).mockImplementation(async id => ({
+    id, agent_id: 'agent', workspace_id: id === sessionId ? view.id : 'ws-2',
+  }));
+  return vi.spyOn(api.workspaces, 'get').mockResolvedValue(view);
+}
 
 function history(content: string): { messages: HistoryMessage[] } {
   return { messages: [
@@ -87,6 +105,116 @@ describe('active chat recovery', () => {
     vi.spyOn(sessionApi, 'getSession').mockResolvedValue(otherSession);
     vi.spyOn(sessionApi, 'getInfo').mockImplementation(async id => ({ id, agent_id: 'agent' }));
     Element.prototype.scrollIntoView ??= () => {};
+  });
+
+  it('refreshes a waking workspace through a transient failure and stops once ready', async () => {
+    const get = bindWorkspace(workspace('PROVISIONING'));
+    const { status, send, attach } = await submitChat();
+    status.mockResolvedValue({ sessionId, status: 'running' });
+    expect(screen.getByText('waking')).toBeTruthy();
+    get.mockRejectedValueOnce(new TypeError('Offline')).mockResolvedValue(workspace('READY'));
+    await advance(5_000);
+    expect(screen.getByText('waking')).toBeTruthy();
+    await advance(10_000);
+    expect(screen.getByText('runtime ready')).toBeTruthy();
+    await advance(60_000);
+    expect(get).toHaveBeenCalledTimes(3);
+    expect(sessionApi.getInfo).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it('polls a preparing volume in a hydrated idle chat and stops on error', async () => {
+    const get = bindWorkspace(workspace('NONE', 'PROVISIONING'));
+    await submitChat();
+    get.mockClear().mockResolvedValue({ ...workspace('NONE', 'PROVISIONING'), id: 'ws-2' });
+    await act(async () => { fireEvent.click(screen.getByText('Other conversation')); });
+    expect(screen.getByText('preparing volume')).toBeTruthy();
+    get.mockResolvedValue({ ...workspace('NONE', 'ERROR'), id: 'ws-2' });
+    await advance(60_000);
+    expect(screen.getByText('volume error')).toBeTruthy();
+    expect(get.mock.calls).toEqual([['ws-2'], ['ws-2']]);
+    expect(sessionApi.getInfo).toHaveBeenCalledTimes(2);
+  });
+
+  it('detects a delayed wake on an existing sleeping chat when the next turn starts', async () => {
+    const get = bindWorkspace(workspace('SLEEPING'));
+    const { event, base, send } = await submitChat();
+    await event({ ...base, type: 'TURN_COMPLETE', output: finalAnswer });
+    expect(screen.getByText('sleeping')).toBeTruthy();
+    get.mockClear();
+    await advance(30_000);
+    expect(get).not.toHaveBeenCalled();
+    await sendTurn('Check files');
+    get.mockResolvedValue(workspace('PROVISIONING'));
+    await advance(5_000);
+    expect(screen.getByText('waking')).toBeTruthy();
+    get.mockResolvedValue(workspace('ERROR'));
+    await advance(60_000);
+    expect(screen.getByText('wake error')).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks a sleeping workspace once more when a short turn finishes before the next poll', async () => {
+    const get = bindWorkspace(workspace('NONE'));
+    const { event, base } = await submitChat();
+    expect(screen.getByText('sleeping')).toBeTruthy();
+    get.mockResolvedValue(workspace('READY'));
+    await event({ ...base, type: 'TURN_COMPLETE', output: finalAnswer });
+    expect(screen.getByText('runtime ready')).toBeTruthy();
+    await advance(60_000);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not show the previous session snapshot while reloading a shared workspace', async () => {
+    const get = bindWorkspace(workspace('PROVISIONING'));
+    vi.mocked(sessionApi.getInfo).mockImplementation(async id => ({ id, agent_id: 'agent', workspace_id: 'ws-1' }));
+    await submitChat();
+    expect(screen.getByText('waking')).toBeTruthy();
+    let resolveReload!: (view: WorkspaceView) => void;
+    get.mockImplementationOnce(() => new Promise(resolve => { resolveReload = resolve; }));
+    await act(async () => { fireEvent.click(screen.getByText('Other conversation')); });
+    expect(screen.getByText(otherAnswer)).toBeTruthy();
+    expect(screen.queryByText('waking')).toBeNull();
+    await act(async () => { resolveReload(workspace('READY')); });
+    expect(screen.getByText('runtime ready')).toBeTruthy();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['focus', 'visibilitychange'])('refreshes the idle workspace on %s without polling in the background', async signal => {
+    const get = bindWorkspace(workspace('PROVISIONING'));
+    const { event, base, send } = await submitChat();
+    await event({ ...base, type: 'TURN_COMPLETE', output: finalAnswer });
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    get.mockClear().mockResolvedValue(workspace('READY'));
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await advance(30_000);
+    expect(get).not.toHaveBeenCalled();
+    visibility.mockReturnValue('visible');
+    await act(async () => {
+      if (signal === 'focus') fireEvent.focus(window);
+      else document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByText('runtime ready')).toBeTruthy();
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an outstanding workspace poll after switching sessions and never overlaps reads', async () => {
+    const get = bindWorkspace(workspace('PROVISIONING'));
+    await submitChat();
+    let resolveOld!: (view: WorkspaceView) => void;
+    get.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+    await advance(5_000);
+    await act(async () => { fireEvent.focus(window); });
+    expect(get).toHaveBeenCalledTimes(2);
+    get.mockResolvedValue({ ...workspace('READY'), id: 'ws-2', name: 'second' });
+    await act(async () => { fireEvent.click(screen.getByText('Other conversation')); });
+    await act(async () => { resolveOld(workspace('PROVISIONING')); });
+    await advance(60_000);
+    expect(screen.getByRole('link', { name: 'Workspace second' }).getAttribute('href')).toBe('/settings/workspaces/ws-2');
+    expect(screen.getByText('runtime ready')).toBeTruthy();
+    expect(get.mock.calls).toEqual([['ws-1'], ['ws-1'], ['ws-2']]);
   });
 
   it('recovers the persisted reply after a prolonged outage without submitting the message again', async () => {

@@ -85,10 +85,15 @@ class WorkspaceSweeper {
         var now = ZonedDateTime.now();
         var slept = 0;
         for (var workspace : deps.workspaces.listActive()) {
+            if (workspace.runtimeStatus == WorkspaceRuntimeStatus.PROVISIONING) {
+                deps.lifecycle.expireAbandonedStart(workspace, config);
+                continue;
+            }
             if (workspace.runtimeStatus != WorkspaceRuntimeStatus.READY) continue;
             var binding = deps.bindings.get(workspace.id).orElse(null);
             if (binding == null) {
-                deps.workspaces.updateRuntimeState(workspace.id, WorkspaceRuntimeStatus.NONE, workspace.runtimeGeneration, null, null);
+                deps.workspaces.transitionRuntime(workspace.id, workspace.runtimeGeneration, WorkspaceRuntimeStatus.READY,
+                        () -> deps.workspaces.updateRuntimeState(workspace.id, WorkspaceRuntimeStatus.NONE, workspace.runtimeGeneration, null, null));
                 continue;
             }
             if (WorkspaceLeaseManager.active(sessionBusy, binding.boundSessionId)) continue;

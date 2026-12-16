@@ -32,7 +32,7 @@ public class InternalSessionEventChannelListener implements ChannelListener<SseB
         var after = parseAfter(request.queryParams().get("after"));
 
         var hub = hubRegistry.getOrCreate(sessionId);
-        var subscription = hub.subscribe(after, (seq, event) ->
+        var subscription = hub.subscribe(after, request.queryParams().get("stream_id"), (seq, event) ->
                 channel.send(seq > 0 ? String.valueOf(seq) : null, event));
         channel.context().put(SUBSCRIPTION_KEY, subscription);
         channel.context().put("agent-session-id", sessionId);

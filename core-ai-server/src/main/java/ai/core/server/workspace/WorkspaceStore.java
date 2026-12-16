@@ -35,6 +35,17 @@ public interface WorkspaceStore {
     void updateRuntimeState(String id, WorkspaceRuntimeStatus status, long runtimeGeneration,
                             String errorCode, String errorMessage);
 
+    default boolean transitionRuntime(String id, long generation, WorkspaceRuntimeStatus expected, Runnable transition) {
+        synchronized (this) {
+            var current = get(id).orElse(null);
+            if (current == null || current.deleted() || current.runtimeGeneration != generation || current.runtimeStatus != expected) {
+                return false;
+            }
+            transition.run();
+            return true;
+        }
+    }
+
     void updateBootstrapState(String id, WorkspaceBootstrapState state);
 
     void touchLastUsed(String id, ZonedDateTime at);

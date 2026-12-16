@@ -79,6 +79,9 @@ public class InProcessCommandHandler {
     private void handle(SessionCommand command, RpcResponder responder) {
         LOGGER.info("processing command: type={}, sessionId={}", command.type(), command.sessionId());
         try {
+            if (command.type() == CommandType.SEND_MESSAGE && command.requestId() != null) {
+                eventPublisher.beginMessage(command.sessionId(), command.requestId());
+            }
             if (command.sessionId() != null && command.type() != CommandType.CLOSE_SESSION
                     && command.type() != CommandType.CANCEL_INVOCATION) {
                 sessionManager.touchActivity(command.sessionId());
@@ -130,7 +133,7 @@ public class InProcessCommandHandler {
     private void handleCommandError(SessionCommand command, Throwable t, RpcResponder responder) {
         LOGGER.error("failed to process command, sessionId={}, type={}", command.sessionId(), command.type(), t);
         publishCommandError(command, t);
-        tryRespondError(command, t.getMessage(), responder);
+        if (command.type().rpc()) tryRespondError(command, t.getMessage(), responder);
     }
 
     private void tryRespondError(SessionCommand command, String message, RpcResponder responder) {
@@ -254,7 +257,7 @@ public class InProcessCommandHandler {
     }
 
     private void publishCommandError(SessionCommand command, Throwable t) {
-        if (command.requestId() != null || command.sessionId() == null || eventPublisher == null) return;
+        if (command.type().rpc() || command.sessionId() == null || eventPublisher == null) return;
         var message = t.getMessage();
         if (message == null || message.isBlank()) message = t.getClass().getSimpleName();
         try {

@@ -5,6 +5,7 @@ import ai.core.api.server.session.SandboxEvent;
 import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxBinding;
 import ai.core.sandbox.SandboxConfig;
+import ai.core.sandbox.SandboxConstants;
 import ai.core.sandbox.SandboxFile;
 import ai.core.sandbox.SandboxHealth;
 import ai.core.sandbox.SandboxProvider;
@@ -67,7 +68,7 @@ public class WorkspaceSandbox implements Sandbox {
 
     @Override
     public boolean shouldIntercept(String toolName) {
-        return runtime().shouldIntercept(toolName);
+        return SandboxConstants.INTERCEPTED_TOOLS.contains(toolName);
     }
 
     @Override
@@ -247,7 +248,6 @@ public class WorkspaceSandbox implements Sandbox {
     /** A workspace operation inside a turn: the runtime must be attached and this session must hold the lease. */
     private Sandbox turnSandbox() {
         synchronized (lock) {
-            if (closed) throw new IllegalStateException("workspace sandbox is closed, session=" + sessionId);
             ensureTurn();
             return delegate;
         }
@@ -263,6 +263,7 @@ public class WorkspaceSandbox implements Sandbox {
     }
 
     private void ensureTurn() {
+        if (closed) throw new IllegalStateException("workspace sandbox is closed, session=" + sessionId);
         // verify the runtime only when this handle has nothing attached yet: an attached runtime is
         // trusted until the workspace row says it was slept (runtime_status becomes NONE)
         var turn = workspaces.beginTurn(userId, workspaceId, sessionId, delegate == null);

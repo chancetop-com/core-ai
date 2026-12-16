@@ -35,6 +35,10 @@ public class EventPublisher {
         this.token = token;
     }
 
+    public void beginMessage(String sessionId, String streamId) {
+        hubRegistry.getOrCreate(sessionId).beginMessage(streamId);
+    }
+
     public void publish(String sessionId, SseBaseEvent event) {
         SseEventHelper.initEvent(event, sessionId);
 

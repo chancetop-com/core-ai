@@ -14,6 +14,11 @@ import java.time.ZonedDateTime;
 class WorkspaceRuntimeLifecycle {
     private static final Logger LOGGER = LoggerFactory.getLogger(WorkspaceRuntimeLifecycle.class);
 
+    static long startupTimeoutSeconds(WorkspaceConfig config) {
+        return WorkspaceDefaults.PROVISION_TIMEOUT_SECONDS + (long) config.wakeTimeoutSeconds
+                + config.bootstrapTimeoutSeconds + config.startTimeoutSeconds;
+    }
+
     private final WorkspaceStore workspaces;
     private final WorkspaceBindingStore bindings;
     private final WorkspaceRuntimeManager runtimes;
@@ -38,16 +43,30 @@ class WorkspaceRuntimeLifecycle {
         }
     }
 
+    boolean expireAbandonedStart(WorkspaceRecord workspace, WorkspaceConfig config) {
+        if (workspace.runtimeStatus != WorkspaceRuntimeStatus.PROVISIONING) return false;
+        var startedAt = workspace.lastProvisionedAt != null ? workspace.lastProvisionedAt : workspace.updatedAt;
+        if (startedAt == null || startedAt.plusSeconds(startupTimeoutSeconds(config)).isAfter(ZonedDateTime.now())) return false;
+        var generation = workspace.runtimeGeneration;
+        return workspaces.transitionRuntime(workspace.id, generation, WorkspaceRuntimeStatus.PROVISIONING,
+                () -> workspaces.updateRuntimeState(workspace.id, WorkspaceRuntimeStatus.ERROR, generation,
+                        WorkspaceException.WAKE_FAILED, "workspace wake expired before completion"));
+    }
+
     void stop(WorkspaceRecord workspace) {
-        var binding = bindings.get(workspace.id).orElse(null);
-        if (binding != null) {
-            deleteQuietly(binding.sandboxId);
-            bindings.delete(workspace.id);
+        var id = workspace.id;
+        var binding = bindings.get(id).orElse(null);
+        if (!workspace.deleted()) {
+            var stopped = workspaces.transitionRuntime(id, workspace.runtimeGeneration, workspace.runtimeStatus, () -> {
+                if (binding != null) bindings.delete(id);
+                if (workspace.runtimeStatus != WorkspaceRuntimeStatus.NONE) {
+                    workspaces.updateRuntimeState(id, WorkspaceRuntimeStatus.NONE, workspace.runtimeGeneration, null, null);
+                    workspaces.touchSlept(id, ZonedDateTime.now());
+                }
+            });
+            if (!stopped) throw new WorkspaceException(WorkspaceException.REPLACED, "workspace changed while stopping: " + id);
         }
-        if (workspace.runtimeStatus != WorkspaceRuntimeStatus.NONE) {
-            workspaces.updateRuntimeState(workspace.id, WorkspaceRuntimeStatus.NONE, workspace.runtimeGeneration, null, null);
-            workspaces.touchSlept(workspace.id, ZonedDateTime.now());
-        }
+        if (binding != null) deleteQuietly(binding.sandboxId);
     }
 
     void deleteQuietly(String sandboxName) {

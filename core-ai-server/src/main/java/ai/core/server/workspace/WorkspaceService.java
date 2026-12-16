@@ -1,8 +1,5 @@
 package ai.core.server.workspace;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +21,6 @@ import java.util.function.Predicate;
  * @author stephen
  */
 public class WorkspaceService {
-    private static final Logger LOGGER = LoggerFactory.getLogger(WorkspaceService.class);
-
     private final WorkspaceStores stores;
     private final WorkspaceStore workspaces;
     private final WorkspaceBindingStore bindings;
@@ -176,73 +171,77 @@ public class WorkspaceService {
         requireEnabled();
         var workspace = loadActive(ownerUserId, id);
         ensureRuntimeSupported();
-        if (workspace.runtimeStatus == WorkspaceRuntimeStatus.READY
-                || workspace.runtimeStatus == WorkspaceRuntimeStatus.PROVISIONING) {
+        if (workspace.runtimeStatus == WorkspaceRuntimeStatus.READY) {
             workspaces.touchLastUsed(id, ZonedDateTime.now());
             return load(ownerUserId, id);
         }
-        return scheduleAsyncStart(ownerUserId, workspace, () -> wake(ownerUserId, id), "wake");
+        return requestStart(workspace, StartMode.WAKE, true);
     }
 
     public WorkspaceRecord wake(String ownerUserId, String id) {
         requireEnabled();
         var workspace = loadActive(ownerUserId, id);
         ensureRuntimeSupported();
-        var volume = ensureVolumeFor(workspace);
-        var existingBinding = bindings.get(id);
-        if (workspace.runtimeStatus == WorkspaceRuntimeStatus.READY && existingBinding.isPresent()) {
-            if (runtimeLifecycle.exists(existingBinding.get().sandboxId)) {
-                workspaces.touchLastUsed(id, ZonedDateTime.now());
-                return load(ownerUserId, id);
-            }
-            LOGGER.info("workspace runtime is gone, provisioning a new one, workspace={}, runtime={}",
-                    id, existingBinding.get().sandboxId);
+        if (usableBinding(workspace, true) != null) {
+            volumeManager.requireAvailableForTool(workspace);
+            workspaces.touchLastUsed(id, ZonedDateTime.now());
+            return load(ownerUserId, id);
         }
-        if (existingBinding.isPresent()) {
-            runtimeLifecycle.deleteQuietly(existingBinding.get().sandboxId);
-            bindings.delete(id);
-        }
-        WorkspaceQuotas.checkRunning(config, workspaces.listByOwner(ownerUserId), id);
-        runtimeStarter.start(workspace, ownerUserId, volume, false);
-        return load(ownerUserId, id);
+        return requestStart(workspace, StartMode.WAKE, false);
     }
 
     public WorkspaceRecord retryAsync(String ownerUserId, String id, boolean rerunBootstrap) {
-        requireEnabled();
-        var workspace = loadActive(ownerUserId, id);
-        ensureRuntimeSupported();
-        refuseWhenTurnRunning(workspace);
-        if (workspace.runtimeStatus == WorkspaceRuntimeStatus.PROVISIONING) return load(ownerUserId, id);
-        return scheduleAsyncStart(ownerUserId, workspace, () -> retry(ownerUserId, id, rerunBootstrap), "retry");
+        return retry(ownerUserId, id, rerunBootstrap, true);
     }
 
     public WorkspaceRecord retry(String ownerUserId, String id, boolean rerunBootstrap) {
+        return retry(ownerUserId, id, rerunBootstrap, false);
+    }
+
+    private WorkspaceRecord retry(String ownerUserId, String id, boolean rerunBootstrap, boolean async) {
         requireEnabled();
         var workspace = loadActive(ownerUserId, id);
         ensureRuntimeSupported();
         refuseWhenTurnRunning(workspace);
-        var volume = ensureVolumeFor(workspace);
-        leases.releaseByWorkspace(id);
-        bindings.get(id).ifPresent(binding -> {
-            runtimeLifecycle.deleteQuietly(binding.sandboxId);
-            bindings.delete(id);
-        });
-        WorkspaceQuotas.checkRunning(config, workspaces.listByOwner(ownerUserId), id);
-        runtimeStarter.start(workspace, ownerUserId, volume, rerunBootstrap);
-        return load(ownerUserId, id);
+        return requestStart(workspace, rerunBootstrap ? StartMode.RERUN_BOOTSTRAP : StartMode.RETRY, async);
     }
 
-    private WorkspaceRecord scheduleAsyncStart(String ownerUserId, WorkspaceRecord workspace, Runnable action, String label) {
-        workspaces.updateRuntimeState(workspace.id, WorkspaceRuntimeStatus.PROVISIONING,
-                workspace.runtimeGeneration + 1, null, null);
-        wakeExecutor.execute(() -> {
-            try {
-                action.run();
-            } catch (RuntimeException e) {
-                LOGGER.warn("background workspace {} failed, workspace={}", label, workspace.id, e);
-            }
+    private WorkspaceRecord requestStart(WorkspaceRecord workspace, StartMode mode, boolean async) {
+        var id = workspace.id;
+        var provisioning = workspace.runtimeStatus == WorkspaceRuntimeStatus.PROVISIONING;
+        var generation = provisioning ? workspace.runtimeGeneration : workspace.runtimeGeneration + 1;
+        if (provisioning || !runtimeStarter.claim(id, workspace.runtimeStatus, generation)) {
+            if (!async) return runtimeStarter.await(id, generation);
+            if (provisioning) runtimeLifecycle.expireAbandonedStart(workspace, config);
+            return loadActive(workspace.ownerUserId, id);
+        }
+        if (async) runtimeStarter.schedule(workspace, generation, () -> startClaimed(workspace, generation, mode));
+        else startClaimed(workspace, generation, mode);
+        return load(workspace.ownerUserId, id);
+    }
+
+    private void startClaimed(WorkspaceRecord workspace, long generation, StartMode mode) {
+        var id = workspace.id;
+        try {
+            runtimeStarter.requireOwnership(id, generation);
+            if (mode != StartMode.WAKE) refuseWhenTurnRunning(workspace);
+            var volume = ensureVolumeFor(workspace);
+            WorkspaceQuotas.checkRunning(config, workspaces.listByOwner(workspace.ownerUserId), id);
+            detachPreviousRuntime(id, generation, mode);
+            runtimeStarter.start(workspace, volume, generation, mode == StartMode.RERUN_BOOTSTRAP);
+        } catch (RuntimeException e) {
+            throw runtimeStarter.fail(workspace, generation, e);
+        }
+    }
+
+    private void detachPreviousRuntime(String id, long generation, StartMode mode) {
+        var previous = bindings.get(id).orElse(null);
+        var current = workspaces.transitionRuntime(id, generation, WorkspaceRuntimeStatus.PROVISIONING, () -> {
+            if (mode != StartMode.WAKE) leases.releaseByWorkspace(id);
+            if (previous != null) bindings.delete(id);
         });
-        return load(ownerUserId, workspace.id);
+        if (!current) throw new WorkspaceException(WorkspaceException.REPLACED, "workspace wake superseded: " + id);
+        if (previous != null) runtimeLifecycle.deleteQuietly(previous.sandboxId);
     }
 
     private WorkspaceVolumeRecord ensureVolumeFor(WorkspaceRecord workspace) {
@@ -269,23 +268,30 @@ public class WorkspaceService {
                 workspaces.touchLastUsed(id, ZonedDateTime.now());
                 return new WorkspaceTurn(binding, lease.leaseToken, rebound);
             }
-            if (System.nanoTime() >= deadline) throw busy();
+            if (System.nanoTime() >= deadline) throw new WorkspaceException(WorkspaceException.BUSY, "workspace is used by another session");
             WorkspaceLeaseManager.sleepUntilRetry();
         }
     }
 
     private WorkspaceBindingRecord readyBinding(String ownerUserId, String id, boolean verifyRuntime) {
         var workspace = loadActive(ownerUserId, id);
-        volumeManager.requireAvailableForTool(workspace);
-        refuseIfInitFailed(workspace);
-        var binding = bindings.get(id).orElse(null);
-        var usable = workspace.runtimeStatus == WorkspaceRuntimeStatus.READY && binding != null
-                && (!verifyRuntime || runtimeLifecycle.exists(binding.sandboxId));
-        if (usable) return binding;
-        wake(ownerUserId, id);
-        var refreshed = loadActive(ownerUserId, id);
-        if (refreshed.runtimeStatus != WorkspaceRuntimeStatus.READY) return null;
-        return bindings.get(id).orElse(null);
+        if (workspace.runtimeStatus != WorkspaceRuntimeStatus.PROVISIONING) {
+            volumeManager.requireAvailableForTool(workspace);
+            refuseIfInitFailed(workspace);
+            var binding = usableBinding(workspace, verifyRuntime);
+            if (binding != null) return binding;
+        }
+        var ready = requestStart(workspace, StartMode.WAKE, false);
+        if (ready.deleted()) throw new WorkspaceException(WorkspaceException.DELETED, "workspace is deleted: " + id);
+        return usableBinding(ready, false);
+    }
+
+    private WorkspaceBindingRecord usableBinding(WorkspaceRecord workspace, boolean verifyRuntime) {
+        if (workspace.runtimeStatus != WorkspaceRuntimeStatus.READY) return null;
+        return bindings.get(workspace.id)
+                .filter(binding -> binding.runtimeGeneration == workspace.runtimeGeneration)
+                .filter(binding -> !verifyRuntime || runtimeLifecycle.exists(binding.sandboxId))
+                .orElse(null);
     }
 
     private void refuseIfInitFailed(WorkspaceRecord workspace) {
@@ -298,26 +304,14 @@ public class WorkspaceService {
         }
     }
 
-    private WorkspaceException busy() {
-        return new WorkspaceException(WorkspaceException.BUSY, "workspace is used by another session");
-    }
-
     /** Runtime access for operations that are not an agent turn (MCP start, status): no lease. */
     public WorkspaceBindingRecord ensureRuntime(String ownerUserId, String id) {
         requireEnabled();
         ensureRuntimeSupported();
-        var workspace = loadActive(ownerUserId, id);
-        volumeManager.requireAvailableForTool(workspace);
-        refuseIfInitFailed(workspace);
-        var binding = bindings.get(id).orElse(null);
-        if (workspace.runtimeStatus == WorkspaceRuntimeStatus.READY && binding != null
-                && runtimeLifecycle.exists(binding.sandboxId)) {
-            workspaces.touchLastUsed(id, ZonedDateTime.now());
-            return binding;
-        }
-        wake(ownerUserId, id);
-        return bindings.get(id)
-                .orElseThrow(() -> new WorkspaceException(WorkspaceException.WAKING, "workspace runtime is not ready"));
+        var binding = readyBinding(ownerUserId, id, true);
+        if (binding == null) throw new WorkspaceException(WorkspaceException.WAKING, "workspace runtime is not ready");
+        workspaces.touchLastUsed(id, ZonedDateTime.now());
+        return binding;
     }
 
     public WorkspaceLeaseHeartbeat heartbeat(String workspaceId, String leaseToken) {
@@ -438,6 +432,10 @@ public class WorkspaceService {
 
     private void ensureRuntimeSupported() {
         if (!runtimes.available()) throw new WorkspaceException(WorkspaceException.UNSUPPORTED, "workspace runtime provider is not configured");
+    }
+
+    private enum StartMode {
+        WAKE, RETRY, RERUN_BOOTSTRAP
     }
 
     record RuntimeDeps(WorkspaceProvisioner provisioner, WorkspaceRuntimeManager runtimes,

@@ -19,7 +19,8 @@ import type { KnowledgeCitationRef } from './components/knowledgeCitations';
 import ChatMessagesPanel, { INITIAL_VISIBLE_MESSAGES, MESSAGE_RENDER_BATCH } from './components/ChatMessagesPanel';
 import ChatComposer from './components/ChatComposer';
 import type { ChatComposerHandle, ComposerAttachment } from './components/ChatComposer';
-import AgentSelector, { type WorkspaceChipInfo } from './components/AgentSelector';
+import AgentSelector from './components/AgentSelector';
+import { useWorkspaceChip, type WorkspaceBinding } from './hooks/useWorkspaceChip';
 import { useSpeechRecognition } from './hooks/useSpeechRecognition';
 import type { AwaitInfo, ChatMessage, ToolEvent, PlanTodo, MessageSegment, ToolsSegment, SandboxSegment, TasksSegment, SandboxTerminalSpec } from './types';
 import { historyToChatMessages, restoreCachedChatMessages, compressionSegment, customEventSegments, appendCustomSegments } from './utils';
@@ -185,7 +186,8 @@ export default function Chat() {
   // Session named by the URL that could not be loaded (missing, deleted, or not ours);
   // the address bar keeps the link so the user can retry or correct it.
   const [unavailableSessionId, setUnavailableSessionId] = useState<string | null>(null);
-  const [workspaceChip, setWorkspaceChip] = useState<WorkspaceChipInfo | null>(null);
+  const [workspaceBinding, setWorkspaceBinding] = useState<WorkspaceBinding | null>(null);
+  const workspaceChip = useWorkspaceChip(workspaceBinding?.sessionId === sessionId ? workspaceBinding : null, status === 'running');
   const [activeSandboxTerminal, setActiveSandboxTerminal] = useState<SandboxTerminalSpec | null>(null);
   const [sessionArtifacts, setSessionArtifacts] = useState<SessionArtifact[]>(() => {
     if (!cachedChatUsable) return [];
@@ -560,7 +562,7 @@ export default function Chat() {
     setSelectedSkillIds(new Set());
     setSelectedAgentIds(new Set());
     setLoadedNames(new Map());
-    setWorkspaceChip(null);
+    setWorkspaceBinding({ sessionId: session.id });
     setDraftDatasetConfigs([]);
     setDraftKnowledgeConfigs([]);
     setNotifyOnComplete(Boolean(session.notify_on_complete));
@@ -640,25 +642,7 @@ export default function Chat() {
       const turnInProgress = sessionStatus?.status === 'running' && !locallyCancelled;
       setMessages(turnInProgress || mayHavePendingReply ? ensureTrailingAgentBubble(hydrated) : hydrated);
       setSessionArtifacts(res.artifacts || []);
-      const workspaceId = sessionInfo?.workspace_id;
-      if (!workspaceId) {
-        setWorkspaceChip(null);
-      } else {
-        api.workspaces.get(workspaceId).then(view => {
-          if (!isCurrentHydration()) return;
-          setWorkspaceChip({
-            id: view.id,
-            name: view.name,
-            runtimeStatus: view.runtime_status,
-            volumeStatus: view.volume_status,
-            usedBytes: view.used_bytes,
-            capacityBytes: view.capacity_bytes,
-            sizeGb: view.size_gb,
-          });
-        }).catch(() => {
-          // workspace chip is advisory; a failed lookup never blocks the conversation
-        });
-      }
+      setWorkspaceBinding({ sessionId: session.id, workspaceId: sessionInfo?.workspace_id });
       if (sessionAgentId) {
         setSelectedAgentId(sessionAgentId);
       }
@@ -728,7 +712,7 @@ export default function Chat() {
     setActiveArtifact(null);
     setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal(null);
-    setWorkspaceChip(null);
+    setWorkspaceBinding(null);
     setSharingSession(null);
     setStatus('idle');
     setIsThinking(false);
@@ -767,36 +751,14 @@ export default function Chat() {
     return () => { cancelled = true; };
   }, [searchParams, hydrateSession, enterUnavailableState, unavailableSessionId]);
 
-  // Keep workspace chip synced for newly created sessions too (hydrated sessions already populate it).
   useEffect(() => {
-    if (!sessionId || sessionId === DRAFT_CHAT_SESSION_ID) {
-      setWorkspaceChip(null);
-      return;
-    }
+    if (!sessionId || sessionId === DRAFT_CHAT_SESSION_ID || workspaceBinding?.sessionId === sessionId) return;
     let alive = true;
-    sessionApi.getInfo(sessionId)
-      .then(info => {
-        if (!alive) return;
-        if (!info?.workspace_id) {
-          setWorkspaceChip(null);
-          return;
-        }
-        return api.workspaces.get(info.workspace_id).then(view => {
-          if (!alive) return;
-          setWorkspaceChip({
-            id: view.id,
-            name: view.name,
-            runtimeStatus: view.runtime_status,
-            volumeStatus: view.volume_status,
-            usedBytes: view.used_bytes,
-            capacityBytes: view.capacity_bytes,
-            sizeGb: view.size_gb,
-          });
-        });
-      })
-      .catch(() => { /* workspace chip is advisory */ });
+    sessionApi.getInfo(sessionId).then(info => {
+      if (alive) setWorkspaceBinding({ sessionId, workspaceId: info.workspace_id });
+    }).catch(() => { /* workspace chip is advisory */ });
     return () => { alive = false; };
-  }, [sessionId]);
+  }, [sessionId, workspaceBinding]);
 
   // Comparison mode probe for the open session; a regular session clears it.
   useEffect(() => {
@@ -1934,7 +1896,7 @@ export default function Chat() {
     setSelectedSkillIds(new Set());
     setSelectedAgentIds(new Set());
     setLoadedNames(new Map());
-    setWorkspaceChip(null);
+    setWorkspaceBinding(null);
     setDraftDatasetConfigs([]);
     setDraftKnowledgeConfigs([]);
     setNotifyOnComplete(false);

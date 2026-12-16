@@ -3,6 +3,7 @@ package ai.core.server.web.sse;
 import ai.core.api.server.session.EventType;
 import ai.core.api.server.session.SessionStatus;
 import ai.core.api.server.session.sse.SseBaseEvent;
+import ai.core.api.server.session.sse.SseErrorEvent;
 import ai.core.api.server.session.sse.SseStatusChangeEvent;
 import ai.core.api.server.session.sse.SseTaskStatusEvent;
 import ai.core.api.server.session.sse.SseTextChunkEvent;
@@ -11,12 +12,60 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SessionEventHubTest {
+    @Test
+    void sendingAnInstructionDuringAnActiveTurnPreservesItsStream() throws Exception {
+        var hub = new SessionEventHub("s-1");
+        hub.beginMessage("first");
+        var started = running();
+        hub.publish(started);
+        var text = new SseTextChunkEvent();
+        text.content = "in progress";
+        hub.publish(text);
+        var received = new LinkedBlockingQueue<SseBaseEvent>();
+        var second = hub.subscribe(0, "second", (seq, event) -> received.offer(event));
+        try (second) {
+            hub.beginMessage("second");
+            var complete = new SseTurnCompleteEvent();
+            hub.publish(complete);
+            assertEquals(started, received.poll(1, TimeUnit.SECONDS));
+            assertEquals(text, received.poll(1, TimeUnit.SECONDS));
+            assertEquals(complete, received.poll(1, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void lateSubscriptionRetainsOnlyTheMatchingTerminalEventEvenBeforeRunning() throws Exception {
+        var hub = new SessionEventHub("s-1");
+        var error = new SseErrorEvent();
+        error.message = "failed to open";
+        hub.publish(error);
+        hub.beginMessage("current");
+        var repeated = new SseErrorEvent();
+        repeated.message = "failed to open";
+        hub.publish(repeated);
+        var received = new LinkedBlockingQueue<SseBaseEvent>();
+        var current = hub.subscribe(0, "current", (seq, event) -> received.offer(event));
+        try (current) {
+            assertEquals(repeated, received.poll(1, TimeUnit.SECONDS));
+        }
+        hub.beginMessage("next");
+        var complete = new SseTurnCompleteEvent();
+        complete.output = "done";
+        hub.publish(complete);
+        var next = hub.subscribe(0, "next", (seq, event) -> received.offer(event));
+        try (next) {
+            assertEquals(complete, received.poll(1, TimeUnit.SECONDS));
+        }
+    }
+
     @Test
     void replaysMergedChunkFromRunningBoundaryInsteadOfAppendingDuplicateText() throws Exception {
         var hub = new SessionEventHub("s-1");

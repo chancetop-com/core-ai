@@ -1067,7 +1067,7 @@ WorkspaceSleeper (every 1 min)
 | `sys.workspace.minRuntimeMinutes` | 5 | 最短运行时间，防抖 |
 | `sys.workspace.maxRuntimeHours` | 8 | 连续运行上限；到点后只在下个 turn 边界回收 |
 | `sys.workspace.provisionTimeoutSeconds` | 300 | PVC Bound 超时 |
-| `sys.workspace.wakeTimeoutSeconds` | 180 | Sandbox 创建/挂载到 READY（不含 bootstrap/start） |
+| `sys.workspace.wakeTimeoutSeconds` | 300 | Sandbox 创建/挂载到 READY（不含 bootstrap/start） |
 | `sys.workspace.bootstrapTimeoutSeconds` | 1800 | bootstrap 总超时（async） |
 | `sys.workspace.startTimeoutSeconds` | 600 | start 脚本超时 |
 | `sys.workspace.leaseTtlSeconds` | 300 | turn lease TTL |

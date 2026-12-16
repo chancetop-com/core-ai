@@ -110,6 +110,7 @@ public final class SessionEventHub {
     private final Deque<BufferedEvent> buffer = new ArrayDeque<>();
     private final List<Subscription> subscribers = new ArrayList<>();
     private long lastSeq;
+    private String currentStreamId;
     private long bufferedBytes;
     private boolean replayTerminated;
     private long droppedEvents;
@@ -198,9 +199,19 @@ public final class SessionEventHub {
         bufferedBytes += eventBytes;
     }
 
-    public synchronized Subscription subscribe(long afterSeq, EventSink sink) {
+    public synchronized void beginMessage(String streamId) {
+        currentStreamId = streamId;
+        if (replayTerminated) resetBuffer();
+    }
+
+    public Subscription subscribe(long afterSeq, EventSink sink) {
+        return subscribe(afterSeq, null, sink);
+    }
+
+    public synchronized Subscription subscribe(long afterSeq, String streamId, EventSink sink) {
         var subscription = new Subscription(sink);
         subscribers.add(subscription);
+        if (replayTerminated && streamId != null && !streamId.equals(currentStreamId)) return subscription;
         for (var delivery : replay(afterSeq)) {
             if (!subscription.offer(delivery)) {
                 subscription.close();

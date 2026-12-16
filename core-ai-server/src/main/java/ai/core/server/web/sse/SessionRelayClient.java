@@ -47,10 +47,14 @@ public final class SessionRelayClient {
     }
 
     public void run() {
+        run(null);
+    }
+
+    void run(String streamId) {
         var opened = false;
         var unavailableNotified = false;
         try {
-            var request = HttpRequest.newBuilder(uri())
+            var request = HttpRequest.newBuilder(uri(streamId))
                     .version(HttpClient.Version.HTTP_1_1)
                     .header("Accept", "text/event-stream")
                     .header("X-Internal-Token", token)
@@ -78,9 +82,10 @@ public final class SessionRelayClient {
         }
     }
 
-    private URI uri() {
+    private URI uri(String streamId) {
         return URI.create("http://" + address + "/_internal/sessions/events?session_id="
-                + URLEncoder.encode(sessionId, StandardCharsets.UTF_8) + "&after=" + Math.max(after, 0));
+                + URLEncoder.encode(sessionId, StandardCharsets.UTF_8) + "&after=" + Math.max(after, 0)
+                + (streamId == null ? "" : "&stream_id=" + URLEncoder.encode(streamId, StandardCharsets.UTF_8)));
     }
 
     private void read(InputStream input) throws IOException {

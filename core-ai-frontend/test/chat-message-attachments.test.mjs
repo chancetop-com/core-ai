@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 const ATTACHMENT_URL = 'https://example.test/menu.png';
-const TEXT_BUBBLE_CLASS = 'rounded-xl px-4 py-3 text-sm overflow-x-auto';
+const USER_TEXT_MARKER = 'data-chat-markdown-variant="inverse"';
 
 let vite;
 let ChatMessagesPanel;
@@ -69,7 +69,7 @@ test('renders an attachment-only user message without an empty text bubble', () 
   });
 
   assert.match(html, new RegExp(`src="${ATTACHMENT_URL}"`));
-  assert.ok(!html.includes(TEXT_BUBBLE_CLASS), 'empty text bubble should not be rendered');
+  assert.ok(!html.includes(USER_TEXT_MARKER), 'empty text bubble should not be rendered');
 });
 
 test('renders attachments independently when there is no text segment', () => {
@@ -81,7 +81,7 @@ test('renders attachments independently when there is no text segment', () => {
   });
 
   assert.match(html, new RegExp(`src="${ATTACHMENT_URL}"`));
-  assert.ok(!html.includes(TEXT_BUBBLE_CLASS), 'attachment-only messages should not contain a text bubble');
+  assert.ok(!html.includes(USER_TEXT_MARKER), 'attachment-only messages should not contain a text bubble');
 });
 
 test('keeps the text bubble when an attachment has a caption', () => {
@@ -94,5 +94,5 @@ test('keeps the text bubble when an attachment has a caption', () => {
 
   assert.match(html, new RegExp(`src="${ATTACHMENT_URL}"`));
   assert.match(html, /翻译这张菜单/);
-  assert.ok(html.includes(TEXT_BUBBLE_CLASS), 'caption text bubble should be rendered');
+  assert.ok(html.includes(USER_TEXT_MARKER), 'caption text bubble should be rendered');
 });

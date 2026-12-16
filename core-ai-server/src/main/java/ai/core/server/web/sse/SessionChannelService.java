@@ -161,14 +161,19 @@ public class SessionChannelService {
     }
 
     public void connect(Channel<SseBaseEvent> channel, String sessionId) {
+        connect(channel, sessionId, null);
+    }
+
+    public void connect(Channel<SseBaseEvent> channel, String sessionId, String streamId) {
         if (directed != null) {
-            directed.connect(channel, sessionId);
+            directed.connect(channel, sessionId, streamId);
             return;
         }
         var state = stateMap.computeIfAbsent(sessionId, k -> new SessionChannelState());
 
         synchronized (state) {
             channelService.connect(channel, sessionId);
+            if (streamId != null) return;
             for (var event : state.eventBuffer) {
                 channelService.send(sessionId, event);
             }

@@ -40,8 +40,7 @@ final class WorkspaceImageUpgrader {
                 "fromImage", currentImage,
                 "toImage", normalized,
                 "archiveId", checkpoint.id));
-        rebuildRuntimePreservingVolume(access, ownerUserId, workspace);
-        return service.get(ownerUserId, workspace.id);
+        return service.retry(ownerUserId, workspace.id, false);
     }
 
     static String eligibleRollbackImage(WorkspaceEventStore events, WorkspaceRecord workspace, String archiveId) {
@@ -66,23 +65,6 @@ final class WorkspaceImageUpgrader {
             throw new WorkspaceException(WorkspaceException.UPGRADE_REQUIRES_ARCHIVE,
                     "image upgrade rejected: checkpoint archive failed (" + e.getMessage() + ")", e);
         }
-    }
-
-    private static void rebuildRuntimePreservingVolume(WorkspaceArchiveAccess access,
-                                                       String ownerUserId, WorkspaceRecord workspace) {
-        if (!access.runtimes().available()) {
-            throw new WorkspaceException(WorkspaceException.UNSUPPORTED, "workspace runtime provider is not configured");
-        }
-        access.leases().releaseByWorkspace(workspace.id);
-        access.runtimeLifecycle().stop(workspace);
-        WorkspaceVolumeRecord volume;
-        try {
-            volume = access.volumeManager().ensure(workspace);
-        } catch (WorkspaceProvisioningException e) {
-            throw new WorkspaceException(WorkspaceException.VOLUME_UNAVAILABLE, e.getMessage(), e);
-        }
-        WorkspaceQuotas.checkRunning(access.config(), access.stores().workspaces().listByOwner(ownerUserId), workspace.id);
-        access.runtimeStarter().start(workspace, ownerUserId, volume, false);
     }
 
     private static String matchUpgradePayload(String payloadJson, String currentImage, String archiveId) {
