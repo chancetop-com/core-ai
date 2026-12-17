@@ -1095,6 +1095,11 @@ class EvalNonBlockingExecutionTest {
         }
 
         @Override
+        public Optional<DatasetRevisionEntity> findDatasetRevisionByRequestKey(String evaluationId, String createdBy, String requestKey) {
+            return Optional.empty();
+        }
+
+        @Override
         public List<DatasetRevisionEntity> listDatasetRevisions(String evaluationId) {
             return List.of();
         }

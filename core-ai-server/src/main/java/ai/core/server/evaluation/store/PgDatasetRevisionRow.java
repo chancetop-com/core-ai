@@ -26,6 +26,10 @@ public class PgDatasetRevisionRow {
     public String createdBy;
     @Column(name = "created_at")
     public ZonedDateTime createdAt;
+    @Column(name = "request_key")
+    public String requestKey;
+    @Column(name = "request_hash")
+    public String requestHash;
     @Column(name = "data")
     public String data;
 }

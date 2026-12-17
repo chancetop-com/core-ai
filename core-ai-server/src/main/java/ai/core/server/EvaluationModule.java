@@ -8,6 +8,7 @@ import ai.core.server.evaluation.service.EvalAgentRunGateway;
 import ai.core.server.evaluation.service.EvalComparator;
 import ai.core.server.evaluation.service.EvalDatasetImporter;
 import ai.core.server.evaluation.service.EvalDatasetParser;
+import ai.core.server.evaluation.service.EvalFromRunsImporter;
 import ai.core.server.evaluation.service.EvalGraderCatalogService;
 import ai.core.server.evaluation.service.EvalGradingExecutor;
 import ai.core.server.evaluation.service.EvalGraderSuiteService;
@@ -48,6 +49,7 @@ public class EvaluationModule extends Module {
         bind(EvalGraderEngine.class);
         bind(EvalGraderCatalogService.class);
         bind(EvalDatasetImporter.class);
+        bind(EvalFromRunsImporter.class);
         bind(EvalGraderSuiteService.class);
         bind(EvalSpecService.class);
         bind(EvalSnapshotBuilder.class);

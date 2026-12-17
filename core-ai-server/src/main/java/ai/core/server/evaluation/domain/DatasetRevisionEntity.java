@@ -15,4 +15,6 @@ public class DatasetRevisionEntity {
     public Integer caseCount;
     public String createdBy;
     public ZonedDateTime createdAt;
+    public String requestKey;
+    public String requestHash;
 }

@@ -540,8 +540,10 @@ flowchart LR
 | 脚本 | 子阶段 | 内容 |
 |---|---|---|
 | `V74__agent_evaluation_multi_turn.sql` | 多轮仿真（先实施） | `eval_trials` 的 `completed_user_turns` / `conversation_stop_reason` / `trial_deadline_at`，`app.eval_trial_turns` 表 |
-| `V75__agent_evaluation_online_sampling.sql` | 线上抽样 | `app.eval_online_policies`、`app.eval_online_samples`、`agent_runs_online_eval_scan_idx` |
-| `V76__agent_evaluation_from_runs.sql` | from-runs 导入 | `eval_dataset_revisions.request_key` / `request_hash` |
+| `V76__agent_evaluation_online_sampling.sql` | 线上抽样（后实施） | `app.eval_online_policies`、`app.eval_online_samples`、`agent_runs_online_eval_scan_idx` |
+| `V75__agent_evaluation_from_runs.sql` | from-runs 导入（先实施） | `eval_dataset_revisions.request_key` / `request_hash` |
+
+> 实施注记（2026-12-17）：from-runs 先于在线抽样实施，为避免 Flyway 版本号跳号（`outOfOrder=false`），from-runs 占用 `V75`，在线抽样顺延为 `V76`；两个脚本的 SQL 内容不变。
 
 `PYTHON_SCRIPT` / `ISOLATED_SANDBOX` 若不新增表则不需要迁移脚本。下面给出三个脚本的完整内容（合并展示，实施时按上表拆分）：
 
@@ -553,7 +555,7 @@ ALTER TABLE app.eval_dataset_revisions
     ADD COLUMN IF NOT EXISTS request_key  TEXT,
     ADD COLUMN IF NOT EXISTS request_hash TEXT;
 
-CREATE UNIQUE INDEX IF NOT EXISTS eval_dataset_revisions_request_key_idx
+CREATE UNIQUE INDEX IF NOT EXISTS eval_dataset_revisions_request_key
     ON app.eval_dataset_revisions (evaluation_id, created_by, request_key)
     WHERE request_key IS NOT NULL;
 

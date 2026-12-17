@@ -4,6 +4,7 @@ import ai.core.api.server.evaluation.request.CompareRunsRequest;
 import ai.core.api.server.evaluation.request.CreateEvaluationRequest;
 import ai.core.api.server.evaluation.request.CreateGraderSuiteRequest;
 import ai.core.api.server.evaluation.request.CreateSpecRequest;
+import ai.core.api.server.evaluation.request.EvalImportFromRunsRequest;
 import ai.core.api.server.evaluation.request.EvalRegradeRunRequest;
 import ai.core.api.server.evaluation.request.GraderTestRequest;
 import ai.core.api.server.evaluation.request.ImportDatasetRequest;
@@ -23,6 +24,7 @@ import ai.core.api.server.evaluation.response.GraderTestView;
 import ai.core.api.server.evaluation.response.ListCasesResponse;
 import ai.core.api.server.evaluation.response.EvalDatasetListResponse;
 import ai.core.api.server.evaluation.response.EvalGraderCatalogResponse;
+import ai.core.api.server.evaluation.response.EvalImportFromRunsResponse;
 import ai.core.api.server.evaluation.response.ListEvaluationsResponse;
 import ai.core.api.server.evaluation.response.ListGraderSuitesResponse;
 import ai.core.api.server.evaluation.response.EvalRunListResponse;
@@ -70,6 +72,11 @@ public interface EvaluationWebService {
     @Path("/api/evaluations/:id/dataset-imports")
     @ResponseStatus(HTTPStatus.ACCEPTED)
     DatasetRevisionView importDataset(@PathParam("id") String id, ImportDatasetRequest request);
+
+    @POST
+    @Path("/api/evaluations/:id/dataset-imports/from-runs")
+    @ResponseStatus(HTTPStatus.OK)
+    EvalImportFromRunsResponse importFromRuns(@PathParam("id") String id, EvalImportFromRunsRequest request);
 
     @GET
     @Path("/api/evaluations/:id/datasets")

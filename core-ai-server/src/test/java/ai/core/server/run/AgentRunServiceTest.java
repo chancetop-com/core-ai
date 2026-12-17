@@ -427,6 +427,25 @@ class AgentRunServiceTest {
         verify(service.apiUserQuotaService).recordUsage("caller-1", 200L, 50L);
     }
 
+    @Test
+    void requireReadableEnforcesExistenceAndAccessControl() {
+        var definition = definition();
+        var run = run("run-acl", RunStatus.COMPLETED, "ok", null);
+        run.userId = "run-owner";
+        var runStore = mock(AgentRunStore.class);
+        when(runStore.get("run-acl")).thenReturn(Optional.of(run));
+        when(runStore.get("missing")).thenReturn(Optional.empty());
+        var service = service(definition, mock(AgentRunner.class), runStore);
+
+        assertEquals(run, service.requireReadable("run-acl", "run-owner"));
+        assertEquals(run, service.requireReadable("run-acl", "agent-owner"));
+        when(service.permissionService.hasInternalPermission("admin", PermissionCodes.AGENT_MANAGE)).thenReturn(Boolean.TRUE);
+        assertEquals(run, service.requireReadable("run-acl", "admin"));
+
+        assertThrows(ForbiddenException.class, () -> service.requireReadable("run-acl", "other-user"));
+        assertThrows(NotFoundException.class, () -> service.requireReadable("missing", "run-owner"));
+    }
+
     private LLMCallRequest.Attachment attachment() {
         var attachment = new LLMCallRequest.Attachment();
         attachment.url = "https://example.com/invoice.png";

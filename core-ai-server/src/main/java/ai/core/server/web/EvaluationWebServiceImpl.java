@@ -5,6 +5,7 @@ import ai.core.api.server.evaluation.request.CompareRunsRequest;
 import ai.core.api.server.evaluation.request.CreateEvaluationRequest;
 import ai.core.api.server.evaluation.request.CreateGraderSuiteRequest;
 import ai.core.api.server.evaluation.request.CreateSpecRequest;
+import ai.core.api.server.evaluation.request.EvalImportFromRunsRequest;
 import ai.core.api.server.evaluation.request.EvalRegradeRunRequest;
 import ai.core.api.server.evaluation.request.GraderTestRequest;
 import ai.core.api.server.evaluation.request.ImportDatasetRequest;
@@ -18,6 +19,7 @@ import ai.core.api.server.evaluation.request.UpdateEvaluationRequest;
 import ai.core.api.server.evaluation.response.ComparisonView;
 import ai.core.api.server.evaluation.response.DatasetRevisionView;
 import ai.core.api.server.evaluation.response.EvalGraderCatalogResponse;
+import ai.core.api.server.evaluation.response.EvalImportFromRunsResponse;
 import ai.core.api.server.evaluation.response.EvalSpecView;
 import ai.core.api.server.evaluation.response.EvaluationView;
 import ai.core.api.server.evaluation.response.GraderSuiteView;
@@ -33,6 +35,7 @@ import ai.core.api.server.evaluation.response.RunReportView;
 import ai.core.api.server.evaluation.response.RunView;
 import ai.core.api.server.evaluation.response.TrialDetailView;
 import ai.core.server.apiuser.PermissionService;
+import ai.core.server.evaluation.service.EvalFromRunsImporter;
 import ai.core.server.evaluation.service.EvalGraderCatalogService;
 import ai.core.server.evaluation.service.EvalRegradeService;
 import ai.core.server.evaluation.service.EvalRunService;
@@ -107,6 +110,22 @@ public class EvaluationWebServiceImpl implements EvaluationWebService {
     @PermissionsRequired(PermissionCodes.EVALUATION_MANAGE)
     public DatasetRevisionView importDataset(String id, ImportDatasetRequest request) {
         return EvaluationViews.dataset(evaluationService.importDataset(id, request.fileId, request.name, actor()));
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.EVALUATION_MANAGE)
+    public EvalImportFromRunsResponse importFromRuns(String id, EvalImportFromRunsRequest request) {
+        var draft = new EvalFromRunsImporter.ImportFromRunsDraft(
+            request.requestKey, request.agentRunIds, request.name, request.split,
+            request.defaultArgMatchMode, request.includeTrajectory, request.includeMockResponses, request.tags);
+        var result = evaluationService.importFromRuns(id, draft, actor());
+        var response = new EvalImportFromRunsResponse();
+        response.dataset = EvaluationViews.dataset(result.revision());
+        response.importedCount = result.importedCount();
+        response.skippedDuplicateRunIds = result.skippedDuplicateRunIds();
+        response.alreadyInPreviousRevisionRunIds = result.alreadyInPreviousRevisionRunIds();
+        response.warnings = result.warnings();
+        return response;
     }
 
     @Override

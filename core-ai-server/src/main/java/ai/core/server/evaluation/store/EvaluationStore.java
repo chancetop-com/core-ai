@@ -36,6 +36,8 @@ public interface EvaluationStore {
 
     Optional<DatasetRevisionEntity> getDatasetRevisionById(String id);
 
+    Optional<DatasetRevisionEntity> findDatasetRevisionByRequestKey(String evaluationId, String createdBy, String requestKey);
+
     List<DatasetRevisionEntity> listDatasetRevisions(String evaluationId);
 
     void insertCases(List<EvalCaseEntity> cases);

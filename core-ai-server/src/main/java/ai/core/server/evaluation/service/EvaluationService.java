@@ -34,6 +34,8 @@ public class EvaluationService {
     @Inject
     EvalDatasetImporter datasetImporter;
     @Inject
+    EvalFromRunsImporter fromRunsImporter;
+    @Inject
     EvalGraderSuiteService graderSuiteService;
     @Inject
     EvalSpecService specService;
@@ -160,6 +162,15 @@ public class EvaluationService {
         var revision = datasetImporter.importJsonl(evaluation, fileId, name, actorId);
         recordAudit(id, actorId, "DATASET_IMPORTED", revision.id);
         return revision;
+    }
+
+    public EvalFromRunsImporter.ImportFromRunsResult importFromRuns(String id, EvalFromRunsImporter.ImportFromRunsDraft draft, String actorId) {
+        var evaluation = requireManage(id, actorId);
+        var result = fromRunsImporter.importFromRuns(evaluation, draft, actorId);
+        if (result.created()) {
+            recordAudit(id, actorId, "DATASET_IMPORTED", result.revision().id);
+        }
+        return result;
     }
 
     public String testGraderSuite(String id, String bodyJson, String actorId) {

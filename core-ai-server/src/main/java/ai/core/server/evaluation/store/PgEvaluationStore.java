@@ -25,7 +25,7 @@ public class PgEvaluationStore implements EvaluationStore {
 
     private static final String DATASET_TABLE = "app.eval_dataset_revisions";
     private static final String DATASET_SELECT = "SELECT id, evaluation_id, revision, status, manifest_json::text AS manifest_json, "
-        + "content_hash, case_count, created_by, created_at, data::text AS data FROM " + DATASET_TABLE;
+        + "content_hash, case_count, created_by, created_at, request_key, request_hash, data::text AS data FROM " + DATASET_TABLE;
 
     private static final String CASE_TABLE = "app.eval_cases";
     private static final String CASE_SELECT = "SELECT id, dataset_revision_id, case_id, case_hash, split, weight, "
@@ -69,6 +69,8 @@ public class PgEvaluationStore implements EvaluationStore {
         entity.caseCount = row.caseCount;
         entity.createdBy = row.createdBy;
         entity.createdAt = row.createdAt;
+        entity.requestKey = row.requestKey;
+        entity.requestHash = row.requestHash;
         return entity;
     }
 
@@ -201,10 +203,10 @@ public class PgEvaluationStore implements EvaluationStore {
     @Override
     public void insertDatasetRevision(DatasetRevisionEntity revision) {
         database.execute("INSERT INTO " + DATASET_TABLE + " (id, evaluation_id, revision, status, manifest_json, content_hash, "
-                + "case_count, created_by, created_at, data) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?::jsonb)",
+                + "case_count, created_by, created_at, request_key, request_hash, data) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?::jsonb)",
             revision.id, revision.evaluationId, revision.revision, revision.status, JsonSanitizer.json(revision.manifestJson),
             revision.contentHash, revision.caseCount, revision.createdBy, revision.createdAt,
-            JsonSanitizer.json(JsonUtil.toJson(revision)));
+            revision.requestKey, revision.requestHash, JsonSanitizer.json(JsonUtil.toJson(revision)));
     }
 
     @Override
@@ -217,6 +219,12 @@ public class PgEvaluationStore implements EvaluationStore {
     public Optional<DatasetRevisionEntity> getDatasetRevisionById(String id) {
         return database.selectOne(DATASET_SELECT + " WHERE id = ?", PgDatasetRevisionRow.class, id)
             .map(PgEvaluationStore::toDataset);
+    }
+
+    @Override
+    public Optional<DatasetRevisionEntity> findDatasetRevisionByRequestKey(String evaluationId, String createdBy, String requestKey) {
+        return database.selectOne(DATASET_SELECT + " WHERE evaluation_id = ? AND created_by = ? AND request_key = ?",
+            PgDatasetRevisionRow.class, evaluationId, createdBy, requestKey).map(PgEvaluationStore::toDataset);
     }
 
     @Override

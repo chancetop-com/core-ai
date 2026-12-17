@@ -108,9 +108,14 @@ public class AgentRunService {
         return response;
     }
 
-    public AgentRunDetailView get(String id, String callerUserId) {
-        var entity = requireRun(id);
+    public AgentRun requireReadable(String runId, String callerUserId) {
+        var entity = requireRun(runId);
         checkRunAccess(entity, callerUserId);
+        return entity;
+    }
+
+    public AgentRunDetailView get(String id, String callerUserId) {
+        var entity = requireReadable(id, callerUserId);
         return toDetailView(entity, isApiCaller(callerUserId));
     }
 
@@ -240,8 +245,7 @@ public class AgentRunService {
     }
 
     public void cancel(String id, String callerUserId) {
-        var entity = requireRun(id);
-        checkRunAccess(entity, callerUserId);
+        requireReadable(id, callerUserId);
         var handler = managedRunCancelHandler;
         if (handler != null && handler.test(id)) return;
         agentRunner.cancel(id);

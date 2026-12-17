@@ -86,8 +86,11 @@ class PgEvaluationStoresTest {
                 + "updated_at timestamptz NOT NULL, data jsonb NOT NULL)");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_dataset_revisions (id text PRIMARY KEY, evaluation_id text NOT NULL, "
                 + "revision integer NOT NULL, status text NOT NULL, manifest_json jsonb NOT NULL, content_hash text NOT NULL, "
-                + "case_count integer NOT NULL, created_by text NOT NULL, created_at timestamptz NOT NULL, data jsonb NOT NULL)");
+                + "case_count integer NOT NULL, created_by text NOT NULL, created_at timestamptz NOT NULL, "
+                + "request_key text, request_hash text, data jsonb NOT NULL)");
             statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS eval_dataset_revisions_test_unique ON app.eval_dataset_revisions (evaluation_id, revision)");
+            statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS eval_dataset_revisions_test_request_key "
+                + "ON app.eval_dataset_revisions (evaluation_id, created_by, request_key) WHERE request_key IS NOT NULL");
             statement.execute("CREATE TABLE IF NOT EXISTS app.eval_cases (id text PRIMARY KEY, dataset_revision_id text NOT NULL, "
                 + "case_id text NOT NULL, case_hash text NOT NULL, split text NOT NULL, weight double precision NOT NULL, body_json jsonb NOT NULL)");
             statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS eval_cases_test_unique ON app.eval_cases (dataset_revision_id, case_id)");
@@ -160,11 +163,16 @@ class PgEvaluationStoresTest {
         assertEquals(1, store.countEvaluations("owner", false, null));
 
         var dataset = dataset("data-1", "eval-1", 1);
+        dataset.requestKey = "from-runs-key-1";
+        dataset.requestHash = "req-hash-1";
         store.insertDatasetRevision(dataset);
         store.insertCases(List.of(evalCase("case-1", "data-1", "c1", "DEV", 1.0)));
         assertEquals(1, store.countCases("data-1", "DEV"));
         assertEquals(1, store.listCases("data-1", "DEV", 0, 10).size());
         assertEquals(2, store.nextDatasetRevision("eval-1"));
+        var byKey = store.findDatasetRevisionByRequestKey("eval-1", "owner", "from-runs-key-1").orElseThrow();
+        assertEquals("data-1", byKey.id);
+        assertEquals("req-hash-1", byKey.requestHash);
 
         var suite = suite("suite-1", "eval-1", 1);
         store.insertGraderSuite(suite);
