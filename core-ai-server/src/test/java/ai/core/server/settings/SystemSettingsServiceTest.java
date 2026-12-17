@@ -10,6 +10,7 @@ import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.gateway.GatewaySecretProtector;
 import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.user.UserStore;
+import ai.core.utils.JsonUtil;
 import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,21 @@ class SystemSettingsServiceTest {
         service.gatewayModelStore = models;
         service.gatewayRoutingEngine = routingEngine;
         service.secretProtector = mock(GatewaySecretProtector.class);
+    }
+
+    @Test
+    void objectStorageSettingsKeepsAccountKeyOutOfStringsAndJson() {
+        var row = new SystemSettings();
+        row.azureBlobAccountName = "account-name";
+        row.azureBlobAccountKey = "enc:v1:protected";
+        when(settings.get("default")).thenReturn(Optional.of(row));
+        when(service.secretProtector.unprotect(row.azureBlobAccountKey)).thenReturn("account-key");
+
+        var config = service.objectStorageSettings();
+        verify(service.secretProtector).unprotect(row.azureBlobAccountKey);
+        assertFalse(config.toString().contains("account-key"));
+        assertFalse(JsonUtil.toJson(config).contains("account-key"));
+        assertFalse(JsonUtil.toJsonNotOnlyPublic(config).contains("account-key"));
     }
 
     @Test

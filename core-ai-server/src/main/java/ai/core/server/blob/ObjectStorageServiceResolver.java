@@ -1,9 +1,8 @@
 package ai.core.server.blob;
 
 import ai.core.server.settings.SystemSettingsService;
+import core.framework.crypto.Hash;
 import core.framework.inject.Inject;
-
-import java.util.Objects;
 
 /**
  * Resolves the active object storage service from current system settings.
@@ -30,38 +29,45 @@ public class ObjectStorageServiceResolver {
     public String minioPublicArtifactBucket;
     public String minioPublicBaseUrl;
 
-    private volatile String cachedFingerprint;
-    private volatile ObjectStorageService cached;
+    private String cachedFingerprint;
+    private ObjectStorageService cached;
 
     public ObjectStorageService resolve() {
-        var fingerprint = fingerprint();
-        if (!Objects.equals(fingerprint, cachedFingerprint)) {
-            cached = build();
-            cachedFingerprint = fingerprint;
+        var config = settings.objectStorageSettings();
+        if (config == null) config = new Settings(null, null, null, null, null);
+        var activeProvider = effectiveProvider(config.provider);
+        var fingerprint = fingerprint(activeProvider, config.accountName, config.accountKey, config.publicBaseUrl, config.cdnBaseUrl,
+                minioEndpoint, minioRegion, minioAccessKey, minioSecretKey, minioPublicBaseUrl);
+        synchronized (this) {
+            if (!fingerprint.equals(cachedFingerprint)) {
+                cached = build(activeProvider, config);
+                cachedFingerprint = fingerprint;
+            }
+            return cached;
         }
-        return cached;
     }
 
     private String effectiveProvider() {
-        var configured = settings.storageProvider();
+        return effectiveProvider(settings.storageProvider());
+    }
+
+    private String effectiveProvider(String configured) {
         return configured != null && !configured.isBlank() ? configured : provider;
     }
 
-    private String fingerprint() {
-        return effectiveProvider() + "|" + settings.azureBlobAccountName() + "|" + settings.azureBlobAccountKey()
-                + "|" + settings.azureBlobPublicBaseUrl() + "|" + minioEndpoint + "|" + minioAccessKey
-                + "|" + minioSecretKey + "|" + minioPublicBaseUrl;
+    private String fingerprint(String... values) {
+        var input = new StringBuilder();
+        for (var value : values) {
+            input.append(value == null ? -1 : value.length()).append(':').append(value);
+        }
+        return Hash.sha256Hex(input.toString());
     }
 
-    private ObjectStorageService build() {
-        return build(effectiveProvider(), settings.azureBlobAccountName(), settings.azureBlobAccountKey());
-    }
-
-    private ObjectStorageService build(String provider, String accountName, String accountKey) {
+    private ObjectStorageService build(String provider, Settings config) {
         if (provider == null || provider.isBlank() || "azure".equals(provider)) {
-            var sas = AzureBlobSasService.tryCreate(accountName, accountKey);
+            var sas = AzureBlobSasService.tryCreate(config.accountName, config.accountKey);
             if (sas != null) {
-                return new AzureObjectStorageService(sas, ensureHttps(settings.azureBlobPublicBaseUrl()), ensureHttps(settings.azureBlobCdnBaseUrl()));
+                return new AzureObjectStorageService(sas, ensureHttps(config.publicBaseUrl), ensureHttps(config.cdnBaseUrl));
             }
         }
         if (minioEndpoint != null && minioAccessKey != null
@@ -77,7 +83,7 @@ public class ObjectStorageServiceResolver {
      * PostgreSQL keeps no inline file content, so a resolvable storage service is mandatory.
      */
     public boolean canBuild(String provider, String accountName, String accountKey) {
-        return build(provider, accountName, accountKey) != null;
+        return build(provider, new Settings(provider, accountName, accountKey, null, null)) != null;
     }
 
     public String multimodalContainer() {
@@ -179,5 +185,26 @@ public class ObjectStorageServiceResolver {
     }
 
     public record BlobLocation(String container, String blobName) {
+    }
+
+    public static final class Settings {
+        public final String provider;
+        private final String accountName;
+        private final String accountKey;
+        private final String publicBaseUrl;
+        private final String cdnBaseUrl;
+
+        public Settings(String provider, String accountName, String accountKey, String publicBaseUrl, String cdnBaseUrl) {
+            this.provider = provider;
+            this.accountName = accountName;
+            this.accountKey = accountKey;
+            this.publicBaseUrl = publicBaseUrl;
+            this.cdnBaseUrl = cdnBaseUrl;
+        }
+
+        @Override
+        public String toString() {
+            return "ObjectStorageServiceResolver.Settings[redacted]";
+        }
     }
 }

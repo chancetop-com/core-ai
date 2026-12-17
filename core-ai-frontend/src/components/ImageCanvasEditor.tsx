@@ -19,6 +19,7 @@ const BRUSH_WIDTH_BASE = 1000;
 const ANNOTATION_CONFIRM = '该模型不支持精确圈选，将用图上标注近似，未标注区域仍可能变化。继续?';
 
 interface Props {
+  portalTarget?: HTMLElement;
   fileId?: string;
   shareToken?: string;
   sourceUrl?: string;
@@ -96,7 +97,7 @@ function sourceOf(fileId?: string, shareToken?: string, sourceUrl?: string, src?
  * The image is always drawn from a same-origin blob URL — an /api/files/... <img> would 307 to a
  * cross-origin signed URL and taint the canvas, making toBlob() fail.
  */
-export default function ImageCanvasEditor({ fileId, shareToken, sourceUrl, src, blobUrl, sessionId, onUseResult, onClose }: Props) {
+export default function ImageCanvasEditor({ fileId, shareToken, sourceUrl, src, blobUrl, sessionId, onUseResult, onClose, portalTarget }: Props) {
   const [source, setSource] = useState<SourceImage>(() => sourceOf(fileId, shareToken, sourceUrl, src, blobUrl));
   const [models, setModels] = useState<ImageEditModel[] | null>(null);
   const [modelsError, setModelsError] = useState('');
@@ -564,6 +565,6 @@ export default function ImageCanvasEditor({ fileId, shareToken, sourceUrl, src, 
         </div>
       </div>
     </div>,
-    document.body
+    portalTarget ?? document.body
   );
 }

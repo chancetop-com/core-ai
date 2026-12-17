@@ -50,6 +50,16 @@ describe('Layout desktop download entry', () => {
 });
 
 describe('Layout navigation', () => {
+  it('keeps the sidebar compact on small screens until expanded and allows dismissal', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    renderLayout();
+    expect(screen.queryByText('Download Desktop')).toBeNull();
+    await userEvent.click(screen.getByTitle('Expand'));
+    expect(screen.getByText('Download Desktop')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss menu' }));
+    expect(screen.getByTitle('Expand')).toBeTruthy();
+  });
+
   it('keeps the top level short and moves registries and admin out of it', () => {
     renderLayout();
 

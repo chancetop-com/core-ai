@@ -2716,12 +2716,12 @@ export const api = {
       (await request<{ users: TraceAccount[] }>('/api/traces/scope-users')).users,
   },
   mediaJobs: {
-    list: async (offset = 0, limit = 20, filters?: { mediaType?: string; costSource?: string; userId?: string }) => {
+    list: async (offset = 0, limit = 20, filters?: { mediaType?: string; costSource?: string; userId?: string }, signal?: AbortSignal) => {
       const params = new URLSearchParams({ offset: String(offset), limit: String(limit) });
       if (filters) {
         Object.entries(filters).forEach(([k, v]) => { if (v) params.set(k, v); });
       }
-      return request<{ total: number; jobs: MediaJob[] }>(`/api/media-jobs?${params}`);
+      return request<{ total: number; jobs: MediaJob[] }>(`/api/media-jobs?${params}`, { signal });
     },
     // Model-comparison runs: one call = one model = one image, so the caller fans out and
     // renders each result as it lands (no server-side orchestration, no persisted experiment).

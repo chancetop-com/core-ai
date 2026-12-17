@@ -284,12 +284,17 @@ public class SystemSettingsService {
         return entity == null ? null : normalizeModel(entity.storageProvider);
     }
 
+    public ObjectStorageServiceResolver.Settings objectStorageSettings() {
+        var entity = entity();
+        return entity == null ? null : new ObjectStorageServiceResolver.Settings(normalizeModel(entity.storageProvider), normalizeModel(entity.azureBlobAccountName),
+                unprotect(entity.azureBlobAccountKey), normalizeModel(entity.azureBlobPublicBaseUrl), normalizeModel(entity.azureBlobCdnBaseUrl));
+    }
+
     public String azureBlobArtifactContainer() {
         var entity = entity();
         return entity == null ? null : normalizeModel(entity.azureBlobArtifactContainer);
     }
 
-    /** Container for artifacts the agent explicitly publishes for external access; null disables public artifacts. */
     public String azureBlobPublicArtifactContainer() {
         var entity = entity();
         return entity == null ? null : normalizeModel(entity.azureBlobPublicArtifactContainer);
@@ -355,11 +360,6 @@ public class SystemSettingsService {
         return secretProtector.unprotect(value);
     }
 
-    /**
-     * Current settings document, read from the store on every call.
-     * Consumers use this (via {@link SystemSettingsProvider}) so configuration changes
-     * take effect immediately on all replicas without restart.
-     */
     SystemSettings entity() {
         return systemSettingsStore.get(SETTINGS_ID).orElse(null);
     }

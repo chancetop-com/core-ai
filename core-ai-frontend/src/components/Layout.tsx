@@ -28,10 +28,24 @@ export default function Layout() {
   const { dark, toggle } = useTheme();
   const caps = useCapabilities();
   const { user } = useAuth();
-  const [collapsed, setCollapsed] = useState(false);
   const location = useLocation();
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState<string | null>(null);
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.('(max-width: 639px)').matches ?? false);
+  const collapsed = narrow ? mobileMenu !== location.key : desktopCollapsed;
   const navigate = useNavigate();
   const { canManageSystem, canManageSnapshots } = getSystemSettingsAccess(user);
+
+  useEffect(() => {
+    const media = window.matchMedia?.('(max-width: 639px)');
+    if (!media) return;
+    function resize(event: MediaQueryListEvent) {
+      setNarrow(event.matches);
+      setMobileMenu(null);
+    }
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
 
   useEffect(() => {
     const titles: Record<string, string> = {
@@ -139,8 +153,10 @@ export default function Layout() {
   ].filter(item => item.show && (!item.permission || hasPermission(user?.permissions, item.permission)));
 
   return (
-    <div className="flex h-screen">
-      <aside className="flex flex-col shrink-0 border-r transition-[width] duration-200 motion-reduce:transition-none"
+    <div className="flex h-screen max-sm:pl-[60px]">
+      {narrow && !collapsed && <button type="button" aria-label="Dismiss menu" onClick={() => setMobileMenu(null)}
+        className="fixed inset-0 z-40 bg-black/30" />}
+      <aside className="flex flex-col shrink-0 border-r transition-[width] duration-200 motion-reduce:transition-none max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-50"
         style={{
           width: collapsed ? '60px' : '224px',
           background: 'var(--color-bg-secondary)',
@@ -149,7 +165,8 @@ export default function Layout() {
         {/* Header */}
         <div className="p-3 flex items-center gap-2 border-b" style={{ borderColor: 'var(--color-border)' }}>
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            onClick={() => narrow ? setMobileMenu(collapsed ? location.key : null) : setDesktopCollapsed(!collapsed)}
+            aria-expanded={!collapsed}
             className="w-9 h-9 flex items-center justify-center rounded-lg cursor-pointer transition-colors shrink-0"
             style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}
             title={collapsed ? 'Expand' : 'Collapse'}>
