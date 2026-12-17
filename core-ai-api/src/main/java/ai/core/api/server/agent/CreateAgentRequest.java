@@ -18,6 +18,9 @@ public class CreateAgentRequest {
     @Property(name = "description")
     public String description;
 
+    @Property(name = "display_name")
+    public String displayName;
+
     @Property(name = "system_prompt")
     public String systemPrompt;
 

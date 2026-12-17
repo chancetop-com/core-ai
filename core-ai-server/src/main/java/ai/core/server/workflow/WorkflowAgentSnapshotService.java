@@ -118,7 +118,8 @@ public class WorkflowAgentSnapshotService {
         var configHash = ai.core.server.quality.QualityHashes.candidateHash(agent.publishedConfig);
         var metadataHash = ai.core.server.quality.QualityHashes.metadataHash(
             agent.publishedName != null ? agent.publishedName : agent.name,
-            agent.publishedDescription != null ? agent.publishedDescription : agent.description);
+            agent.publishedDescription != null ? agent.publishedDescription : agent.description,
+            agent.publishedDisplayName);
         if (!configHash.equals(receipt.executionCandidateHash) || !metadataHash.equals(receipt.metadataHash)) {
             LOGGER.warn("workflow snapshot uses a published agent whose receipt does not match its published config, "
                 + "node={}, agent={}", node.id(), agent.id);

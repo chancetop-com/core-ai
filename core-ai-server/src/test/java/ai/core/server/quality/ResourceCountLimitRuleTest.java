@@ -70,7 +70,7 @@ class ResourceCountLimitRuleTest {
     private QualityRuleEvaluation evaluateConfig(AgentPublishedConfig config, Map<String, String> params) {
         var entity = new AgentDefinition();
         entity.id = "agent";
-        var candidate = new PublishCandidate(entity, config, "agent", "desc", "sha256:c", "sha256:m", 0,
+        var candidate = new PublishCandidate(entity, config, "agent", "desc", null, "sha256:c", "sha256:m", 0,
             new QualityPromptView("", null, "INLINE", null, false, false, "sha256:p"),
             List.of(), "/system_prompt", "INLINE");
         var snapshot = new PublishQualitySnapshot(candidate, List.of(),

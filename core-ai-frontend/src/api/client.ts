@@ -681,6 +681,7 @@ export interface AgentDefinition {
   id: string;
   name: string;
   description: string;
+  display_name?: string | null;
   system_prompt: string;
   system_prompt_id: string;
   model: string;
@@ -704,6 +705,7 @@ export interface AgentDefinition {
   unpublished_fields?: string[] | null;
   published_name?: string | null;
   published_description?: string | null;
+  published_display_name?: string | null;
   quality?: AgentQualityReceipt | null;
   health?: AgentHealth | null;
   published_at: string;
@@ -742,6 +744,7 @@ export interface AgentExportView {
   exported_at?: string;
   name: string;
   description?: string;
+  display_name?: string | null;
   type?: string;
   system_prompt?: string;
   model?: string;
@@ -765,6 +768,7 @@ export interface AgentExportView {
 export interface AgentImportConfig {
   name: string;
   description?: string;
+  display_name?: string | null;
   type?: string;
   system_prompt?: string;
   model?: string;

@@ -31,13 +31,16 @@ import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -51,6 +54,144 @@ class AgentDefinitionServiceTest {
     @Test
     void createRejectsUnknownSkillBeforeInsert() {
         assertCreateSkillUnavailable("unknown-skill");
+    }
+
+    @Test
+    void createNormalizesAndPersistsDisplayName() {
+        var store = agentStore();
+        var service = service(store);
+        var request = new CreateAgentRequest();
+        request.name = "biz-bot";
+        request.description = "does things";
+        request.displayName = "  智能顾问  ";
+
+        var view = service.create(request, "owner");
+
+        assertEquals("biz-bot", view.name);
+        assertEquals("智能顾问", view.displayName);
+        var captor = ArgumentCaptor.forClass(AgentDefinition.class);
+        verify(store).insert(captor.capture());
+        assertEquals("智能顾问", captor.getValue().displayName);
+        assertEquals("biz-bot", captor.getValue().nameKey);
+    }
+
+    @Test
+    void createRejectsGloballyReservedNameWithGenericConflict() {
+        var store = agentStore();
+        var service = service(store);
+        var existing = definition("other-id", "other-user", DefinitionType.AGENT, AgentStatus.DRAFT);
+        existing.name = "biz-bot";
+        when(store.findNameConflicts(eq("biz-bot"), isNull(), eq(true), isNull())).thenReturn(List.of(existing));
+        var request = new CreateAgentRequest();
+        request.name = "biz-bot";
+
+        var error = assertThrows(core.framework.web.exception.ConflictException.class,
+            () -> service.create(request, "owner"));
+
+        assertEquals("AGENT_NAME_CONFLICT", error.errorCode());
+        assertEquals("agent name is already in use: biz-bot", error.getMessage());
+        verify(store, never()).insert(any());
+    }
+
+    @Test
+    void createRejectsBlankNameAndInvalidDisplayName() {
+        var service = service(agentStore());
+        var blank = new CreateAgentRequest();
+        blank.name = "   ";
+        var nameError = assertThrows(BadRequestException.class, () -> service.create(blank, "owner"));
+        assertEquals("INVALID_AGENT_NAME", nameError.errorCode());
+
+        var invalid = new CreateAgentRequest();
+        invalid.name = "biz-bot";
+        invalid.displayName = "bad\nname";
+        var displayError = assertThrows(BadRequestException.class, () -> service.create(invalid, "owner"));
+        assertEquals("INVALID_DISPLAY_NAME", displayError.errorCode());
+    }
+
+    @Test
+    void updateDraftDisplayNameLeavesPublishedSnapshotVisibleInCatalogFields() {
+        var store = agentStore();
+        var entity = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        entity.name = "bot";
+        entity.description = "desc";
+        entity.systemPrompt = "prompt";
+        entity.displayName = "Old Title";
+        entity.publishedName = "bot";
+        entity.publishedDescription = "desc";
+        entity.publishedDisplayName = "Old Title";
+        entity.publishedConfig = AgentExecutableConfigFactory.fromEditableDefinition(entity);
+        entity.definitionRevision = 2;
+        var receipt = new ai.core.server.domain.AgentQualityReceipt();
+        receipt.definitionRevision = 1;
+        entity.qualityReceipt = receipt;
+        when(store.get(entity.id)).thenReturn(Optional.of(entity));
+        var request = new UpdateAgentRequest();
+        request.displayName = "  New Title  ";
+
+        var view = service(store).update(entity.id, request, "owner");
+
+        assertEquals("New Title", view.displayName);
+        assertEquals("Old Title", view.publishedDisplayName);
+        assertTrue(view.hasUnpublishedChanges);
+        assertTrue(view.unpublishedFields.contains("displayName"));
+        assertEquals("New Title", entity.displayName);
+    }
+
+    @Test
+    void updateClearsDisplayNameWithBlankString() {
+        var store = agentStore();
+        var entity = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
+        entity.displayName = "Old Title";
+        when(store.get(entity.id)).thenReturn(Optional.of(entity));
+        var request = new UpdateAgentRequest();
+        request.displayName = "   ";
+
+        var view = service(store).update(entity.id, request, "owner");
+
+        assertNull(entity.displayName);
+        assertNull(view.displayName);
+    }
+
+    @Test
+    void updateRenameChecksGlobalNamespaceButSameKeyDoesNot() {
+        var store = agentStore();
+        var entity = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
+        entity.name = "biz-bot";
+        when(store.get(entity.id)).thenReturn(Optional.of(entity));
+        var service = service(store);
+
+        var sameKey = new UpdateAgentRequest();
+        sameKey.name = " BIZ-BOT ";
+        service.update(entity.id, sameKey, "owner");
+        verify(store, never()).findNameConflicts(any(), any(), anyBoolean(), any());
+
+        var taken = definition("other-id", "other", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        taken.name = "taken-bot";
+        when(store.findNameConflicts(eq("taken-bot"), eq("agent-1"), eq(true), isNull()))
+            .thenReturn(List.of(taken));
+        var rename = new UpdateAgentRequest();
+        rename.name = "taken-bot";
+
+        var error = assertThrows(core.framework.web.exception.ConflictException.class,
+            () -> service.update(entity.id, rename, "owner"));
+        assertEquals("AGENT_NAME_CONFLICT", error.errorCode());
+        assertNotEquals("taken-bot", AgentNameKey.normalize(entity.name));
+    }
+
+    @Test
+    void publishRejectsNameReservedByAnotherRow() {
+        var store = agentStore();
+        var entity = definition("agent-1", "publisher", DefinitionType.AGENT, AgentStatus.DRAFT);
+        when(store.get(entity.id)).thenReturn(Optional.of(entity));
+        var existing = definition("other-id", "other", DefinitionType.AGENT, AgentStatus.DRAFT);
+        existing.name = "agent-1";
+        when(store.findNameConflicts(eq("agent-1"), eq("agent-1"), eq(true), isNull()))
+            .thenReturn(List.of(existing));
+
+        var error = assertThrows(core.framework.web.exception.ConflictException.class,
+            () -> service(store).publish(entity.id, "publisher"));
+        assertEquals("AGENT_NAME_CONFLICT", error.errorCode());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
     }
 
     @Test

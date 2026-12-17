@@ -129,6 +129,7 @@ public class AgentHubService {
         detail.id = summary.id;
         detail.name = summary.name;
         detail.description = summary.description;
+        detail.displayName = summary.displayName;
         detail.type = summary.type;
         detail.source = summary.source;
         detail.status = summary.status;
@@ -407,8 +408,9 @@ public class AgentHubService {
         var summary = new AgentHubSummary();
         var definition = agent.definition();
         summary.id = definition.id;
-        summary.name = definition.name;
-        summary.description = definition.description;
+        summary.name = agent.name();
+        summary.description = agent.description();
+        summary.displayName = agent.displayName();
         summary.type = definition.type.name().toLowerCase(Locale.ROOT);
         summary.source = SOURCE_SERVER;
         summary.status = statusOf(definition);

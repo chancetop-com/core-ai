@@ -370,7 +370,7 @@ export default function AgentList() {
               style={{ color: 'var(--color-text-secondary)' }} />
             <input type="text" value={query}
               onChange={e => { setQuery(e.target.value); setMyOffset(0); setOtherOffset(0); }}
-              placeholder="Search by name or description..."
+              placeholder="Search by name, display name, or description..."
               className="w-full pl-9 pr-3 py-2 rounded-lg border text-sm outline-none"
               style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)', color: 'var(--color-text)' }} />
           </div>
@@ -417,7 +417,10 @@ export default function AgentList() {
                 ) : (
                   <Bot size={18} style={{ color: 'var(--color-primary)' }} />
                 )}
-                <span className="font-medium">{a.name}</span>
+                <span className="font-medium">{a.display_name || a.name}</span>
+                {a.display_name && a.display_name !== a.name && (
+                  <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>{a.name}</span>
+                )}
                 {needsAttention(a.health) && (
                   <span
                     role="img"

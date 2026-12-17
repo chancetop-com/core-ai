@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -80,6 +81,58 @@ class AgentPortServiceTest {
         assertEquals("legacy", envelope.name);
         assertEquals("hi", envelope.systemPrompt);
         assertNull(envelope.format);
+    }
+
+    @Test
+    void exportAndImportPreserveDisplayNameAndLegacyFilesDefaultToNull() {
+        var service = service();
+        var agent = new AgentDefinition();
+        agent.id = "agent-1";
+        agent.name = "managed";
+        agent.displayName = "智能顾问";
+        agent.type = DefinitionType.AGENT;
+        when(service.definitionService.getEntity("agent-1")).thenReturn(agent);
+
+        ExportAgentResponse exported = service.port.export("agent-1");
+        assertEquals("智能顾问", exported.displayName);
+
+        when(service.definitionService.create(any(), eq("user-1"))).thenReturn(new AgentDefinitionView());
+        service.port.importAgent(JSON.toJSON(exported), null, false, "user-1");
+        var captor = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(service.definitionService).create(captor.capture(), eq("user-1"));
+        assertEquals("智能顾问", captor.getValue().displayName);
+
+        assertNull(AgentPortService.parseEnvelope("""
+            {"name": "legacy", "system_prompt": "hi"}
+            """).displayName);
+        assertEquals("Title", AgentPortService.parseEnvelope("""
+            {"name": "legacy", "display_name": "  Title  "}
+            """).displayName);
+        var error = assertThrows(BadRequestException.class, () -> AgentPortService.parseEnvelope("""
+            {"name": "bad", "display_name": "bad\\nname"}
+            """));
+        assertEquals("INVALID_DISPLAY_NAME", error.errorCode());
+    }
+
+    @Test
+    void importSuffixesNameWhenGloballyOccupied() {
+        var service = service();
+        when(service.definitionService.create(any(), eq("user-1"))).thenReturn(new AgentDefinitionView());
+        var occupied = new AgentDefinition();
+        occupied.id = "other-id";
+        occupied.name = "report-bot";
+        when(service.store.findNameConflicts(eq("report-bot"), isNull(), eq(true), isNull()))
+            .thenReturn(List.of(occupied));
+        when(service.store.findNameConflicts(eq("report-bot (1)"), isNull(), eq(true), isNull()))
+            .thenReturn(List.of());
+
+        service.port.importAgent("""
+            {"name": "report-bot"}
+            """, null, false, "user-1");
+
+        var captor = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(service.definitionService).create(captor.capture(), eq("user-1"));
+        assertEquals("report-bot (1)", captor.getValue().name);
     }
 
     @Test

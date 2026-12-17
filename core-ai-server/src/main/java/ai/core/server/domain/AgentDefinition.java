@@ -22,10 +22,14 @@ public class AgentDefinition {
 
     public String description;
 
+    public String displayName;
+
     /** Catalog-visible metadata frozen by the last publish; null for drafts and pre-snapshot records. */
     public String publishedName;
 
     public String publishedDescription;
+
+    public String publishedDisplayName;
 
     public String metadataHash;
 

@@ -15,6 +15,9 @@ import core.framework.web.exception.ForbiddenException;
  */
 final class AgentUpdateHelper {
     static void apply(AgentDefinition entity, UpdateAgentRequest request, boolean admin) {
+        if (request.displayName != null) {
+            entity.displayName = AgentDisplayName.normalizeAndValidate(request.displayName);
+        }
         if (request.name != null) {
             entity.name = request.name;
             entity.nameKey = AgentNameKey.normalize(entity.name);

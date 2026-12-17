@@ -49,8 +49,9 @@ public class PublishCandidateBuilder {
 
         var prompt = promptView(config, managed, managed ? entity.systemPromptId : null);
         var lines = splitLines(prompt.systemPrompt());
-        return new PublishCandidate(entity, config, entity.name, entity.description,
-            QualityHashes.candidateHash(config), QualityHashes.metadataHash(entity.name, entity.description),
+        return new PublishCandidate(entity, config, entity.name, entity.description, entity.displayName,
+            QualityHashes.candidateHash(config),
+            QualityHashes.metadataHash(entity.name, entity.description, entity.displayName),
             revision, prompt, lines,
             managed ? "/system_prompt_id" : "/system_prompt",
             managed ? "MANAGED" : "INLINE");

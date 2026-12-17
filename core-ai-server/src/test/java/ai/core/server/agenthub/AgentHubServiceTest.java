@@ -326,6 +326,35 @@ class AgentHubServiceTest {
     }
 
     @Test
+    void summaryAndDetailUsePublishedCatalogMetadataAndDisplayName() {
+        var definition = new AgentDefinition();
+        definition.id = AGENT_ID;
+        definition.userId = USER;
+        definition.type = DefinitionType.AGENT;
+        definition.status = ai.core.server.domain.AgentStatus.PUBLISHED;
+        definition.name = "draft-name";
+        definition.publishedName = "published-name";
+        definition.description = "draft-desc";
+        definition.publishedDescription = "published-desc";
+        definition.displayName = "Draft Title";
+        definition.publishedDisplayName = "Published Title";
+        var agent = new AgentCatalogService.CatalogAgent(definition, AgentCatalogService.Capability.empty(),
+                AgentCatalogService.Capability.empty());
+        when(catalog.search(USER, null, null, null, null)).thenReturn(List.of(agent));
+        when(catalog.find(USER, AGENT_ID)).thenReturn(agent);
+        when(accessPolicy.canAccess(USER, AGENT_ID)).thenReturn(Boolean.TRUE);
+
+        var summary = hub.search(USER, null, null, null, null).get(0);
+        assertEquals("published-name", summary.name);
+        assertEquals("published-desc", summary.description);
+        assertEquals("Published Title", summary.displayName);
+
+        var detail = hub.get(USER, AGENT_ID);
+        assertEquals("published-name", detail.name);
+        assertEquals("Published Title", detail.displayName);
+    }
+
+    @Test
     void searchFiltersOutAgentsTheCallerIsNotWhitelistedFor() {
         when(catalog.search(USER, null, null, null, null)).thenReturn(List.of(catalogAgent(DefinitionType.AGENT)));
         when(accessPolicy.canAccess(USER, AGENT_ID)).thenReturn(Boolean.FALSE);

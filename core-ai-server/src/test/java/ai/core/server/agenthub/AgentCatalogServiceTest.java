@@ -106,6 +106,32 @@ class AgentCatalogServiceTest {
     }
 
     @Test
+    void searchMatchesDisplayNameButLookupOnlyMatchesCanonicalName() {
+        var agent = publishedAgent("agent-1", OWNER, "biz-a-bot");
+        agent.displayName = "智能顾问";
+        agent.publishedName = "biz-a-bot";
+        agent.publishedDisplayName = "智能顾问";
+        stubFind(agent);
+
+        assertEquals(List.of("agent-1"), ids(search(OTHER, "智能顾问", null, null)));
+        assertEquals(List.of(), catalog.lookup(OTHER, "智能顾问"));
+        assertEquals(List.of("agent-1"), ids(catalog.lookup(OTHER, "biz-a-bot")));
+    }
+
+    @Test
+    void publishedAgentExposesPublishedDisplayNameNotUnpublishedDraft() {
+        var agent = publishedAgent("agent-1", OWNER, "biz-a-bot");
+        agent.publishedName = "biz-a-bot";
+        agent.publishedDisplayName = "Published Title";
+        agent.displayName = "Draft Title";
+        stubFind(agent);
+
+        assertEquals(List.of("agent-1"), ids(search(OTHER, "Published Title", null, null)));
+        assertEquals(List.of(), search(OTHER, "Draft Title", null, null));
+        assertEquals("Published Title", catalog.lookup(OTHER, "biz-a-bot").get(0).displayName());
+    }
+
+    @Test
     void lookupIsCaseAndSpaceInsensitiveAndKeepsEveryCandidate() {
         stubFind(publishedAgent("agent-1", "alice", "Code Reviewer"), publishedAgent("agent-2", "bob", "code reviewer"));
 

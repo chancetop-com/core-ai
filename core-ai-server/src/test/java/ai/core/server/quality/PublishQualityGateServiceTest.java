@@ -129,7 +129,7 @@ class PublishQualityGateServiceTest {
     }
 
     private PublishCandidate candidate(AgentDefinition entity) {
-        return new PublishCandidate(entity, new AgentPublishedConfig(), entity.name, entity.description,
+        return new PublishCandidate(entity, new AgentPublishedConfig(), entity.name, entity.description, entity.displayName,
             "sha256:candidate", "sha256:metadata", 1, null, List.of(), "/system_prompt", "INLINE");
     }
 }

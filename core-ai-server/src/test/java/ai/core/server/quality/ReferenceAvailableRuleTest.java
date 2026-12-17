@@ -58,7 +58,7 @@ class ReferenceAvailableRuleTest {
     private QualityRuleEvaluation evaluate(List<ResolvedReference> references) {
         var entity = new AgentDefinition();
         entity.id = "agent";
-        var candidate = new PublishCandidate(entity, new AgentPublishedConfig(), "agent", "desc",
+        var candidate = new PublishCandidate(entity, new AgentPublishedConfig(), "agent", "desc", null,
             "sha256:c", "sha256:m", 0,
             new QualityPromptView("", null, "INLINE", null, false, false, "sha256:p"),
             List.of(), "/system_prompt", "INLINE");

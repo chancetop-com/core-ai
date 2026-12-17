@@ -20,7 +20,7 @@ import { isChatModel } from './modelOptions';
 import { unpublishedFieldLabels } from './unpublishedChanges';
 
 const NEW_AGENT_SKELETON: AgentDefinition = {
-  id: '', name: '', description: '', system_prompt: '', system_prompt_id: '',
+  id: '', name: '', description: '', display_name: '', system_prompt: '', system_prompt_id: '',
   model: '', multi_modal_model: '', prefer_caption_path: false, temperature: 0.7, thinking_effort: null, max_turns: 100, timeout_seconds: 600,
   tools: [], input_template: '', variables: {},
   system_default: false, type: 'AGENT', response_schema: null,
@@ -93,6 +93,7 @@ function agentUpdatePayload(agent: AgentDefinition) {
   return {
     name: agent.name,
     description: agent.description,
+    display_name: agent.display_name,
     type: agent.type,
     system_prompt: agent.system_prompt,
     system_prompt_id: agent.system_prompt_id,
@@ -689,6 +690,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
         const created = await api.agents.create({
           name: agent.name || `New Agent ${new Date().toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`,
           description: agent.description,
+          display_name: agent.display_name,
           type: agent.type,
           system_prompt: agent.system_prompt,
           system_prompt_id: agent.system_prompt_id,
@@ -1006,6 +1008,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
       exported_at: new Date().toISOString(),
       name: a.name,
       description: a.description,
+      display_name: a.display_name,
       type: a.type,
       system_prompt: a.system_prompt,
       model: a.model,
@@ -1278,6 +1281,11 @@ The system prompt should define how this agent behaves, its capabilities, and it
           <div id="agent-section-overview">
             <label className="block text-sm font-medium mb-1">Description <span className="text-xs font-normal" style={{ color: 'var(--color-text-secondary)' }}>(optional)</span></label>
             <input value={agent.description || ''} onChange={e => update('description', e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
+              style={inputStyle} />
+            <label className="block text-sm font-medium mb-1 mt-4">Display name <span className="text-xs font-normal" style={{ color: 'var(--color-text-secondary)' }}>(optional, shown on cards; leave blank to follow the name)</span></label>
+            <input value={agent.display_name || ''} onChange={e => update('display_name', e.target.value)}
+              placeholder="Defaults to the name"
               className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
               style={inputStyle} />
           </div>
@@ -2412,6 +2420,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
                 <>
                   <div className="flex justify-between gap-2"><dt>Published name</dt><dd className="truncate max-w-40" title={agent.published_name || agent.name}>{agent.published_name || agent.name}</dd></div>
                   <div className="flex justify-between gap-2"><dt>Published desc</dt><dd className="truncate max-w-40" title={agent.published_description || ''}>{agent.published_description || '-'}</dd></div>
+                  <div className="flex justify-between gap-2"><dt>Published display name</dt><dd className="truncate max-w-40" title={agent.published_display_name || ''}>{agent.published_display_name || '-'}</dd></div>
                   <div className="flex justify-between gap-2"><dt>Quality gate</dt><dd className="truncate max-w-40" title={agent.quality?.exemption_reason || ''}>{agent.quality?.gate_result || '-'}{agent.quality?.exempted ? ' (exempt)' : ''}{agent.quality?.warn_count ? ` (${agent.quality.warn_count} warn)` : ''}</dd></div>
                   <div className="flex justify-between gap-2"><dt>Quality run</dt><dd className="font-mono truncate max-w-32" title={agent.quality?.run_id || ''}>{agent.quality?.run_id || '-'}</dd></div>
                 </>

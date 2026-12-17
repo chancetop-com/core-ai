@@ -45,7 +45,7 @@ class FunctionSummaryRuleTest {
         revision.affirmativeThreshold = 0.80;
         revision.negativeThreshold = 0.20;
 
-        var candidate = new PublishCandidate(null, null, "agent", description, null, null, 0, null, null, null, null);
+        var candidate = new PublishCandidate(null, null, "agent", description, null, null, null, 0, null, null, null, null);
         var snapshot = new PublishQualitySnapshot(candidate, List.of(), null, null, null);
         var gateway = new QualityDecisionGateway() {
             @Override

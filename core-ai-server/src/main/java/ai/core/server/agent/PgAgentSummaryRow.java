@@ -33,6 +33,12 @@ public class PgAgentSummaryRow {
     @Column(name = "published_description")
     public String publishedDescription;
 
+    @Column(name = "display_name")
+    public String displayName;
+
+    @Column(name = "published_display_name")
+    public String publishedDisplayName;
+
     @Column(name = "model")
     public String model;
 

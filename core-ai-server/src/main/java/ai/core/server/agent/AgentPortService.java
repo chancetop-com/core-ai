@@ -59,6 +59,7 @@ public class AgentPortService {
         if (envelope.format != null && !EXPORT_FORMAT.equals(envelope.format)) {
             throw new BadRequestException("unrecognized agent export format: " + envelope.format);
         }
+        envelope.displayName = AgentDisplayName.normalizeAndValidate(envelope.displayName);
         return envelope;
     }
 
@@ -81,6 +82,7 @@ public class AgentPortService {
         response.exportedAt = ZonedDateTime.now();
         response.name = definition.name;
         response.description = definition.description;
+        response.displayName = definition.displayName;
         response.type = definition.type != null ? definition.type.name() : DefinitionType.AGENT.name();
         response.systemPrompt = systemPrompt(definition);
         response.model = definition.model;
@@ -115,7 +117,7 @@ public class AgentPortService {
         if (preview) return response;
 
         CreateAgentRequest request = toCreateRequest(config);
-        request.name = uniqueName(config.name, userId);
+        request.name = uniqueName(config.name);
         config.name = request.name;
         response.agent = definitionService.create(request, userId);
         return response;
@@ -240,16 +242,11 @@ public class AgentPortService {
             || AgentDependencyAccessPolicy.hasUsablePublishedSubAgent(agent));
     }
 
-    private String uniqueName(String requested, String userId) {
+    private String uniqueName(String requested) {
         String base = Strings.isBlank(requested) ? "Imported agent" : requested.trim();
         String candidate = base;
         int suffix = 1;
-        while (true) {
-            var query = new AgentDefinitionQuery();
-            query.scope = AgentDefinitionQuery.Scope.DIRECT;
-            query.userId = userId;
-            query.name = candidate;
-            if (agentDefinitionStore.findOne(query).isEmpty()) break;
+        while (!AgentNameUniqueness.isAvailable(agentDefinitionStore, candidate)) {
             candidate = base + " (" + suffix++ + ")";
         }
         return candidate;
@@ -260,6 +257,7 @@ public class AgentPortService {
         var config = new AgentImportConfigView();
         config.name = name;
         config.description = envelope.description;
+        config.displayName = envelope.displayName;
         config.type = validType(envelope.type);
         config.systemPrompt = envelope.systemPrompt;
         config.model = envelope.model;
@@ -293,6 +291,7 @@ public class AgentPortService {
         var request = new CreateAgentRequest();
         request.name = config.name;
         request.description = config.description;
+        request.displayName = config.displayName;
         request.type = config.type;
         request.systemPrompt = config.systemPrompt;
         request.model = config.model;

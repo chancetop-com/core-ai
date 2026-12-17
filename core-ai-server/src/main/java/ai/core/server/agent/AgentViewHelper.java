@@ -40,6 +40,7 @@ final class AgentViewHelper {
         var view = buildView(entity, Map.of(), skillNames(entity.skillIds, skillService));
         view.name = entity.name;
         view.description = entity.description;
+        view.displayName = entity.displayName;
         view.createdBy = userName(userStore, entity.userId);
         view.updatedBy = userName(userStore, lastModifiedBy(entity));
         if (view.subAgents != null) {
@@ -87,6 +88,7 @@ final class AgentViewHelper {
         view.publishedDefinitionRevision = entity.qualityReceipt != null ? entity.qualityReceipt.definitionRevision : null;
         view.publishedName = entity.publishedName;
         view.publishedDescription = entity.publishedDescription;
+        view.publishedDisplayName = entity.publishedDisplayName;
         view.quality = toReceiptView(entity.qualityReceipt);
         view.forkedFrom = entity.forkedFrom;
         view.forkedAt = entity.forkedAt;
@@ -113,6 +115,7 @@ final class AgentViewHelper {
         view.id = entity.id;
         view.name = catalogName(entity);
         view.description = catalogDescription(entity);
+        view.displayName = catalogDisplayName(entity);
     }
 
     private static void applyConfiguration(AgentDefinitionView view, AgentDefinition entity) {
@@ -164,6 +167,11 @@ final class AgentViewHelper {
     static String catalogDescription(AgentDefinition entity) {
         return entity.status == ai.core.server.domain.AgentStatus.PUBLISHED && entity.publishedDescription != null
             ? entity.publishedDescription : entity.description;
+    }
+
+    static String catalogDisplayName(AgentDefinition entity) {
+        return entity.status == ai.core.server.domain.AgentStatus.PUBLISHED && entity.publishedName != null
+            ? entity.publishedDisplayName : entity.displayName;
     }
 
     static AgentQualityReceiptView toReceiptView(ai.core.server.domain.AgentQualityReceipt receipt) {

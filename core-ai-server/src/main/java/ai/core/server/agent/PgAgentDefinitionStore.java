@@ -27,7 +27,8 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
     // json keys are bound as parameters: the framework rejects quoted literals in SQL
     private static final String SELECT_SUMMARY = "SELECT id, user_id, name, type, status, system_default, "
         + "data ->> ? AS published_name, data ->> ? AS description, "
-        + "data ->> ? AS published_description, data ->> ? AS model, "
+        + "data ->> ? AS published_description, data ->> ? AS display_name, "
+        + "data ->> ? AS published_display_name, data ->> ? AS model, "
         + "(data ->> ?)::int AS definition_revision, "
         + "jsonb_extract_path_text(data, ?, ?)::int AS published_definition_revision FROM " + TABLE;
     private static final String INSERT = "INSERT INTO " + TABLE + " (id, user_id, name, name_key, type, status, "
@@ -48,6 +49,8 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
         definition.description = row.description;
         definition.publishedName = row.publishedName;
         definition.publishedDescription = row.publishedDescription;
+        definition.displayName = row.displayName;
+        definition.publishedDisplayName = row.publishedDisplayName;
         definition.model = row.model;
         definition.definitionRevision = row.definitionRevision;
         if (row.publishedDefinitionRevision != null) {
@@ -75,6 +78,8 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
             params.add("publishedName");
             params.add("description");
             params.add("publishedDescription");
+            params.add("displayName");
+            params.add("publishedDisplayName");
             params.add("model");
             params.add("definitionRevision");
             params.add("qualityReceipt");
@@ -251,6 +256,44 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
         return selectReferenceCandidates(
             " WHERE id > ? AND (jsonb_exists(data, ?::text) OR jsonb_exists(data, ?::text) OR jsonb_exists(data, ?::text))",
             params, " ORDER BY id ASC LIMIT ?");
+    }
+
+    @Override
+    public List<AgentDefinition> findByCanonicalNameKey(String nameKey, DefinitionType type) {
+        if (nameKey == null || nameKey.isEmpty() || type == null) return List.of();
+        var sql = SELECT + " WHERE type = ? AND (name_key = ? OR (status = 'PUBLISHED' AND has_published_config = true "
+            + "AND lower(btrim(data ->> ?)) = ?)) ORDER BY id ASC";
+        return database.select(sql, PgAgentDefinitionRow.class, type.name(), nameKey, "publishedName", nameKey)
+            .stream().map(PgAgentDefinitionStore::toDefinition).toList();
+    }
+
+    @Override
+    public List<AgentDefinition> findNameConflicts(String nameKey, String excludeId, boolean includeForks,
+                                                   String ownerUserId) {
+        if (nameKey == null || nameKey.isEmpty()) return List.of();
+        var sql = new StringBuilder(512).append(SELECT).append(" WHERE ");
+        var params = new ArrayList<Object>();
+        if (excludeId != null) {
+            sql.append("id <> ? AND ");
+            params.add(excludeId);
+        }
+        if (!includeForks) {
+            if (ownerUserId != null) {
+                sql.append("(forked_from IS NULL OR user_id = ?) AND ");
+                params.add(ownerUserId);
+            } else {
+                sql.append("forked_from IS NULL AND ");
+            }
+        }
+        sql.append("(name_key = ? OR lower(btrim(name)) = ? OR (status = 'PUBLISHED' AND data ->> ? IS NOT NULL "
+            + "AND lower(btrim(data ->> ?)) = ?)) ORDER BY id ASC");
+        params.add(nameKey);
+        params.add(nameKey);
+        params.add("publishedName");
+        params.add("publishedName");
+        params.add(nameKey);
+        return database.select(sql.toString(), PgAgentDefinitionRow.class, params.toArray())
+            .stream().map(PgAgentDefinitionStore::toDefinition).toList();
     }
 
     @Override

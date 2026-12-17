@@ -3,6 +3,7 @@ package ai.core.server;
 import ai.core.api.server.AgentDefinitionWebService;
 import ai.core.server.agent.AgentCallAccessPolicy;
 import ai.core.server.agent.AgentDefinitionService;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.agent.AgentDraftGenerator;
 import ai.core.server.agent.AgentPortService;
 import ai.core.server.agent.AgentPublishService;
@@ -30,6 +31,7 @@ public class AgentDefinitionModule extends Module {
         bind(AgentPortService.class);
         // shared by every agent execution surface (A2AModule's ServerA2AService, AgentHubModule)
         bind(AgentCallAccessPolicy.class);
+        bind(AgentNameResolutionService.class);
         // LLMCallExecutor must be bound before ToolRegistryModule, which injects it
         // for resolving llm-call:{id} tool refs at agent runtime.
         bind(LLMCallExecutor.class);

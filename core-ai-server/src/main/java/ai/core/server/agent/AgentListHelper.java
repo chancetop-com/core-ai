@@ -37,6 +37,7 @@ final class AgentListHelper {
         var view = new AgentDefinitionView();
         view.id = entity.id;
         view.name = AgentViewHelper.catalogName(entity);
+        view.displayName = AgentViewHelper.catalogDisplayName(entity);
         view.hasUnpublishedChanges = AgentPublishDrift.hasUnpublishedChanges(entity);
         return view;
     }
@@ -155,7 +156,10 @@ final class AgentListHelper {
         query.limit = null;
         var matches = new ArrayList<AgentDefinition>();
         for (var agent : agentDefinitionStore.find(query)) {
-            if (contains(agent.name, lower) || contains(agent.description, lower)) matches.add(agent);
+            if (contains(agent.name, lower) || contains(agent.description, lower)
+                || contains(agent.displayName, lower) || contains(AgentViewHelper.catalogDisplayName(agent), lower)) {
+                matches.add(agent);
+            }
         }
         prioritizeAssistant(matches, priorityAgentId);
         return matches;

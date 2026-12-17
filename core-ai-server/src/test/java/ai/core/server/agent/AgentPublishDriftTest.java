@@ -90,8 +90,10 @@ class AgentPublishDriftTest {
         var entity = published(5, 4);
         entity.name = "renamed";
         entity.description = "rewritten";
+        entity.displayName = "New Title";
 
-        assertEquals(List.of("name", "description"), AgentPublishDrift.changedFields(entity, null));
+        assertEquals(List.of("name", "description", "displayName"),
+            AgentPublishDrift.changedFields(entity, null));
     }
 
     @Test

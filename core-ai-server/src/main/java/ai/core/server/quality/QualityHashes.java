@@ -23,7 +23,13 @@ public final class QualityHashes {
     }
 
     public static String metadataHash(String name, String description) {
-        return "sha256:" + Hash.sha256Hex("name=" + nullToEmpty(name) + "\ndescription=" + nullToEmpty(description));
+        return metadataHash(name, description, null);
+    }
+
+    public static String metadataHash(String name, String description, String displayName) {
+        var payload = "name=" + nullToEmpty(name) + "\ndescription=" + nullToEmpty(description);
+        if (displayName != null) payload += "\ndisplayName=" + displayName;
+        return "sha256:" + Hash.sha256Hex(payload);
     }
 
     public static String textHash(String text) {

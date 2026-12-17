@@ -8,8 +8,10 @@ import ai.core.api.server.run.LLMCallRequest;
 import ai.core.api.server.run.LLMCallResponse;
 import ai.core.api.server.run.ListRunsRequest;
 import ai.core.api.server.run.ListRunsResponse;
+import ai.core.api.server.run.TriggerRunByNameRequest;
 import ai.core.api.server.run.TriggerRunRequest;
 import ai.core.api.server.run.TriggerRunResponse;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.run.AgentRunService;
 import ai.core.server.rbac.PermissionCodes;
@@ -27,6 +29,8 @@ public class AgentRunWebServiceImpl implements AgentRunWebService {
     WebContext webContext;
     @Inject
     AgentRunService agentRunService;
+    @Inject
+    AgentNameResolutionService agentNameResolutionService;
 
     @Override
     public TriggerRunResponse trigger(String agentId, TriggerRunRequest request) {
@@ -34,6 +38,24 @@ public class AgentRunWebServiceImpl implements AgentRunWebService {
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("agent_id", agentId);
         return agentRunService.trigger(agentId, request, userId);
+    }
+
+    @Override
+    public TriggerRunResponse triggerByName(TriggerRunByNameRequest request) {
+        var userId = AuthContext.userId(webContext);
+        var rawName = request != null ? request.name : null;
+        ActionLogContext.put("user_id", userId);
+        ActionLogContext.put("requested_agent_name", rawName != null ? rawName.trim() : null);
+        var agentId = agentNameResolutionService.resolve(rawName, userId);
+        var triggerRequest = new TriggerRunRequest();
+        if (request != null) {
+            triggerRequest.input = request.input;
+            triggerRequest.attachments = request.attachments;
+        }
+        ActionLogContext.put("agent_id", agentId);
+        var response = agentRunService.trigger(agentId, triggerRequest, userId);
+        ActionLogContext.put("run_id", response.runId);
+        return response;
     }
 
     @Override

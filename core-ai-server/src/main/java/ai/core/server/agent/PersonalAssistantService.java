@@ -133,6 +133,7 @@ public class PersonalAssistantService {
             fork.publishedConfig = candidate.config();
             fork.publishedName = candidate.name();
             fork.publishedDescription = candidate.description();
+            fork.publishedDisplayName = candidate.displayName();
             fork.metadataHash = candidate.metadataHash();
             var receipt = new AgentQualityReceipt();
             receipt.runId = result.runId();
@@ -164,6 +165,7 @@ public class PersonalAssistantService {
         fork.name = assistantName(user);
         fork.nameKey = AgentNameKey.normalize(fork.name);
         fork.description = template.description;
+        fork.displayName = null;
         fork.type = DefinitionType.AGENT;
         fork.status = AgentStatus.PUBLISHED;
         fork.forkedFrom = template.id;
@@ -298,11 +300,7 @@ public class PersonalAssistantService {
     }
 
     private boolean nameExists(String userId, String name) {
-        var query = new AgentDefinitionQuery();
-        query.scope = AgentDefinitionQuery.Scope.DIRECT;
-        query.userId = userId;
-        query.name = name;
-        return agentDefinitionStore.findOne(query).isPresent();
+        return !AgentNameUniqueness.isForkNameAvailable(agentDefinitionStore, name, userId);
     }
 
     private String displayName(User user) {

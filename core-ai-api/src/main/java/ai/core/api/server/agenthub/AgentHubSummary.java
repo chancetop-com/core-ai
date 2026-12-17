@@ -22,6 +22,9 @@ public class AgentHubSummary {
     @Property(name = "description")
     public String description;
 
+    @Property(name = "display_name")
+    public String displayName;
+
     @Property(name = "type")
     public String type;
 

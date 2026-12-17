@@ -24,6 +24,9 @@ public class AgentDefinitionView {
     @Property(name = "description")
     public String description;
 
+    @Property(name = "display_name")
+    public String displayName;
+
     @Property(name = "system_prompt")
     public String systemPrompt;
 
@@ -114,6 +117,9 @@ public class AgentDefinitionView {
 
     @Property(name = "published_description")
     public String publishedDescription;
+
+    @Property(name = "published_display_name")
+    public String publishedDisplayName;
 
     @Property(name = "quality")
     public AgentQualityReceiptView quality;

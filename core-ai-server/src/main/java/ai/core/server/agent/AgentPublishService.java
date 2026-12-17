@@ -28,6 +28,9 @@ public class AgentPublishService {
 
     public AgentPublishResult publish(AgentDefinition entity, String userId, PublishOptions options) {
         SessionKnowledgeHelper.requireAllPublicForPublish(entity, userId);
+        if (entity.forkedFrom == null) {
+            AgentNameUniqueness.requireAvailable(agentDefinitionStore, entity.name, entity.id, userId, "publish");
+        }
         var candidate = qualityGate.buildCandidate(entity);
         if (options.expectedRevision() != null && options.expectedRevision() != candidate.definitionRevision()) {
             throw QualityGateException.stale("Agent 已被修改，请刷新后重新发布。");
@@ -52,6 +55,7 @@ public class AgentPublishService {
         entity.publishedConfig = candidate.config();
         entity.publishedName = candidate.name();
         entity.publishedDescription = candidate.description();
+        entity.publishedDisplayName = candidate.displayName();
         entity.metadataHash = candidate.metadataHash();
         entity.qualityReceipt = receipt(candidate, result, now);
         entity.status = AgentStatus.PUBLISHED;

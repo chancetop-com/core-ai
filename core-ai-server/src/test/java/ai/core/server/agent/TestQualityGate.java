@@ -40,8 +40,9 @@ final class TestQualityGate implements PublishQualityGate {
         }
         var prompt = new QualityPromptView(config.systemPrompt, config.inputTemplate,
             "INLINE", null, false, false, QualityHashes.textHash(config.systemPrompt));
-        return new PublishCandidate(entity, config, entity.name, entity.description,
-            QualityHashes.candidateHash(config), QualityHashes.metadataHash(entity.name, entity.description),
+        return new PublishCandidate(entity, config, entity.name, entity.description, entity.displayName,
+            QualityHashes.candidateHash(config),
+            QualityHashes.metadataHash(entity.name, entity.description, entity.displayName),
             revision, prompt, List.<QualityPromptLine>of(), "/system_prompt", "INLINE");
     }
 

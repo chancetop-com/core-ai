@@ -26,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -166,9 +167,14 @@ class PersonalAssistantServiceTest {
         var service = service();
         when(agentDefinitionStore.get(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID)).thenReturn(Optional.of(template()));
         when(userStore.get("user-1")).thenReturn(Optional.of(platformUser("user-1")));
-        when(agentDefinitionStore.findOne(any(AgentDefinitionQuery.class)))
-                .thenReturn(Optional.of(new AgentDefinition()))
-                .thenReturn(Optional.empty());
+        var existing = new AgentDefinition();
+        existing.id = "agent-1";
+        existing.userId = "other-user";
+        existing.name = "Alice's Assistant";
+        existing.status = AgentStatus.DRAFT;
+        when(agentDefinitionStore.findNameConflicts(eq("alice's assistant"), isNull(), eq(false), eq("user-1")))
+                .thenReturn(List.of(existing))
+                .thenReturn(List.of());
 
         service.resolve(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID, "user-1");
 

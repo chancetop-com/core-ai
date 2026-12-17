@@ -43,6 +43,8 @@ public class AgentCatalogService {
     private static final int DEFAULT_LIMIT = 20;
     private static final int MAX_LIMIT = 200;
     private static final int SKILL_NAME_HIT_SCORE = 5;
+    private static final int DISPLAY_NAME_HIT_SCORE = 8;
+    private static final int DISPLAY_NAME_EQUALS_QUERY = 50;
     private static final String SOURCE_SERVER = "server";
 
     @Inject
@@ -171,11 +173,15 @@ public class AgentCatalogService {
     private ScoredAgent score(CatalogAgent agent, Capability capability, List<String> tokens, String query) {
         var match = ToolSearchScorer.match(agent.name(), agent.description(), null, query);
         int score = match.score();
+        var displayName = agent.displayName();
+        if (displayName != null && displayName.equalsIgnoreCase(query)) score += DISPLAY_NAME_EQUALS_QUERY;
         var skillNames = capability.skillNames();
         for (var token : tokens) {
-            boolean standardHit = contains(agent.name(), token) || contains(agent.description(), token);
+            boolean displayHit = contains(displayName, token);
+            boolean standardHit = contains(agent.name(), token) || contains(agent.description(), token) || displayHit;
             boolean skillHit = coversToken(skillNames, token);
             if (!standardHit && !skillHit) return null;
+            if (displayHit) score += DISPLAY_NAME_HIT_SCORE;
             if (skillHit) score += SKILL_NAME_HIT_SCORE;
         }
         return new ScoredAgent(agent, score);
@@ -296,6 +302,11 @@ public class AgentCatalogService {
         public String description() {
             return definition.status == ai.core.server.domain.AgentStatus.PUBLISHED
                 && definition.publishedDescription != null ? definition.publishedDescription : definition.description;
+        }
+
+        public String displayName() {
+            return definition.status == ai.core.server.domain.AgentStatus.PUBLISHED
+                && definition.publishedName != null ? definition.publishedDisplayName : definition.displayName;
         }
     }
 

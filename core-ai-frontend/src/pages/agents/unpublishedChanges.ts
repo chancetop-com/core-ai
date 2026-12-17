@@ -1,6 +1,7 @@
 const FIELD_LABELS: Record<string, string> = {
   name: 'name',
   description: 'description',
+  displayName: 'display name',
   systemPrompt: 'system prompt',
   model: 'model',
   multiModalModel: 'multimodal model',

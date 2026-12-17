@@ -223,6 +223,7 @@ public class ProjectAnalysisService {
         definition.publishedConfig = candidate.config();
         definition.publishedName = candidate.name();
         definition.publishedDescription = candidate.description();
+        definition.publishedDisplayName = candidate.displayName();
         definition.metadataHash = candidate.metadataHash();
         var receipt = new ai.core.server.domain.AgentQualityReceipt();
         receipt.runId = result.runId();

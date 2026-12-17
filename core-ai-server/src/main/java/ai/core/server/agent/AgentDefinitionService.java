@@ -80,16 +80,14 @@ public class AgentDefinitionService {
     }
 
     public AgentDefinitionView create(CreateAgentRequest request, String userId) {
-        var existing = agentDefinitionStore.findOne(directQuery(userId, request.name));
-        if (existing.isPresent()) {
-            throw new RuntimeException("agent name already exists: " + request.name);
-        }
+        AgentNameUniqueness.requireAvailable(agentDefinitionStore, request.name, null, userId, "create");
         var entity = new AgentDefinition();
         entity.id = UUID.randomUUID().toString();
         entity.userId = userId;
         entity.name = request.name;
         entity.nameKey = AgentNameKey.normalize(entity.name);
         entity.description = request.description;
+        entity.displayName = AgentDisplayName.normalizeAndValidate(request.displayName);
         entity.systemPrompt = request.systemPrompt;
         entity.systemPromptId = Strings.isBlank(request.systemPromptId) ? null : request.systemPromptId;
         entity.model = request.model;
@@ -314,6 +312,9 @@ public class AgentDefinitionService {
         requireAdminForSystemDefault(entity, userId);
         requirePersonalAssistantOwnerOrAdmin(entity, userId);
         requireAccessibleSkills(request.skillIds != null ? request.skillIds : entity.skillIds, userId);
+
+        if (request.name != null)
+            AgentNameUniqueness.requireRenameAvailable(agentDefinitionStore, entity, request.name, userId);
 
         AgentUpdateHelper.apply(entity, request, isAdmin(userId));
         SessionKnowledgeHelper.validateAgentKnowledge(userId, entity.knowledgeConfig);

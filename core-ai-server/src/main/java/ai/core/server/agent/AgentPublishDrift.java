@@ -42,6 +42,9 @@ final class AgentPublishDrift {
         if (entity.publishedDescription != null && !Objects.equals(entity.description, entity.publishedDescription)) {
             changed.add("description");
         }
+        if (entity.publishedName != null && !Objects.equals(entity.displayName, entity.publishedDisplayName)) {
+            changed.add("displayName");
+        }
         if (promptComparable(entity, resolvedSystemPrompt)
             && differs(draftPrompt(entity, draft.systemPrompt, resolvedSystemPrompt), published.systemPrompt)) {
             changed.add("systemPrompt");

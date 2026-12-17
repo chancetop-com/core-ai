@@ -7,6 +7,7 @@ import ai.core.api.server.run.LLMCallRequest;
 import ai.core.api.server.run.LLMCallResponse;
 import ai.core.api.server.run.ListRunsRequest;
 import ai.core.api.server.run.ListRunsResponse;
+import ai.core.api.server.run.TriggerRunByNameRequest;
 import ai.core.api.server.run.TriggerRunRequest;
 import ai.core.api.server.run.TriggerRunResponse;
 import core.framework.api.http.HTTPStatus;
@@ -24,6 +25,11 @@ public interface AgentRunWebService {
     @Path("/api/runs/agent/:agentId/trigger")
     @ResponseStatus(HTTPStatus.ACCEPTED)
     TriggerRunResponse trigger(@PathParam("agentId") String agentId, TriggerRunRequest request);
+
+    @POST
+    @Path("/api/runs/agent/trigger-by-name")
+    @ResponseStatus(HTTPStatus.ACCEPTED)
+    TriggerRunResponse triggerByName(TriggerRunByNameRequest request);
 
     @GET
     @Path("/api/runs/agent/:agentId/list")

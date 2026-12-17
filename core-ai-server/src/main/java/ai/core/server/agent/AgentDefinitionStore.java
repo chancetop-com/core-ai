@@ -1,6 +1,7 @@
 package ai.core.server.agent;
 
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.DefinitionType;
 
 import java.util.List;
 import java.util.Optional;
@@ -52,6 +53,21 @@ public interface AgentDefinitionStore {
 
     /** Bounded full-sweep projection ordered by id. */
     default List<AgentDefinition> listReferenceCandidates(String afterId, int limit) {
+        return List.of();
+    }
+
+    /** Rows whose canonical draft name or published name may match the normalized key. */
+    default List<AgentDefinition> findByCanonicalNameKey(String nameKey, DefinitionType type) {
+        return List.of();
+    }
+
+    /**
+     * Coarse candidates whose normalized draft or published name may equal the key; callers re-check
+     * with {@link AgentNameKey#normalize}. When {@code includeForks} is false only non-fork rows and
+     * the given owner's rows are returned.
+     */
+    default List<AgentDefinition> findNameConflicts(String nameKey, String excludeId, boolean includeForks,
+                                                    String ownerUserId) {
         return List.of();
     }
 }
