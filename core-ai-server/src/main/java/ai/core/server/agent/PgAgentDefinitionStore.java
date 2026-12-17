@@ -261,9 +261,9 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
     @Override
     public List<AgentDefinition> findByCanonicalNameKey(String nameKey, DefinitionType type) {
         if (nameKey == null || nameKey.isEmpty() || type == null) return List.of();
-        var sql = SELECT + " WHERE type = ? AND (name_key = ? OR (status = 'PUBLISHED' AND has_published_config = true "
+        var sql = SELECT + " WHERE type = ? AND (name_key = ? OR (status = ? AND has_published_config = true "
             + "AND lower(btrim(data ->> ?)) = ?)) ORDER BY id ASC";
-        return database.select(sql, PgAgentDefinitionRow.class, type.name(), nameKey, "publishedName", nameKey)
+        return database.select(sql, PgAgentDefinitionRow.class, type.name(), nameKey, AgentStatus.PUBLISHED.name(), "publishedName", nameKey)
             .stream().map(PgAgentDefinitionStore::toDefinition).toList();
     }
 
@@ -285,10 +285,11 @@ public class PgAgentDefinitionStore implements AgentDefinitionStore {
                 sql.append("forked_from IS NULL AND ");
             }
         }
-        sql.append("(name_key = ? OR lower(btrim(name)) = ? OR (status = 'PUBLISHED' AND data ->> ? IS NOT NULL "
+        sql.append("(name_key = ? OR lower(btrim(name)) = ? OR (status = ? AND data ->> ? IS NOT NULL "
             + "AND lower(btrim(data ->> ?)) = ?)) ORDER BY id ASC");
         params.add(nameKey);
         params.add(nameKey);
+        params.add(AgentStatus.PUBLISHED.name());
         params.add("publishedName");
         params.add("publishedName");
         params.add(nameKey);
