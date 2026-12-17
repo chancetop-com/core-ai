@@ -440,11 +440,11 @@ class CompressionTest {
     }
 
     @Test
-    void defaultAutoCompressTriggerIsCappedForMillionTokenWindow() {
+    void defaultAutoCompressTriggerFollowsTheWindowRatio() {
         Compression target = new Compression(createMockProvider(), "unknown-model-xyz");
         assertEquals(1_000_000, target.getMaxContextTokens());
-        assertFalse(target.shouldCompress(159_999));
-        assertTrue(target.shouldCompress(160_000));
+        assertFalse(target.shouldCompress(799_999));
+        assertTrue(target.shouldCompress(800_000));
     }
 
     @Test
@@ -458,7 +458,7 @@ class CompressionTest {
 
         var started = reports.getFirst();
         assertEquals(1_000_000, started.maxContextTokens());
-        assertEquals(16, started.thresholdPercent());
+        assertEquals(80, started.thresholdPercent());
     }
 
     @Test

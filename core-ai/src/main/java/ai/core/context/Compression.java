@@ -27,7 +27,6 @@ public class Compression {
     private static final Logger LOGGER = LoggerFactory.getLogger(Compression.class);
 
     private static final double DEFAULT_TRIGGER_THRESHOLD = 0.8;
-    private static final int DEFAULT_MAX_AUTO_COMPRESS_TOKENS = 160_000;
     private static final double DEFAULT_TOOL_RESULT_RATIO = 0.1;
     private static final int FALLBACK_MAX_TOOL_RESULT_TOKENS = 12000;
     /** One tool result must never take a large share of the window, however large the window is. */
@@ -164,11 +163,7 @@ public class Compression {
     }
 
     int effectiveTriggerTokens() {
-        int raw = (int) (maxContextTokens * triggerThreshold);
-        if (contextWindowOverride != null) {
-            return raw;
-        }
-        return Math.min(raw, DEFAULT_MAX_AUTO_COMPRESS_TOKENS);
+        return (int) (maxContextTokens * triggerThreshold);
     }
 
     public List<Message> compress(List<Message> messages) {
