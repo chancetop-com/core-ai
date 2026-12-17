@@ -87,7 +87,8 @@ public class ServerSkillTool extends ToolCall {
                         .withDuration(System.currentTimeMillis() - startTime);
             }
 
-            var definition = skillService.findByQualifiedName(meta.getQualifiedName());
+            var definition = meta.getSkillId() != null ? skillService.findOrNull(meta.getSkillId()) : null;
+            if (definition == null) definition = skillService.findByQualifiedName(meta.getQualifiedName());
             var sandbox = context.getSandbox();
             var baseDir = materializeIfPossible(sandbox, definition);
 

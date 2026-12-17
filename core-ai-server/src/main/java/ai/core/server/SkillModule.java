@@ -7,6 +7,7 @@ import ai.core.server.skill.PresetSkillSeeder;
 import ai.core.server.skill.ScopedSkillProvider;
 import ai.core.server.skill.SkillArchiveBuilder;
 import ai.core.server.skill.SkillBlobStore;
+import ai.core.server.skill.SkillNamespaceService;
 import ai.core.server.skill.SkillPublishService;
 import ai.core.server.skill.SkillQualityFixtureBuilder;
 import ai.core.server.skill.SkillRepoSyncJob;
@@ -37,6 +38,7 @@ public class SkillModule extends Module {
         bind(SkillBlobStore.class);
         bind(SkillPublishService.class);
         bind(SkillService.class);
+        bind(SkillNamespaceService.class);
         bind(SkillSdkAssignmentPlanService.class);
         bind(SkillQualityFixtureBuilder.class);
         bind(MarketplaceService.class);

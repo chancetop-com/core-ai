@@ -71,7 +71,8 @@ public class ScopedSkillProvider {
 
         @Override
         public String readResource(SkillMetadata skill, String resourcePath) {
-            var definition = skillService.findByQualifiedName(skill.getQualifiedName());
+            var definition = skill.getSkillId() != null ? skillService.findOrNull(skill.getSkillId()) : null;
+            if (definition == null) definition = skillService.findByQualifiedName(skill.getQualifiedName());
             var owner = ownerOf(definition, resourcePath);
             if (owner == null) throw notFound(skill, definition, resourcePath);
             if (SKILL_FILE.equals(owner.path())) return owner.definition().content;

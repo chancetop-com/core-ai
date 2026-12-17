@@ -75,13 +75,11 @@ public class SkillService {
         return repoManager().extractRepoOwner(repoUrl);
     }
 
-    public SkillDefinition upload(String userId, String namespace, String directoryName,
-                                  byte[] skillFileBytes, Map<String, byte[]> resources) {
+    public SkillDefinition upload(String userId, String namespace, String directoryName, byte[] skillFileBytes, Map<String, byte[]> resources) {
         return uploadOutcome(userId, namespace, directoryName, skillFileBytes, resources).entity();
     }
 
-    public SkillPublishOutcome uploadOutcome(String userId, String namespace, String directoryName,
-                                             byte[] skillFileBytes, Map<String, byte[]> resources) {
+    public SkillPublishOutcome uploadOutcome(String userId, String namespace, String directoryName, byte[] skillFileBytes, Map<String, byte[]> resources) {
         if (directoryName == null || directoryName.isBlank()) {
             throw SkillQualityGateException.directoryRequired();
         }
@@ -212,13 +210,11 @@ public class SkillService {
     }
 
     public SkillDefinition get(String id) {
-        return skillStore.get(id)
-            .orElseThrow(() -> new NotFoundException("skill not found, id=" + id));
+        return skillStore.get(id).orElseThrow(() -> new NotFoundException("skill not found, id=" + id));
     }
 
     public SkillDefinition findByQualifiedName(String qualifiedName) {
-        return skillStore.findByQualifiedName(qualifiedName)
-            .orElseThrow(() -> new NotFoundException("skill not found: " + qualifiedName));
+        return skillStore.findByQualifiedNameOrAlias(qualifiedName).orElseThrow(() -> new NotFoundException("skill not found: " + qualifiedName));
     }
 
     public SkillDefinition findOrNull(String id) {
@@ -226,8 +222,7 @@ public class SkillService {
     }
 
     public SkillDefinition findByQualifiedNameOrNull(String qualifiedName) {
-        return qualifiedName == null ? null
-            : skillStore.findByQualifiedName(qualifiedName).orElse(null);
+        return qualifiedName == null ? null : skillStore.findByQualifiedNameOrAlias(qualifiedName).orElse(null);
     }
 
     public List<SkillDefinition> findByName(String name) {
@@ -255,15 +250,22 @@ public class SkillService {
         return updateOutcome(id, description, content, allowedTools, updates).entity();
     }
 
-    public SkillPublishOutcome updateOutcome(String id, String description, String content,
-                                             List<String> allowedTools, List<SkillResourceUpdate> updates) {
-        var outcome = publishService.publishUpdate(get(id), description, content, allowedTools, updates);
+    public SkillDefinition update(String id, String description, String content, List<String> allowedTools, List<SkillResourceUpdate> updates, String actorUserId) {
+        return updateOutcome(id, description, content, allowedTools, updates, actorUserId).entity();
+    }
+
+    public SkillPublishOutcome updateOutcome(String id, String description, String content, List<String> allowedTools, List<SkillResourceUpdate> updates) {
+        return updateOutcome(id, description, content, allowedTools, updates, null);
+    }
+
+    public SkillPublishOutcome updateOutcome(String id, String description, String content, List<String> allowedTools, List<SkillResourceUpdate> updates, String actorUserId) {
+        var entity = get(id);
+        var outcome = publishService.publishUpdate(entity, description, content, allowedTools, updates, actorUserId != null ? actorUserId : entity.userId);
         invalidateCatalog();
         return outcome;
     }
 
-    public SkillQualityReport checkQuality(String id, String description, String content,
-                                           List<String> allowedTools, List<SkillResourceUpdate> updates) {
+    public SkillQualityReport checkQuality(String id, String description, String content, List<String> allowedTools, List<SkillResourceUpdate> updates) {
         return publishService.checkUpdate(get(id), description, content, allowedTools, updates);
     }
 
@@ -272,10 +274,14 @@ public class SkillService {
     }
 
     public SkillDefinition syncFromRepo(String id) {
-        return syncFromRepo(id, true);
+        return syncFromRepo(id, true, null);
     }
 
-    private SkillDefinition syncFromRepo(String id, boolean force) {
+    public SkillDefinition syncFromRepo(String id, String actorUserId) {
+        return syncFromRepo(id, true, actorUserId);
+    }
+
+    private SkillDefinition syncFromRepo(String id, boolean force, String actorUserId) {
         var entity = get(id);
         if (entity.sourceType != SkillSourceType.REPO || entity.repoConfig == null) {
             throw new RuntimeException("skill is not from a repo, id=" + id);
@@ -312,7 +318,7 @@ public class SkillService {
 
             for (var skill : skills) {
                 if (skill.getName().equals(entity.name)) {
-                    syncMatchedSkill(entity, skill, commitHash);
+                    syncMatchedSkill(entity, skill, commitHash, actorUserId);
                     LOGGER.info("synced skill from repo, id={}, qualifiedName={}, commit={}", entity.id, entity.qualifiedName, commitHash);
                     return entity;
                 }
@@ -326,7 +332,7 @@ public class SkillService {
     }
 
     SkillDefinition syncFromRepoIfChanged(String id) {
-        return syncFromRepo(id, false);
+        return syncFromRepo(id, false, SkillNamespaces.SYSTEM_ACTOR);
     }
 
     private SkillDefinition publishRepoSkillIsolated(String userId, String namespace, SkillMetadata skill, SkillRepoSource source) {
@@ -352,15 +358,14 @@ public class SkillService {
         }
     }
 
-    private SkillDefinition syncMatchedSkill(SkillDefinition entity, SkillMetadata skill, String commitHash) {
-        var skillDir = skill.getSkillDir() != null
-            ? Path.of(skill.getSkillDir())
-            : Path.of(skill.getPath()).getParent();
+    private SkillDefinition syncMatchedSkill(SkillDefinition entity, SkillMetadata skill, String commitHash, String actorUserId) {
+        var skillDir = skill.getSkillDir() != null ? Path.of(skill.getSkillDir()) : Path.of(skill.getPath()).getParent();
         if (skillDir == null) {
             throw new RuntimeException("cannot determine skill directory for " + skill.getName() + ", path=" + skill.getPath());
         }
         var request = new SkillPublishRequest();
         request.userId = entity.userId;
+        request.actorUserId = actorUserId != null ? actorUserId : entity.userId;
         request.namespace = entity.namespace;
         request.directoryName = entity.directoryName != null ? entity.directoryName : entity.name;
         request.content = repoManager().readSkillMdFromDir(skillDir);
@@ -419,9 +424,7 @@ public class SkillService {
     }
 
     public SkillMetadata toMetadata(SkillDefinition def) {
-        var resourcePaths = def.resources != null
-            ? def.resources.stream().map(r -> r.path).toList()
-            : Collections.<String>emptyList();
+        var resourcePaths = def.resources != null ? def.resources.stream().map(r -> r.path).toList() : Collections.<String>emptyList();
         return SkillMetadata.builder(def.name, def.description != null ? def.description : "", null)
             .skillId(def.id)
             .digest(def.digest)

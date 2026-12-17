@@ -1074,8 +1074,36 @@ export interface SkillDefinition {
     last_rejected_commit_hash?: string;
     last_sync_error?: string;
     user_id: string;
+    updated_by?: string;
+    revision?: number;
     created_at: string;
     updated_at: string;
+}
+
+export interface SkillNamespace {
+    name: string;
+    description?: string;
+    created_by: string;
+    created_at: string;
+}
+
+export interface ListSkillNamespacesResponse {
+    namespaces: SkillNamespace[];
+}
+
+export interface TransferSkillNamespaceRequest {
+    target_namespace: string;
+    reason?: string;
+    create_alias?: boolean;
+    expected_revision?: number;
+}
+
+export interface TransferSkillNamespaceResponse {
+    skill: SkillDefinition;
+    from_namespace: string;
+    to_namespace: string;
+    alias_created: boolean;
+    warnings?: string[];
 }
 
 export interface MarketplaceRepoView {
@@ -3174,6 +3202,12 @@ export const api = {
             request<void>(`/api/skills/${id}`, { method: 'DELETE' }),
         sync: (id: string) =>
             request<SkillDefinition>(`/api/skills/${id}/sync`, { method: 'POST' }),
+        listNamespaces: () =>
+            request<ListSkillNamespacesResponse>('/api/skill-namespaces'),
+        createNamespace: (data: { name: string; description?: string }) =>
+            request<SkillNamespace>('/api/skill-namespaces', { method: 'POST', body: JSON.stringify(data) }),
+        transferNamespace: (id: string, data: TransferSkillNamespaceRequest) =>
+            request<TransferSkillNamespaceResponse>(`/api/skills/${id}/namespace`, { method: 'PUT', body: JSON.stringify(data) }),
         download: (id: string) =>
             request<SkillDownloadResponse>(`/api/skills/${id}/download`),
         upload: async (skillFile: File, resourceFiles?: File[], skillDir?: string): Promise<SkillDefinition> => {

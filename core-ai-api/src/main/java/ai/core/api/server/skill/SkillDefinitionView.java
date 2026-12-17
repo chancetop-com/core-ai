@@ -68,6 +68,12 @@ public class SkillDefinitionView {
     @Property(name = "user_id")
     public String userId;
 
+    @Property(name = "updated_by")
+    public String updatedBy;
+
+    @Property(name = "revision")
+    public Integer revision;
+
     @Property(name = "created_at")
     public ZonedDateTime createdAt;
 

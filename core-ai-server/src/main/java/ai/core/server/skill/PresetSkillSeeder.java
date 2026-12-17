@@ -101,6 +101,7 @@ public class PresetSkillSeeder {
         entity.digest = digest;
         entity.revision = 1;
         entity.userId = "system";
+        entity.updatedBy = "system";
         entity.createdAt = now;
         entity.updatedAt = now;
         return entity;

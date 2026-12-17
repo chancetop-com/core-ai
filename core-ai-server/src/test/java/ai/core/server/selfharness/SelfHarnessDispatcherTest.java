@@ -51,7 +51,7 @@ class SelfHarnessDispatcherTest {
         verify(skillService).update("skill", null, null, null, List.of(
             new SkillResourceUpdate("assets/logo.png", true, null),
             new SkillResourceUpdate("scripts/run.py", false, "print(1)"),
-            new SkillResourceUpdate("references/notes.md", false, "")));
+            new SkillResourceUpdate("references/notes.md", false, "")), "internal");
     }
 
     @Test
@@ -64,8 +64,8 @@ class SelfHarnessDispatcherTest {
             {"id":"skill","resources":[]}
             """, null);
 
-        verify(skillService).update("skill", "New description", null, null, null);
-        verify(skillService).update("skill", null, null, null, List.of());
+        verify(skillService).update("skill", "New description", null, null, null, "internal");
+        verify(skillService).update("skill", null, null, null, List.of(), "internal");
     }
 
     @Test

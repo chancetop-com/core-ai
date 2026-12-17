@@ -85,7 +85,7 @@ public class SkillHubService {
 
     public SkillHubDetail show(String namespace, String name) {
         var definition = definition(namespace, name);
-        recordShow(namespace, name);
+        recordShow(definition.id, namespace, name);
         return toDetail(definition);
     }
 
@@ -144,9 +144,14 @@ public class SkillHubService {
 
     private SkillDefinition definition(String namespace, String name) {
         var entry = catalog.find(namespace, name);
-        if (entry == null) throw new NotFoundException("skill not found: " + namespace + "/" + name);
-        var definition = skillStore.get(entry.id())
-                .orElseThrow(() -> new NotFoundException("skill not found: " + namespace + "/" + name));
+        SkillDefinition definition;
+        if (entry != null) {
+            definition = skillStore.get(entry.id())
+                    .orElseThrow(() -> new NotFoundException("skill not found: " + namespace + "/" + name));
+        } else {
+            definition = skillStore.findAliasSkillId(namespace + "/" + name).flatMap(skillStore::get)
+                    .orElseThrow(() -> new NotFoundException("skill not found: " + namespace + "/" + name));
+        }
         if (!accessPolicy.canView(definition)) {
             throw new ForbiddenException("skill is not accessible: " + namespace + "/" + name);
         }
@@ -213,9 +218,9 @@ public class SkillHubService {
         return view;
     }
 
-    private void recordShow(String namespace, String name) {
+    private void recordShow(String skillId, String namespace, String name) {
         try {
-            skillStore.recordShow(namespace + "/" + name);
+            skillStore.recordShowById(skillId);
         } catch (RuntimeException e) {
             LOGGER.warn("failed to record skill show, qualifiedName={}/{}", namespace, name, e);
         }

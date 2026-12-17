@@ -278,7 +278,7 @@ public class SkillTelemetryService {
             return skillStore.get(item.skillId.trim()).orElse(null);
         }
         if (item.qualifiedName != null && !item.qualifiedName.isBlank()) {
-            return skillStore.findByQualifiedName(item.qualifiedName.trim()).orElse(null);
+            return skillStore.findByQualifiedNameOrAlias(item.qualifiedName.trim()).orElse(null);
         }
         return null;
     }

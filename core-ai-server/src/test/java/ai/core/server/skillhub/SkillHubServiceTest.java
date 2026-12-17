@@ -113,7 +113,20 @@ class SkillHubServiceTest {
         assertEquals("text", detail.resources.getFirst().kind);
         assertEquals("style body".getBytes(StandardCharsets.UTF_8).length, detail.resources.getFirst().size);
         assertNotNull(detail.resources.getFirst().sha256);
-        verify(skillStore).recordShow("stephen/code-review");
+        verify(skillStore).recordShowById("id-1");
+    }
+
+    @Test
+    void showResolvesOldQualifiedNameThroughAlias() {
+        var def = definition("platform", "code-review");
+        when(catalog.find("alice", "code-review")).thenReturn(null);
+        when(skillStore.findAliasSkillId("alice/code-review")).thenReturn(Optional.of("id-1"));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
+
+        var detail = hubService.show("alice", "code-review");
+
+        assertEquals("platform/code-review", detail.qualifiedName);
+        verify(skillStore).recordShowById("id-1");
     }
 
     @Test

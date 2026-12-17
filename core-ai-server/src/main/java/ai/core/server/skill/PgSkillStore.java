@@ -34,6 +34,11 @@ public class PgSkillStore implements SkillStore {
         return JsonUtil.fromJson(SkillDefinition.class, row.data);
     }
 
+    private static void incrementShow(SkillDefinition definition) {
+        if (definition.stats == null) definition.stats = new SkillStats();
+        definition.stats.showCount = definition.stats.showCount == null ? 1 : definition.stats.showCount + 1;
+    }
+
     @Inject
     Database database;
 
@@ -50,6 +55,12 @@ public class PgSkillStore implements SkillStore {
     public Optional<SkillDefinition> findByQualifiedName(String qualifiedName) {
         return database.selectOne(SELECT + " WHERE data ->> ? = ?", PgDocumentRow.class, "qualifiedName", qualifiedName)
             .map(PgSkillStore::toSkill);
+    }
+
+    @Override
+    public Optional<String> findAliasSkillId(String qualifiedName) {
+        return database.selectOne("SELECT skill_id AS ref FROM app.skill_qualified_name_aliases WHERE qualified_name = ?",
+            PgSkillRefRow.class, qualifiedName).map(row -> row.ref);
     }
 
     @Override
@@ -192,10 +203,12 @@ public class PgSkillStore implements SkillStore {
 
     @Override
     public void recordShow(String qualifiedName) {
-        update("data ->> ? = ?", List.of("qualifiedName", qualifiedName), definition -> {
-            if (definition.stats == null) definition.stats = new SkillStats();
-            definition.stats.showCount = definition.stats.showCount == null ? 1 : definition.stats.showCount + 1;
-        });
+        update("data ->> ? = ?", List.of("qualifiedName", qualifiedName), PgSkillStore::incrementShow);
+    }
+
+    @Override
+    public void recordShowById(String id) {
+        update("id = ?", List.of(id), PgSkillStore::incrementShow);
     }
 
     @Override

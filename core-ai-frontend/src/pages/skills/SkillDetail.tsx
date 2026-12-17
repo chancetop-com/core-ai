@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Sparkles, RefreshCw, Trash2, Copy, Check, Pencil, AlertTriangle, Shield } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, Sparkles, RefreshCw, Trash2, Copy, Check, Pencil, AlertTriangle, Shield } from 'lucide-react';
 import { api } from '../../api/client';
 import type { SkillDefinition, SkillDownloadResponse } from '../../api/client';
 import { useAuth } from '../../api/auth';
 import { skillQualityApi, type QualityIssue } from '../../api/quality';
 import SkillTierBadge from './SkillTierBadge';
 import SkillTierModal from './SkillTierModal';
+import SkillTransferModal from './SkillTransferModal';
 import SkillHealthPanel from './SkillHealthPanel';
 
 const DOMAIN_WARN_RULES = new Set(['SKILL.PROGRESSIVE_DISCLOSURE', 'SKILL.EVAL_DATASET']);
@@ -20,6 +21,8 @@ export default function SkillDetail() {
   const [downloaded, setDownloaded] = useState<SkillDownloadResponse | null>(null);
   const [domainWarnings, setDomainWarnings] = useState<QualityIssue[]>([]);
   const [showTierModal, setShowTierModal] = useState(false);
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferWarnings, setTransferWarnings] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [showContent, setShowContent] = useState(false);
@@ -122,9 +125,23 @@ export default function SkillDetail() {
   }
 
   const resolvedTier = skill.tier || (skill.source_type === 'REPO' ? 'IMPORTED' : 'DOMAIN');
+  const canTransfer = skill.source_type === 'UPLOAD'
+    && skill.namespace !== 'builtin'
+    && skill.user_id !== 'system'
+    && (isAdmin || user?.userId === skill.user_id);
 
   return (
     <div className="p-6">
+      {showTransferModal && (
+        <SkillTransferModal
+          skill={skill}
+          onClose={() => setShowTransferModal(false)}
+          onTransferred={result => {
+            setSkill(result.skill);
+            setTransferWarnings(result.warnings || []);
+          }}
+        />
+      )}
       {showTierModal && (
         <SkillTierModal
           skill={skill}
@@ -134,6 +151,23 @@ export default function SkillDetail() {
             if (updated.tier !== 'DOMAIN') setDomainWarnings([]);
           }}
         />
+      )}
+
+      {transferWarnings.length > 0 && (
+        <div
+          data-testid="namespace-transfer-warnings"
+          role="status"
+          className="mb-5 p-4 rounded-xl border text-xs"
+          style={{ background: 'rgba(245,158,11,0.12)', borderColor: '#f59e0b', color: '#fde68a' }}
+        >
+          <div className="flex items-center justify-between mb-1">
+            <span className="font-medium">Namespace transfer notice</span>
+            <button onClick={() => setTransferWarnings([])} className="cursor-pointer underline">Dismiss</button>
+          </div>
+          <ul className="list-disc list-inside space-y-1">
+            {transferWarnings.map((warning, idx) => <li key={idx}>{warning}</li>)}
+          </ul>
+        </div>
       )}
 
       {resolvedTier === 'DOMAIN' && domainWarnings.length > 0 && (
@@ -196,6 +230,15 @@ export default function SkillDetail() {
               v{skill.version}
             </span>
           )}
+          {canTransfer && (
+            <button
+              onClick={() => setShowTransferModal(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm border cursor-pointer"
+              style={{ borderColor: 'var(--color-border)' }}
+            >
+              <ArrowRightLeft size={14} /> Transfer
+            </button>
+          )}
           {isAdmin && (
             <button
               onClick={() => setShowTierModal(true)}
@@ -225,9 +268,10 @@ export default function SkillDetail() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
         <InfoCard label="Namespace" value={skill.namespace} />
         <InfoCard label="User" value={skill.user_id} />
+        <InfoCard label="Updated by" value={skill.updated_by || skill.user_id} />
         <InfoCard label="Created" value={formatTime(skill.created_at)} />
         <InfoCard label="Updated" value={formatTime(skill.updated_at)} />
       </div>

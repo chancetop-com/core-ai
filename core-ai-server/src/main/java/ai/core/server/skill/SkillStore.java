@@ -17,6 +17,17 @@ public interface SkillStore {
 
     Optional<SkillDefinition> findByQualifiedName(String qualifiedName);
 
+    /** Resolves an old qualified name kept as a transfer alias to the id of the skill that used to own it. */
+    default Optional<String> findAliasSkillId(String qualifiedName) {
+        return Optional.empty();
+    }
+
+    default Optional<SkillDefinition> findByQualifiedNameOrAlias(String qualifiedName) {
+        var direct = findByQualifiedName(qualifiedName);
+        if (direct.isPresent()) return direct;
+        return findAliasSkillId(qualifiedName).flatMap(this::get);
+    }
+
     List<SkillDefinition> findByName(String name);
 
     List<SkillDefinition> listByIds(Collection<String> ids);
@@ -58,6 +69,9 @@ public interface SkillStore {
     void delete(String id);
 
     void recordShow(String qualifiedName);
+
+    default void recordShowById(String id) {
+    }
 
     void recordPull(String id);
 }

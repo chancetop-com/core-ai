@@ -9,6 +9,7 @@ import ai.core.server.skill.quality.SkillQualityGate;
 import ai.core.server.skill.quality.SkillQualityGateException;
 import ai.core.server.skill.quality.SkillQualityPolicyService;
 import ai.core.server.skill.quality.SkillQualityReport;
+import ai.core.server.user.UserStore;
 import core.framework.inject.Inject;
 import core.framework.log.ActionLogContext;
 import core.framework.web.exception.BadRequestException;
@@ -41,6 +42,8 @@ public class SkillTierAdminService {
     SkillQualityFixtureBuilder fixtureBuilder;
     @Inject
     SkillService skillService;
+    @Inject
+    UserStore userStore;
 
     private int maxAlwaysOnSkills = DEFAULT_MAX_ALWAYS_ON_SKILLS;
 
@@ -62,7 +65,7 @@ public class SkillTierAdminService {
         var fromTier = SkillTiers.resolve(entity);
         var toTier = SkillTiers.fromView(request.tier);
         if (fromTier == toTier) {
-            return SkillViewMapper.toView(entity);
+            return SkillViewMapper.toView(entity, userStore);
         }
         if (fromTier == SkillTier.IMPORTED && toTier == SkillTier.ALWAYS_ON) {
             throw new BadRequestException("IMPORTED skills cannot be promoted directly to ALWAYS_ON; promote to CORE first");
@@ -82,13 +85,14 @@ public class SkillTierAdminService {
         int expectedRevision = entity.revision == null ? 0 : entity.revision;
         entity.tier = toTier;
         entity.revision = expectedRevision + 1;
+        entity.updatedBy = actorUserId;
         entity.updatedAt = ZonedDateTime.now();
         if (!skillStore.replaceIfRevision(entity, expectedRevision)) {
             throw SkillQualityGateException.stale("The skill changed concurrently; refresh and retry.");
         }
         skillService.invalidateCatalogCache();
         auditTierChange(actorUserId, entity, fromTier, toTier, reason);
-        return SkillViewMapper.toView(entity);
+        return SkillViewMapper.toView(entity, userStore);
     }
 
     private void verifyGateForTier(SkillDefinition entity, SkillTier targetTier) {

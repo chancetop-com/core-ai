@@ -1,6 +1,8 @@
 package ai.core.api.server;
 
 import ai.core.api.server.skill.CreateMarketplaceRepoRequest;
+import ai.core.api.server.skill.CreateSkillNamespaceRequest;
+import ai.core.api.server.skill.ListSkillNamespacesResponse;
 import ai.core.api.server.skill.ListSkillPapercutsRequest;
 import ai.core.api.server.skill.ListSkillPapercutsResponse;
 import ai.core.api.server.skill.ListSkillsRequest;
@@ -13,11 +15,14 @@ import ai.core.api.server.skill.RegisterRepoSkillsResponse;
 import ai.core.api.server.skill.ReportSkillPapercutRequest;
 import ai.core.api.server.skill.SkillDefinitionView;
 import ai.core.api.server.skill.SkillDownloadResponse;
+import ai.core.api.server.skill.SkillNamespaceView;
 import ai.core.api.server.skill.SkillPapercutView;
 import ai.core.api.server.skill.SkillQualityReportView;
 import ai.core.api.server.skill.SkillSdkPlanRequest;
 import ai.core.api.server.skill.SkillSdkPlanResponse;
 import ai.core.api.server.skill.SkillTelemetryResponse;
+import ai.core.api.server.skill.TransferSkillNamespaceRequest;
+import ai.core.api.server.skill.TransferSkillNamespaceResponse;
 import ai.core.api.server.skill.UpdateSkillPapercutStatusRequest;
 import ai.core.api.server.skill.UpdateSkillRequest;
 import core.framework.api.web.service.DELETE;
@@ -46,6 +51,18 @@ public interface SkillWebService {
     @PUT
     @Path("/api/skills/:id")
     SkillDefinitionView update(@PathParam("id") String id, UpdateSkillRequest request);
+
+    @PUT
+    @Path("/api/skills/:id/namespace")
+    TransferSkillNamespaceResponse transferNamespace(@PathParam("id") String id, TransferSkillNamespaceRequest request);
+
+    @POST
+    @Path("/api/skill-namespaces")
+    SkillNamespaceView createSkillNamespace(CreateSkillNamespaceRequest request);
+
+    @GET
+    @Path("/api/skill-namespaces")
+    ListSkillNamespacesResponse listSkillNamespaces();
 
     @POST
     @Path("/api/skills/:id/quality-checks")

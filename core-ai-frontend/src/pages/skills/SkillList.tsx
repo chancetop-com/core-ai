@@ -430,6 +430,7 @@ export default function SkillList() {
                                         <span>SDK: {s.sdk_capabilities.filter(c => c.supported).length}</span>
                                     )}
                                     {s.user_id && <span>By: {s.user_id}</span>}
+                                    {s.updated_by && <span>Updated by: {s.updated_by}</span>}
                                 </div>
                                 {s.description && (
                                     <p className="text-sm mt-1 ml-7" style={{ color: 'var(--color-text-secondary)' }}>{s.description}</p>

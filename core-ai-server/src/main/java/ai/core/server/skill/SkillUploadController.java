@@ -1,8 +1,8 @@
 package ai.core.server.skill;
 
-import ai.core.api.server.skill.SkillDefinitionView;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
+import ai.core.server.skill.quality.SkillQualityHeaders;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.user.UserStore;
 import core.framework.inject.Inject;
@@ -72,19 +72,9 @@ public class SkillUploadController implements Controller {
         var outcome = skillService.uploadOutcome(userId, namespace, skillDir, skillFileBytes,
             resources.isEmpty() ? null : resources);
         var entity = outcome.entity();
-        ai.core.server.skill.quality.SkillQualityHeaders.put(webContext, outcome.report());
+        SkillQualityHeaders.put(webContext, outcome.report());
 
-        var view = new SkillDefinitionView();
-        view.id = entity.id;
-        view.namespace = entity.namespace;
-        view.name = entity.name;
-        view.qualifiedName = entity.qualifiedName;
-        view.description = entity.description;
-        view.sourceType = entity.sourceType.name();
-        view.tier = SkillTiers.toView(SkillTiers.resolve(entity));
-        view.userId = entity.userId;
-        view.createdAt = entity.createdAt;
-        view.updatedAt = entity.updatedAt;
+        var view = SkillViewMapper.toView(entity, userStore);
         return Response.bean(view);
     }
 }

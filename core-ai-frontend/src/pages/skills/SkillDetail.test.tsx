@@ -234,6 +234,70 @@ describe('SkillDetail governance UI', () => {
     });
   });
 
+  it('shows updated by and lets the owner transfer the skill to a shared namespace', async () => {
+    vi.mocked(useAuth).mockReturnValue({
+      user: { apiKey: 'k-owner', userId: 'alice', name: 'Alice', role: 'user', permissions: [] },
+      login: vi.fn(),
+      logout: vi.fn(),
+    });
+    vi.spyOn(api.skills, 'get').mockResolvedValue({
+      ...DOMAIN_SKILL,
+      updated_by: 'Alice Name',
+      revision: 7,
+    });
+    vi.spyOn(api.skills, 'listNamespaces').mockResolvedValue({
+      namespaces: [
+        { name: 'team-a', description: 'Team A', created_by: 'alice', created_at: '2026-12-01T00:00:00Z' },
+      ],
+    });
+    const transferSpy = vi.spyOn(api.skills, 'transferNamespace').mockResolvedValue({
+      skill: {
+        ...DOMAIN_SKILL,
+        namespace: 'team-a',
+        qualified_name: 'team-a/demo-skill',
+        updated_by: 'Alice Name',
+        revision: 8,
+      },
+      from_namespace: 'team',
+      to_namespace: 'team-a',
+      alias_created: true,
+      warnings: ['quality exemption was keyed by the old qualified name'],
+    });
+
+    renderDetail();
+
+    expect(await screen.findByText('Alice Name')).toBeTruthy();
+    await userEvent.click(await screen.findByRole('button', { name: /^transfer$/i }));
+    const dialog = await screen.findByRole('dialog', { name: /transfer skill namespace/i });
+    await userEvent.selectOptions(within(dialog).getByLabelText(/target namespace/i), 'team-a');
+    await userEvent.click(within(dialog).getByRole('button', { name: /^transfer$/i }));
+    await waitFor(() => {
+      expect(transferSpy).toHaveBeenCalledWith('skill-1', {
+        target_namespace: 'team-a',
+        reason: undefined,
+        create_alias: true,
+        expected_revision: 7,
+      });
+    });
+
+    const warnings = await screen.findByTestId('namespace-transfer-warnings');
+    expect(warnings.textContent).toContain('quality exemption was keyed by the old qualified name');
+    expect(screen.getByText('team-a/demo-skill')).toBeTruthy();
+  });
+
+  it('hides transfer entry from non-owner regular users', async () => {
+    vi.mocked(useAuth).mockReturnValue({
+      user: { apiKey: 'k-bob', userId: 'bob', name: 'Bob', role: 'user', permissions: [] },
+      login: vi.fn(),
+      logout: vi.fn(),
+    });
+
+    renderDetail();
+
+    expect(await screen.findByTestId('skill-tier-badge')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^transfer$/i })).toBeNull();
+  });
+
   it('hides papercut status controls from non-owner regular users', async () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { apiKey: 'k2', userId: 'bob', name: 'Bob', role: 'user', permissions: [] },

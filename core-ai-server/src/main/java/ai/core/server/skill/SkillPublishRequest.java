@@ -19,6 +19,7 @@ public final class SkillPublishRequest {
                                              String content, Map<String, byte[]> resources) {
         var request = new SkillPublishRequest();
         request.userId = userId;
+        request.actorUserId = userId;
         request.namespace = namespace;
         request.directoryName = directoryName;
         request.content = content;
@@ -29,6 +30,7 @@ public final class SkillPublishRequest {
     }
 
     public String userId;
+    public String actorUserId;
     public String namespace;
     public String directoryName;
     public String content;

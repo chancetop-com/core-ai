@@ -2,6 +2,8 @@ package ai.core.server.web;
 
 import ai.core.api.server.SkillWebService;
 import ai.core.api.server.skill.CreateMarketplaceRepoRequest;
+import ai.core.api.server.skill.CreateSkillNamespaceRequest;
+import ai.core.api.server.skill.ListSkillNamespacesResponse;
 import ai.core.api.server.skill.ListSkillPapercutsRequest;
 import ai.core.api.server.skill.ListSkillPapercutsResponse;
 import ai.core.api.server.skill.ListSkillsRequest;
@@ -14,11 +16,14 @@ import ai.core.api.server.skill.RegisterRepoSkillsResponse;
 import ai.core.api.server.skill.ReportSkillPapercutRequest;
 import ai.core.api.server.skill.SkillDefinitionView;
 import ai.core.api.server.skill.SkillDownloadResponse;
+import ai.core.api.server.skill.SkillNamespaceView;
 import ai.core.api.server.skill.SkillPapercutView;
 import ai.core.api.server.skill.SkillQualityReportView;
 import ai.core.api.server.skill.SkillSdkPlanRequest;
 import ai.core.api.server.skill.SkillSdkPlanResponse;
 import ai.core.api.server.skill.SkillTelemetryResponse;
+import ai.core.api.server.skill.TransferSkillNamespaceRequest;
+import ai.core.api.server.skill.TransferSkillNamespaceResponse;
 import ai.core.api.server.skill.UpdateSkillPapercutStatusRequest;
 import ai.core.api.server.skill.UpdateSkillRequest;
 import ai.core.server.domain.MarketplaceRepo;
@@ -26,6 +31,7 @@ import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillResource;
 import ai.core.server.skill.MarketplaceService;
 import ai.core.server.skill.SkillFilter;
+import ai.core.server.skill.SkillNamespaceService;
 import ai.core.server.skill.SkillResourceUpdate;
 import ai.core.server.skill.SkillSdkAssignmentPlanService;
 import ai.core.server.skill.SkillService;
@@ -33,6 +39,7 @@ import ai.core.server.skill.SkillViewMapper;
 import ai.core.server.skill.telemetry.SkillTelemetryService;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
+import ai.core.server.user.UserStore;
 import ai.core.server.web.auth.AuthContext;
 import core.framework.inject.Inject;
 import core.framework.web.WebContext;
@@ -60,6 +67,12 @@ public class SkillWebServiceImpl implements SkillWebService {
 
     @Inject
     SkillTelemetryService telemetryService;
+
+    @Inject
+    SkillNamespaceService namespaceService;
+
+    @Inject
+    UserStore userStore;
 
     @Inject
     WebContext webContext;
@@ -112,9 +125,29 @@ public class SkillWebServiceImpl implements SkillWebService {
     @PermissionsRequired(PermissionCodes.SKILL_MANAGE)
     public SkillDefinitionView update(String id, UpdateSkillRequest request) {
         var outcome = skillService.updateOutcome(id, request.description, request.content, request.allowedTools,
-            SkillResourceUpdate.fromRequests(request.resources));
+            SkillResourceUpdate.fromRequests(request.resources), AuthContext.userId(webContext));
         ai.core.server.skill.quality.SkillQualityHeaders.put(webContext, outcome.report());
         return toView(outcome.entity());
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.SKILL_MANAGE)
+    public TransferSkillNamespaceResponse transferNamespace(String id, TransferSkillNamespaceRequest request) {
+        return namespaceService.transfer(AuthContext.userId(webContext), id, request);
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.SKILL_MANAGE)
+    public SkillNamespaceView createSkillNamespace(CreateSkillNamespaceRequest request) {
+        return namespaceService.createNamespace(AuthContext.userId(webContext), request);
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.SKILL_VIEW)
+    public ListSkillNamespacesResponse listSkillNamespaces() {
+        var response = new ListSkillNamespacesResponse();
+        response.namespaces = namespaceService.listNamespaces();
+        return response;
     }
 
     @Override
@@ -134,7 +167,7 @@ public class SkillWebServiceImpl implements SkillWebService {
     @Override
     @PermissionsRequired(PermissionCodes.SKILL_MANAGE)
     public SkillDefinitionView syncFromRepo(String id) {
-        return toView(skillService.syncFromRepo(id));
+        return toView(skillService.syncFromRepo(id, AuthContext.userId(webContext)));
     }
 
     @Override
@@ -261,6 +294,6 @@ public class SkillWebServiceImpl implements SkillWebService {
     }
 
     private SkillDefinitionView toView(SkillDefinition entity) {
-        return SkillViewMapper.toView(entity);
+        return SkillViewMapper.toView(entity, userStore);
     }
 }

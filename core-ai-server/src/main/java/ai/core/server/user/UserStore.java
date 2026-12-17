@@ -34,6 +34,8 @@ public interface UserStore {
 
     Optional<User> findByOwnerAndExternalId(String ownerId, String externalId);
 
+    boolean existsByNameIgnoreCase(String name);
+
     void insert(User user);
 
     void replace(User user);

@@ -53,6 +53,8 @@ public class SkillDefinition {
     @NotNull
     public String userId;
 
+    public String updatedBy;
+
     @NotNull
     public ZonedDateTime createdAt;
 

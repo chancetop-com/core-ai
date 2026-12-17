@@ -14,6 +14,8 @@ import ai.core.server.skill.quality.SkillQualityGateException;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.utils.JsonUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import core.framework.web.exception.BadRequestException;
+import core.framework.web.exception.ConflictException;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +54,7 @@ class SkillPublishServiceTest {
             content(), resources()));
 
         assertEquals(1, outcome.entity().revision);
+        assertEquals("u1", outcome.entity().updatedBy);
         assertEquals(SkillTier.DOMAIN, outcome.entity().tier);
         assertEquals(QualityGateResult.PASSED, outcome.report().gateResult);
         assertNotNull(outcome.entity().qualityReceipt);
@@ -182,6 +185,66 @@ class SkillPublishServiceTest {
 
         assertEquals(SkillQualityGateException.STALE, error.errorCode());
         verify(store, never()).insertIfAbsent(any());
+    }
+
+    @Test
+    void updateRejectsNamespaceChange() {
+        var store = mock(SkillStore.class);
+        var blobStore = mock(SkillBlobStore.class);
+        var existing = existingDomainSkill();
+        var service = service(store, blobStore);
+        var request = SkillPublishRequest.upload("u1", "team-a", "demo-skill", content(), resources());
+        request.existing = existing;
+
+        var error = assertThrows(BadRequestException.class, () -> service.publish(request));
+
+        assertEquals("SKILL_NAMESPACE_IMMUTABLE", error.errorCode());
+        verify(store, never()).replaceIfRevision(any(), anyInt());
+    }
+
+    @Test
+    void publishRejectsNewSkillNameHeldByTransferAlias() {
+        var store = mock(SkillStore.class);
+        var blobStore = mock(SkillBlobStore.class);
+        when(store.findAliasSkillId("Admin/demo-skill")).thenReturn(Optional.of("other-skill"));
+        var service = service(store, blobStore);
+
+        var error = assertThrows(ConflictException.class,
+            () -> service.publish(SkillPublishRequest.upload("u1", "Admin", "demo-skill", content(), resources())));
+
+        assertEquals("SKILL_ALIAS_CONFLICT", error.errorCode());
+        verify(store, never()).insertIfAbsent(any());
+    }
+
+    @Test
+    void updateRecordsActorAsUpdatedByAndKeepsOwner() {
+        var store = mock(SkillStore.class);
+        var blobStore = mock(SkillBlobStore.class);
+        var existing = existingDomainSkill();
+        when(store.replaceIfRevision(any(), eq(2))).thenReturn(true);
+        var service = service(store, blobStore);
+
+        var outcome = service.publishUpdate(existing, null, content(), null, List.of(), "editor");
+
+        assertEquals("editor", outcome.entity().updatedBy);
+        assertEquals("u1", outcome.entity().userId);
+        assertEquals(3, outcome.entity().revision);
+    }
+
+    private SkillDefinition existingDomainSkill() {
+        var existing = new SkillDefinition();
+        existing.id = "1";
+        existing.namespace = "Admin";
+        existing.name = "demo-skill";
+        existing.directoryName = "demo-skill";
+        existing.qualifiedName = "Admin/demo-skill";
+        existing.content = content();
+        existing.revision = 2;
+        existing.sourceType = SkillSourceType.UPLOAD;
+        existing.tier = SkillTier.DOMAIN;
+        existing.userId = "u1";
+        existing.updatedBy = "u1";
+        return existing;
     }
 
     @Test

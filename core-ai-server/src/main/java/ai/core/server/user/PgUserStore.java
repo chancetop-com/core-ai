@@ -45,6 +45,12 @@ public class PgUserStore implements UserStore {
     }
 
     @Override
+    public boolean existsByNameIgnoreCase(String name) {
+        return database.selectOne("SELECT id FROM " + TABLE + " WHERE lower(name) = lower(?) LIMIT 1",
+            PgUserIdRow.class, name).isPresent();
+    }
+
+    @Override
     public List<User> listAll() {
         return database.select(SELECT + " ORDER BY created_at", PgUserRow.class).stream().map(PgUserStore::toUser).toList();
     }

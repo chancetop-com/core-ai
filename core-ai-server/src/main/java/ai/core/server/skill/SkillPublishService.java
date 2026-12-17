@@ -11,6 +11,7 @@ import ai.core.server.skill.quality.SkillQualityReport;
 import ai.core.server.skill.quality.SkillQualityResult;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
+import core.framework.web.exception.ConflictException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,12 +46,18 @@ public class SkillPublishService {
 
     public SkillPublishOutcome publishUpdate(SkillDefinition entity, String description, String content,
                                              List<String> allowedTools, List<SkillResourceUpdate> updates) {
-        return publish(updateRequest(entity, description, content, allowedTools, updates));
+        return publishUpdate(entity, description, content, allowedTools, updates, entity.userId);
+    }
+
+    public SkillPublishOutcome publishUpdate(SkillDefinition entity, String description, String content,
+                                             List<String> allowedTools, List<SkillResourceUpdate> updates,
+                                             String actorUserId) {
+        return publish(updateRequest(entity, description, content, allowedTools, updates, actorUserId));
     }
 
     public SkillQualityReport checkUpdate(SkillDefinition entity, String description, String content,
                                           List<String> allowedTools, List<SkillResourceUpdate> updates) {
-        return check(updateRequest(entity, description, content, allowedTools, updates));
+        return check(updateRequest(entity, description, content, allowedTools, updates, entity.userId));
     }
 
     public SkillPublishOutcome publish(SkillPublishRequest request) {
@@ -84,19 +91,25 @@ public class SkillPublishService {
         var candidate = new SkillPublishCandidateBuilder()
             .withTargetTier(targetTier)
             .build(request.namespace, directoryName(request), content, request.resources, request.sourceType, existing);
+        if (existing == null && skillStore.findAliasSkillId(candidate.qualifiedName()).isPresent()) {
+            throw new ConflictException("skill name is reserved by a namespace transfer alias: " + candidate.qualifiedName(),
+                "SKILL_ALIAS_CONFLICT");
+        }
         verifyMirrors(request, candidate);
         verifyImmutableIdentity(existing, candidate);
         return new Evaluated(candidate, gate.evaluate(candidate));
     }
 
     private SkillPublishRequest updateRequest(SkillDefinition entity, String description, String content,
-                                              List<String> allowedTools, List<SkillResourceUpdate> updates) {
+                                              List<String> allowedTools, List<SkillResourceUpdate> updates,
+                                              String actorUserId) {
         var writer = new SkillResourceWriter(blobStore);
         Map<String, byte[]> resources = updates != null
             ? writer.mergeBytes(entity.resources, updates)
             : writer.bytesOf(entity.resources);
         var request = new SkillPublishRequest();
         request.userId = entity.userId;
+        request.actorUserId = actorUserId != null ? actorUserId : entity.userId;
         request.namespace = entity.namespace;
         request.directoryName = entity.directoryName != null ? entity.directoryName : entity.name;
         request.content = content;
@@ -125,6 +138,10 @@ public class SkillPublishService {
         if (!candidate.name.equals(existing.name)) throw SkillQualityGateException.nameImmutable();
         var storedDirectory = existing.directoryName != null ? existing.directoryName : existing.name;
         if (!candidate.name.equals(storedDirectory)) throw SkillQualityGateException.nameImmutable();
+        if (existing.qualifiedName != null && !candidate.qualifiedName().equals(existing.qualifiedName)) {
+            throw new BadRequestException("skill namespace is immutable; use the namespace transfer API",
+                "SKILL_NAMESPACE_IMMUTABLE");
+        }
     }
 
     private SkillDefinition project(SkillPublishRequest request, SkillPublishCandidate candidate,
@@ -147,6 +164,7 @@ public class SkillPublishService {
         entity.metadata = candidate.metadata.isEmpty() ? null : Map.copyOf(candidate.metadata);
         entity.version = candidate.version;
         entity.userId = request.userId;
+        entity.updatedBy = request.actorUserId != null ? request.actorUserId : request.userId;
         entity.digest = candidate.packageDigest;
         entity.revision = candidate.revision;
         entity.updatedAt = ZonedDateTime.now();

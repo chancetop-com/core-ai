@@ -175,7 +175,7 @@ public class SelfHarnessDispatcher {
             }
             case "delete_skill" -> {
                 var params = (Map<String, Object>) JSON.fromJSON(Map.class, args);
-                skillService.delete((String) params.get("id"));
+                skillService.delete((String) params.get("id"), userId);
                 yield Map.of("deleted", Boolean.TRUE);
             }
             case "download_skill" -> {
@@ -203,7 +203,7 @@ public class SelfHarnessDispatcher {
         if (context != null && Boolean.FALSE.equals(context.getCustomVariable("check_only"))) {
             throw new IllegalArgumentException("Cannot publish with a check_only=false context variable overriding the tool argument.");
         }
-        return skillService.update(id, req.description, req.content, req.allowedTools, updates);
+        return skillService.update(id, req.description, req.content, req.allowedTools, updates, callerUserId(context));
     }
 
     @SuppressWarnings("unchecked")

@@ -3,6 +3,7 @@ package ai.core.server.skill;
 import ai.core.api.server.skill.SkillDefinitionView;
 import ai.core.api.server.skill.SkillSdkCapabilityView;
 import ai.core.server.domain.SkillDefinition;
+import ai.core.server.user.UserStore;
 import ai.core.skill.SkillSdkCapabilityManifest;
 
 import java.util.ArrayList;
@@ -15,6 +16,10 @@ import java.util.List;
  */
 public final class SkillViewMapper {
     public static SkillDefinitionView toView(SkillDefinition entity) {
+        return toView(entity, null);
+    }
+
+    public static SkillDefinitionView toView(SkillDefinition entity, UserStore userStore) {
         var view = new SkillDefinitionView();
         view.id = entity.id;
         view.namespace = entity.namespace;
@@ -36,9 +41,21 @@ public final class SkillViewMapper {
             view.lastSyncError = entity.repoConfig.lastSyncError;
         }
         view.userId = entity.userId;
+        view.updatedBy = displayName(userStore, lastModifiedBy(entity));
+        view.revision = entity.revision;
         view.createdAt = entity.createdAt;
         view.updatedAt = entity.updatedAt;
         return view;
+    }
+
+    public static String lastModifiedBy(SkillDefinition entity) {
+        return entity.updatedBy != null && !entity.updatedBy.isBlank() ? entity.updatedBy : entity.userId;
+    }
+
+    private static String displayName(UserStore userStore, String userId) {
+        if (userId == null) return null;
+        if (userStore == null) return userId;
+        return userStore.get(userId).map(user -> user.name).orElse(userId);
     }
 
     private static List<SkillSdkCapabilityView> sdkCapabilities(SkillSdkCapabilityManifest manifest) {
