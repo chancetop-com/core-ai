@@ -178,7 +178,7 @@ class KieTaskClient {
         }
         var response = client.execute(request);
         if (response.statusCode < 200 || response.statusCode >= 300) {
-            throw new RuntimeException(operation + " failed: HTTP " + response.statusCode + ": " + response.text());
+            throw UpstreamHttpErrors.failure(operation, response.statusCode, response.text());
         }
         return response;
     }

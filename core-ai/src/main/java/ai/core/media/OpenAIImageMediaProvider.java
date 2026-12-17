@@ -46,7 +46,7 @@ public class OpenAIImageMediaProvider implements MediaProvider {
         var httpRequest = editing ? editRequest(request) : generationRequest(request);
         var response = client.execute(httpRequest);
         if (response.statusCode < 200 || response.statusCode >= 300) {
-            throw new RuntimeException("OpenAI image request failed: HTTP " + response.statusCode + ": " + response.text());
+            throw UpstreamHttpErrors.failure("OpenAI image request", response.statusCode, response.text());
         }
         return parseResponse(response.text());
     }

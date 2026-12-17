@@ -2,6 +2,7 @@ package ai.core.server.web;
 
 import ai.core.server.runtime.CapacityExceededException;
 import ai.core.server.share.SessionShareInterceptor;
+import ai.core.utils.JsonUtil;
 import core.framework.api.http.HTTPStatus;
 import core.framework.api.web.service.ResponseStatus;
 import core.framework.http.ContentType;
@@ -14,6 +15,7 @@ import core.framework.web.Request;
 import core.framework.web.Response;
 import core.framework.web.exception.MethodNotAllowedException;
 import core.framework.web.exception.BadRequestException;
+import core.framework.web.service.RemoteServiceException;
 
 import java.util.Optional;
 
@@ -65,7 +67,7 @@ public class CorsInterceptor implements Interceptor, ErrorHandler {
                 message = "Shared content is unavailable.";
             }
             var extension = e instanceof TypedWebError typed ? typed.extraJson() : null;
-            var json = "{\"errorCode\":\"" + escape(errorCode) + "\",\"message\":\"" + escape(message) + "\""
+            var json = "{\"errorCode\":" + JsonUtil.toJson(errorCode) + ",\"message\":" + JsonUtil.toJson(message)
                 + (extension == null || extension.isBlank() ? "" : "," + extension)
                 + "}";
             var response = Response.text(json)
@@ -87,13 +89,10 @@ public class CorsInterceptor implements Interceptor, ErrorHandler {
         return Optional.empty();
     }
 
-    private String escape(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
     private HTTPStatus httpStatus(Throwable e) {
         ResponseStatus responseStatus = e.getClass().getDeclaredAnnotation(ResponseStatus.class);
         if (responseStatus != null) return responseStatus.value();
+        if (e instanceof RemoteServiceException remote) return remote.status;
         return HTTPStatus.INTERNAL_SERVER_ERROR;
     }
 

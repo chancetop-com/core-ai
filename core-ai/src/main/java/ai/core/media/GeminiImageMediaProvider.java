@@ -54,7 +54,7 @@ public class GeminiImageMediaProvider implements MediaProvider {
         httpRequest.body(JsonUtil.toJson(body).getBytes(StandardCharsets.UTF_8), ContentType.APPLICATION_JSON);
         var response = client.execute(httpRequest);
         if (response.statusCode < 200 || response.statusCode >= 300) {
-            throw new RuntimeException("Gemini image request failed: HTTP " + response.statusCode + ": " + response.text());
+            throw UpstreamHttpErrors.failure("Gemini image request", response.statusCode, response.text());
         }
         return parseResponse(response.text());
     }

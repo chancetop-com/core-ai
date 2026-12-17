@@ -3,6 +3,7 @@ package ai.core.media;
 import ai.core.media.domain.ImageGenerationRequest;
 import ai.core.utils.JsonUtil;
 import com.sun.net.httpserver.HttpServer;
+import core.framework.web.exception.TooManyRequestsException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +15,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class GeminiImageMediaProviderTest {
     private final AtomicReference<String> lastRequest = new AtomicReference<>();
+    private final AtomicInteger responseStatus = new AtomicInteger(200);
     private HttpServer server;
     private GeminiImageMediaProvider provider;
     private Map<String, Object> response;
@@ -41,7 +44,7 @@ class GeminiImageMediaProviderTest {
             lastRequest.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             var bytes = JsonUtil.toJson(response).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.sendResponseHeaders(responseStatus.get(), bytes.length);
             try (OutputStream out = exchange.getResponseBody()) {
                 out.write(bytes);
             }
@@ -130,6 +133,19 @@ class GeminiImageMediaProviderTest {
                 () -> provider.generateImage(request("gemini-3.1-flash-image", "a cat", null)));
 
         assertTrue(error.getMessage().contains("no usable image"));
+    }
+
+    @Test
+    void mapsUpstreamRateLimitToTooManyRequests() {
+        responseStatus.set(429);
+        response = Map.of("error", Map.of("code", 429, "status", "RESOURCE_EXHAUSTED",
+                "message", "quota exceeded for model"));
+
+        var error = assertThrows(TooManyRequestsException.class,
+                () -> provider.generateImage(request("gemini-3.1-flash-image", "a cat", null)));
+
+        assertTrue(error.getMessage().contains("Gemini image request failed: HTTP 429"));
+        assertTrue(error.getMessage().contains("quota exceeded for model"));
     }
 
     @SuppressWarnings("unchecked")

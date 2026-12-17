@@ -1,9 +1,16 @@
 package ai.core.server.web;
 
+import ai.core.utils.JsonUtil;
 import core.framework.api.http.HTTPStatus;
 import core.framework.http.HTTPMethod;
+import core.framework.internal.web.response.ResponseImpl;
+import core.framework.log.Severity;
 import core.framework.web.Request;
+import core.framework.web.Response;
 import core.framework.web.exception.MethodNotAllowedException;
+import core.framework.web.exception.TooManyRequestsException;
+import core.framework.web.service.RemoteServiceException;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -50,10 +57,47 @@ class CorsInterceptorTest {
         assertEquals(HTTPStatus.NO_CONTENT, response.orElseThrow().status());
     }
 
+    @Test
+    void returnsTooManyRequestsWithValidJsonForMultiLineUpstreamErrors() {
+        var message = "Gemini image request failed: HTTP 429: {\n"
+                + "  \"error\": {\n    \"code\": 429,\n    \"message\": \"quota \\\"exceeded\\\"\"\n  }\n}";
+        var response = interceptor.handle(request(HTTPMethod.POST, "/api/gateway/v1/images/edits"),
+                new TooManyRequestsException(message)).orElseThrow();
+
+        assertEquals(HTTPStatus.TOO_MANY_REQUESTS, response.status());
+        var body = JsonUtil.toMap(responseText(response));
+        assertEquals("TOO_MANY_REQUESTS", body.get("errorCode"));
+        assertEquals(message, body.get("message"));
+    }
+
+    @Test
+    void keepsRemoteServiceStatusAndErrorCode() {
+        var response = interceptor.handle(request(HTTPMethod.POST, "/api/voice-profiles"),
+                new RemoteServiceException("Azure Speech is busy\nretry later", Severity.WARN,
+                        "AZURE_SPEECH_BUSY", HTTPStatus.SERVICE_UNAVAILABLE)).orElseThrow();
+
+        assertEquals(HTTPStatus.SERVICE_UNAVAILABLE, response.status());
+        var body = JsonUtil.toMap(responseText(response));
+        assertEquals("AZURE_SPEECH_BUSY", body.get("errorCode"));
+        assertEquals("Azure Speech is busy\nretry later", body.get("message"));
+    }
+
     private Request request(HTTPMethod method, String path) {
         var request = mock(Request.class);
         when(request.method()).thenReturn(method);
         when(request.path()).thenReturn(path);
         return request;
+    }
+
+    @SuppressFBWarnings("RFI_SET_ACCESSIBLE")
+    private String responseText(Response response) {
+        try {
+            Object body = ((ResponseImpl) response).body;
+            var textField = body.getClass().getDeclaredField("text");
+            textField.setAccessible(true);
+            return (String) textField.get(body);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

@@ -9,6 +9,7 @@ import ai.core.server.web.auth.AuthContext;
 import core.framework.web.MultipartFile;
 import core.framework.web.Request;
 import core.framework.web.WebContext;
+import core.framework.web.exception.TooManyRequestsException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -145,6 +146,35 @@ class GatewayImageControllerTest {
         var result = ArgumentCaptor.forClass(GatewayCallAuditService.Result.class);
         verify(audit).finish(eq("audit-1"), any(), result.capture());
         assertThat(result.getValue().success()).isTrue();
+    }
+
+    @Test
+    void recordsRateLimitFailuresAs429AndRethrowsThem() {
+        var provider = mock(GatewayMediaProvider.class);
+        var audit = mock(GatewayCallAuditService.class);
+        var controller = new GatewayImageController();
+        controller.gatewayMediaProvider = provider;
+        controller.gatewayCallAudit = audit;
+        var error = new TooManyRequestsException("Gemini image request failed: HTTP 429");
+        var webContext = mock(WebContext.class);
+        var request = mock(Request.class);
+        controller.webContext = webContext;
+        when(webContext.get(AuthContext.USER_ID_KEY)).thenReturn("user-1");
+        when(webContext.request()).thenReturn(request);
+        when(request.body()).thenReturn(Optional.of("""
+                {"model":"gpt-image-2","prompt":"a cafe"}
+                """.getBytes(StandardCharsets.UTF_8)));
+        when(audit.begin(any(), any(), any(), any(), any(), any())).thenReturn("audit-1");
+        when(audit.failureStatus(error)).thenCallRealMethod();
+        when(provider.generateImageWithJob(any(), any())).thenThrow(error);
+
+        assertThatThrownBy(() -> controller.generate(request)).isSameAs(error);
+
+        var result = ArgumentCaptor.forClass(GatewayCallAuditService.Result.class);
+        verify(audit).finish(eq("audit-1"), any(), result.capture());
+        assertThat(result.getValue().success()).isFalse();
+        assertThat(result.getValue().statusCode()).isEqualTo(429);
+        assertThat(result.getValue().errorMessage()).contains("HTTP 429");
     }
 
     @Test
