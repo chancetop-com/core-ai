@@ -68,6 +68,7 @@ class TraceDbModuleTest {
         verify(module.config).password("trace_password");
         verify(module.config).poolSize(2, 8);
         verify(module.config).timeout(Duration.ofSeconds(20));
+        assertEquals(2, module.startupTasks.size());
     }
 
     @Test

@@ -29,6 +29,18 @@ public class PostgresModule extends Module {
         db().user(user);
         db().password(password);
         db().poolSize(intProperty("sys.db.pool.min", 5), intProperty("sys.db.pool.max", 50));
+        // registered before trace and store startup checks so every later startup task sees the migrated schema
+        onStartup(() -> PgSchemaMigrator.migrateMain(url, user, password));
+        registerCoreViews();
+        registerForYouViews();
+        registerAgentViews();
+        registerRuntimeViews();
+        registerMessagingViews();
+        registerSpeechViews();
+        registerSkillTelemetryViews();
+    }
+
+    private void registerCoreViews() {
         db().view(PgDocumentRow.class);
         db().view(PgSessionShareRow.class);
         db().view(ai.core.server.session.PgChatSessionRow.class);
@@ -47,10 +59,6 @@ public class PostgresModule extends Module {
         db().view(ai.core.server.file.PgFileMigrationMarkerRow.class);
         db().view(ai.core.server.small.PgSmallMigrationLockRow.class);
         db().view(ai.core.server.small.PgSmallMigrationMarkerRow.class);
-        registerForYouViews();
-        registerAgentViews();
-        registerRuntimeViews();
-        registerMessagingViews();
         db().view(PgApiKeyRow.class);
         db().view(PgProjectRow.class);
         db().view(PgProjectCountRow.class);
@@ -59,9 +67,7 @@ public class PostgresModule extends Module {
         db().view(ai.core.server.skill.PgSkillNameRow.class);
         db().view(PgUserRow.class);
         db().view(PgUserIdRow.class);
-        registerSpeechViews();
         db().view(ai.core.server.runtime.PgRuntimeSampleRow.class);
-        registerSkillTelemetryViews();
     }
 
     private void registerSpeechViews() {

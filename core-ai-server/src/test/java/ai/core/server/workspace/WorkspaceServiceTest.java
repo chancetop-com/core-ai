@@ -45,7 +45,7 @@ class WorkspaceServiceTest {
         database.view(PgWorkspaceBindingRow.class);
         try (var connection = DriverManager.getConnection(url, database.user, database.password);
              var statement = connection.createStatement()) {
-            var migrations = Path.of("core-ai-server-db-migration/src/main/resources/db/migration");
+            var migrations = Path.of("core-ai-server/src/main/resources/db/migration");
             if (!Files.isDirectory(migrations)) migrations = Path.of("..").resolve(migrations);
             var ddl = Files.readString(migrations.resolve("V52__persistent_workspace.sql"));
             statement.execute("CREATE SCHEMA IF NOT EXISTS app");

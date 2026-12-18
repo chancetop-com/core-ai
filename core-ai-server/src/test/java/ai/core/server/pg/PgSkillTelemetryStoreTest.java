@@ -54,7 +54,7 @@ class PgSkillTelemetryStoreTest {
     }
 
     private static void createTables() {
-        var migrationPath = Path.of("..", "core-ai-server-db-migration", "src", "main", "resources",
+        var migrationPath = Path.of("..", "core-ai-server", "src", "main", "resources",
                 "db", "migration", "V63__skill_telemetry_and_papercuts.sql");
         try (var connection = DriverManager.getConnection(
                 System.getenv("CORE_AI_PG_TEST_URL"),

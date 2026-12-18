@@ -70,9 +70,9 @@ class PgAsyncInvocationStoreTest {
                     + "status text NOT NULL, schedule_id text, trace_id text, started_at timestamptz NOT NULL, "
                     + "queued_at timestamptz, completed_at timestamptz, has_artifacts boolean NOT NULL DEFAULT false, "
                     + "output text, error text, data jsonb NOT NULL)");
-            var migrationPath = Path.of("../core-ai-server-db-migration/src/main/resources/db/migration/V72__async_invocations_and_kafka.sql");
+            var migrationPath = Path.of("../core-ai-server/src/main/resources/db/migration/V72__async_invocations_and_kafka.sql");
             if (!Files.exists(migrationPath)) {
-                migrationPath = Path.of("core-ai-server-db-migration/src/main/resources/db/migration/V72__async_invocations_and_kafka.sql");
+                migrationPath = Path.of("core-ai-server/src/main/resources/db/migration/V72__async_invocations_and_kafka.sql");
             }
             statement.execute(Files.readString(migrationPath));
         } catch (Exception e) {

@@ -59,7 +59,7 @@ class PgSpeechVoiceStoreTest {
         try (var connection = DriverManager.getConnection(System.getenv("CORE_AI_PG_TEST_URL"), user(), password());
              var statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA IF NOT EXISTS app");
-            statement.execute(Files.readString(Path.of("..", "core-ai-server-db-migration", "src", "main", "resources", "db", "migration",
+            statement.execute(Files.readString(Path.of("..", "core-ai-server", "src", "main", "resources", "db", "migration",
                     "V69__speech_voices.sql")));
         } catch (Exception e) {
             throw new IllegalStateException("failed to apply the speech voices migration", e);

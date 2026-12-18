@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 
 /**
- * Local-test DDL: the production schema comes from flyway (core-ai-server-db-migration), this keeps the
+ * Local-test DDL: the production schema comes from the startup Flyway migrations (`db/migration`), this keeps the
  * integration tests runnable against a plain PostgreSQL instance. Keep it in sync with V1__dataset.sql.
  *
  * @author stephen

@@ -10,8 +10,8 @@ import java.util.List;
 
 /**
  * Fails startup when the trace datasource is unreachable or its schema is missing, instead of letting the
- * first trace write discover it. A dedicated trace database is migrated separately, so an empty one is a
- * configuration mistake rather than a transient error.
+ * first trace write discover it. A dedicated trace database is migrated at startup, so an empty one means
+ * the migration did not run or failed rather than a transient error.
  *
  * <p>The connection budget check runs on every startup: the main and trace pools are sized independently,
  * and their sum per replica must stay below the server's max_connections.
@@ -67,7 +67,7 @@ public class TraceDbCheck {
                 database.selectOne("SELECT 1 AS ok FROM " + table + " WHERE false", PgStartupRow.class);
             } catch (RuntimeException e) {
                 throw new IllegalStateException("trace database is missing " + table
-                    + ", run Flyway against sys.trace.db.url before starting the server", e);
+                    + ", check the startup migration against sys.trace.db.url", e);
             }
         }
         LOGGER.info("trace database schema verified, tables={}", TRACE_TABLES.size());

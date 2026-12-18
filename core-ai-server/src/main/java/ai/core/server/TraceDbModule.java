@@ -96,9 +96,11 @@ public class TraceDbModule extends Module {
         var config = db(NAME);
         config.url(dedicated ? url : requiredProperty("sys.db.url"));
         var user = property("sys.trace.db.user").orElse("");
-        config.user(user.isBlank() ? requiredProperty("sys.db.user") : user);
+        var resolvedUser = user.isBlank() ? requiredProperty("sys.db.user") : user;
+        config.user(resolvedUser);
         var password = property("sys.trace.db.password").orElse("");
-        config.password(password.isBlank() ? requiredProperty("sys.db.password") : password);
+        var resolvedPassword = password.isBlank() ? requiredProperty("sys.db.password") : password;
+        config.password(resolvedPassword);
         var poolMin = intProperty("sys.trace.db.pool.min", 1);
         var poolMax = intProperty("sys.trace.db.pool.max", 4);
         var timeoutSeconds = intProperty("sys.trace.db.timeout.seconds", 10);
@@ -112,6 +114,9 @@ public class TraceDbModule extends Module {
             plannedConnections(dedicated, poolMax),
             booleanProperty("sys.trace.db.conn.budget.fail", false));
         bind(check);
+        if (dedicated) {
+            onStartup(() -> PgSchemaMigrator.migrateTrace(url, resolvedUser, resolvedPassword));
+        }
         onStartup(check::verify);
     }
 

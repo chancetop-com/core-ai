@@ -300,7 +300,7 @@ Set `useLangfusePath=false` in `TelemetryConfig` when targeting this server dire
 
 ## Database
 
-PostgreSQL tables (managed via Flyway migrations in `core-ai-server-db-migration`, under schema `app`):
+PostgreSQL tables (managed via Flyway migrations in `src/main/resources/db/migration`, applied automatically at server startup, under schema `app`):
 
 | Table | Description |
 |-------|-------------|

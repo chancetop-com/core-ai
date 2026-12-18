@@ -193,6 +193,9 @@ project(":core-ai-server") {
         // PostgreSQL JDBC driver, only loaded when sys.dataset.store=postgresql (dataset PoC)
         runtimeOnly("org.postgresql:postgresql:${Versions.POSTGRESQL_JDBC_VERSION}")
         testRuntimeOnly("org.postgresql:postgresql:${Versions.POSTGRESQL_JDBC_VERSION}")
+        // Flyway schema migrations run automatically at server startup (scripts: classpath db/migration)
+        implementation("org.flywaydb:flyway-core:${Versions.FLYWAY_VERSION}")
+        runtimeOnly("org.flywaydb:flyway-database-postgresql:${Versions.FLYWAY_VERSION}")
         // vector store backends discovered via ServiceLoader at runtime when sys.milvus.* / sys.hnswlib.* are configured
         runtimeOnly(project(":core-ai-vectorstore-milvus"))
         runtimeOnly(project(":core-ai-vectorstore-hnswlib"))
@@ -233,15 +236,6 @@ project(":core-ai-server") {
     // without them SpotBugs aborts analysis with exit code 3 instead of reporting findings.
     tasks.named<com.github.spotbugs.snom.SpotBugsTask>("spotbugsTest") {
         auxClassPaths.from(configurations.testRuntimeClasspath.get())
-    }
-}
-
-project(":core-ai-server-db-migration") {
-    apply(plugin = "java")
-    apply(plugin = "db-migration")
-    dependencies {
-        runtimeOnly("org.flywaydb:flyway-database-postgresql:${Versions.FLYWAY_VERSION}")
-        runtimeOnly("org.postgresql:postgresql:${Versions.POSTGRESQL_JDBC_VERSION}")
     }
 }
 

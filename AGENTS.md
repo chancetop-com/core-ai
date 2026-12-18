@@ -70,5 +70,5 @@ references [README.md](docs/en/README.md)
 ** If an enum is used in BOTH domain/entity and view, create separate mirror enums (e.g. `MemoryLayer` for domain + `MemoryLayerView` for view) **
 ** In controller conversion methods, map between them explicitly (e.g. `MemoryLayerView.from(entityLayer)` / `viewLayer.toEntity()`) **
 
-** Schema changes go through Flyway SQL in `core-ai-server-db-migration/src/main/resources/db/migration` (`core-ai-server-db-migration`) — the server never runs migrations at startup **
+** Schema changes go through Flyway SQL in `core-ai-server/src/main/resources/db/migration` — the server runs pending Flyway migrations automatically at startup (`PgSchemaMigrator`: main DB history in `app.flyway_schema_history`, dedicated trace DB history in `public.flyway_schema_history`) **
 ** NEVER edit an already-applied migration file (Flyway checksum): add a new `V<n>__name.sql` with the next version number **
