@@ -1373,7 +1373,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* ---------- composer ---------- */
 
-.composer { padding: 10px 14px var(--composer-bottom-gap); background: var(--bg-panel); border-top: 1px solid var(--border); }
+.composer { padding: 10px 14px var(--composer-bottom-gap); background: var(--bg-panel); border-top: 1px solid var(--border); transition: padding 180ms ease; }
 
 .composer-card {
   display: flex;
@@ -1399,9 +1399,15 @@ select.rich-card-input[multiple] { padding: 3px; }
   border: 0;
   padding: 1px 4px 10px 0;
   font: inherit;
+  transition: height 180ms ease, min-height 180ms ease, padding 180ms ease;
 }
 
 .composer textarea:focus { outline: none; }
+
+/* The controls row folds away while the composer is collapsed; the clip wrapper lets the grid
+   track animate the row's real height, including its border and padding. */
+.composer-controls-collapse { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 180ms ease; }
+.composer-controls-clip { min-height: 0; overflow: hidden; }
 
 .composer-controls {
   display: flex;
@@ -1548,7 +1554,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 /* ---------- composer attachments ---------- */
 
 /* The + sits at the top-left corner of the input box, before the text. */
-.composer-input-row { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 0; }
+.composer-input-row { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 0; transition: padding 180ms ease; }
 
 .composer-attach-btn {
   display: inline-flex;
@@ -1602,6 +1608,20 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 .composer-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
 .composer-attachments[hidden] { display: none; }
+
+/* ---------- idle composer (collapsed) ---------- */
+
+/* While focus is outside the composer, it is one flat single-line bar so the transcript owns the
+   height; clicking the bar (or focusing anything inside it) restores the full editing surface. */
+.composer.is-collapsed { padding: 6px 14px var(--composer-bottom-gap); }
+.composer.is-collapsed .composer-card { cursor: text; }
+.composer.is-collapsed .composer-card:hover { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
+.composer.is-collapsed .composer-input-row { align-items: center; padding: 4px 10px; }
+.composer.is-collapsed .composer-input-row textarea { height: 22px; min-height: 0; padding: 0 4px 0 0; overflow: hidden; }
+.composer.is-collapsed .composer-attach-btn,
+.composer.is-collapsed .composer-mic-btn { margin-top: 0; }
+.composer.is-collapsed .composer-attachments:not([hidden]) { padding-bottom: 8px; }
+.composer.is-collapsed .composer-controls-collapse { grid-template-rows: 0fr; }
 
 .attachment-chip {
   display: inline-flex;

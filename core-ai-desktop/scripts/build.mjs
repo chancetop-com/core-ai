@@ -53,6 +53,7 @@ const targets = [
   { entryPoints: ['src/main/home/HomeDataClient.ts'], outfile: 'dist/test/homeData.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/UpdateService.ts'], outfile: 'dist/test/updateService.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/CliUpdate.ts'], outfile: 'dist/test/cliUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/composerCollapse.ts'], outfile: 'dist/test/composerCollapse.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/composerKeyboard.ts'], outfile: 'dist/test/composerKeyboard.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/voice.ts'], outfile: 'dist/test/voice.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/sessionSurfaces.ts'], outfile: 'dist/test/sessionSurfaces.js', platform: 'node', target: 'node20', format: 'cjs' },

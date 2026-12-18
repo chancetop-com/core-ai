@@ -9,6 +9,7 @@ import hljs from 'highlight.js/lib/common';
 import { marked } from 'marked';
 import { mergeArtifactEntries, unscannedArtifactPaths } from './artifactList';
 import { addAssistantChips, addTranscriptToggle, createAssistToggle, fillPlanBlock, formatSpan, liveToolEntryView, planBlockEl, planState, prettyJson, reasoningBlockView, recordToolUse as recordToolUseChip, transcriptPre, type AssistToggle, type ToolUseChip } from './chat/transcriptView';
+import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
 import { handleComposerKeyDown } from './composerKeyboard';
 import { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } from './localPaths';
 import {
@@ -823,7 +824,9 @@ let sessionStackEl: HTMLElement | null = null;
 let sessionRename: { sessionId: string; value: string; select: boolean } | null = null;
 let sessionMenu: HTMLElement | null = null;
 let disposeSessionMenu: (() => void) | null = null;
+let composerEl: HTMLElement | null = null;
 let composerInput: HTMLTextAreaElement | null = null;
+let composerCollapse: ComposerCollapseController | null = null;
 let composerControlsEl: HTMLElement | null = null;
 let composerAttachEl: HTMLElement | null = null;
 let composerMicEl: HTMLButtonElement | null = null;
@@ -1052,7 +1055,12 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
   // A message's line count depends on the transcript width (window or sidebar resize), and a view
   // can be built off-screen; re-fold long messages whenever the mounted box gets laid out.
   if (typeof ResizeObserver !== 'undefined') {
-    const observer = new ResizeObserver(() => refreshUserMessageCollapses(view));
+    const observer = new ResizeObserver(() => {
+      refreshUserMessageCollapses(view);
+      // The composer collapse/expand animates the transcript's height; a reader following the
+      // newest output must stay pinned to the bottom through the resize instead of drifting up.
+      if (view.stick) scrollTranscript(view);
+    });
     observer.observe(transcript);
     viewResizeObservers.set(view, observer);
   }
@@ -3678,15 +3686,17 @@ function buildChatView(): void {
 
 function buildComposer(): HTMLElement {
   const composer = el('div', 'composer');
+  composerEl = composer;
   const card = el('div', 'composer-card');
   composerInput = el('textarea');
+  const collapsedPlaceholder = 'Type a message…';
+  const expandedPlaceholder = 'Type a message — Enter to send, Shift+Enter for a new line';
   composerInput.rows = 1;
-  composerInput.placeholder = 'Type a message — Enter to send, Shift+Enter for a new line';
+  composerInput.placeholder = collapsedPlaceholder;
   composerInput.onkeydown = (event) => handleComposerKeyDown(event, sendCurrent);
   composerAutoGrow = () => {
-    if (!composerInput) return;
-    composerInput.style.height = 'auto';
-    composerInput.style.height = `${Math.min(composerInput.scrollHeight, 360)}px`;
+    if (!composerInput || !composerEl) return;
+    fitComposerInput(composerEl, composerInput);
   };
   composerInput.oninput = () => {
     surface.draft = composerInput?.value ?? '';
@@ -3708,8 +3718,13 @@ function buildComposer(): HTMLElement {
   composerAttachEl = el('div', 'composer-attachments');
   composerAttachEl.hidden = true;
   composerControlsEl = el('div', 'composer-controls');
-  card.append(inputRow, composerAttachEl, composerControlsEl);
+  const controlsCollapse = el('div', 'composer-controls-collapse');
+  const controlsClip = el('div', 'composer-controls-clip');
+  controlsClip.append(composerControlsEl);
+  controlsCollapse.append(controlsClip);
+  card.append(inputRow, composerAttachEl, controlsCollapse);
   composer.append(card);
+  composerCollapse = attachComposerCollapse(composer, composerInput, { expandedPlaceholder, collapsedPlaceholder });
   composerAutoGrow();
   renderComposerAttachments();
   renderComposerControls();
@@ -5894,6 +5909,8 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
     stopTurnClock(view);
     return;
   }
+  // Sending hands the stage to the response: release focus so the composer flattens while reading.
+  if (!override) composerCollapse?.collapse();
   clearPendingAttachments();
 }
 
@@ -11437,6 +11454,7 @@ async function renderContent(): Promise<void> {
     if (state.nav === 'sessions') {
       if (!chatView) buildChatView();
       mountContent(content, chatView as HTMLElement);
+      composerCollapse?.syncWithFocus();
       updateChatHeader();
       showSessionView(ensureSessionView(state.sessionId));
       showBlankHint();
@@ -11474,6 +11492,7 @@ async function renderContent(): Promise<void> {
   if (state.nav === 'sessions') {
     if (!chatView) buildChatView();
     mountContent(content, chatView as HTMLElement);
+    composerCollapse?.syncWithFocus();
     updateChatHeader();
     showSessionView(ensureSessionView(state.sessionId));
     showBlankHint();

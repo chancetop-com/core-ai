@@ -1,6 +1,7 @@
 // Remote direct-conversation view: the desktop's first-class window onto a server-side root agent.
 // It owns no agent loop and no local workspace; messages and events are routed by the main process.
 // The transcript itself is the local chat view, hosted through RemoteChatHost.createTranscript.
+import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
 import { normalizeRemoteEvent, normalizeRemoteMessages, type RemoteEvent, type RemoteMessage } from './remoteProtocol';
 
 export interface RemoteTranscriptHandle {
@@ -139,6 +140,7 @@ let mounted: HTMLElement | null = null;
 let mountedKey = '';
 let statusEl: HTMLElement | null = null;
 let composerEl: HTMLTextAreaElement | null = null;
+let composerCollapse: ComposerCollapseController | null = null;
 let sendButton: HTMLButtonElement | null = null;
 let attachButton: HTMLButtonElement | null = null;
 let attachTrayEl: HTMLElement | null = null;
@@ -280,6 +282,7 @@ export function deactivateRemoteSession(): void {
   mounted = null;
   mountedKey = '';
   composerEl = null;
+  composerCollapse = null;
   sendButton = null;
   attachButton = null;
   attachTrayEl = null;
@@ -471,6 +474,7 @@ export function mountRemoteContent(container: HTMLElement): void {
   }
   if (mounted && chatKey() === mountedKey) {
     container.replaceChildren(mounted);
+    composerCollapse?.syncWithFocus();
     return;
   }
   const root = el('div', 'chat remote-chat');
@@ -519,13 +523,18 @@ export function mountRemoteContent(container: HTMLElement): void {
   attachButton.title = 'Attach a file — it uploads to the server agent';
   attachButton.onclick = () => void chooseRemoteAttachments();
   composerEl = el('textarea');
+  const collapsedPlaceholder = 'Message the server agent…';
+  const expandedPlaceholder = 'Message the server agent — Enter to send, Shift+Enter for a new line';
   composerEl.rows = 1;
-  composerEl.placeholder = 'Message the server agent — Enter to send, Shift+Enter for a new line';
+  composerEl.placeholder = collapsedPlaceholder;
   composerEl.onkeydown = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void sendRemoteMessage();
     }
+  };
+  composerEl.oninput = () => {
+    if (composerEl) fitComposerInput(composer, composerEl);
   };
   statusEl = el('div', 'composer-controls remote-composer-controls');
   const controls = el('div', 'remote-controls');
@@ -541,8 +550,13 @@ export function mountRemoteContent(container: HTMLElement): void {
   attachTrayEl = el('div', 'composer-attachments');
   attachTrayEl.hidden = true;
   inputRow.append(attachButton, composerEl);
-  card.append(inputRow, attachTrayEl, statusEl);
+  const controlsCollapse = el('div', 'composer-controls-collapse');
+  const controlsClip = el('div', 'composer-controls-clip');
+  controlsClip.append(statusEl);
+  controlsCollapse.append(controlsClip);
+  card.append(inputRow, attachTrayEl, controlsCollapse);
   composer.append(card);
+  composerCollapse = attachComposerCollapse(composer, composerEl, { expandedPlaceholder, collapsedPlaceholder });
 
   main.append(header, bannerEl);
   if (active.transcript) main.append(active.transcript.root);
@@ -793,6 +807,7 @@ async function sendRemoteMessage(): Promise<void> {
   try {
     await window.coreai.remoteSend(current.serverUrl, current.sessionId, text,
       ready.map((attachment) => attachment.descriptor as RemoteAttachmentPayload));
+    if (active === current) composerCollapse?.collapse();
   } catch (error) {
     const message = cleanError(error);
     if (/SESSION_BUSY/i.test(message)) {
