@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TaskRunCoordinatorTest {
     @Test
-    void aSecondRootWaitsAsItsOwnQueuedRunUntilTheFirstRunSettles() {
+    void aSecondRootWaitsOnlyWhileTheFirstExecutionRunsAndThenJoinsTheOpenRun() {
         var coordinator = new TaskRunCoordinator("session-1", "inc-1");
         var first = coordinator.openRoot("request-1", "turn-1");
         coordinator.requestQueued("turn-1");
@@ -27,23 +27,46 @@ class TaskRunCoordinatorTest {
         var second = coordinator.openRoot("request-2", "turn-2");
         assertEquals(TaskRunState.QUEUED, second.state());
         assertEquals(first.taskRunId(), coordinator.activeSnapshot().taskRunId());
-        assertTrue(coordinator.shouldDeferUserBatch(List.of("turn-2")));
+        assertTrue(coordinator.shouldDeferUserBatch(List.of("turn-2")), "a running execution still fences the driver");
         assertNull(coordinator.lastEndedSnapshot());
 
         coordinator.taskLaunched("job-1", 1L);
         coordinator.executionEnded("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, TaskRunOutcome.RETURNED, null);
-        assertTrue(coordinator.shouldDeferUserBatch(List.of("turn-2")));
+        assertFalse(coordinator.shouldDeferUserBatch(List.of("turn-2")),
+                "an idle run awaiting required work must not hold a user message back");
 
+        assertNull(coordinator.claimQueued(List.of("turn-2")), "the open run claims the queued run itself");
+        coordinator.executionStarted("turn-2", TaskRunCoordinator.ExecutionKind.ROOT, List.of("turn-2"));
+        assertEquals(first.taskRunId(), coordinator.activeSnapshot().taskRunId());
+        assertTrue(coordinator.queuedSnapshots().isEmpty());
+        coordinator.executionEnded("turn-2", TaskRunCoordinator.ExecutionKind.ROOT, TaskRunOutcome.RETURNED, null);
+
+        assertNotNull(coordinator.activeSnapshot(), "the required job keeps the run open");
         coordinator.taskSettled("job-1", 1L, TaskRunOutcome.RETURNED, false, "completed");
         assertNull(coordinator.activeSnapshot());
         assertEquals(TaskRunOutcome.RETURNED, coordinator.lastEndedSnapshot().outcome());
+        assertEquals(first.taskRunId(), coordinator.lastEndedSnapshot().taskRunId());
+    }
+
+    @Test
+    void anIdleRunAwaitingANotificationContinuationDoesNotFenceAFollowUp() {
+        var coordinator = new TaskRunCoordinator("session-1", "inc-1");
+        coordinator.openRoot("request-1", "turn-1");
+        coordinator.executionStarted("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, List.of("turn-1"));
+        coordinator.taskLaunched("job-1", 1L);
+        coordinator.executionEnded("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, TaskRunOutcome.RETURNED, null);
+        coordinator.taskSettled("job-1", 1L, TaskRunOutcome.RETURNED, true, "completed");
+        coordinator.notificationQueued("job-1", 1L, true);
+        coordinator.openRoot("request-2", "turn-2");
+
         assertFalse(coordinator.shouldDeferUserBatch(List.of("turn-2")));
 
-        var claimed = coordinator.claimQueued(List.of("turn-2"));
-        assertEquals(second.taskRunId(), claimed.taskRunId());
-        assertEquals(TaskRunState.REGISTERED, coordinator.activeSnapshot().state());
         coordinator.executionStarted("turn-2", TaskRunCoordinator.ExecutionKind.ROOT, List.of("turn-2"));
         coordinator.executionEnded("turn-2", TaskRunCoordinator.ExecutionKind.ROOT, TaskRunOutcome.RETURNED, null);
+        assertEquals(1, coordinator.snapshot().queuedContinuations(), "the notification turn still owes its continuation");
+
+        coordinator.executionStarted("turn-3", TaskRunCoordinator.ExecutionKind.TASK_NOTIFICATION, List.of());
+        coordinator.executionEnded("turn-3", TaskRunCoordinator.ExecutionKind.TASK_NOTIFICATION, TaskRunOutcome.RETURNED, null);
         assertEquals(TaskRunOutcome.RETURNED, coordinator.lastEndedSnapshot().outcome());
     }
 

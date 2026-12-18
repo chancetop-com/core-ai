@@ -207,14 +207,20 @@ public final class TaskRunCoordinator {
         return snapshot;
     }
 
+    /**
+     * Fences the driver only while the active run is executing a turn. An idle run that still awaits
+     * required work (a background task, its notification continuation) or is draining must not hold a
+     * user message back: nothing is running to steer into, so the driver would requeue the batch until
+     * that work finishes, however long the task takes. Such a batch runs now and is claimed by the
+     * still-open run as another root execution, which leaves the required work and the run's ending
+     * exactly as they were.
+     */
     public boolean shouldDeferUserBatch(java.util.List<String> turnIds) {
         TaskRun.Emission emission = null;
         boolean defer;
         synchronized (lock) {
             if (active == null || active.terminal()) return false;
             if (active.activeExecutionId != null) return true;
-            if (!active.requiredJobs.isEmpty() || !active.continuations.isEmpty()) return true;
-            if (active.state() == TaskRunState.DRAINING) return true;
             if (active.state() == TaskRunState.AWAITING_ASYNC) {
                 // Only queued requests are outstanding. Every queued user input is drained into the
                 // same batch, so either this batch carries that request or the accounting can never

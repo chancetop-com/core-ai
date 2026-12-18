@@ -215,6 +215,41 @@ class TaskAwaitCoordinatorTest {
     }
 
     @Test
+    void aSteeredMessageEndsTheParkedWaitWithoutCancellingTheTask() throws Exception {
+        var queue = new SessionCommandQueue();
+        var manager = new BackgroundTaskManager(queue, InMemorySink::new, "wait-test-session", event -> {
+        });
+        var started = new CountDownLatch(1);
+        var gate = new CountDownLatch(1);
+        manager.submit("steer-1", () -> {
+            started.countDown();
+            awaitQuietly(gate);
+            return "done";
+        }, null);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+
+        var context = context(manager, null);
+        var pending = new PendingUserInputQueue(10);
+        context.setPendingUserInput(pending);
+        var future = CompletableFuture.supplyAsync(() -> executor().execute(
+                AsyncTaskOutputTool.builder().build(), waitCall("steer-1", ""), context));
+
+        Thread.sleep(150);
+        assertFalse(future.isDone(), "the wait must still be parked while the task runs");
+        pending.offer("stop waiting, answer this instead", null, null);
+
+        var result = future.get(5, TimeUnit.SECONDS);
+        assertTrue(result.isFailed());
+        assertEquals("steered", result.getStats().get("waitOutcome"));
+        assertEquals("WAIT_INTERRUPTED", result.getStats().get("errorCode"));
+        assertTrue(manager.isRunning("steer-1"), "a steered wait must not cancel the task");
+
+        gate.countDown();
+        assertTrue(manager.awaitTask("steer-1", 5000).isCompleted());
+        assertFalse(queue.drainSameMode().isEmpty(), "an interrupted wait must restore the automatic notification");
+    }
+
+    @Test
     void waitIsExclusiveAndSkipsRemainingCallsWhenUserInputArrives() throws Exception {
         var queue = new SessionCommandQueue();
         var manager = new BackgroundTaskManager(queue, InMemorySink::new, "wait-test-session", event -> {

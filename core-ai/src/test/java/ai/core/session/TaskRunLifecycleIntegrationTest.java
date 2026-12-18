@@ -99,9 +99,9 @@ class TaskRunLifecycleIntegrationTest {
     }
 
     @Test
-    void aQueuedRootDoesNotStartUntilTheActiveRunSettles() throws InterruptedException {
+    void aFollowUpStartsWhileTheActiveRunAwaitsRequiredWork() throws InterruptedException {
         var provider = new MockLLMProvider();
-        provider.addResponse(response("queued task ran"));
+        provider.addResponse(response("follow-up ran"));
         var agent = Agent.builder().llmProvider(provider).build();
         var session = new InProcessAgentSession("s-queued-run", agent, true, new InMemoryToolPermissionStore());
         var turnDone = new CountDownLatch(1);
@@ -120,13 +120,13 @@ class TaskRunLifecycleIntegrationTest {
             assertEquals(TaskRunState.QUEUED, queued.state());
 
             session.sendMessage("second task", null, null, "turn-2");
-            Thread.sleep(300);
+
+            assertTrue(turnDone.await(10, TimeUnit.SECONDS), "a follow-up must not wait for the required job");
             assertEquals(first.taskRunId(), session.taskRuns().activeSnapshot().taskRunId());
-            assertTrue(!turnDone.await(200, TimeUnit.MILLISECONDS), "the queued task must not start while required work is open");
+            assertTrue(session.taskRuns().queuedSnapshots().isEmpty(), "the queued run joins the still-open run");
 
             session.taskRuns().taskSettled("job-1", 1L, TaskRunOutcome.RETURNED, false, "completed");
-            assertTrue(turnDone.await(10, TimeUnit.SECONDS), "the queued task starts after the active run ends");
-            assertEquals(queued.taskRunId(), session.taskRuns().lastEndedSnapshot().taskRunId());
+            assertEquals(first.taskRunId(), session.taskRuns().lastEndedSnapshot().taskRunId());
             assertEquals(TaskRunOutcome.RETURNED, session.taskRuns().lastEndedSnapshot().outcome());
         } finally {
             session.close();

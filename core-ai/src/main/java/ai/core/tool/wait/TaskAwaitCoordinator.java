@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -21,7 +22,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * Turns a {@link WaitRequest} into a parked turn: resolve the task source, subscribe to its
  * completion, and block the calling thread until the terminal snapshot arrives or the caller's
  * deadline/cancellation wins. The result is a normal tool result for the original call id — no
- * intermediate PENDING and no new user turn.
+ * intermediate PENDING and no new user turn. A message the user sends while the turn is parked ends
+ * the park as well: a steered message is injected only before the next model call, so a wait on a
+ * task that runs for minutes would otherwise hold it back for the whole runtime of that task.
  *
  * @author stephen
  */
@@ -32,6 +35,7 @@ public final class TaskAwaitCoordinator {
     private static final String SOURCE_BACKGROUND = "background";
     private static final String SOURCE_EXECUTOR = "executor";
     private static final String SOURCE_MANAGED = "managed";
+    private static final long USER_INPUT_POLL_MILLIS = 100;
 
     private static volatile long maxManagedWaitMs = DEFAULT_MAX_MANAGED_WAIT_MS;
     private static volatile long maxSandboxWaitMs = DEFAULT_MAX_SANDBOX_WAIT_MS;
@@ -53,6 +57,15 @@ public final class TaskAwaitCoordinator {
 
     public static long maxSandboxWaitMs() {
         return maxSandboxWaitMs;
+    }
+
+    private static ToolCallResult resultWithin(CompletableFuture<ToolCallResult> future, long slice)
+            throws InterruptedException, ExecutionException {
+        try {
+            return future.get(slice, TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            return null;
+        }
     }
 
     private TaskAwaitCoordinator() {
@@ -116,9 +129,9 @@ public final class TaskAwaitCoordinator {
         });
         try {
             if (token != null) token.throwIfCancelled();
-            var terminal = budget.timeoutMs() > 0
-                    ? waiter.future().get(budget.timeoutMs(), TimeUnit.MILLISECONDS)
-                    : waiter.future().get();
+            var parked = park(context, waiter, target, budget);
+            if (parked.steered()) return steered(target, waiter, startedAt);
+            var terminal = parked.terminal();
             if (cancelReason.get() != null) {
                 return failure(cancelReason.get(), entry.ref(), startedAt, "cancelled");
             }
@@ -153,6 +166,46 @@ public final class TaskAwaitCoordinator {
             unbind.run();
             waiter.close();
         }
+    }
+
+    private Parked park(ExecutionContext context, TaskCompletionRegistry.Waiter waiter, Resolution target,
+                        Budget budget)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        var bounded = budget.timeoutMs() > 0;
+        var deadline = bounded ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budget.timeoutMs()) : 0L;
+        var poll = TimeUnit.MILLISECONDS.toNanos(USER_INPUT_POLL_MILLIS);
+        while (true) {
+            if (waiter.future().isDone()) return new Parked(waiter.future().get(), false);
+            if (context.hasWaitingUserInput()) return leavePark(target);
+            var slice = poll;
+            if (bounded) {
+                var remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new TimeoutException("wait deadline expired");
+                slice = Math.min(poll, remaining);
+            }
+            var settled = resultWithin(waiter.future(), slice);
+            if (settled != null) return new Parked(settled, false);
+        }
+    }
+
+    private Parked leavePark(Resolution target) {
+        var entry = target.entry();
+        // A task that published its terminal while the park was ending must not lose that result
+        // to the suppression this wait installed, so release first and look again.
+        releaseSuppression(entry, target.source());
+        var raced = entry.peek();
+        return raced != null ? new Parked(raced, false) : new Parked(null, true);
+    }
+
+    private ToolCallResult steered(Resolution target, TaskCompletionRegistry.Waiter waiter, long startedAt) {
+        var entry = target.entry();
+        var message = "WAIT_INTERRUPTED: the user sent a new message while this turn was waiting for task "
+                + entry.ref().taskId() + ". The task itself was not cancelled and keeps running; its completion "
+                + "will arrive as an automatic notification. Read the latest user message and continue from it; "
+                + "do NOT wait on this task again in this turn.";
+        waiter.cancel(message);
+        LOGGER.info("async wait interrupted by a new user message, taskId={}", entry.ref().taskId());
+        return failure(message, entry.ref(), startedAt, "steered").withStats("errorCode", "WAIT_INTERRUPTED");
     }
 
     private ToolCallResult timeoutResult(Resolution target, TaskCompletionRegistry.Waiter waiter,
@@ -309,5 +362,8 @@ public final class TaskAwaitCoordinator {
     }
 
     private record Budget(long timeoutMs, boolean budgetLimited, String immediateFailure) {
+    }
+
+    private record Parked(ToolCallResult terminal, boolean steered) {
     }
 }
