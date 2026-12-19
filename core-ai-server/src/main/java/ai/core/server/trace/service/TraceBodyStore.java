@@ -261,9 +261,13 @@ public class TraceBodyStore {
         return container != null ? container : objectStorageResolver.artifactContainer();
     }
 
+    private static boolean isOutputField(String field) {
+        return "output".equals(field) || "out".equals(field);
+    }
+
     private String objectKey(String traceId, String spanId, String field) {
         var month = YearMonth.now(ZoneOffset.UTC);
-        var name = "output".equals(field) ? "out" : "in";
+        var name = isOutputField(field) ? "out" : "in";
         // trace-level bodies are re-written by every root span of a merged session, so each write needs
         // its own object; span-level bodies are keyed by the stable span id and overwrite idempotently
         var owner = spanId == null || spanId.isBlank() ? "trace-" + UUID.randomUUID() : sanitize(spanId);
@@ -284,7 +288,7 @@ public class TraceBodyStore {
 
     private String previewOf(String field, String body) {
         String preview;
-        if (!"output".equals(field) && !"out".equals(field)) {
+        if (!isOutputField(field)) {
             preview = TracePreviewExtractor.extract(body);
         } else {
             var head = body.length() > OUTPUT_PREVIEW_CHARS ? body.substring(0, OUTPUT_PREVIEW_CHARS) : body;

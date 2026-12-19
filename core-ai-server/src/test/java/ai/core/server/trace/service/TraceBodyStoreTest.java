@@ -2,6 +2,7 @@ package ai.core.server.trace.service;
 
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
+import ai.core.server.trace.domain.Span;
 import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -53,6 +55,28 @@ class TraceBodyStoreTest {
         assertEquals("dev-ai/trace-bodies/" + month + "/trace-1/span-1.in.json.gz", key);
         assertEquals(body, store.hydrate(reference, true, Long.MAX_VALUE));
         assertEquals(body, store.body(reference));
+    }
+
+    @Test
+    void offloadsSpanInputAndOutputToDistinctObjects() {
+        var input = "in-" + "x".repeat(64 * 1024);
+        var output = "out-" + "y".repeat(64 * 1024);
+        var span = new Span();
+        span.traceId = "trace-1";
+        span.spanId = "span-1";
+        span.input = input;
+        span.output = output;
+
+        store.offload(span);
+
+        assertTrue(store.isRef(span.input));
+        assertTrue(store.isRef(span.output));
+        var month = YearMonth.now(ZoneOffset.UTC).toString();
+        assertEquals(Set.of(
+            "dev-ai/trace-bodies/" + month + "/trace-1/span-1.in.json.gz",
+            "dev-ai/trace-bodies/" + month + "/trace-1/span-1.out.json.gz"), objects.keySet());
+        assertEquals(input, store.body(span.input));
+        assertEquals(output, store.body(span.output));
     }
 
     @Test
