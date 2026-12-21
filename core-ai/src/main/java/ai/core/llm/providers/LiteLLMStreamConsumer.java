@@ -45,7 +45,11 @@ final class LiteLLMStreamConsumer {
                 if (responseId == null && chunk.responseId != null) {
                     responseId = chunk.responseId;
                 }
-                response = applyChunk(response, chunk, callback);
+                if (response == null) {
+                    response = startResponse(chunk, callback);
+                } else {
+                    mergeChunk(response, chunk, callback);
+                }
             }
             if (response != null) {
                 response.responseId = responseId;
@@ -63,26 +67,40 @@ final class LiteLLMStreamConsumer {
         }
     }
 
-    private CompletionResponse applyChunk(CompletionResponse response, CompletionResponse chunk, StreamingCallback callback) {
-        if (chunk.usage != null && response != null) {
+    /** First chunk that carries choices: it becomes the response every later chunk is merged into. */
+    private CompletionResponse startResponse(CompletionResponse chunk, StreamingCallback callback) {
+        if (chunk.choices == null || chunk.choices.isEmpty()) {
+            return null;
+        }
+        forwardDelta(chunk, callback);
+        LiteLLMChunkMerger.initializeFinalChoiceMessage(chunk);
+        LiteLLMChunkMerger.mergeChunkIntoFinalResponse(chunk, chunk, callback);
+        return chunk;
+    }
+
+    /**
+     * Merges one later chunk into the response built so far: usage-only chunks only refresh the usage,
+     * the others forward their delta and stitch it into the merged message.
+     */
+    private void mergeChunk(CompletionResponse response, CompletionResponse chunk, StreamingCallback callback) {
+        if (chunk.usage != null) {
             response.usage = chunk.usage;
         }
         if (chunk.choices == null || chunk.choices.isEmpty()) {
-            return response;
+            return;
         }
-        var choice = chunk.choices.getFirst();
-        if (Objects.nonNull(choice.delta) && StringUtils.isNotEmpty(choice.delta.reasoningContent)) {
-            callback.onReasoningChunk(choice.delta.reasoningContent);
+        forwardDelta(chunk, callback);
+        LiteLLMChunkMerger.mergeChunkIntoFinalResponse(response, chunk, callback);
+    }
+
+    private void forwardDelta(CompletionResponse chunk, StreamingCallback callback) {
+        var delta = chunk.choices.getFirst().delta;
+        if (Objects.nonNull(delta) && StringUtils.isNotEmpty(delta.reasoningContent)) {
+            callback.onReasoningChunk(delta.reasoningContent);
         }
-        if (Objects.nonNull(choice.delta) && StringUtils.isNotEmpty(choice.delta.content)) {
-            callback.onChunk(choice.delta.content);
+        if (Objects.nonNull(delta) && StringUtils.isNotEmpty(delta.content)) {
+            callback.onChunk(delta.content);
         }
-        var merged = response != null ? response : chunk;
-        if (response == null) {
-            LiteLLMChunkMerger.initializeFinalChoiceMessage(merged);
-        }
-        LiteLLMChunkMerger.mergeChunkIntoFinalResponse(merged, chunk, callback);
-        return merged;
     }
 
     private CompletionResponse parseChunk(String uri, String data) {
