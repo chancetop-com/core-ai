@@ -14,6 +14,7 @@ import ai.core.server.a2a.ServerA2ACallerService;
 import ai.core.server.a2a.ServerA2AService;
 import ai.core.server.messaging.PodRegistry;
 import ai.core.server.sse.SseEndpointRegistry;
+import ai.core.server.sse.SseRouteGate;
 import core.framework.http.HTTPMethod;
 import core.framework.module.Module;
 
@@ -38,11 +39,11 @@ public class A2AModule extends Module {
         http().route(HTTPMethod.POST, "/api/a2a/tasks/:taskId" + A2AHttpPaths.TASK_CANCEL, taskController::cancel);
 
         var registry = bean(SseEndpointRegistry.class);
-        registry.register(HTTPMethod.POST, "/api/a2a" + A2AHttpPaths.MESSAGE_STREAM, StreamResponse.class, bind(A2AStreamChannelListener.class), false);
+        registry.register(HTTPMethod.POST, "/api/a2a" + A2AHttpPaths.MESSAGE_STREAM, StreamResponse.class, bind(A2AStreamChannelListener.class), SseRouteGate.ALWAYS);
         registry.preflight(HTTPMethod.GET, InternalA2APreflight.PATH,
                 new InternalA2APreflight(bean(PodRegistry.class), property("sys.internal.token").orElse(""),
                         property("sys.internal.token.previous").orElse("")));
         registry.register(HTTPMethod.GET, InternalA2APreflight.PATH, StreamResponse.class,
-                new A2AEventChannelListener(bean(A2AEventRelay.class)), false);
+                new A2AEventChannelListener(bean(A2AEventRelay.class)), SseRouteGate.ALWAYS);
     }
 }

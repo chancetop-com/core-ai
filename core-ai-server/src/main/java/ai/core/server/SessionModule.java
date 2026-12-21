@@ -12,6 +12,7 @@ import ai.core.server.sandbox.SandboxTerminalRuntimeResolver;
 import ai.core.server.sandbox.terminal.SandboxTerminalService;
 import ai.core.server.sandbox.terminal.SandboxTerminalWebServiceImpl;
 import ai.core.server.sse.SseEndpointRegistry;
+import ai.core.server.sse.SseRouteGate;
 import ai.core.server.schedule.IdleSessionCleanupJob;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.AwtImageShrinker;
@@ -146,11 +147,11 @@ public class SessionModule extends Module {
                         property("sys.internal.token").orElse(""),
                         property("sys.internal.token.previous").orElse("")));
         registry.register(HTTPMethod.GET, SseAuthInterceptor.INTERNAL_EVENTS_PATH, SseBaseEvent.class,
-                bind(InternalSessionEventChannelListener.class), false);
-        registry.register(HTTPMethod.PUT, "/api/sessions/events", SseBaseEvent.class, bind(AgentSessionChannelListener.class), false);
+                bind(InternalSessionEventChannelListener.class), SseRouteGate.ALWAYS);
+        registry.register(HTTPMethod.PUT, "/api/sessions/events", SseBaseEvent.class, bind(AgentSessionChannelListener.class), SseRouteGate.ALWAYS);
         var cliProxyListener = bind(CliProxyChannelListener.class);
-        registry.register(HTTPMethod.POST, CliProxyChannelListener.PATH, Object.class, cliProxyListener, false);
+        registry.register(HTTPMethod.POST, CliProxyChannelListener.PATH, Object.class, cliProxyListener, SseRouteGate.ALWAYS);
         // deprecated alias for older CLI binaries, removed once the CLI fleet has migrated to /api/cli/v1
-        registry.register(HTTPMethod.POST, CliProxyChannelListener.LEGACY_PATH, Object.class, cliProxyListener, false);
+        registry.register(HTTPMethod.POST, CliProxyChannelListener.LEGACY_PATH, Object.class, cliProxyListener, SseRouteGate.ALWAYS);
     }
 }

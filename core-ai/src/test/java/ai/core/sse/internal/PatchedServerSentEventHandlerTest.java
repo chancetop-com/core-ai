@@ -1,6 +1,8 @@
 package ai.core.sse.internal;
 
 import core.framework.http.HTTPMethod;
+import core.framework.internal.log.LogManager;
+import core.framework.internal.web.HTTPHandler;
 import core.framework.internal.web.request.RequestImpl;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.util.HeaderMap;
@@ -19,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PatchedServerSentEventHandlerTest {
@@ -52,6 +55,60 @@ class PatchedServerSentEventHandlerTest {
     @Test
     void unknownRouteIsRejected() {
         assertFalse(handler.check(POST, "/api/unknown", headers("text/event-stream")));
+    }
+
+    @Test
+    void bodyStreamGatedRouteAcceptsRequestsWithoutEventStreamAccept() {
+        handler.add(HTTPMethod.POST, "/api/gateway/v1/messages", Object.class, (request, channel, lastEventId) -> {
+        }, new PatchedServerSentEventContextImpl<>());
+        handler.requireBodyStreamFlag(HTTPMethod.POST, "/api/gateway/v1/messages");
+
+        assertTrue(handler.check(POST, "/api/gateway/v1/messages", headers("application/json")));
+        assertTrue(handler.check(POST, "/api/gateway/v1/messages", headers(null)));
+    }
+
+    @Test
+    void requestsStreamReadsTheTopLevelStreamFlag() {
+        assertTrue(PatchedServerSentEventHandler.requestsStream(bytes("{\"model\":\"m\",\"stream\":true}")));
+        assertTrue(PatchedServerSentEventHandler.requestsStream(bytes("{\"stream\": true, \"messages\": []}")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(bytes("{\"model\":\"m\",\"stream\":false}")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(bytes("{\"messages\":[{\"stream\":true}]}")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(bytes("{\"model\":\"m\"}")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(bytes("[{\"stream\":true}]")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(bytes("{\"model\":")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(bytes("not-json")));
+        assertFalse(PatchedServerSentEventHandler.requestsStream(new byte[0]));
+        assertFalse(PatchedServerSentEventHandler.requestsStream((byte[]) null));
+    }
+
+    @Test
+    void bodyStreamGatedRouteFallsThroughToHttpHandlerForNonStreamingBody() {
+        var gated = bodyStreamGatedHandler(false);
+        var fallback = Mockito.mock(HTTPHandler.class);
+        gated.httpHandler = fallback;
+        var exchange = exchange("/api/gateway/v1/messages");
+
+        gated.handleRequest(exchange);
+
+        Mockito.verify(fallback).handleRequest(exchange);
+        Mockito.verify(exchange, Mockito.never()).getResponseChannel();
+        assertNull(exchange.getResponseHeaders().getFirst(Headers.CONTENT_TYPE));
+    }
+
+    @Test
+    void bodyStreamGatedRouteStartsSseStreamWhenBodyStreams() throws Exception {
+        var gated = bodyStreamGatedHandler(true);
+        var fallback = Mockito.mock(HTTPHandler.class);
+        gated.httpHandler = fallback;
+        var exchange = exchange("/api/gateway/v1/messages");
+        var sink = Mockito.mock(StreamSinkChannel.class);
+        Mockito.when(sink.flush()).thenReturn(Boolean.TRUE);
+        Mockito.when(exchange.getResponseChannel()).thenReturn(sink);
+
+        gated.handleRequest(exchange);
+
+        assertEquals("text/event-stream", exchange.getResponseHeaders().getFirst(Headers.CONTENT_TYPE));
+        Mockito.verify(fallback, Mockito.never()).handleRequest(exchange);
     }
 
     @Test
@@ -110,6 +167,35 @@ class PatchedServerSentEventHandlerTest {
         Mockito.when(request.path()).thenReturn("/api/sessions/events");
         Mockito.when(request.clientIP()).thenReturn("127.0.0.1");
         return new PatchedChannelImpl<>(exchange, sink, new PatchedServerSentEventContextImpl<>(), null, "ref", request);
+    }
+
+    private PatchedServerSentEventHandler bodyStreamGatedHandler(boolean stream) {
+        var gated = new PatchedServerSentEventHandler(Mockito.mock(LogManager.class), null, null) {
+            @Override
+            boolean bodyRequestsStream(HttpServerExchange exchange) {
+                return stream;
+            }
+        };
+        gated.add(HTTPMethod.POST, "/api/gateway/v1/messages", Object.class, (request, channel, lastEventId) -> {
+        }, new PatchedServerSentEventContextImpl<>());
+        gated.requireBodyStreamFlag(HTTPMethod.POST, "/api/gateway/v1/messages");
+        return gated;
+    }
+
+    private HttpServerExchange exchange(String path) {
+        var exchange = Mockito.mock(HttpServerExchange.class);
+        Mockito.when(exchange.getRequestMethod()).thenReturn(POST);
+        Mockito.when(exchange.getRequestPath()).thenReturn(path);
+        Mockito.when(exchange.getResponseHeaders()).thenReturn(new HeaderMap());
+        Mockito.doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return exchange;
+        }).when(exchange).dispatch(ArgumentMatchers.any(Runnable.class));
+        return exchange;
+    }
+
+    private byte[] bytes(String body) {
+        return body.getBytes(StandardCharsets.UTF_8);
     }
 
     private HeaderMap headers(String accept) {

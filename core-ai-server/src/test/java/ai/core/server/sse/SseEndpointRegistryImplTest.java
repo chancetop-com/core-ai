@@ -1,6 +1,7 @@
 package ai.core.server.sse;
 
 import ai.core.server.gateway.GatewayChatCompletionsSseEvent;
+import ai.core.server.gateway.GatewayMessagesSseEvent;
 import ai.core.server.gateway.GatewayResponsesSseEvent;
 import ai.core.sse.PatchedServerSentEventConfig;
 import core.framework.http.HTTPMethod;
@@ -21,31 +22,42 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
  */
 class SseEndpointRegistryImplTest {
     @Test
-    void registersGatewaySseRoutesWithTheirListenersAndEventStreamAcceptRequirement() {
+    void registersGatewayRouteWithListenerAndEventStreamAcceptGate() {
         var config = mock(PatchedServerSentEventConfig.class);
         var registry = new SseEndpointRegistryImpl(config);
         var chatCompletionsListener = new GatewayChatCompletionsListener();
-        var responsesListener = new GatewayResponsesListener();
 
-        registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class, chatCompletionsListener, true);
-        registry.register(HTTPMethod.POST, "/api/gateway/v1/responses", GatewayResponsesSseEvent.class, responsesListener, true);
+        registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class, chatCompletionsListener, SseRouteGate.EVENT_STREAM_ACCEPT);
 
         verify(config).listen(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class, chatCompletionsListener);
         verify(config).requireEventStreamAccept(HTTPMethod.POST, "/api/gateway/v1/chat/completions");
-        verify(config).listen(HTTPMethod.POST, "/api/gateway/v1/responses", GatewayResponsesSseEvent.class, responsesListener);
-        verify(config).requireEventStreamAccept(HTTPMethod.POST, "/api/gateway/v1/responses");
+        verify(config, never()).requireBodyStreamFlag(HTTPMethod.POST, "/api/gateway/v1/chat/completions");
     }
 
     @Test
-    void doesNotRequireEventStreamAcceptWhenTheRouteDoesNotOptIn() {
+    void registersGatewayRouteWithBodyStreamGate() {
         var config = mock(PatchedServerSentEventConfig.class);
         var registry = new SseEndpointRegistryImpl(config);
-        var listener = new GatewayChatCompletionsListener();
+        var messagesListener = new GatewayMessagesListener();
 
-        registry.register(HTTPMethod.POST, "/api/test/events", GatewayChatCompletionsSseEvent.class, listener, false);
+        registry.register(HTTPMethod.POST, "/api/gateway/v1/messages", GatewayMessagesSseEvent.class, messagesListener, SseRouteGate.BODY_STREAM_FLAG);
 
-        verify(config).listen(HTTPMethod.POST, "/api/test/events", GatewayChatCompletionsSseEvent.class, listener);
+        verify(config).listen(HTTPMethod.POST, "/api/gateway/v1/messages", GatewayMessagesSseEvent.class, messagesListener);
+        verify(config).requireBodyStreamFlag(HTTPMethod.POST, "/api/gateway/v1/messages");
+        verify(config, never()).requireEventStreamAccept(HTTPMethod.POST, "/api/gateway/v1/messages");
+    }
+
+    @Test
+    void doesNotGateRoutesThatAlwaysTakeOver() {
+        var config = mock(PatchedServerSentEventConfig.class);
+        var registry = new SseEndpointRegistryImpl(config);
+        var listener = new GatewayResponsesListener();
+
+        registry.register(HTTPMethod.POST, "/api/test/events", GatewayResponsesSseEvent.class, listener, SseRouteGate.ALWAYS);
+
+        verify(config).listen(HTTPMethod.POST, "/api/test/events", GatewayResponsesSseEvent.class, listener);
         verify(config, never()).requireEventStreamAccept(HTTPMethod.POST, "/api/test/events");
+        verify(config, never()).requireBodyStreamFlag(HTTPMethod.POST, "/api/test/events");
     }
 
     @Test
@@ -53,18 +65,24 @@ class SseEndpointRegistryImplTest {
         var config = mock(PatchedServerSentEventConfig.class);
         var registry = new SseEndpointRegistryImpl(config);
         var listener = new GatewayChatCompletionsListener();
-        registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class, listener, true);
+        registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class, listener, SseRouteGate.BODY_STREAM_FLAG);
 
-        assertThrows(IllegalStateException.class, () -> registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayResponsesSseEvent.class, new GatewayResponsesListener(), true));
+        assertThrows(IllegalStateException.class, () -> registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayResponsesSseEvent.class, new GatewayResponsesListener(), SseRouteGate.BODY_STREAM_FLAG));
 
         verify(config, times(1)).listen(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class, listener);
-        verify(config, times(1)).requireEventStreamAccept(HTTPMethod.POST, "/api/gateway/v1/chat/completions");
+        verify(config, times(1)).requireBodyStreamFlag(HTTPMethod.POST, "/api/gateway/v1/chat/completions");
         verifyNoMoreInteractions(config);
     }
 
     private static final class GatewayChatCompletionsListener implements ChannelListener<GatewayChatCompletionsSseEvent> {
         @Override
         public void onConnect(Request request, Channel<GatewayChatCompletionsSseEvent> channel, String lastEventId) {
+        }
+    }
+
+    private static final class GatewayMessagesListener implements ChannelListener<GatewayMessagesSseEvent> {
+        @Override
+        public void onConnect(Request request, Channel<GatewayMessagesSseEvent> channel, String lastEventId) {
         }
     }
 

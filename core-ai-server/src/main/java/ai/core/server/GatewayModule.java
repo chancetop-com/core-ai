@@ -63,6 +63,7 @@ import ai.core.server.gateway.GatewayVideoController;
 import ai.core.server.gateway.HubMediaModelService;
 import ai.core.server.gateway.HubMediaModelWebServiceImpl;
 import ai.core.server.sse.SseEndpointRegistry;
+import ai.core.server.sse.SseRouteGate;
 import ai.core.telemetry.LLMTracer;
 import ai.core.tool.tools.UnderstandVideoTool;
 import core.framework.http.HTTPMethod;
@@ -208,11 +209,12 @@ public class GatewayModule extends Module {
         bind(GatewayDecisionInputGuard.class);
         http().route(HTTPMethod.POST, "/api/gateway/v1/decisions", bind(GatewayDecisionController.class)::decide);
         var registry = bean(SseEndpointRegistry.class);
+        // the body's stream flag decides, not Accept: streaming SDKs keep Accept: application/json
         registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class,
-                bind(GatewayChatCompletionsChannelListener.class), true);
+                bind(GatewayChatCompletionsChannelListener.class), SseRouteGate.BODY_STREAM_FLAG);
         registry.register(HTTPMethod.POST, "/api/gateway/v1/responses", GatewayResponsesSseEvent.class,
-                bind(GatewayResponsesChannelListener.class), true);
+                bind(GatewayResponsesChannelListener.class), SseRouteGate.BODY_STREAM_FLAG);
         registry.register(HTTPMethod.POST, "/api/gateway/v1/messages", GatewayMessagesSseEvent.class,
-                bind(GatewayMessagesChannelListener.class), true);
+                bind(GatewayMessagesChannelListener.class), SseRouteGate.BODY_STREAM_FLAG);
     }
 }

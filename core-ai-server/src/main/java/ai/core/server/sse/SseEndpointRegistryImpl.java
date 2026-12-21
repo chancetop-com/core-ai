@@ -23,11 +23,15 @@ public class SseEndpointRegistryImpl implements SseEndpointRegistry {
     }
 
     @Override
-    public <T> void register(HTTPMethod method, String path, Class<T> eventClass, ChannelListener<T> listener, boolean requireEventStreamAccept) {
+    public <T> void register(HTTPMethod method, String path, Class<T> eventClass, ChannelListener<T> listener, SseRouteGate gate) {
         var endpoint = method + ":" + path;
         if (!endpoints.add(endpoint)) throw new IllegalStateException("duplicate SSE endpoint: " + endpoint);
         config.listen(method, path, eventClass, listener);
-        if (requireEventStreamAccept) config.requireEventStreamAccept(method, path);
+        if (gate == SseRouteGate.EVENT_STREAM_ACCEPT) {
+            config.requireEventStreamAccept(method, path);
+        } else if (gate == SseRouteGate.BODY_STREAM_FLAG) {
+            config.requireBodyStreamFlag(method, path);
+        }
     }
 
     @Override
