@@ -47,7 +47,7 @@ public class AgentRunCanceller {
 
     public void cancel(String runId) {
         var owner = ownershipRegistry != null ? ownershipRegistry.getOwner(runId) : null;
-        if (owner != null && !owner.equals(ownershipRegistry.getHostname()) && rpcClient != null) {
+        if (owner != null && rpcClient != null && !owner.equals(ownershipRegistry.getHostname())) {
             try {
                 Map<?, ?> result = rpcClient.callToPod(owner, SessionCommand.cancelAgentRun(runId, rpcClient.newRequestId()),
                     Map.class, RPC_TIMEOUT);
