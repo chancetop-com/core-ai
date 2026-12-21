@@ -3,11 +3,13 @@ package ai.core.server.web;
 import ai.core.utils.JsonUtil;
 import core.framework.api.http.HTTPStatus;
 import core.framework.http.HTTPMethod;
+import core.framework.internal.log.LogManager;
 import core.framework.internal.web.response.ResponseImpl;
 import core.framework.log.Severity;
 import core.framework.web.Request;
 import core.framework.web.Response;
 import core.framework.web.exception.MethodNotAllowedException;
+import core.framework.web.exception.NotFoundException;
 import core.framework.web.exception.TooManyRequestsException;
 import core.framework.web.service.RemoteServiceException;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -80,6 +82,33 @@ class CorsInterceptorTest {
         var body = JsonUtil.toMap(responseText(response));
         assertEquals("AZURE_SPEECH_BUSY", body.get("errorCode"));
         assertEquals("Azure Speech is busy\nretry later", body.get("message"));
+    }
+
+    @Test
+    void notFoundErrorCarriesActionIdSeverityAndMessageForRemoteClients() {
+        var response = new LogManager().run("http", "action-1", log -> interceptor.handle(
+                request(HTTPMethod.GET, "/api/files/missing/download-url"),
+                new NotFoundException("file not found, id=missing")).orElseThrow());
+
+        assertEquals(HTTPStatus.NOT_FOUND, response.status());
+        var body = JsonUtil.toMap(responseText(response));
+        assertEquals("action-1", body.get("id"));
+        assertEquals("WARN", body.get("severity"));
+        assertEquals("NOT_FOUND", body.get("errorCode"));
+        assertEquals("file not found, id=missing", body.get("message"));
+    }
+
+    @Test
+    void unexpectedErrorReportsErrorSeverityWithJsonNullIdOutsideAnActionLog() {
+        var response = interceptor.handle(request(HTTPMethod.GET, "/api/files/missing/download-url"),
+                new RuntimeException("boom")).orElseThrow();
+
+        assertEquals(HTTPStatus.INTERNAL_SERVER_ERROR, response.status());
+        var body = JsonUtil.toMap(responseText(response));
+        assertTrue(body.containsKey("id"));
+        assertEquals("ERROR", body.get("severity"));
+        assertEquals("INTERNAL_ERROR", body.get("errorCode"));
+        assertEquals("boom", body.get("message"));
     }
 
     private Request request(HTTPMethod method, String path) {

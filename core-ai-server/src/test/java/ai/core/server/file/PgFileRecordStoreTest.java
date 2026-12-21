@@ -15,6 +15,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,11 +47,14 @@ class PgFileRecordStoreTest {
              var statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA IF NOT EXISTS app");
             statement.execute("CREATE TABLE IF NOT EXISTS app.file_records ("
-                    + "id text PRIMARY KEY, user_id text NOT NULL, file_name text NOT NULL, content_type text, size bigint, "
+                    + "id text PRIMARY KEY, short_id text, user_id text NOT NULL, file_name text NOT NULL, content_type text, size bigint, "
                     + "content_hash text, storage_path text, thumb_storage_path text, share_token text, shared_at timestamptz, "
                     + "created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())");
+            statement.execute("ALTER TABLE app.file_records ADD COLUMN IF NOT EXISTS short_id text");
             statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS file_record_test_share_token_idx "
                     + "ON app.file_records (share_token) WHERE share_token IS NOT NULL");
+            statement.execute("CREATE UNIQUE INDEX IF NOT EXISTS file_record_test_short_id_idx "
+                    + "ON app.file_records (short_id) WHERE short_id IS NOT NULL");
         } catch (Exception e) {
             throw new IllegalStateException("failed to initialize file record test schema", e);
         }
@@ -152,6 +156,29 @@ class PgFileRecordStoreTest {
         assertEquals(1, store.find(shared).size());
         shared.shareToken = "token-2";
         assertEquals(newest.id, store.find(shared).getFirst().id);
+    }
+
+    @Test
+    void shortIdIsClaimedAtomicallyAndResolved() {
+        var first = record("user-1", "a.txt", "text/plain", ZonedDateTime.now());
+        first.shortId = "f_insert0001";
+        store.insert(first);
+        assertEquals("f_insert0001", store.get(first.id).orElseThrow().shortId);
+        assertEquals(first.id, store.getByShortId("f_insert0001").orElseThrow().id);
+
+        var second = record("user-1", "b.txt", "text/plain", ZonedDateTime.now());
+        store.insert(second);
+        assertTrue(store.claimShortId(second.id, "f_claim00001"));
+        assertFalse(store.claimShortId(second.id, "f_claim00002"));
+        assertFalse(store.claimShortId("missing", "f_claim00003"));
+        assertEquals("f_claim00001", store.get(second.id).orElseThrow().shortId);
+        assertEquals(second.id, store.getByShortId("f_claim00001").orElseThrow().id);
+        assertTrue(store.getByShortId("f_missing0000").isEmpty());
+
+        var third = record("user-1", "c.txt", "text/plain", ZonedDateTime.now());
+        store.insert(third);
+        assertThrows(RuntimeException.class, () -> store.claimShortId(third.id, "f_claim00001"));
+        assertNull(store.get(third.id).orElseThrow().shortId);
     }
 
     @Test

@@ -34,6 +34,11 @@ public interface FileRecordStore {
     /** @return true when this caller won the right to use the token */
     boolean claimShareToken(String id, String userId, String token, ZonedDateTime sharedAt);
 
+    Optional<FileRecord> getByShortId(String shortId);
+
+    /** @return true when this caller assigned the short id; false when the record already has one or is gone */
+    boolean claimShortId(String id, String shortId);
+
     List<String> sharedUserIds();
 
     void delete(String id);

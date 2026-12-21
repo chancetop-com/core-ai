@@ -228,7 +228,7 @@ public final class SubmitArtifactsTool extends ToolCall {
             var entry = new LinkedHashMap<String, Object>();
             if (!Strings.isBlank(item.path)) entry.put("path", item.path);
             if (!Strings.isBlank(item.source)) entry.put("source", item.source);
-            entry.put("file_id", record.id);
+            entry.put("file_id", fileService.ensureShortId(record));
             entry.put("file_name", record.fileName);
             entry.put("download_url", publicUrl != null ? publicUrl : publicUrlConfiguration.sharedArtifactDownloadUrl(shared.shareToken));
             submitted.add(entry);

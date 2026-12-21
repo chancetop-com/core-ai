@@ -5,6 +5,7 @@ import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxFile;
 import ai.core.server.artifact.ArtifactSink;
 import ai.core.server.artifact.PublicUrlConfiguration;
+import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.FileRecord;
 import ai.core.server.domain.SessionAttachmentRef;
 import ai.core.server.domain.SessionAttachmentRefRepository;
@@ -13,11 +14,14 @@ import ai.core.server.file.FileService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -30,6 +34,7 @@ class SubmitArtifactsToolTest {
     private ArtifactPublisher publisher;
     private SessionAttachmentRefRepository attachmentRepository;
     private Sandbox sandbox;
+    private ArtifactSink sink;
     private SubmitArtifactsTool tool;
     private FileRecord record;
 
@@ -52,8 +57,10 @@ class SubmitArtifactsToolTest {
         var sandboxPath = Files.createFile(tempDir.resolve("page.html"));
         when(sandbox.downloadFile("/tmp/page.html"))
                 .thenReturn(new SandboxFile(sandboxPath, "page.html", "text/html", 12L));
-        tool = SubmitArtifactsTool.create("user-1", fileService, mock(ArtifactSink.class),
+        sink = mock(ArtifactSink.class);
+        tool = SubmitArtifactsTool.create("user-1", fileService, sink,
                 new PublicUrlConfiguration("https://core.example.com"), attachmentRepository);
+        when(fileService.ensureShortId(record)).thenReturn("f_short00001");
     }
 
     @Test
@@ -68,7 +75,12 @@ class SubmitArtifactsToolTest {
 
         assertTrue(result.isCompleted());
         assertTrue(result.getResult().contains("https://blob.example.com/public-artifacts/artifacts/file-1.html"));
+        assertTrue(result.getResult().contains("\"file_id\":\"f_short00001\""), result.getResult());
+        assertFalse(result.getResult().contains("\"file_id\":\"file-1\""), result.getResult());
         verify(fileService).uploadIfAbsent(eq("user-1"), eq("page.html"), eq("text/html"), any(Path.class), eq(true));
+        var artifact = ArgumentCaptor.forClass(AgentRunArtifact.class);
+        verify(sink).append(artifact.capture());
+        assertEquals("file-1", artifact.getValue().fileId);
     }
 
     @Test
@@ -103,12 +115,30 @@ class SubmitArtifactsToolTest {
         when(fileService.getOwned("file-2", "user-1")).thenReturn(recordFor("file-2", "video-abc-1.mp4", "video/mp4"));
         when(publisher.publish(any(FileRecord.class), eq(true))).thenReturn(published);
         when(fileService.publicUrl(published)).thenReturn("https://blob.example.com/public-artifacts/artifacts/file-2.mp4");
+        when(fileService.ensureShortId(published)).thenReturn("f_short00002");
 
         var result = tool.execute("{\"artifacts\":[{\"file_id\":\"file-2\",\"public\":true}]}", context());
 
         assertTrue(result.isCompleted());
         assertTrue(result.getResult().contains("https://blob.example.com/public-artifacts/artifacts/file-2.mp4"));
+        assertTrue(result.getResult().contains("\"file_id\":\"f_short00002\""), result.getResult());
         verify(publisher).publish(any(FileRecord.class), eq(true));
+    }
+
+    @Test
+    void shortFileIdFromToolResultIsAcceptedAsFileIdSelector() {
+        var existing = publicRecord("file-2", "video-abc-1.mp4", "video/mp4");
+        existing.shortId = "f_short00002";
+        when(fileService.getOwned("f_short00002", "user-1")).thenReturn(existing);
+        when(publisher.publish(existing, false)).thenReturn(existing);
+        when(fileService.share("file-2", "user-1")).thenReturn(existing);
+        existing.shareToken = "token-2";
+        when(fileService.ensureShortId(existing)).thenReturn("f_short00002");
+
+        var result = tool.execute("{\"artifacts\":[{\"file_id\":\"f_short00002\"}]}", context());
+
+        assertTrue(result.isCompleted(), result.getResult());
+        verify(fileService).getOwned("f_short00002", "user-1");
     }
 
     @Test
@@ -125,6 +155,7 @@ class SubmitArtifactsToolTest {
         when(publisher.copyToArtifact("user-1", "promo.mp4", "video/mp4", "static", "ai/uploads/abc.mp4", true))
                 .thenReturn(published);
         when(fileService.publicUrl(published)).thenReturn("https://blob.example.com/public-artifacts/artifacts/file-3.mp4");
+        when(fileService.ensureShortId(published)).thenReturn("f_short00003");
 
         var result = tool.execute("{\"artifacts\":[{\"source\":\"" + reference.id + "\",\"public\":true}]}", context());
 

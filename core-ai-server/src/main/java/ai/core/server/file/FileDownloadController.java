@@ -17,7 +17,7 @@ public class FileDownloadController implements Controller {
     @Override
     public Response execute(Request request) {
         var id = request.pathParam("id");
-        var record = fileService.get(id);
+        var record = fileService.resolve(id);
         return FileResponseSupport.content(record, fileService);
     }
 }

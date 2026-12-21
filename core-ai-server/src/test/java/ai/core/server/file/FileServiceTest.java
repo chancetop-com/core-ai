@@ -39,6 +39,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -416,6 +417,89 @@ class FileServiceTest {
         verify(fileRecordStore).find(query.capture());
         assertEquals(1, query.getValue().limit);
         assertTrue(query.getValue().ascending);
+    }
+
+    @Test
+    void resolveUsesRecordIdForNonShortReferences() {
+        var record = file("file-1");
+        when(fileRecordStore.get("file-1")).thenReturn(Optional.of(record));
+
+        assertSame(record, service.resolve("file-1"));
+        verify(fileRecordStore, never()).getByShortId(any());
+    }
+
+    @Test
+    void resolveFindsRecordByShortId() {
+        var record = file("file-1");
+        record.shortId = "f_abc1234567";
+        when(fileRecordStore.getByShortId("f_abc1234567")).thenReturn(Optional.of(record));
+
+        assertSame(record, service.resolve("f_abc1234567"));
+        verify(fileRecordStore, never()).get(any());
+    }
+
+    @Test
+    void resolveKeepsTheGivenReferenceInNotFoundMessage() {
+        when(fileRecordStore.getByShortId("f_missing000")).thenReturn(Optional.empty());
+
+        var error = assertThrows(NotFoundException.class, () -> service.resolve("f_missing000"));
+        assertEquals("file not found, id=f_missing000", error.getMessage());
+    }
+
+    @Test
+    void getOwnedResolvesShortReferenceAndRejectsNonOwner() {
+        var record = file("file-1");
+        record.userId = "user-2";
+        record.shortId = "f_abc1234567";
+        when(fileRecordStore.getByShortId("f_abc1234567")).thenReturn(Optional.of(record));
+
+        assertThrows(ForbiddenException.class, () -> service.getOwned("f_abc1234567", "user-1"));
+    }
+
+    @Test
+    void ensureShortIdReusesAssignedValue() {
+        var record = file("file-1");
+        record.shortId = "f_abc1234567";
+
+        assertEquals("f_abc1234567", service.ensureShortId(record));
+        verify(fileRecordStore, never()).claimShortId(any(), any());
+    }
+
+    @Test
+    void ensureShortIdClaimsACandidateOnFirstUse() {
+        var record = file("file-1");
+        when(fileRecordStore.claimShortId(eq("file-1"), any())).thenReturn(Boolean.TRUE);
+
+        var shortId = service.ensureShortId(record);
+
+        assertTrue(shortId.startsWith("f_"));
+        assertEquals(shortId, record.shortId);
+        verify(fileRecordStore).claimShortId("file-1", shortId);
+    }
+
+    @Test
+    void ensureShortIdReturnsValueAssignedByConcurrentCaller() {
+        var record = file("file-1");
+        var latest = file("file-1");
+        latest.shortId = "f_concur00000";
+        when(fileRecordStore.claimShortId(eq("file-1"), any())).thenReturn(Boolean.FALSE);
+        when(fileRecordStore.get("file-1")).thenReturn(Optional.of(latest));
+
+        assertEquals("f_concur00000", service.ensureShortId(record));
+        assertEquals("f_concur00000", record.shortId);
+    }
+
+    @Test
+    void ensureShortIdRedrawsWhenCandidateCollides() {
+        var record = file("file-1");
+        when(fileRecordStore.claimShortId(eq("file-1"), any()))
+                .thenThrow(new IllegalArgumentException("duplicate key value violates unique constraint"))
+                .thenReturn(Boolean.TRUE);
+
+        var shortId = service.ensureShortId(record);
+
+        assertTrue(shortId.startsWith("f_"));
+        verify(fileRecordStore, times(2)).claimShortId(eq("file-1"), any());
     }
 
     private Path tempFile(byte[] content) throws IOException {

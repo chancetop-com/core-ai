@@ -7,7 +7,9 @@ import core.framework.api.http.HTTPStatus;
 import core.framework.api.web.service.ResponseStatus;
 import core.framework.http.ContentType;
 import core.framework.http.HTTPMethod;
+import core.framework.log.ActionLogContext;
 import core.framework.log.ErrorCode;
+import core.framework.log.Severity;
 import core.framework.web.ErrorHandler;
 import core.framework.web.Interceptor;
 import core.framework.web.Invocation;
@@ -62,12 +64,14 @@ public class CorsInterceptor implements Interceptor, ErrorHandler {
         // (e.g. QUOTA_EXCEEDED vs UNAUTHORIZED) and cannot decide whether to refresh the token.
         if (request.path().startsWith("/api/")) {
             String errorCode = e instanceof ErrorCode code ? code.errorCode() : "INTERNAL_ERROR";
+            String severity = e instanceof ErrorCode code ? code.severity().name() : Severity.ERROR.name();
             String message = e.getMessage() == null ? "" : e.getMessage();
             if (request.path().startsWith("/api/public/session-shares/") && !(e instanceof BadRequestException)) {
                 message = "Shared content is unavailable.";
             }
             var extension = e instanceof TypedWebError typed ? typed.extraJson() : null;
-            var json = "{\"errorCode\":" + JsonUtil.toJson(errorCode) + ",\"message\":" + JsonUtil.toJson(message)
+            var json = "{\"id\":" + actionIdJson() + ",\"severity\":" + JsonUtil.toJson(severity)
+                + ",\"errorCode\":" + JsonUtil.toJson(errorCode) + ",\"message\":" + JsonUtil.toJson(message)
                 + (extension == null || extension.isBlank() ? "" : "," + extension)
                 + "}";
             var response = Response.text(json)
@@ -87,6 +91,13 @@ public class CorsInterceptor implements Interceptor, ErrorHandler {
             return Optional.of(response);
         }
         return Optional.empty();
+    }
+
+    // core-ng WebServiceClient only trusts a remote error body when it carries both id and errorCode,
+    // otherwise it flattens every status into ERROR / REMOTE_SERVICE_ERROR and drops the message
+    private String actionIdJson() {
+        var id = ActionLogContext.id();
+        return id == null ? "null" : JsonUtil.toJson(id);
     }
 
     private HTTPStatus httpStatus(Throwable e) {

@@ -60,7 +60,7 @@ public class FileDownloadUrlResolver implements InternalUrlResolver {
     private FileRecord findRecord(String path) {
         var matcher = FILE_BY_ID.matcher(path);
         if (matcher.matches()) {
-            return fileService.get(matcher.group(1));
+            return fileService.resolve(matcher.group(1));
         }
         matcher = FILE_BY_API_TOKEN.matcher(path);
         if (matcher.matches()) {

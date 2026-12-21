@@ -11,6 +11,9 @@ public class PgFileRecordRow {
     @Column(name = "id")
     public String id;
 
+    @Column(name = "short_id")
+    public String shortId;
+
     @Column(name = "user_id")
     public String userId;
 

@@ -282,8 +282,18 @@ public class FileService {
             .orElseThrow(() -> new NotFoundException("file not found, id=" + id));
     }
 
+    /** Resolves a record id or the short id returned by submit_artifacts. */
+    public FileRecord resolve(String id) {
+        return new FileReferences(fileRecordStore).resolve(id);
+    }
+
+    /** Returns the short id agents use to reference the record, assigning one on first use. */
+    public String ensureShortId(FileRecord record) {
+        return new FileReferences(fileRecordStore).ensureShortId(record);
+    }
+
     public FileRecord getOwned(String id, String userId) {
-        var record = get(id);
+        var record = resolve(id);
         ensureOwner(record, userId);
         return record;
     }
