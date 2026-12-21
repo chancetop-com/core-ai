@@ -16,6 +16,7 @@ import ai.core.server.trace.service.TraceAccessControl;
 import ai.core.server.trace.service.TraceService;
 import ai.core.server.trace.service.TraceVisibility;
 import ai.core.server.trace.service.TraceVisibilityResolver;
+import ai.core.utils.JsonUtil;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
@@ -364,5 +365,84 @@ class ReplayServiceTest {
         service.cancelRun("run-1", "user-1", false);
 
         verify(replayExecutor).cancel("run-1");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createNormalizesAnthropicMessagesSpanInputToChatML() {
+        var trace = trace("trace-1", "user-1", "agent-1", "My Agent", "gateway");
+        var span = llmSpan("span-1", "trace-1", "gateway.messages");
+        span.input = "{\"system\":[{\"type\":\"text\",\"text\":\"be nice\"}],"
+                + "\"tools\":[{\"name\":\"read_file\",\"description\":\"read\",\"input_schema\":{\"type\":\"object\"}}],"
+                + "\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}]}";
+        when(traceService.get("trace-1")).thenReturn(trace);
+        when(traceService.span("trace-1", "span-1")).thenReturn(span);
+        when(traceService.spans("trace-1")).thenReturn(List.of(span));
+        when(traceAccessControl.canRead(any(Trace.class), any(), any(TraceVisibility.class))).thenReturn(Boolean.TRUE);
+
+        var experiment = service.create("user-1", "trace-1", "span-1");
+
+        var saved = JsonUtil.toMap(experiment.originalInput);
+        var messages = (List<Map<String, Object>>) saved.get("messages");
+        assertEquals("system", messages.getFirst().get("role"));
+        var tools = (List<Map<String, Object>>) saved.get("tools");
+        assertEquals("function", tools.getFirst().get("type"));
+        assertEquals("read_file", ((Map<String, Object>) tools.getFirst().get("function")).get("name"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void createNormalizesResponsesSpanInputToChatML() {
+        var trace = trace("trace-1", "user-1", "agent-1", "My Agent", "gateway");
+        var span = llmSpan("span-1", "trace-1", "gateway.responses");
+        span.input = "{\"instructions\":\"be brief\",\"max_output_tokens\":2048,"
+                + "\"tools\":[{\"type\":\"function\",\"name\":\"read_file\",\"description\":\"read\","
+                + "\"parameters\":{\"type\":\"object\",\"properties\":{}}}],"
+                + "\"input\":[{\"role\":\"user\",\"content\":\"hi\"},"
+                + "{\"type\":\"function_call\",\"call_id\":\"call_1\",\"name\":\"read_file\",\"arguments\":\"{}\"},"
+                + "{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"body\"}]}";
+        when(traceService.get("trace-1")).thenReturn(trace);
+        when(traceService.span("trace-1", "span-1")).thenReturn(span);
+        when(traceService.spans("trace-1")).thenReturn(List.of(span));
+        when(traceAccessControl.canRead(any(Trace.class), any(), any(TraceVisibility.class))).thenReturn(Boolean.TRUE);
+
+        var experiment = service.create("user-1", "trace-1", "span-1");
+
+        var saved = JsonUtil.toMap(experiment.originalInput);
+        var messages = (List<Map<String, Object>>) saved.get("messages");
+        assertEquals(4, messages.size());
+        assertEquals("system", messages.get(0).get("role"));
+        assertEquals("tool", messages.get(3).get("role"));
+        assertEquals("call_1", messages.get(3).get("tool_call_id"));
+        assertEquals(2048, saved.get("max_completion_tokens"));
+    }
+
+    @Test
+    void getNormalizesLegacySnapshotsLazily() {
+        var experiment = experiment("exp-1", "user-1");
+        experiment.originalInput = "{\"instructions\":\"be brief\",\"input\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        experiment.draftRequest = experiment.originalInput;
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
+
+        var loaded = service.get("exp-1");
+
+        assertTrue(loaded.originalInput.contains("\"messages\""));
+        assertTrue(loaded.draftRequest.contains("\"messages\""));
+    }
+
+    @Test
+    void createRunNormalizesResponsesDraftToChatML() {
+        var experiment = experiment("exp-1", "user-1");
+        when(experimentStore.get("exp-1")).thenReturn(Optional.of(experiment));
+        var request = new CreateReplayRunRequest();
+        request.request = "{\"instructions\":\"be brief\",\"input\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        request.sampleCount = 1;
+
+        var run = service.createRun("exp-1", "user-1", false, request);
+
+        assertTrue(run.request.contains("\"messages\""));
+        assertTrue(run.request.contains("\"role\":\"system\""));
+        verify(runStore).insert(run);
+        verify(replayExecutor).submit(run);
     }
 }

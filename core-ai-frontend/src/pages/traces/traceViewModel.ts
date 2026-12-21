@@ -370,12 +370,15 @@ function anthropicText(value: unknown): string {
     .join('\n');
 }
 
-// Replay runs the stored request through the ChatML codec, so responses-style inputs are not replayable yet.
+// The server normalizes ChatML, Anthropic Messages and Responses requests into one ChatML
+// request before replaying, so all three request shapes are replayable.
 export function isReplayableRequest(input?: string | null): boolean {
   if (!input) return false;
   const parsed = tryParseJson(input);
   if (!parsed || typeof parsed !== 'object') return false;
-  return Array.isArray((parsed as { messages?: unknown }).messages);
+  const body = parsed as { messages?: unknown; input?: unknown; instructions?: unknown };
+  if (Array.isArray(body.messages)) return true;
+  return Array.isArray(body.input) || typeof body.input === 'string' || typeof body.instructions === 'string';
 }
 
 // Oversized payloads are stored as a summary (LLMTracer#serializeSummary / #compactSummary).

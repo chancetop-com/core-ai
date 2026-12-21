@@ -560,7 +560,7 @@ function SpanInspector({ span, parentSpan, loading, readOnly }: { span: Span; pa
                 onClick={startReplay}
                 disabled={creatingReplay || !canReplay || !replayable}
                 title={!canReplay ? 'Missing experiment.replay permission'
-                  : !replayable ? (loading ? 'Loading span payload...' : 'Span input is not a replayable ChatML request')
+                  : !replayable ? (loading ? 'Loading span payload...' : 'Span input is not a replayable chat request')
                   : 'Create a replay experiment from this LLM call'}>
                 <Play size={12} /> {creatingReplay ? 'Creating...' : 'Replay'}
               </button>

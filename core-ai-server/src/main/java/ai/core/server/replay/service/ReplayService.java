@@ -72,6 +72,12 @@ public class ReplayService {
         return value == null || value.isBlank();
     }
 
+    private static void normalizeSnapshots(ReplayExperiment experiment) {
+        if (experiment == null) return;
+        experiment.originalInput = ReplayRequestCodec.toChatML(experiment.originalInput);
+        experiment.draftRequest = ReplayRequestCodec.toChatML(experiment.draftRequest);
+    }
+
     private static ReplayUsage toUsage(Span span) {
         var usage = new ReplayUsage();
         usage.inputTokens = span.inputTokens;
@@ -149,10 +155,11 @@ public class ReplayService {
         if (span == null) throw new NotFoundException("span not found: " + spanId);
         if (payloadStore != null) payloadStore.hydrate(span, true);
         if (span.type != SpanType.LLM) throw new BadRequestException("replay requires an LLM span, got type=" + span.type);
-        if (span.input == null || span.input.isBlank() || !isChatML(span.input)) {
+        var originalInput = ReplayRequestCodec.toChatML(span.input);
+        if (originalInput == null || originalInput.isBlank() || !isChatML(originalInput)) {
             throw new BadRequestException("span input is not a ChatML request, replay unsupported");
         }
-        if (span.input.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
+        if (originalInput.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
             throw new BadRequestException("span input exceeds " + MAX_REQUEST_BYTES + " bytes, replay unsupported");
         }
 
@@ -164,7 +171,7 @@ public class ReplayService {
         experiment.traceSource = trace.source;
         experiment.spanName = span.name;
         experiment.originalModel = span.model;
-        experiment.originalInput = span.input;
+        experiment.originalInput = originalInput;
         experiment.originalOutput = span.output;
         experiment.originalParams = span.attributes != null ? span.attributes.get(MODEL_PARAMETERS_ATTR) : null;
         experiment.originalUsage = toUsage(span);
@@ -182,7 +189,9 @@ public class ReplayService {
     }
 
     public ReplayExperiment get(String id) {
-        return experimentStore.get(id).orElse(null);
+        var experiment = experimentStore.get(id).orElse(null);
+        normalizeSnapshots(experiment);
+        return experiment;
     }
 
     /**
@@ -195,6 +204,7 @@ public class ReplayService {
         if (note != null) experiment.note = note;
         experiment.updatedAt = ZonedDateTime.now();
         experimentStore.replace(experiment);
+        normalizeSnapshots(experiment);
         return experiment;
     }
 
@@ -206,10 +216,11 @@ public class ReplayService {
 
     public ReplayRun createRun(String experimentId, String userId, boolean admin, CreateReplayRunRequest request) {
         var experiment = requireOwned(experimentId, userId, admin);
-        if (request.request == null || request.request.isBlank() || !isChatML(request.request)) {
+        var requestJson = ReplayRequestCodec.toChatML(request.request);
+        if (requestJson == null || requestJson.isBlank() || !isChatML(requestJson)) {
             throw new BadRequestException("request must be a ChatML JSON with a messages array");
         }
-        if (request.request.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
+        if (requestJson.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
             throw new BadRequestException("request exceeds " + MAX_REQUEST_BYTES + " bytes");
         }
         int sampleCount = request.sampleCount != null ? request.sampleCount : 1;
@@ -218,7 +229,7 @@ public class ReplayService {
         }
         // Fail fast on unparseable request JSON before creating any record.
         try {
-            ReplayRequestCodec.parse(request.request);
+            ReplayRequestCodec.parse(requestJson);
         } catch (RuntimeException e) {
             throw new BadRequestException("request is not valid ChatML JSON: " + e.getMessage(), "BAD_REQUEST", e);
         }
@@ -229,7 +240,7 @@ public class ReplayService {
         run.experimentId = experiment.id;
         run.userId = userId;
         run.label = request.label;
-        run.request = request.request;
+        run.request = requestJson;
         run.model = blankToNull(request.model);
         run.temperature = request.temperature;
         run.reasoningEffort = blankToNull(request.reasoningEffort);

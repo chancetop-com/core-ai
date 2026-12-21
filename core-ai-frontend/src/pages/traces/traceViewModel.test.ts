@@ -159,9 +159,15 @@ describe('trace span payload extraction', () => {
     expect(extractTracePreview(trace)).toBe('second question');
   });
 
-  it('marks only chat-style requests as replayable', () => {
+  it('marks chat, anthropic and responses requests as replayable', () => {
     expect(isReplayableRequest(JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }))).toBe(true);
-    expect(isReplayableRequest(JSON.stringify({ instructions: 'x', input: [{ type: 'message', role: 'user' }] }))).toBe(false);
+    expect(isReplayableRequest(JSON.stringify({
+      system: 'be nice',
+      messages: [{ role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] }],
+    }))).toBe(true);
+    expect(isReplayableRequest(JSON.stringify({ instructions: 'x', input: [{ type: 'message', role: 'user' }] }))).toBe(true);
+    expect(isReplayableRequest(JSON.stringify({ input: 'hello' }))).toBe(true);
+    expect(isReplayableRequest(JSON.stringify({ prompt: 'hello' }))).toBe(false);
     expect(isReplayableRequest(null)).toBe(false);
   });
 
