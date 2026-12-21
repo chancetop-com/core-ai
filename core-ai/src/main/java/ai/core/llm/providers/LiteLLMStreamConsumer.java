@@ -77,12 +77,12 @@ final class LiteLLMStreamConsumer {
         if (Objects.nonNull(choice.delta) && StringUtils.isNotEmpty(choice.delta.content)) {
             callback.onChunk(choice.delta.content);
         }
+        var merged = response != null ? response : chunk;
         if (response == null) {
-            response = chunk;
-            LiteLLMChunkMerger.initializeFinalChoiceMessage(response);
+            LiteLLMChunkMerger.initializeFinalChoiceMessage(merged);
         }
-        LiteLLMChunkMerger.mergeChunkIntoFinalResponse(response, chunk, callback);
-        return response;
+        LiteLLMChunkMerger.mergeChunkIntoFinalResponse(merged, chunk, callback);
+        return merged;
     }
 
     private CompletionResponse parseChunk(String uri, String data) {
