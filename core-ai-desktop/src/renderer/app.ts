@@ -997,6 +997,8 @@ interface SessionView {
 /** The +New conversation has no engine session yet; its blank window is still a view. */
 const DRAFT_VIEW_KEY = '';
 const views = new Map<string, SessionView>();
+/** Views whose send is still being placed (session creation / session/send) — not engine turns yet. */
+const sendingViews = new Set<SessionView>();
 const viewResizeObservers = new WeakMap<SessionView, ResizeObserver>();
 let mountedView: SessionView | null = null;
 
@@ -1363,6 +1365,9 @@ function finalizeTurnsForEngineRestart(): void {
     // usually idle — sweep every view, not only the ones with a live turn (an idle view's Tasks
     // chip would otherwise spin forever: the new engine will never send that task_status).
     resolveStaleTaskStatuses(view);
+    // A send that is still being placed belongs to a turn the engine has not seen yet; the fresh
+    // engine is exactly the one it will be delivered to.
+    if (sendingViews.has(view)) continue;
     if (view.turnClock || view.streaming || view.status === 'running') finalizeInterruptedTurn(view);
   }
   renderSessionItems();
@@ -3190,7 +3195,7 @@ function renderComposerControls(): void {
   composerControlsEl.append(statusChip);
 }
 
-async function connect(workspace: string): Promise<void> {
+async function connect(workspace: string, keepDraftView: SessionView | null = null): Promise<void> {
   state.workspace = workspace;
   state.capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
   state.workspaceTrust = await window.coreai.workspaceTrust(workspace).catch(() => null);
@@ -3210,8 +3215,17 @@ async function connect(workspace: string): Promise<void> {
   state.sessionCursor = null;
   state.hasMoreSessions = false;
   clearPendingAttachments();
-  disposeAllSessionViews();
-  surfaces.resetDraft();
+  if (keepDraftView) {
+    // A first message is already on screen in the blank window while the default workspace is
+    // being materialized; keep that view (and its surface) alive across the rebuild.
+    for (const view of [...views.values()]) {
+      if (view !== keepDraftView) disposeSessionView(view);
+    }
+    mountedView = null;
+  } else {
+    disposeAllSessionViews();
+    surfaces.resetDraft();
+  }
   sessionStatus.clear();
   chatView = null;
   sessionStackEl = null;
@@ -3277,10 +3291,10 @@ async function enterDefaultMode(): Promise<void> {
 }
 
 /** The dated default workspace is created here — on first use: a first message, or opening a panel. */
-async function materializeDefaultWorkspace(): Promise<void> {
+async function materializeDefaultWorkspace(keepDraftView: SessionView | null = null): Promise<void> {
   const workspace = await window.coreai.defaultWorkspace();
   state.defaultExists = true;
-  await connect(workspace);
+  await connect(workspace, keepDraftView);
 }
 
 // ---------- sessions ----------
@@ -3379,16 +3393,32 @@ async function startNewConversation(): Promise<void> {
   composerInput?.focus();
 }
 
-/** The first message of a blank window creates the session (and, in `default`, the workspace). */
-async function startNewSession(firstMessage: string): Promise<boolean> {
+let draftSessionCreation: Promise<string | null> | null = null;
+
+/**
+ * The first message of a blank window creates the session (and, in `default`, the workspace).
+ * Concurrent callers (a pasted attachment and a send, or a double submit) share one creation.
+ */
+function startNewSession(firstMessage: string): Promise<string | null> {
+  if (!draftSessionCreation) {
+    draftSessionCreation = createNewSession(firstMessage).finally(() => {
+      draftSessionCreation = null;
+    });
+  }
+  return draftSessionCreation;
+}
+
+async function createNewSession(firstMessage: string): Promise<string | null> {
   const preservedPending = state.pendingBinding;
+  const draftView = findSessionView(null);
   if (!state.workspace) {
-    await materializeDefaultWorkspace();
-    if (!state.workspace) return false;
+    await materializeDefaultWorkspace(draftView);
+    if (!state.workspace) return null;
     if (preservedPending && !state.pendingBinding) state.pendingBinding = preservedPending;
   }
+  const workspace = state.workspace;
   const created = await call('session/create', {});
-  if (!created) return false;
+  if (!created || state.workspace !== workspace) return null;
   const createdId = created.sessionId as string;
   // Unconditionally pin this session's initial (connectionId, model) to the sidecar (R2)
   // so future global default changes never silently rewrite this conversation's route.
@@ -3409,6 +3439,7 @@ async function startNewSession(firstMessage: string): Promise<boolean> {
       model: initialBinding.model,
       scope: 'session',
     });
+    if (state.workspace !== workspace) return null;
     if (applied) {
       state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? initialBinding.connectionId;
       state.currentModel = String(applied.model ?? initialBinding.model);
@@ -3418,36 +3449,56 @@ async function startNewSession(firstMessage: string): Promise<boolean> {
   // Remember it until an engine listing carries it: refreshes triggered before its first save
   // point (another session starting, any turn ending) rebuild the list from disk alone.
   state.pendingSessionIds.add(createdId);
-  await refreshSessionList();
   // A failed or stale listing leaves no engine row at all — show the fresh session locally.
   if (!state.sessions.some((session) => session.sessionId === createdId)) {
     state.sessions = [{ sessionId: createdId, title: firstMessage }, ...state.sessions];
   }
-  state.sessionId = createdId;
-  state.sessionTitle = state.sessions.find((session) => session.sessionId === createdId)?.title ?? firstMessage;
+  const stillOnDraft = state.sessionId == null;
+  let view: SessionView;
+  if (draftView && findSessionView(null) === draftView) {
+    // Reuse the blank window's mounted view so the optimistic message and turn bubble stay in place.
+    views.delete(viewKey(null));
+    draftView.sessionId = createdId;
+    draftView.historyLoaded = true;
+    views.set(createdId, draftView);
+    view = draftView;
+  } else {
+    view = ensureSessionView(createdId);
+    view.historyLoaded = true;
+  }
+  if (stillOnDraft) {
+    // The blank window becomes this session: its draft text, dock and artifact selection move over.
+    if (composerInput) surfaces.get(null).draft = composerInput.value;
+    surfaces.adopt(createdId);
+    state.sessionId = createdId;
+    state.sessionTitle = state.sessions.find((session) => session.sessionId === createdId)?.title ?? firstMessage;
+  }
   if (state.notifyPending && state.workspace) {
     state.notifyPending = false;
     const key = notifySessionKey(state.workspace, createdId);
     state.notifySessions[key] = true;
-    const applied = await window.coreai
+    void window.coreai
       .notificationsSessionSet(state.workspace, createdId, true)
-      .catch(() => false);
-    if (!applied) {
-      delete state.notifySessions[key];
-      toast('Could not save the notification switch', 'error');
-      renderComposerControls();
-    }
+      .catch(() => false)
+      .then((applied) => {
+        if (applied) return;
+        delete state.notifySessions[key];
+        toast('Could not save the notification switch', 'error');
+        renderComposerControls();
+      });
   }
-  const view = ensureSessionView(createdId);
-  view.historyLoaded = true;
-  // The blank window becomes this session: its draft text, dock and artifact selection move over.
-  // sendCurrent clears the text right after it reads the message; attaching a file keeps it.
-  if (composerInput) surfaces.get(null).draft = composerInput.value;
-  surfaces.adopt(createdId);
   renderSessionItems();
-  updateChatHeader();
-  showSessionView(view);
-  return true;
+  if (stillOnDraft) {
+    updateChatHeader();
+    showSessionView(view);
+  }
+  // Neither the sidebar listing nor the notification switch holds up the first send. The listing
+  // also runs after the send request is issued: the engine's dispatch thread would otherwise make
+  // the send queue behind a workspace-wide session scan.
+  window.setTimeout(() => {
+    if (state.workspace === workspace) void refreshSessionList();
+  }, 0);
+  return createdId;
 }
 
 /** A sidebar session action means "show the conversation" — a panel must give the chat view back. */
@@ -3955,14 +4006,16 @@ async function chooseAttachments(): Promise<void> {
   }
   const paths = (picked?.paths ?? []).filter((entry) => typeof entry === 'string' && entry.trim());
   if (!paths.length) return;
-  if (!state.sessionId) {
+  let targetSessionId = state.sessionId;
+  if (!targetSessionId) {
     // session/send only reads attachment paths inside the session's staging directory, so the
     // conversation must exist before the copy is made.
-    if (!(await startNewSession(baseNameOf(paths[0])))) return;
+    targetSessionId = await startNewSession(baseNameOf(paths[0]));
+    if (!targetSessionId) return;
   }
   let staged: StagedAttachmentResult | null = null;
   try {
-    staged = await window.coreai.stageAttachments(state.sessionId as string, paths);
+    staged = await window.coreai.stageAttachments(targetSessionId, paths);
   } catch (error) {
     toast(`Attach failed: ${cleanIpcError(error)}`, 'error');
     return;
@@ -3989,7 +4042,11 @@ async function handleComposerPaste(event: ClipboardEvent): Promise<void> {
   event.preventDefault();
   // Named once: the session title (first message) and the staged file must carry the same name.
   const names = files.map((file, index) => pastedImageName(file, index, files.length));
-  if (!state.sessionId && !(await startNewSession(names[0]))) return;
+  let targetSessionId = state.sessionId;
+  if (!targetSessionId) {
+    targetSessionId = await startNewSession(names[0]);
+    if (!targetSessionId) return;
+  }
   let entries: Array<{ name: string; data: ArrayBuffer }>;
   try {
     entries = await Promise.all(files.map(async (file, index) => ({ name: names[index], data: await file.arrayBuffer() })));
@@ -3999,7 +4056,7 @@ async function handleComposerPaste(event: ClipboardEvent): Promise<void> {
   }
   let staged: StagedAttachmentResult | null = null;
   try {
-    staged = await window.coreai.stageAttachmentBuffers(state.sessionId as string, entries);
+    staged = await window.coreai.stageAttachmentBuffers(targetSessionId, entries);
   } catch (error) {
     toast(`Paste failed: ${cleanIpcError(error)}`, 'error');
     return;
@@ -5874,15 +5931,19 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
     toast('No provider configured — open Settings → Model providers or sign in', 'error');
     return;
   }
-  if (!state.sessionId && !(await startNewSession(text.trim() || baseNameOf(attachments[0]?.path ?? '')))) return;
+  const creatingSession = state.sessionId == null;
+  if (creatingSession && draftSessionCreation) return;
   const view = ensureSessionView(state.sessionId);
+  sendingViews.add(view);
+  if (creatingSession) view.transcript.querySelector('.default-hint')?.remove();
   if (!override) {
     composerInput!.value = '';
     composerAutoGrow?.();
     surface.draft = '';
+    clearPendingAttachments();
   }
   const sentAt = Date.now();
-  addMessageBubble(view, 'user', text.trim(), attachments, sentAt);
+  const userBubble = addMessageBubble(view, 'user', text.trim(), attachments, sentAt);
   scrollTranscript(view, true);
   // A message typed while the turn runs steers it: seal the current assistant bubble and continue
   // in a new one below the user message, but keep the turn's original start time.
@@ -5902,16 +5963,48 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
   const parts: Array<{ type: string; text?: string; path?: string }> = [];
   if (text.trim()) parts.push({ type: 'text', text: text.trim() });
   for (const attachment of attachments) parts.push({ type: attachment.kind, path: attachment.path });
-  const sent = await call('session/send', { sessionId: state.sessionId, parts, turnId: `d-${crypto.randomUUID()}` });
-  if (!sent) {
+
+  const rollback = (): void => {
     discardEmptyTurnBubble(view);
     resetStreaming(view);
     stopTurnClock(view);
-    return;
+    userBubble.remove();
+    if (override || mountedView !== view || activeSessionView() !== view) return;
+    if (composerInput && !composerInput.value.trim() && text.trim()) {
+      composerInput.value = text;
+      composerAutoGrow?.();
+      surface.draft = text;
+    }
+    if (attachments.length) {
+      for (const attachment of attachments) {
+        if (!pendingAttachments.some((entry) => entry.path === attachment.path)) pendingAttachments.push(attachment);
+      }
+      renderComposerAttachments();
+    }
+  };
+
+  try {
+    let targetSessionId = state.sessionId;
+    if (creatingSession) {
+      targetSessionId = await startNewSession(text.trim() || baseNameOf(attachments[0]?.path ?? ''));
+    }
+    if (!targetSessionId) {
+      rollback();
+      return;
+    }
+    const sent = await call('session/send', { sessionId: targetSessionId, parts, turnId: `d-${crypto.randomUUID()}` });
+    if (!sent) {
+      rollback();
+      return;
+    }
+    // Sending hands the stage to the response: release focus so the composer flattens while reading.
+    if (!override) composerCollapse?.collapse();
+  } catch (error) {
+    rollback();
+    toast(`✗ send failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
+  } finally {
+    sendingViews.delete(view);
   }
-  // Sending hands the stage to the response: release focus so the composer flattens while reading.
-  if (!override) composerCollapse?.collapse();
-  clearPendingAttachments();
 }
 
 // ---------- live events ----------
