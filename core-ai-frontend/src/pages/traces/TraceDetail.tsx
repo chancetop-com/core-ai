@@ -15,6 +15,7 @@ export default function TraceDetail() {
   const navigate = useNavigate();
   const location = useLocation();
   const [state, setState] = useState<TraceDetailState>({ id: '', trace: null, spans: [] });
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!id) return;
@@ -34,7 +35,7 @@ export default function TraceDetail() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, reloadKey]);
 
   const loading = !!id && state.id !== id;
   const trace = loading ? null : state.trace;
@@ -53,6 +54,7 @@ export default function TraceDetail() {
       spans={state.spans}
       mode="page"
       onBack={() => (location.key === 'default' ? navigate('/traces') : navigate(-1))}
+      onStopped={() => setReloadKey(key => key + 1)}
     />
   );
 }

@@ -6,6 +6,7 @@ import TraceInspector from './TraceInspector';
 interface Props {
   traceId: string;
   onClose: () => void;
+  onStopped?: () => void;
 }
 
 interface PanelState {
@@ -14,8 +15,9 @@ interface PanelState {
   spans: Span[];
 }
 
-export default function TraceDetailPanel({ traceId, onClose }: Props) {
+export default function TraceDetailPanel({ traceId, onClose, onStopped }: Props) {
   const [state, setState] = useState<PanelState>({ traceId: '', trace: null, spans: [] });
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -34,10 +36,14 @@ export default function TraceDetailPanel({ traceId, onClose }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [traceId]);
+  }, [traceId, reloadKey]);
 
   const loading = state.traceId !== traceId;
   const trace = loading ? null : state.trace;
+  const reload = () => {
+    setReloadKey(key => key + 1);
+    onStopped?.();
+  };
 
   return (
     <div className="flex flex-col border-l h-full w-[560px] shrink-0 min-h-0"
@@ -52,7 +58,7 @@ export default function TraceDetailPanel({ traceId, onClose }: Props) {
           Trace not found
         </div>
       )}
-      {!loading && trace && <TraceInspector trace={trace} spans={state.spans} mode="panel" onClose={onClose} />}
+      {!loading && trace && <TraceInspector trace={trace} spans={state.spans} mode="panel" onClose={onClose} onStopped={reload} />}
     </div>
   );
 }

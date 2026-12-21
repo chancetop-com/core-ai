@@ -2,9 +2,11 @@ package ai.core.server.run;
 
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentRunArtifact;
+import ai.core.server.domain.RunStatus;
 
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -12,6 +14,9 @@ import java.util.Optional;
  */
 public interface AgentRunStore {
     Optional<AgentRun> get(String id);
+
+    // id -> status for the existing runs among the given ids; missing ids are absent from the map
+    Map<String, RunStatus> findStatuses(List<String> ids);
 
     Optional<AgentRun> findByIdempotencyKey(String idempotencyKey);
 

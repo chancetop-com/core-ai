@@ -302,6 +302,9 @@ export interface Trace {
   sessionId: string;
   // true when the server derived the session id itself (the client sent none)
   sessionIdDerived?: boolean;
+  // server-side agent run behind this trace (api / scheduled / webhook / workflow / manual trigger)
+  agentRunId?: string;
+  agentRunStatus?: string;
   userId: string;
   account?: TraceAccount;
   status: 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'ERROR';
@@ -2746,6 +2749,9 @@ export const api = {
     },
     scopeUsers: async () =>
       (await request<{ users: TraceAccount[] }>('/api/traces/scope-users')).users,
+    // admin only: stops the agent run behind the trace
+    stop: (traceId: string) =>
+      request<void>(`/api/traces/${traceId}/stop`, { method: 'POST' }),
   },
   mediaJobs: {
     list: async (offset = 0, limit = 20, filters?: { mediaType?: string; costSource?: string; userId?: string }, signal?: AbortSignal) => {

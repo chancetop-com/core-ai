@@ -49,6 +49,7 @@ public class InProcessCommandHandler {
     private final ai.core.server.session.SessionNoticePrompt sessionNoticePrompt;
     private final AgentEventCommandHandler agentEventCommandHandler;
     private volatile Function<String, Boolean> asyncInvocationCancelHandler;
+    private volatile Function<String, Boolean> agentRunCancelHandler;
 
     public InProcessCommandHandler(SessionCommandDependencies sessionDependencies, CommandRpcDependencies rpcDependencies) {
         this.sessionManager = sessionDependencies.sessionManager();
@@ -70,6 +71,10 @@ public class InProcessCommandHandler {
 
     public void setAsyncInvocationCancelHandler(Function<String, Boolean> handler) {
         this.asyncInvocationCancelHandler = handler;
+    }
+
+    public void setAgentRunCancelHandler(Function<String, Boolean> handler) {
+        this.agentRunCancelHandler = handler;
     }
 
     public void setEventDeliveryStore(EventDeliveryStore eventDeliveryStore) {
@@ -95,7 +100,8 @@ public class InProcessCommandHandler {
                 eventPublisher.beginMessage(command.sessionId(), command.requestId());
             }
             if (command.sessionId() != null && command.type() != CommandType.CLOSE_SESSION
-                    && command.type() != CommandType.CANCEL_INVOCATION) {
+                    && command.type() != CommandType.CANCEL_INVOCATION
+                    && command.type() != CommandType.CANCEL_AGENT_RUN) {
                 sessionManager.touchActivity(command.sessionId());
             }
             switch (command.type()) {
@@ -116,6 +122,7 @@ public class InProcessCommandHandler {
                 case SANDBOX_TOOL_CALL -> respondOk(responder, command, sandboxHubCommands.call(command));
                 case SANDBOX_TOOL_POLL -> respondOk(responder, command, sandboxHubCommands.poll(command));
                 case CANCEL_INVOCATION -> handleCancelInvocation(command, responder);
+                case CANCEL_AGENT_RUN -> handleCancelAgentRun(command, responder);
                 default -> LOGGER.warn("unknown command type: {}", command.type());
             }
         } catch (Throwable t) {
@@ -378,6 +385,14 @@ public class InProcessCommandHandler {
         var invocationId = (String) payload.get("invocationId");
         var handler = asyncInvocationCancelHandler;
         boolean cancelled = handler != null && Boolean.TRUE.equals(handler.apply(invocationId));
+        respondOk(responder, command, JsonUtil.toJson(Map.of("cancelled", cancelled)));
+    }
+
+    private void handleCancelAgentRun(SessionCommand command, RpcResponder responder) {
+        var payload = JsonUtil.fromJson(Map.class, command.payload());
+        var runId = (String) payload.get("runId");
+        var handler = agentRunCancelHandler;
+        boolean cancelled = handler != null && Boolean.TRUE.equals(handler.apply(runId));
         respondOk(responder, command, JsonUtil.toJson(Map.of("cancelled", cancelled)));
     }
 

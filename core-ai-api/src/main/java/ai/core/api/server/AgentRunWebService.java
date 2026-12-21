@@ -43,6 +43,11 @@ public interface AgentRunWebService {
     @Path("/api/runs/:id/cancel")
     void cancel(@PathParam("id") String id);
 
+    // admin-only: stops the agent run behind a trace (api / scheduled / webhook / workflow / manual trigger)
+    @POST
+    @Path("/api/traces/:traceId/stop")
+    void stopByTrace(@PathParam("traceId") String traceId);
+
     @POST
     @Path("/api/llm/:id/call")
     LLMCallResponse llmCall(@PathParam("id") String id, LLMCallRequest request);

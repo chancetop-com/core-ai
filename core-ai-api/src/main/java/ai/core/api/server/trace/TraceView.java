@@ -49,6 +49,13 @@ public class TraceView {
     @Property(name = "sessionIdDerived")
     public Boolean sessionIdDerived;
 
+    // server-side agent run behind this trace; runStatus is null when the run record is gone
+    @Property(name = "agentRunId")
+    public String agentRunId;
+
+    @Property(name = "agentRunStatus")
+    public String agentRunStatus;
+
     @Property(name = "userId")
     public String userId;
 

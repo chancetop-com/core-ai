@@ -217,6 +217,16 @@ export function resolveTraceType(trace: Trace): string {
   return 'external';
 }
 
+const UNFINISHED_AGENT_RUN_STATUSES = new Set(['PENDING', 'RUNNING', 'PAUSED']);
+
+// A trace produced by a server-side agent run can be stopped while the run is still running; the caller
+// still has to be an admin. Chat / CLI / desktop traces have no AgentRun record behind them.
+export function isTraceStoppable(trace: Trace): boolean {
+  return trace.status === 'RUNNING'
+    && Boolean(trace.agentRunId)
+    && Boolean(trace.agentRunStatus && UNFINISHED_AGENT_RUN_STATUSES.has(trace.agentRunStatus));
+}
+
 export function resolveTraceSource(trace: Trace): string {
   if (trace.source) return trace.source;
   if (trace.metadata?.source) return trace.metadata.source;

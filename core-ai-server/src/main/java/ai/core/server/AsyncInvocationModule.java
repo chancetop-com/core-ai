@@ -15,6 +15,7 @@ import ai.core.server.async.kafka.KafkaIngressProcessor;
 import ai.core.server.async.kafka.KafkaIngressRunner;
 import ai.core.server.async.kafka.KafkaRuntimeSupervisor;
 import ai.core.server.messaging.InProcessCommandHandler;
+import ai.core.server.run.AgentRunCanceller;
 import ai.core.server.run.AgentRunService;
 import ai.core.server.web.AdminKafkaWebServiceImpl;
 import ai.core.server.web.AsyncInvocationWebServiceImpl;
@@ -41,6 +42,7 @@ public class AsyncInvocationModule extends Module {
 
         var service = bind(AsyncInvocationService.class);
         bean(InProcessCommandHandler.class).setAsyncInvocationCancelHandler(worker::cancelLocal);
+        bean(InProcessCommandHandler.class).setAgentRunCancelHandler(runId -> bean(AgentRunCanceller.class).cancelLocal(runId));
         bean(AgentRunService.class).setManagedRunCancelHandler(service::cancelManagedRunById);
 
         bind(KafkaConnectionTester.class);

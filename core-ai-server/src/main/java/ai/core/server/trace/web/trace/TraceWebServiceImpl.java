@@ -16,12 +16,15 @@ import ai.core.api.server.trace.TraceFacetView;
 import ai.core.api.server.trace.TraceStatusView;
 import ai.core.api.server.trace.TraceView;
 import ai.core.api.server.trace.TraceWebService;
+import ai.core.server.domain.RunStatus;
 import ai.core.server.gateway.GatewayProviderStore;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
+import ai.core.server.run.AgentRunStore;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
 import ai.core.server.trace.service.TraceAccessControl;
+import ai.core.server.trace.service.TraceAgentRunLink;
 import ai.core.server.trace.service.TraceListFilter;
 import ai.core.server.trace.service.TracePreviewExtractor;
 import ai.core.server.trace.service.TraceService;
@@ -40,6 +43,7 @@ import java.time.ZonedDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * @author stephen
@@ -96,6 +100,8 @@ public class TraceWebServiceImpl implements TraceWebService {
     UserStore userStore;
     @Inject
     GatewayProviderStore gatewayProviderStore;
+    @Inject
+    AgentRunStore agentRunStore;
     @Inject
     WebContext webContext;
 
@@ -200,7 +206,7 @@ public class TraceWebServiceImpl implements TraceWebService {
         var scope = callerScope();
         var trace = traceService.getWithPayload(traceId);
         if (!canRead(trace, scope)) throw new NotFoundException("trace not found");
-        var view = toTraceView(trace, new HashMap<>(), false);
+        var view = toTraceView(trace, new HashMap<>(), false, agentRunStatuses(List.of(trace)));
         view.providerName = providerName(view.providerId);
         return view;
     }
@@ -315,11 +321,18 @@ public class TraceWebServiceImpl implements TraceWebService {
 
     private List<TraceView> toTraceViews(List<Trace> traces) {
         var accountCache = new HashMap<String, TraceAccountView>();
-        return traces.stream().map(trace -> toTraceView(trace, accountCache, true)).toList();
+        var runStatuses = agentRunStatuses(traces);
+        return traces.stream().map(trace -> toTraceView(trace, accountCache, true, runStatuses)).toList();
+    }
+
+    private Map<String, RunStatus> agentRunStatuses(List<Trace> traces) {
+        var runIds = traces.stream().map(TraceAgentRunLink::runIdOf).filter(Objects::nonNull).distinct().toList();
+        return runIds.isEmpty() ? Map.of() : agentRunStore.findStatuses(runIds);
     }
 
     // summary views replace the full input/output payload with a short preview to keep list responses small
-    private TraceView toTraceView(Trace trace, Map<String, TraceAccountView> accountCache, boolean summary) {
+    private TraceView toTraceView(Trace trace, Map<String, TraceAccountView> accountCache, boolean summary,
+                                  Map<String, RunStatus> runStatuses) {
         var view = new TraceView();
         view.id = trace.id;
         view.traceId = trace.traceId;
@@ -333,6 +346,12 @@ public class TraceWebServiceImpl implements TraceWebService {
         view.agentId = trace.agentId;
         view.sessionId = trace.sessionId;
         view.sessionIdDerived = SessionIds.isDerived(trace.sessionId);
+        var agentRunId = TraceAgentRunLink.runIdOf(trace);
+        view.agentRunId = agentRunId;
+        if (agentRunId != null) {
+            var runStatus = runStatuses.get(agentRunId);
+            view.agentRunStatus = runStatus != null ? runStatus.name() : null;
+        }
         view.userId = trace.userId;
         view.status = trace.status != null ? TraceStatusView.valueOf(trace.status.name()) : null;
         view.errorMessage = trace.errorMessage;

@@ -164,6 +164,12 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
         return new SessionCommand(CommandType.CANCEL_INVOCATION, invocationId, null, payload, requestId);
     }
 
+    // sessionId carries the run id so the RPC is routed to the pod that owns the run
+    public static SessionCommand cancelAgentRun(String runId, String requestId) {
+        var payload = JsonUtil.toJson(Map.of("runId", runId));
+        return new SessionCommand(CommandType.CANCEL_AGENT_RUN, runId, null, payload, requestId);
+    }
+
     public Map<String, String> toStreamMap() {
         var map = new HashMap<String, String>();
         map.put("sessionId", sessionId);

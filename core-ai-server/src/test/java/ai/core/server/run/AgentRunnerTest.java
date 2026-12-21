@@ -411,6 +411,9 @@ class AgentRunnerTest {
         runner.skillService = mock(SkillService.class);
         runner.agentRunStore = mock(AgentRunStore.class);
         when(runner.agentRunStore.markRunningIfPending(any(), any())).thenReturn(Boolean.TRUE);
+        var canceller = new AgentRunCanceller();
+        canceller.agentRunStore = runner.agentRunStore;
+        runner.runCanceller = canceller;
         runner.artifactBinder = mock(ai.core.server.project.ProjectArtifactBinder.class);
         runner.sandboxService = mock(SandboxService.class);
         runner.builder = builder;

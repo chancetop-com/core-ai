@@ -29,6 +29,7 @@ import type { Span, Trace } from '../../api/client';
 import { api } from '../../api/client';
 import { usePermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
+import StopRunButton from './StopRunButton';
 import { sourceColors, typeColors } from './colors';
 import {
   buildSpanTree,
@@ -68,6 +69,7 @@ interface TraceInspectorProps {
   mode?: InspectorMode;
   onBack?: () => void;
   onClose?: () => void;
+  onStopped?: () => void;
   readOnly?: boolean;
   loadSpan?: (traceId: string, spanId: string) => Promise<Span>;
 }
@@ -88,7 +90,7 @@ const SPAN_ICONS: Record<string, ComponentType<{ size?: number; style?: CSSPrope
   GROUP: Users,
 };
 
-export default function TraceInspector({ trace, spans, mode = 'panel', onBack, onClose, readOnly = false, loadSpan = api.traces.span }: TraceInspectorProps) {
+export default function TraceInspector({ trace, spans, mode = 'panel', onBack, onClose, onStopped, readOnly = false, loadSpan = api.traces.span }: TraceInspectorProps) {
   const [tabState, setTabState] = useState<{ traceId: string; tab: TraceTab }>({ traceId: trace.traceId, tab: 'timeline' });
   const tab = tabState.traceId === trace.traceId ? tabState.tab : 'timeline';
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
@@ -140,7 +142,7 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
 
   const content = (
     <>
-      <TraceHeader trace={trace} spans={spans} mode={mode} onClose={onClose} readOnly={readOnly} />
+      <TraceHeader trace={trace} spans={spans} mode={mode} onClose={onClose} onStopped={onStopped} readOnly={readOnly} />
       <div className="flex border-b shrink-0" style={{ borderColor: 'var(--color-border)' }}>
         <TraceTabButton active={tab === 'timeline'} icon={<ListTree size={14} />} onClick={() => setTraceTab('timeline')}>
           Timeline
@@ -184,11 +186,12 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
   return <div className={containerClass}>{content}</div>;
 }
 
-function TraceHeader({ trace, spans, mode, onClose, readOnly }: {
+function TraceHeader({ trace, spans, mode, onClose, onStopped, readOnly }: {
   trace: Trace;
   spans: Span[];
   mode: InspectorMode;
   onClose?: () => void;
+  onStopped?: () => void;
   readOnly?: boolean;
 }) {
   const traceType = typeColors(resolveTraceType(trace));
@@ -256,6 +259,7 @@ function TraceHeader({ trace, spans, mode, onClose, readOnly }: {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {!readOnly && onStopped && <StopRunButton trace={trace} onStopped={onStopped} />}
           {!readOnly && trace.sessionId && (
             <a href={`/chat?sessionId=${encodeURIComponent(trace.sessionId)}`}
               className="px-2 py-1.5 rounded-md text-xs inline-flex items-center gap-1 cursor-pointer"

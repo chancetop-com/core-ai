@@ -64,7 +64,6 @@ public class AgentRunner {
             Executors.defaultThreadFactory(), new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService timeoutScheduler = Executors.newScheduledThreadPool(1);
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<>();
-    private final Map<String, Agent> runningAgents = new ConcurrentHashMap<>();
     /** Queue depth and refusals of this pod's pool; the live capacity comes from system settings. */
     public final RunQueueAdmission admission = new RunQueueAdmission(() -> executorService.getQueue().size());
     private RunChannelDelivery channelDelivery;
@@ -94,6 +93,8 @@ public class AgentRunner {
     RunAgentRegistry runAgents;
     @Inject
     SessionOwnershipRegistry ownershipRegistry;
+    @Inject
+    AgentRunCanceller runCanceller;
 
     void requireTrustedDefinitionSkills(AgentDefinition definition) {
         if (definition == null) return;
@@ -245,7 +246,7 @@ public class AgentRunner {
         ScheduledFuture<?> ownershipLease = null;
         try {
             agent = builder.buildAgent(runEntity, definition, sandbox, variables, attachments);
-            runningAgents.put(runEntity.id, agent);
+            runCanceller.register(runEntity.id, agent);
             if (isCancelled(runEntity.id)) {
                 LOGGER.info("run cancelled before the agent started, runId={}", runEntity.id);
                 return;
@@ -266,7 +267,7 @@ public class AgentRunner {
                 builder.updateRunStatus(runEntity, RunStatus.FAILED, null, AgentRunErrors.message(e), AgentRunErrors.stackTrace(e), agent);
             }
         } finally {
-            runningAgents.remove(runEntity.id);
+            runCanceller.unregister(runEntity.id);
             if (ownershipLease != null) ownershipLease.cancel(false);
             if (agent != null) {
                 runAgents.unregister(runEntity.id);
@@ -281,8 +282,8 @@ public class AgentRunner {
      * call, wherever it arrives, is routed here.
      */
     private ScheduledFuture<?> publishRunAgent(String runId, Agent agent, Sandbox sandbox) {
-        if (sandbox == null) return null;
-        runAgents.register(runId, agent);
+        // ownership is also the cancel routing key, so it is claimed even when there is no sandbox to serve
+        if (sandbox != null) runAgents.register(runId, agent);
         if (ownershipRegistry == null) return null;
         if (!ownershipRegistry.claimOrRenew(runId)) {
             LOGGER.warn("failed to claim run ownership, sandbox hub calls for it may fail, runId={}", runId);
@@ -343,9 +344,7 @@ public class AgentRunner {
     }
 
     public void cancel(String runId) {
-        if (!transitions().cancelInTransaction(runId, ZonedDateTime.now())) return;
-        var agent = runningAgents.get(runId);
-        if (agent != null) agent.cancel(CancelReason.USER_CANCELLED);
+        runCanceller.cancel(runId);
     }
 
     private boolean isCancelled(String runId) {

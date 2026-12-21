@@ -12,7 +12,9 @@ import core.framework.inject.Inject;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -60,6 +62,17 @@ public class PgAgentRunStore implements AgentRunStore {
     public Optional<AgentRun> get(String id) {
         return database.selectOne(SELECT + " WHERE id = ?", PgAgentRunRow.class, id)
             .map(PgAgentRunStore::toRun);
+    }
+
+    @Override
+    public Map<String, RunStatus> findStatuses(List<String> ids) {
+        if (ids == null || ids.isEmpty()) return Map.of();
+        var sql = "SELECT id, status FROM " + TABLE + " WHERE id IN (" + placeholders(ids.size()) + ")";
+        var statuses = new HashMap<String, RunStatus>();
+        for (var row : database.select(sql, PgAgentRunStatusRow.class, ids.toArray())) {
+            if (row.status != null) statuses.put(row.id, RunStatus.valueOf(row.status));
+        }
+        return statuses;
     }
 
     @Override

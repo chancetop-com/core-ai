@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import type { Trace } from '../../api/client';
 import {
   extractAssistantContent,
   extractMessages,
   extractTracePreview,
   isReplayableRequest,
+  isTraceStoppable,
   isTruncatedPayload,
 } from './traceViewModel';
 
@@ -228,5 +230,44 @@ describe('trace span payload extraction', () => {
     expect(isTruncatedPayload(JSON.stringify({ messages: [] }))).toBe(false);
     expect(isTruncatedPayload('not json')).toBe(false);
     expect(isTruncatedPayload(null)).toBe(false);
+  });
+});
+
+describe('isTraceStoppable', () => {
+  const trace = (patch: Partial<Trace>): Trace => ({
+    id: 'trace-1',
+    traceId: 'trace-1',
+    name: 'Issue Solver',
+    type: 'agent',
+    source: 'api',
+    sessionId: 'run:run-1',
+    userId: 'owner',
+    status: 'RUNNING',
+    metadata: {},
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    durationMs: 0,
+    startedAt: '2026-12-21T10:09:33Z',
+    completedAt: '',
+    createdAt: '2026-12-21T10:09:33Z',
+    ...patch,
+  });
+
+  it('is true for a running trace whose agent run is unfinished', () => {
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: 'RUNNING' }))).toBe(true);
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: 'PENDING' }))).toBe(true);
+  });
+
+  it('is false once the trace or its agent run finished', () => {
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: 'RUNNING', status: 'CANCELLED' }))).toBe(false);
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: 'CANCELLED' }))).toBe(false);
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: 'TIMEOUT' }))).toBe(false);
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: 'COMPLETED' }))).toBe(false);
+  });
+
+  it('is false for traces with no server-side agent run behind them', () => {
+    expect(isTraceStoppable(trace({ agentRunId: undefined, agentRunStatus: undefined }))).toBe(false);
+    expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: undefined }))).toBe(false);
   });
 });
