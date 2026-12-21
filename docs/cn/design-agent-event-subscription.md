@@ -1413,7 +1413,7 @@ v0.2 里下面几处仍是 `agent.run` 硬编码；因为还没有任何实现�
 关键点：
 
 - **执行路径上没有同步分支可走**：dispatch 工具的实现就是「建 run + 绑订阅 + 返回 runId」，不存在「模型忘了用 async 就退化成阻塞」的路径。**咨询路径上没有异步分支**：它就是原来的同步工具，永远当回合返回答案。所以不存在「不使用 async 就会出问题」——async 不是某个工具的选项，而是另一个工具的全部语义。
-- **模型的选择变成「调哪个工具」**：两个工具的名字与描述明确区分（「ask <agent> a question; waits for the answer」vs「dispatch a long-running job to <agent>; returns immediately; you will be notified when it completes」），不再是一个 `mode` 参数。选错工具是普通的工具选择错误，由描述与定义里的 prompt/skill 规则约束，不会因漏传参数而坏。
+- **模型的选择变成「调哪个工具」**：两个工具的名字与描述明确区分（「ask `<agent>` a question; waits for the answer」vs「dispatch a long-running job to `<agent>`; returns immediately; you will be notified when it completes」），不再是一个 `mode` 参数。选错工具是普通的工具选择错误，由描述与定义里的 prompt/skill 规则约束，不会因漏传参数而坏。
 - **订阅模板不在模型手里**：`onEnded`（outcomes 默认全终态、instruction、TTL、subscriber = 发起会话）来自定义 / L2 配置（D26）；模型不写订阅、不选 outcome、不指定唤醒谁。
 - **如果连「选工具」也不想依赖模型**（可选的更强形态）：dispatch 由 L2 / 服务规则直接调用同一个平台原语（`DetachedAgentInvocationService.launch`，或经 `invoke_agent_async` 薄封装），subscriber 取指定会话；模型完全不参与派单，只做咨询与结果解读。这符合 Specialist 设计里「何时唤起谁、能不能发是服务规则不是 agent 决定」。P0 不强制二选一：原语只有一个，工具面按需接。
 
@@ -1477,7 +1477,7 @@ v0.2 里下面几处仍是 `agent.run` 硬编码；因为还没有任何实现�
 
 - 新增一个兄弟字段（提案名）`subAgentDispatch`（或在定义 UI 里对每个挂载的「派单」开关），每项：
   `{ subAgentId（必须在 subAgentIds 里）, toolName（可选，默认 "dispatch_" + subagent 名）, outcomes（可选，空 = 全部终态）, instruction（必填，≤4000 字符，命中后注入订阅方的固定指令）, ttlSeconds（可选，默认 86400，受 §5.6.2 范围与事件保留期约束） }`。
-- 平台为该挂载生成 dispatch 工具：名字 = `toolName`，描述固定语义（「dispatch a long-running job to <agent>; returns immediately; you will be notified when it completes」），参数只有 `query`；处理器在调用会话的上下文里调 `DetachedAgentInvocationService.launch`，按该项模板绑定 `agent.run:<runId>` 订阅并返回 `ASYNC_LAUNCHED(runId)`。
+- 平台为该挂载生成 dispatch 工具：名字 = `toolName`，描述固定语义（「dispatch a long-running job to `<agent>`; returns immediately; you will be notified when it completes」），参数只有 `query`；处理器在调用会话的上下文里调 `DetachedAgentInvocationService.launch`，按该项模板绑定 `agent.run:<runId>` 订阅并返回 `ASYNC_LAUNCHED(runId)`。
 - 发布校验：`subAgentId` 必须存在于 `subAgentIds` 且对应 agent 可用（同 `requireUsablePublishedSubAgent`）；`instruction` 非空；`toolName` 不与已有工具冲突（缺省名冲突时拒绝发布）。
 - 为什么不复用 `subAgentIds` 改成对象列表：现有发布记录与定义都是 `List<String>`，改成对象需要数据迁移且破坏旧记录；新增兄弟字段是纯增量，旧定义无需改动。若后续愿意迁移，可再合并为挂载对象 `{id, dispatch?, onEnded?}`（记为 Q20 的可选升级，不阻塞）。
 - 模板归属：模型直调 dispatch 工具时，模板必须来自定义侧（模型不写订阅，D26）；若派单由 L2/服务规则直接调 `DetachedAgentInvocationService.launch`，模板可由 L2 传入（例如按 campaign 动态生成 instruction），此时定义里不必声明该挂载可派单。
