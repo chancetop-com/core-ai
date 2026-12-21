@@ -134,6 +134,11 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
   const containerClass = mode === 'page'
     ? 'p-6 h-full overflow-auto'
     : 'h-full min-h-0 flex flex-col';
+  // In page mode the outer container scrolls, so the tab body must not become a nested
+  // scroll container: position: sticky resolves against the nearest scrolling ancestor.
+  const bodyClass = mode === 'page'
+    ? 'flex-1 min-h-0'
+    : 'flex-1 min-h-0 overflow-auto';
   const setTraceTab = (nextTab: TraceTab) => {
     setTabState({ traceId: trace.traceId, tab: nextTab });
   };
@@ -153,7 +158,7 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
         </TraceTabButton>
       </div>
       {spanError && <p role="status" className="px-4 py-2 text-xs" style={{ color: 'var(--color-warning)' }}>{spanError}</p>}
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className={bodyClass}>
         {tab === 'timeline' && (
           <TimelineTab trace={trace} spans={spans} selectedSpan={selectedSpan} onSelectSpan={span => setSelectedSpanId(span.spanId)} mode={mode} loading={loadingSpanKey === selectedSpanKey} readOnly={readOnly} />
         )}
@@ -173,7 +178,7 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
             <ArrowLeft size={16} /> Back to traces
           </button>
         )}
-        <div className="rounded-lg border overflow-hidden min-h-[640px] flex flex-col"
+        <div className="rounded-lg border min-h-[640px] flex flex-col"
           style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
           {content}
         </div>
@@ -346,6 +351,11 @@ function TimelineTab({ trace, spans, selectedSpan, onSelectSpan, mode, loading, 
   const layoutClass = mode === 'page'
     ? 'grid gap-4 p-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]'
     : 'p-3 space-y-3';
+  // Pin the span detail panel to the top of the page scroll container so it stays visible
+  // while the left span timeline scrolls; self-start keeps the grid item from stretching.
+  const inspectorClass = mode === 'page'
+    ? 'min-w-0 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100vh-2rem)] lg:overflow-auto'
+    : 'min-w-0';
 
   const parentSpan = selectedSpan?.parentSpanId
     ? spans.find(item => item.spanId === selectedSpan.parentSpanId)
@@ -354,7 +364,11 @@ function TimelineTab({ trace, spans, selectedSpan, onSelectSpan, mode, loading, 
   return (
     <div className={layoutClass}>
       <SpanTimeline trace={trace} spans={spans} selectedSpanId={selectedSpan?.spanId} onSelectSpan={onSelectSpan} />
-      {selectedSpan && <SpanInspector span={selectedSpan} parentSpan={parentSpan} loading={loading} readOnly={readOnly} />}
+      {selectedSpan && (
+        <div className={inspectorClass}>
+          <SpanInspector span={selectedSpan} parentSpan={parentSpan} loading={loading} readOnly={readOnly} />
+        </div>
+      )}
     </div>
   );
 }
