@@ -194,6 +194,7 @@ public class PersonalAssistantService {
         config.tools = usableTools(config.tools);
         config.skillIds = usableSkillIds(config.skillIds);
         config.subAgentIds = usableSubAgentIds(config.subAgentIds);
+        config.subAgentDispatchIds = IdLists.cleanSubsetOrNull(config.subAgentDispatchIds, config.subAgentIds);
         return config;
     }
 
@@ -219,6 +220,7 @@ public class PersonalAssistantService {
         fork.tools = config.tools;
         fork.skillIds = IdLists.cleanOrNull(config.skillIds);
         fork.subAgentIds = IdLists.cleanOrNull(config.subAgentIds);
+        fork.subAgentDispatchIds = IdLists.cleanSubsetOrNull(config.subAgentDispatchIds, fork.subAgentIds);
         fork.inputTemplate = config.inputTemplate;
         fork.variables = config.variables;
         fork.responseSchema = config.responseSchema;

@@ -20,9 +20,12 @@ import core.framework.web.exception.BadRequestException;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Exports an agent definition to a portable envelope and imports one back. Environment-bound references
@@ -95,6 +98,7 @@ public class AgentPortService {
         response.tools = AgentViewHelper.toToolRefViews(definition.tools);
         response.skills = skillRefs(definition.skillIds);
         response.subagents = subAgentRefs(definition.subAgentIds);
+        response.subAgentDispatchIds = IdLists.cleanSubsetOrNull(definition.subAgentDispatchIds, definition.subAgentIds);
         response.inputTemplate = definition.inputTemplate;
         response.variables = definition.variables;
         response.responseSchema = definition.responseSchema;
@@ -107,9 +111,11 @@ public class AgentPortService {
         ExportAgentResponse envelope = parseEnvelope(content);
         List<AgentUnresolvedReference> unresolved = new ArrayList<>();
         List<String> skillIds = resolveSkillIds(envelope, unresolved);
-        List<String> subAgentIds = resolveSubAgentIds(envelope, userId, unresolved);
+        var resolvedSubAgents = resolveSubAgentsWithMapping(envelope, userId, unresolved);
+        List<String> subAgentIds = resolvedSubAgents.ids();
+        List<String> subAgentDispatchIds = resolveSubAgentDispatchIds(envelope, resolvedSubAgents.idMap(), subAgentIds);
         AgentImportConfigView config = toConfig(envelope,
-            !Strings.isBlank(name) ? name.trim() : envelope.name, skillIds, subAgentIds);
+            !Strings.isBlank(name) ? name.trim() : envelope.name, skillIds, subAgentIds, subAgentDispatchIds);
 
         var response = new ImportAgentResponse();
         response.config = config;
@@ -194,19 +200,13 @@ public class AgentPortService {
         return skillService.findByQualifiedNameOrNull(ref.qualifiedName);
     }
 
-    private List<String> resolveSubAgentIds(ExportAgentResponse envelope, String userId,
-                                            List<AgentUnresolvedReference> unresolved) {
+    private ResolvedSubAgents resolveSubAgentsWithMapping(ExportAgentResponse envelope, String userId,
+                                                          List<AgentUnresolvedReference> unresolved) {
         var ids = new LinkedHashSet<String>();
+        var idMap = new LinkedHashMap<String, String>();
         if (envelope.subagents != null) {
             for (AgentSubAgentRefView ref : envelope.subagents) {
-                AgentDefinition agent = resolveSubAgent(ref, userId);
-                if (agent != null) {
-                    ids.add(agent.id);
-                } else {
-                    unresolved.add(new AgentUnresolvedReference("SUBAGENT", ref.id,
-                        !Strings.isBlank(ref.name) ? ref.name : ref.id,
-                        "sub-agent is unavailable in this environment"));
-                }
+                resolveAndRecordSubAgentRef(ref, userId, ids, idMap, unresolved);
             }
         }
         if (envelope.subAgentIds != null) {
@@ -215,12 +215,36 @@ public class AgentPortService {
                 AgentDefinition agent = agentDefinitionStore.get(id).orElse(null);
                 if (canReference(agent, userId)) {
                     ids.add(id);
+                    idMap.put(id, id);
                 } else {
                     unresolved.add(new AgentUnresolvedReference("SUBAGENT", id, id, "sub-agent is unavailable in this environment"));
                 }
             }
         }
-        return new ArrayList<>(ids);
+        return new ResolvedSubAgents(new ArrayList<>(ids), idMap);
+    }
+
+    private void resolveAndRecordSubAgentRef(AgentSubAgentRefView ref, String userId, Set<String> ids,
+                                             Map<String, String> idMap, List<AgentUnresolvedReference> unresolved) {
+        AgentDefinition agent = resolveSubAgent(ref, userId);
+        if (agent == null) {
+            unresolved.add(new AgentUnresolvedReference("SUBAGENT", ref.id,
+                !Strings.isBlank(ref.name) ? ref.name : ref.id,
+                "sub-agent is unavailable in this environment"));
+            return;
+        }
+        ids.add(agent.id);
+        if (ref.id != null) idMap.put(ref.id, agent.id);
+    }
+
+    private List<String> resolveSubAgentDispatchIds(ExportAgentResponse envelope, Map<String, String> idMap,
+                                                    List<String> resolvedSubAgentIds) {
+        if (envelope.subAgentDispatchIds == null || envelope.subAgentDispatchIds.isEmpty()) return List.of();
+        var mapped = new ArrayList<String>();
+        for (var id : IdLists.clean(envelope.subAgentDispatchIds)) {
+            mapped.add(idMap.getOrDefault(id, id));
+        }
+        return IdLists.cleanSubset(mapped, resolvedSubAgentIds);
     }
 
     private AgentDefinition resolveSubAgent(AgentSubAgentRefView ref, String userId) {
@@ -253,7 +277,7 @@ public class AgentPortService {
     }
 
     private AgentImportConfigView toConfig(ExportAgentResponse envelope, String name, List<String> skillIds,
-                                           List<String> subAgentIds) {
+                                           List<String> subAgentIds, List<String> subAgentDispatchIds) {
         var config = new AgentImportConfigView();
         config.name = name;
         config.description = envelope.description;
@@ -270,6 +294,7 @@ public class AgentPortService {
         config.tools = envelope.tools;
         config.skillIds = skillIds.isEmpty() ? null : skillIds;
         config.subAgentIds = subAgentIds.isEmpty() ? null : subAgentIds;
+        config.subAgentDispatchIds = subAgentDispatchIds.isEmpty() ? null : subAgentDispatchIds;
         config.inputTemplate = envelope.inputTemplate;
         config.variables = envelope.variables;
         config.responseSchema = envelope.responseSchema;
@@ -304,6 +329,7 @@ public class AgentPortService {
         request.tools = config.tools;
         request.skillIds = config.skillIds;
         request.subAgentIds = config.subAgentIds;
+        request.subAgentDispatchIds = config.subAgentDispatchIds;
         request.inputTemplate = config.inputTemplate;
         request.variables = config.variables;
         request.responseSchema = config.responseSchema;
@@ -313,5 +339,8 @@ public class AgentPortService {
     }
 
     public record AgentUnresolvedReference(String refType, String refId, String refName, String message) {
+    }
+
+    private record ResolvedSubAgents(List<String> ids, Map<String, String> idMap) {
     }
 }

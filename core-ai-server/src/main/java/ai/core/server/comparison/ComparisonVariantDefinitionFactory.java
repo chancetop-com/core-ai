@@ -83,6 +83,7 @@ public final class ComparisonVariantDefinitionFactory {
         definition.tools = config.tools;
         definition.skillIds = config.skillIds;
         definition.subAgentIds = config.subAgentIds;
+        definition.subAgentDispatchIds = config.subAgentDispatchIds;
         definition.inputTemplate = config.inputTemplate;
         definition.variables = config.variables;
         definition.responseSchema = config.responseSchema;

@@ -13,9 +13,17 @@ import java.util.Optional;
 public interface AgentRunStore {
     Optional<AgentRun> get(String id);
 
+    Optional<AgentRun> findByIdempotencyKey(String idempotencyKey);
+
     void insert(AgentRun run);
 
+    boolean insertIfIdempotencyAbsent(AgentRun run);
+
     void replace(AgentRun run);
+
+    boolean rejectIfPending(AgentRun run);
+
+    boolean deleteIfPending(String id);
 
     List<AgentRun> find(AgentRunQuery query);
 

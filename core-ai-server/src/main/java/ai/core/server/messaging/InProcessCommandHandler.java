@@ -1,5 +1,6 @@
 package ai.core.server.messaging;
 
+import ai.core.event.EventDeliveryStore;
 import ai.core.api.a2a.Message;
 import ai.core.api.server.session.ApprovalDecision;
 import ai.core.api.server.session.IdName;
@@ -46,6 +47,7 @@ public class InProcessCommandHandler {
     private final ai.core.server.asynctask.AsyncToolTaskService asyncToolTaskService;
     private final SandboxHubCommands sandboxHubCommands;
     private final ai.core.server.session.SessionNoticePrompt sessionNoticePrompt;
+    private final AgentEventCommandHandler agentEventCommandHandler;
     private volatile Function<String, Boolean> asyncInvocationCancelHandler;
 
     public InProcessCommandHandler(SessionCommandDependencies sessionDependencies, CommandRpcDependencies rpcDependencies) {
@@ -63,10 +65,15 @@ public class InProcessCommandHandler {
         this.toolRegistryService = rpcDependencies.toolRegistryService();
         this.asyncToolTaskService = sessionDependencies.asyncToolTaskService();
         this.sandboxHubCommands = new SandboxHubCommands(rpcDependencies.sandboxHubService());
+        this.agentEventCommandHandler = new AgentEventCommandHandler(this.sessionManager, this.chatMessageService, this.ownershipRegistry);
     }
 
     public void setAsyncInvocationCancelHandler(Function<String, Boolean> handler) {
         this.asyncInvocationCancelHandler = handler;
+    }
+
+    public void setEventDeliveryStore(EventDeliveryStore eventDeliveryStore) {
+        this.agentEventCommandHandler.setEventDeliveryStore(eventDeliveryStore);
     }
 
     /**
@@ -78,6 +85,11 @@ public class InProcessCommandHandler {
 
     private void handle(SessionCommand command, RpcResponder responder) {
         LOGGER.info("processing command: type={}, sessionId={}", command.type(), command.sessionId());
+        if (command.type() == CommandType.AGENT_EVENT_TRIGGER) {
+            if (command.sessionId() != null) sessionManager.touchActivity(command.sessionId());
+            agentEventCommandHandler.handle(command);
+            return;
+        }
         try {
             if (command.type() == CommandType.SEND_MESSAGE && command.requestId() != null) {
                 eventPublisher.beginMessage(command.sessionId(), command.requestId());

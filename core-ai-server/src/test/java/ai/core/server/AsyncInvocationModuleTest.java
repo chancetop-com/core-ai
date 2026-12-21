@@ -13,6 +13,7 @@ import ai.core.server.async.kafka.KafkaRuntimeSupervisor;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.user.UserStore;
 import ai.core.server.file.FileService;
 import ai.core.server.gateway.GatewaySecretProtector;
@@ -59,6 +60,7 @@ class AsyncInvocationModuleTest {
             context.bind(AsyncInboxStore.class, null, mock(AsyncInboxStore.class));
             context.bind(AsyncTransactionRunner.class, null, mock(AsyncTransactionRunner.class));
             context.bind(AgentRunStore.class, null, mock(AgentRunStore.class));
+            context.bind(AgentRunLifecycleTransitions.class, null, mock(AgentRunLifecycleTransitions.class));
             context.bind(AgentDefinitionStore.class, null, mock(AgentDefinitionStore.class));
             context.bind(UserStore.class, null, mock(UserStore.class));
             context.bind(PermissionService.class, null, mock(PermissionService.class));

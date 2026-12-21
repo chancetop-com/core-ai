@@ -6,6 +6,7 @@ import ai.core.server.run.AgentRunStore;
 
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.trace.TraceQuery;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.TraceUpdate;
@@ -39,6 +40,8 @@ public class StaleRunCleanupService {
     TraceStore traceStore;
     @Inject
     AgentRunStore agentRunStore;
+    @Inject
+    AgentRunLifecycleTransitions lifecycleTransitions;
 
     public void cleanup() {
         var cutoff = ZonedDateTime.now().minus(STALE_AFTER);
@@ -118,15 +121,19 @@ public class StaleRunCleanupService {
 
     private void reconcile(AgentRun run, Trace trace) {
         var completed = trace.status == TraceStatus.COMPLETED;
-        agentRunStore.reconcileIfUnfinished(run.id, completed, trace.output, trace.errorMessage,
+        transitions().reconciledInTransaction(run.id, completed, trace.output, trace.errorMessage,
             trace.completedAt != null ? trace.completedAt : ZonedDateTime.now());
         LOGGER.info("reconciled run from its trace, runId={}, traceId={}, traceStatus={}", run.id, trace.traceId, trace.status);
     }
 
     private void fail(AgentRun run, Trace trace) {
-        agentRunStore.failIfUnfinished(run.id, INTERRUPTED, ZonedDateTime.now());
+        transitions().failInterruptedInTransaction(run.id, INTERRUPTED, ZonedDateTime.now());
         LOGGER.info("failed interrupted run, runId={}, traceId={}, lastTraceActivity={}",
             run.id, run.traceId, trace != null ? trace.updatedAt : null);
+    }
+
+    private AgentRunLifecycleTransitions transitions() {
+        return lifecycleTransitions != null ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
     }
 
     private boolean isTerminal(TraceStatus status) {

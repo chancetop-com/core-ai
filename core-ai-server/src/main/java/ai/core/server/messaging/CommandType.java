@@ -6,6 +6,7 @@ package ai.core.server.messaging;
 public enum CommandType {
     SEND_MESSAGE,
     TASK_NOTIFICATION,
+    AGENT_EVENT_TRIGGER,
     APPROVE_TOOL,
     CANCEL_TURN,
     CLOSE_SESSION,

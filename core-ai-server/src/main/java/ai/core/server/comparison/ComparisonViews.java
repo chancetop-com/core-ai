@@ -38,6 +38,7 @@ public final class ComparisonViews {
         view.tools = toToolRefViews(config.tools);
         view.skillIds = IdLists.cleanOrNull(config.skillIds);
         view.subAgentIds = IdLists.cleanOrNull(config.subAgentIds);
+        view.subAgentDispatchIds = IdLists.cleanSubsetOrNull(config.subAgentDispatchIds, view.subAgentIds);
         view.inputTemplate = config.inputTemplate;
         view.variables = config.variables;
         view.responseSchema = config.responseSchema;
@@ -64,6 +65,11 @@ public final class ComparisonViews {
         if (patch.tools != null) config.tools = toToolRefs(patch.tools);
         if (patch.skillIds != null) config.skillIds = IdLists.cleanOrNull(patch.skillIds);
         if (patch.subAgentIds != null) config.subAgentIds = IdLists.cleanOrNull(patch.subAgentIds);
+        if (patch.subAgentDispatchIds != null) {
+            config.subAgentDispatchIds = IdLists.cleanSubsetOrNull(patch.subAgentDispatchIds, config.subAgentIds);
+        } else if (patch.subAgentIds != null && config.subAgentDispatchIds != null) {
+            config.subAgentDispatchIds = IdLists.cleanSubsetOrNull(config.subAgentDispatchIds, config.subAgentIds);
+        }
         if (patch.inputTemplate != null) config.inputTemplate = patch.inputTemplate;
         if (patch.variables != null) config.variables = patch.variables;
         if (patch.responseSchema != null) config.responseSchema = patch.responseSchema;

@@ -65,18 +65,29 @@ class SessionRestoreHelper {
             }
         }
         if (state.subAgentIds != null && !state.subAgentIds.isEmpty()) {
-            try {
-                var definitions = IdLists.clean(state.subAgentIds).stream()
-                        .map(id -> agentDefinitionStore.get(id).orElse(null))
-                        .filter(def -> def != null)
-                        .toList();
-                if (!definitions.isEmpty()) {
-                    subAgentManager.applySubAgentsToSession(session, definitions, callerUserId);
-                    LOGGER.info("restored {} dynamically loaded sub-agents for session {}", definitions.size(), sessionId);
-                }
-            } catch (Exception e) {
-                LOGGER.warn("failed to restore dynamically loaded sub-agents, sessionId={}", sessionId, e);
+            restoreSubAgents(state, sessionId, session, callerUserId);
+        }
+    }
+
+    private void restoreSubAgents(SessionState state, String sessionId, InProcessAgentSession session,
+                                  String callerUserId) {
+        try {
+            var definitions = IdLists.clean(state.subAgentIds).stream()
+                    .map(id -> agentDefinitionStore.get(id).orElse(null))
+                    .filter(def -> def != null)
+                    .toList();
+            if (definitions.isEmpty()) return;
+            if (state.subAgentDispatchIds != null && !state.subAgentDispatchIds.isEmpty()) {
+                var parentDef = state.agentConfig != null && state.agentConfig.agentId != null
+                        ? agentDefinitionStore.get(state.agentConfig.agentId).orElse(null) : null;
+                subAgentManager.applySubAgentsToSession(session, parentDef, definitions,
+                        state.subAgentDispatchIds, callerUserId);
+            } else {
+                subAgentManager.applySubAgentsToSession(session, definitions, callerUserId);
             }
+            LOGGER.info("restored {} dynamically loaded sub-agents for session {}", definitions.size(), sessionId);
+        } catch (Exception e) {
+            LOGGER.warn("failed to restore dynamically loaded sub-agents, sessionId={}", sessionId, e);
         }
     }
 

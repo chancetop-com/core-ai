@@ -75,6 +75,11 @@ class PgAsyncInvocationStoreTest {
                 migrationPath = Path.of("core-ai-server/src/main/resources/db/migration/V72__async_invocations_and_kafka.sql");
             }
             statement.execute(Files.readString(migrationPath));
+            var eventMigrationPath = Path.of("../core-ai-server/src/main/resources/db/migration/V77__agent_event_subscription.sql");
+            if (!Files.exists(eventMigrationPath)) {
+                eventMigrationPath = Path.of("core-ai-server/src/main/resources/db/migration/V77__agent_event_subscription.sql");
+            }
+            statement.execute(Files.readString(eventMigrationPath));
         } catch (Exception e) {
             throw new IllegalStateException("failed to apply V72 async test schema", e);
         }

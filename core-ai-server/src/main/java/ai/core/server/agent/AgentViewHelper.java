@@ -140,6 +140,7 @@ final class AgentViewHelper {
     private static void applyReferences(AgentDefinitionView view, AgentDefinition entity,
                                         Map<String, String> subAgentNameMap, Map<String, String> skillNameMap) {
         view.subAgentIds = IdLists.cleanOrNull(entity.subAgentIds);
+        view.subAgentDispatchIds = IdLists.cleanSubsetOrNull(entity.subAgentDispatchIds, view.subAgentIds);
         view.skillIds = IdLists.cleanOrNull(entity.skillIds);
         view.subAgents = view.subAgentIds != null ? view.subAgentIds.stream()
                 .map(id -> {

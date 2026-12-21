@@ -238,12 +238,14 @@ public class ServerApp extends App {
 
     private void loadRunStoreModules() {
         load(new AgentRunStoreModule());
+        load(new EventStoreModule());
         load(new AsyncInvocationStoreModule());
     }
 
     private void loadMessagingAndAsyncModules() {
         load(new MessagingRuntimeModule());
         load(new AsyncInvocationModule());
+        load(new EventRuntimeModule());
     }
 
     /** gateway overflow guardrails and alerts need the trace store, the user store and the notification pipeline */

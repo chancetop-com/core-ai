@@ -27,6 +27,7 @@ public final class TranscriptKinds {
 
     public static final String SOURCE_USER = "user";
     public static final String SOURCE_TASK_NOTE = "task_note";
+    public static final String SOURCE_AGENT_EVENT = "agent_event";
 
     public static final String STEER_PENDING = "pending";
     public static final String STEER_COMMITTED = "committed";

@@ -86,6 +86,16 @@ public class AgentRunService {
         return response;
     }
 
+    public String triggerFromSubscription(String agentId, String renderedPrompt, String callerUserId, String deliveryId) {
+        var resolvedAgentId = personalAssistantService.resolve(agentId, callerUserId);
+        permissionService.check(callerUserId, PermissionService.RESOURCE_TYPE_AGENT, resolvedAgentId);
+        apiUserQuotaService.checkQuota(callerUserId);
+        var source = agentDefinitionStore.get(resolvedAgentId).orElse(null);
+        var definition = AgentDependencyAccessPolicy.executableTopLevelAgent(source, callerUserId);
+        requireAccessibleEditableSkills(source, definition, callerUserId);
+        return agentRunner.runSubscriptionTrigger(definition, renderedPrompt, callerUserId, deliveryId);
+    }
+
     public ListRunsResponse listByAgent(String agentId, ListRunsRequest request, String callerUserId) {
         var apiCaller = isApiCaller(callerUserId);
         if (apiCaller) {

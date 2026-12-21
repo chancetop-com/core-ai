@@ -8,5 +8,7 @@ public enum TriggerType {
     MANUAL,
     API,
     WEBHOOK,
-    WORKFLOW
+    WORKFLOW,
+    SUBSCRIPTION,
+    SUBAGENT
 }

@@ -91,6 +91,10 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
         return new SessionCommand(CommandType.TASK_NOTIFICATION, sessionId, userId, JsonUtil.toJson(payloadMap), null);
     }
 
+    public static SessionCommand agentEventTrigger(String sessionId, String userId, String deliveryId, Map<String, Object> payloadMap) {
+        return new SessionCommand(CommandType.AGENT_EVENT_TRIGGER, sessionId, userId, JsonUtil.toJson(payloadMap), deliveryId);
+    }
+
     public static SessionCommand approveToolCall(String sessionId, String userId, String callId, ApprovalDecision decision) {
         var payload = JsonUtil.toJson(Map.of(
                 "callId", callId,

@@ -8,10 +8,10 @@ import ai.core.server.domain.AgentDefinition;
  *
  * @author xander
  */
-final class RunTimeouts {
-    private static final int DEFAULT_TIMEOUT_SECONDS = 600;
+public final class RunTimeouts {
+    public static final int DEFAULT_TIMEOUT_SECONDS = 600;
 
-    static int seconds(AgentDefinition definition) {
+    public static int seconds(AgentDefinition definition) {
         var config = definition.publishedConfig;
         if (config != null && config.timeoutSeconds != null) return config.timeoutSeconds;
         return definition.timeoutSeconds != null ? definition.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;

@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -323,6 +324,34 @@ class AgentPortServiceTest {
         assertEquals("#!/usr/bin/env bash\necho boot", response.config.sandboxConfig.workspaceBootstrapScript);
         assertEquals("#!/usr/bin/env bash\necho start", response.config.sandboxConfig.workspaceStartScript);
         assertEquals(30, response.config.sandboxConfig.workspaceIdleSleepMinutes);
+    }
+
+    @Test
+    void exportAndImportRoundTripPreservesSubAgentDispatchIds() {
+        var service = service();
+        var sub = new AgentDefinition();
+        sub.id = "sub-1";
+        sub.name = "worker-a";
+        sub.userId = "user-1";
+        sub.type = DefinitionType.AGENT;
+        var parent = new AgentDefinition();
+        parent.id = "agent-parent";
+        parent.name = "Coordinator";
+        parent.type = DefinitionType.AGENT;
+        parent.subAgentIds = List.of("sub-1");
+        parent.subAgentDispatchIds = List.of("sub-1", "stale-sub");
+        when(service.definitionService.getEntity("agent-parent")).thenReturn(parent);
+        when(service.store.get("sub-1")).thenReturn(Optional.of(sub));
+        when(service.definitionService.create(any(), eq("user-1"))).thenReturn(new AgentDefinitionView());
+
+        ExportAgentResponse exported = service.port.export("agent-parent");
+        assertEquals(List.of("sub-1"), exported.subAgentDispatchIds);
+
+        ImportAgentResponse imported = service.port.importAgent(JSON.toJSON(exported), null, false, "user-1");
+        assertEquals(List.of("sub-1"), imported.config.subAgentDispatchIds);
+        ArgumentCaptor<CreateAgentRequest> captor = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(service.definitionService).create(captor.capture(), eq("user-1"));
+        assertEquals(List.of("sub-1"), captor.getValue().subAgentDispatchIds);
     }
 
     private static final class Fixture {

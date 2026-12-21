@@ -3,6 +3,7 @@ package ai.core.server.run;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.RunStatus;
+import ai.core.server.domain.TriggerType;
 import ai.core.server.util.JsonSanitizer;
 import ai.core.utils.JsonUtil;
 import core.framework.db.Database;
@@ -23,22 +24,27 @@ public class PgAgentRunStore implements AgentRunStore {
     private static final String EMPTY_JSON_ARRAY = "[]";
     private static final String TABLE = "app.agent_runs";
     private static final String SELECT = "SELECT id, agent_id, user_id, triggered_by, status, schedule_id, trace_id, "
+        + "idempotency_key, parent_run_id, parent_session_id, "
         + "started_at, queued_at, completed_at, has_artifacts, output, error, data::text AS data FROM " + TABLE;
     private static final String INSERT = "INSERT INTO " + TABLE + " (id, agent_id, user_id, triggered_by, status, "
-        + "schedule_id, trace_id, started_at, queued_at, completed_at, has_artifacts, output, error, data) ";
+        + "schedule_id, trace_id, idempotency_key, parent_run_id, parent_session_id, "
+        + "started_at, queued_at, completed_at, has_artifacts, output, error, data) ";
     private static final String REPLACE = "UPDATE " + TABLE + " SET agent_id = ?, user_id = ?, triggered_by = ?, status = ?, "
-        + "schedule_id = ?, trace_id = ?, started_at = ?, queued_at = ?, completed_at = ?, has_artifacts = ?, "
-        + "output = ?, error = ?, data = ?::jsonb";
+        + "schedule_id = ?, trace_id = ?, idempotency_key = ?, parent_run_id = ?, parent_session_id = ?, "
+        + "started_at = ?, queued_at = ?, completed_at = ?, has_artifacts = ?, output = ?, error = ?, data = ?::jsonb";
 
     private static AgentRun toRun(PgAgentRunRow row) {
         var run = JsonUtil.fromJson(AgentRun.class, row.data);
         run.id = row.id;
         run.agentId = row.agentId;
         run.userId = row.userId;
-        run.triggeredBy = row.triggeredBy != null ? ai.core.server.domain.TriggerType.valueOf(row.triggeredBy) : null;
+        run.triggeredBy = row.triggeredBy != null ? TriggerType.valueOf(row.triggeredBy) : null;
         run.status = row.status != null ? RunStatus.valueOf(row.status) : null;
         run.scheduleId = row.scheduleId;
         run.traceId = row.traceId;
+        run.idempotencyKey = row.idempotencyKey;
+        run.parentRunId = row.parentRunId;
+        run.parentSessionId = row.parentSessionId;
         run.startedAt = row.startedAt;
         run.queuedAt = row.queuedAt;
         run.completedAt = row.completedAt;
@@ -57,13 +63,40 @@ public class PgAgentRunStore implements AgentRunStore {
     }
 
     @Override
+    public Optional<AgentRun> findByIdempotencyKey(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) return Optional.empty();
+        return database.selectOne(SELECT + " WHERE idempotency_key = ?", PgAgentRunRow.class, idempotencyKey)
+            .map(PgAgentRunStore::toRun);
+    }
+
+    @Override
     public void insert(AgentRun run) {
-        database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)", params(run));
+        database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)", params(run));
+    }
+
+    @Override
+    public boolean insertIfIdempotencyAbsent(AgentRun run) {
+        return database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb) "
+            + "ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING", params(run)) > 0;
     }
 
     @Override
     public void replace(AgentRun run) {
         database.execute(REPLACE + " WHERE id = ?", replaceParams(run));
+    }
+
+    @Override
+    public boolean rejectIfPending(AgentRun run) {
+        return database.execute("UPDATE " + TABLE + " SET status = ?, error = ?, completed_at = ?, data = ?::jsonb "
+                + "WHERE id = ? AND status = ?",
+            RunStatus.REJECTED.name(), JsonSanitizer.text(run.error), run.completedAt,
+            JsonSanitizer.json(JsonUtil.toJson(run)), run.id, RunStatus.PENDING.name()) > 0;
+    }
+
+    @Override
+    public boolean deleteIfPending(String id) {
+        return database.execute("DELETE FROM " + TABLE + " WHERE id = ? AND status = ?",
+            id, RunStatus.PENDING.name()) > 0;
     }
 
     @Override
@@ -108,8 +141,10 @@ public class PgAgentRunStore implements AgentRunStore {
 
     private Object[] replaceParams(AgentRun run) {
         return new Object[]{run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
-            run.status != null ? run.status.name() : null, run.scheduleId, run.traceId, run.startedAt,
-            run.queuedAt, run.completedAt, run.artifacts != null && !run.artifacts.isEmpty(), JsonSanitizer.text(run.output), JsonSanitizer.text(run.error),
+            run.status != null ? run.status.name() : null, run.scheduleId, run.traceId,
+            run.idempotencyKey, run.parentRunId, run.parentSessionId,
+            run.startedAt, run.queuedAt, run.completedAt, run.artifacts != null && !run.artifacts.isEmpty(),
+            JsonSanitizer.text(run.output), JsonSanitizer.text(run.error),
             JsonSanitizer.json(JsonUtil.toJson(run)), run.id};
     }
 
@@ -244,6 +279,9 @@ public class PgAgentRunStore implements AgentRunStore {
             run.status != null ? run.status.name() : null,
             run.scheduleId,
             run.traceId,
+            run.idempotencyKey,
+            run.parentRunId,
+            run.parentSessionId,
             run.startedAt,
             run.queuedAt,
             run.completedAt,

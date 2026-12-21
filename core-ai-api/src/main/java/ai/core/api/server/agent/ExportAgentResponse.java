@@ -74,6 +74,9 @@ public class ExportAgentResponse {
     @Property(name = "subagent_ids")
     public List<String> subAgentIds;
 
+    @Property(name = "subagent_dispatch_ids")
+    public List<String> subAgentDispatchIds;
+
     @Property(name = "input_template")
     public String inputTemplate;
 

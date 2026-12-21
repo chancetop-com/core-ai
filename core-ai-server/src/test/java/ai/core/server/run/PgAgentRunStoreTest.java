@@ -52,6 +52,9 @@ class PgAgentRunStoreTest {
                 + "data jsonb NOT NULL)");
             statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS output text");
             statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS error text");
+            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS idempotency_key text");
+            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_run_id text");
+            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_session_id text");
         } catch (Exception e) {
             throw new IllegalStateException("failed to initialize agent run test schema", e);
         }

@@ -62,6 +62,9 @@ final class SessionAgentSnapshotSecurity {
         var executableConfig = executable.publishedConfig;
         safeState.subAgentIds = IdLists.clean(executableConfig != null
                 ? executableConfig.subAgentIds : executable.subAgentIds);
+        safeState.subAgentDispatchIds = IdLists.cleanSubset(executableConfig != null
+                ? executableConfig.subAgentDispatchIds : executable.subAgentDispatchIds,
+                safeState.subAgentIds);
         return safeState;
     }
 

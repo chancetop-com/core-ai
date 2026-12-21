@@ -51,6 +51,8 @@ public class AgentRunTracer {
             case SCHEDULE -> "scheduled";
             case WEBHOOK, API, MANUAL -> "api";
             case WORKFLOW -> "workflow";
+            case SUBSCRIPTION -> "subscription";
+            case SUBAGENT -> "subagent";
         };
     }
 

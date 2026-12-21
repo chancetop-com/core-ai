@@ -113,4 +113,43 @@ class SessionCommandQueueTest {
         assertEquals(1, user.values().size());
         assertEquals("kept", user.values().getFirst().value());
     }
+
+    @Test
+    void eventTriggersDrainAfterUserInputAndKeepTaskNotificationFirst() {
+        var queue = new SessionCommandQueue();
+        assertTrue(queue.enqueueEventTrigger("<event-envelope id=\"1\"/>"));
+        assertTrue(queue.enqueueUserInput("user-msg", null, null));
+        assertTrue(queue.enqueueTaskNotification("<task/>"));
+        assertTrue(queue.enqueueEventTrigger("<event-envelope id=\"2\"/>"));
+
+        var first = queue.drainSameMode();
+        assertEquals(SessionCommandQueue.CommandMode.TASK_NOTIFICATION, first.mode());
+        assertEquals(1, first.values().size());
+
+        var second = queue.drainSameMode();
+        assertEquals(SessionCommandQueue.CommandMode.USER_INPUT, second.mode());
+        assertEquals(1, second.values().size());
+        assertEquals("user-msg", second.values().getFirst().value());
+
+        var third = queue.drainSameMode();
+        assertEquals(SessionCommandQueue.CommandMode.EVENT_TRIGGER, third.mode());
+        assertEquals(2, third.values().size());
+        assertEquals("<event-envelope id=\"1\"/>", third.values().get(0).value());
+        assertEquals("<event-envelope id=\"2\"/>", third.values().get(1).value());
+    }
+
+    @Test
+    void eventTriggersRespectCapacityLimitAndSurviveDrainTaskNotifications() {
+        SessionRuntimeLimits.configure(() -> new SessionRuntimeLimits(2, 0));
+        var queue = new SessionCommandQueue();
+
+        assertTrue(queue.enqueueTaskNotification("<task-id>t1</task-id>"));
+        assertTrue(queue.enqueueEventTrigger("<event-envelope/>"));
+        assertFalse(queue.enqueueEventTrigger("<event-envelope-overflow/>"));
+
+        queue.drainTaskNotifications();
+        var batch = queue.drainSameMode();
+        assertEquals(SessionCommandQueue.CommandMode.EVENT_TRIGGER, batch.mode());
+        assertEquals(1, batch.values().size());
+    }
 }

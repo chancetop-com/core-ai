@@ -33,6 +33,7 @@ import ai.core.server.domain.SessionAttachmentRefRepository;
 import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.TranscriptEntry;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.evaluation.service.EvalConversationHistory;
 import ai.core.server.evaluation.service.EvalMockToolProvider;
 import ai.core.server.file.FileDownloadUrlResolver;
@@ -138,6 +139,8 @@ public class AgentRunBuilder {
     AgentTracer agentTracer;
     @Inject
     AgentRunStore agentRunStore;
+    @Inject
+    AgentRunLifecycleTransitions lifecycleTransitions;
     @Inject
     ai.core.server.project.ProjectArtifactBinder artifactBinder;
     @Inject
@@ -339,7 +342,9 @@ public class AgentRunBuilder {
             runEntity.transcript = buildTranscript(agent);
         }
 
-        if (!agentRunStore.replaceIfUnfinished(runEntity)) {
+        var transitions = lifecycleTransitions != null
+                ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
+        if (!transitions.finishInTransaction(runEntity)) {
             LOGGER.info("run already finished, keep its terminal status, runId={}, ignoredStatus={}", runEntity.id, status);
         }
     }
