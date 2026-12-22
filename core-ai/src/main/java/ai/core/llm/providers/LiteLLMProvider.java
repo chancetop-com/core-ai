@@ -9,6 +9,7 @@ import ai.core.internal.http.PatchedHTTPClientBuilder;
 import ai.core.llm.ContextWindowErrors;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderConfig;
+import ai.core.llm.ResponseFormatRejection;
 import ai.core.llm.domain.CaptionImageRequest;
 import ai.core.llm.domain.CaptionImageResponse;
 import ai.core.llm.domain.CompletionRequest;
@@ -216,19 +217,19 @@ public class LiteLLMProvider extends LLMProvider {
         var rawBody = JsonUtil.toJson(bodyMap).getBytes(StandardCharsets.UTF_8);
         if (!requestCompressionSupported || rawBody.length < GZIP_MIN_BYTES || !LLMRetrySupport.isServerProxyEndpoint(reqUrl)) {
             req.body(rawBody, ContentType.APPLICATION_JSON);
-            return executeSSERequest(req, callback, request.isPassthrough());
+            return executeSSERequest(req, callback, request);
         }
         var compressed = gzip(rawBody);
         if (compressed.length >= rawBody.length) {
             req.body(rawBody, ContentType.APPLICATION_JSON);
-            return executeSSERequest(req, callback, request.isPassthrough());
+            return executeSSERequest(req, callback, request);
         }
 
         req.headers.put("Content-Encoding", "gzip");
         req.body(compressed, ContentType.APPLICATION_JSON);
         var probe = new LLMRetrySupport.OutputTrackingCallback(callback, request.isPassthrough());
         try {
-            return executeSSERequest(req, probe, request.isPassthrough());
+            return executeSSERequest(req, probe, request);
         } catch (LLMStreamException e) {
             // only a rejection the server sent before running the model can be resent; once anything
             // was delivered, a retry would duplicate output
@@ -238,12 +239,12 @@ public class LiteLLMProvider extends LLMProvider {
                     + "retrying uncompressed and disabling request compression, endpoint={}", reqUrl);
             req.headers.remove("Content-Encoding");
             req.body(rawBody, ContentType.APPLICATION_JSON);
-            return executeSSERequest(req, callback, request.isPassthrough());
+            return executeSSERequest(req, callback, request);
         }
     }
 
-    private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback, boolean rawDataVisible) {
-        var tracker = new LLMRetrySupport.OutputTrackingCallback(callback, rawDataVisible);
+    private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback, CompletionRequest request) {
+        var tracker = new LLMRetrySupport.OutputTrackingCallback(callback, request.isPassthrough());
         boolean serverProxy = LLMRetrySupport.isServerProxyEndpoint(req.uri);
         CompletionResponse response = null;
         RuntimeException lastError = null;
@@ -259,7 +260,7 @@ public class LiteLLMProvider extends LLMProvider {
                 throw e;
             } catch (RuntimeException e) {
                 if (callback.isCancelled()) break;
-                if (e instanceof HTTPClientException httpError) {
+                if (e instanceof HTTPClientException httpError && (request.responseFormat == null || !ResponseFormatRejection.matches(httpError))) {
                     enrichAndThrow(req, httpError);
                 }
                 lastError = e;

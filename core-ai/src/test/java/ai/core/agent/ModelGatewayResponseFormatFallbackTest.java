@@ -49,7 +49,9 @@ class ModelGatewayResponseFormatFallbackTest {
 
     @Test
     void downgradesOnlyForThisRunAndKeepsThePromptOutOfHistory() {
-        for (var error : List.of("HTTP 422: tools and response_format are not supported together", "statusCode=400: unsupported json_object")) {
+        for (var error : List.of("HTTP 422: tools and response_format are not supported together", "statusCode=400: unsupported json_object",
+            "HTTP 400: tools and text.format are not supported together", "HTTP 422: response_format cannot be combined with tools",
+            "status_code=422: tools and text.format are mutually exclusive", "HTTP 400: cannot use tools with json_schema")) {
             var provider = new RejectingProvider(error, false);
             provider.addResponses(AgentStructuredOutputTest.text("invalid"),
                 AgentStructuredOutputTest.text("```json\n { \"value\" : 2 }\n```"), AgentStructuredOutputTest.text(AgentStructuredOutputTest.FINAL));
@@ -76,7 +78,9 @@ class ModelGatewayResponseFormatFallbackTest {
     @Test
     void rejectsMalformedSchemasTransportErrorsAndPartialStreamsWithoutRetry() {
         for (var error : List.of("statusCode=400: invalid schema for response_format: unsupported keyword",
-                "HTTP 500: unsupported response_format", "HTTP 422: request too large", "unsupported response_format")) {
+                "HTTP 500: unsupported response_format", "HTTP 422: request too large", "unsupported response_format",
+                "HTTP 400: invalid schema for text.format: unsupported keyword", "HTTP 422: unsupported keyword in text.format.schema",
+                "HTTP 400: unsupported context.format", "HTTP 401: text.format not supported", "HTTP 500: text.format cannot be combined with tools")) {
             var provider = new RejectingProvider(error, false);
             assertThrows(RuntimeException.class, () -> agent(provider).run("test"));
             assertEquals(1, provider.requests.size());

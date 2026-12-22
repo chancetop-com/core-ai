@@ -100,6 +100,20 @@ class GatewayResponseFormatToolsFallbackTest {
     }
 
     @Test
+    void bothNativeLevelsRecognizeTheWireFieldsAndKeepTheCacheIsolated() {
+        var upstream = new Upstream();
+        upstream.rejection = "tools and text.format are not supported together";
+        var agent = Agent.builder().llmProvider(gateway(upstream)).model(MODEL).systemPrompt("system").toolCalls(List.of(tool()))
+            .compression(false).responseSchema(SCHEMA, true).build();
+        assertEquals("{\"value\":42}", agent.run("task"));
+        assertEquals(List.of("json_schema", "json_object", "prompt"), upstream.formats);
+        assertFalse(ResponseFormatRuntimeOverrides.isJsonModeOnly(MODEL));
+        assertTrue(JsonSchemaRejection.matches(new LLMStreamException("statusCode=400 response_format cannot be combined with tools")));
+        assertFalse(JsonSchemaRejection.matches(new LLMStreamException("statusCode=400 invalid schema for text.format: unsupported keyword")));
+        assertFalse(JsonSchemaRejection.matches(new LLMStreamException("statusCode=500 text.format not supported")));
+    }
+
+    @Test
     void originalRequestSurvivesRejectedCombination() {
         var request = CompletionRequest.of(List.of(Message.of(RoleType.SYSTEM, "original"), Message.of(RoleType.USER, "input")),
             List.of(tool().toTool()), null, MODEL, "check");
@@ -114,6 +128,7 @@ class GatewayResponseFormatToolsFallbackTest {
     private static final class Upstream extends LiteLLMProvider {
         private final List<String> formats = new ArrayList<>();
         private final List<String> systems = new ArrayList<>();
+        private String rejection;
 
         Upstream() {
             super(new LLMProviderConfig(null, null, null), "https://unit.invalid", "test");
@@ -124,6 +139,7 @@ class GatewayResponseFormatToolsFallbackTest {
             formats.add(request.responseFormat == null ? "prompt" : request.responseFormat.type);
             systems.add(request.messages.getFirst().getJoinedTextContent());
             if (request.responseFormat != null && request.tools != null && !request.tools.isEmpty()) {
+                if (rejection != null) throw new LLMStreamException("statusCode=422 " + rejection);
                 if ("json_schema".equals(request.responseFormat.type)) {
                     throw new LLMStreamException("statusCode=400 response_format not supported with tools");
                 }

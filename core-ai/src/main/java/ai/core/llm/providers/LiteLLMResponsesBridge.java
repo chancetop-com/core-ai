@@ -101,12 +101,12 @@ final class LiteLLMResponsesBridge {
         }
         req.body(JsonUtil.toJson(bodyMap).getBytes(StandardCharsets.UTF_8), ContentType.APPLICATION_JSON);
 
-        return executeSSERequest(req, callback);
+        return executeSSERequest(req, callback, request.responseFormat != null);
     }
 
-    private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback) {
+    private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback, boolean formatted) {
         CompletionResponse response = null;
-        Exception lastError = null;
+        RuntimeException lastError = null;
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             if (callback.isCancelled()) break;
             try {
@@ -115,8 +115,9 @@ final class LiteLLMResponsesBridge {
             } catch (LLMStreamException e) {
                 // an in-stream error event is a definitive upstream rejection; retrying cannot help
                 throw e;
-            } catch (Exception e) {
+            } catch (RuntimeException e) {
                 if (callback.isCancelled()) break;
+                if (formatted && !LLMRetrySupport.retryable(e)) throw e;
                 lastError = e;
                 if (attempt < MAX_RETRIES && !retrySleep()) break;
             }
@@ -140,7 +141,7 @@ final class LiteLLMResponsesBridge {
         }
         if (response == null) {
             if (lastError != null) {
-                throw (RuntimeException) lastError;
+                throw lastError;
             }
             throw new RuntimeException("LLM responses stream returned no data, uri=" + req.uri);
         }
