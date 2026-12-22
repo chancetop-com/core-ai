@@ -74,14 +74,14 @@ public class AgentTracer extends Tracer {
 
         var span = createAgentSpan(context);
 
-        if (context.getInput() != null && !context.getInput().isEmpty()) {
+        if (TracePayloadPolicy.includePayloads() && context.getInput() != null && !context.getInput().isEmpty()) {
             span.setAttribute(INPUT_VALUE, context.getInput());
         }
 
         try (var scope = span.makeCurrent()) {
             T result = operation.get();
 
-            if (context.getOutput() != null) {
+            if (TracePayloadPolicy.includePayloads() && context.getOutput() != null) {
                 span.setAttribute(OUTPUT_VALUE, context.getOutput());
             }
             if (context.getStatus() != null) {
@@ -102,8 +102,7 @@ public class AgentTracer extends Tracer {
                 span.setAttribute(AGENT_STATUS, "CANCELLED");
                 throw e;
             }
-            span.setStatus(StatusCode.ERROR, e.getMessage());
-            span.recordException(e);
+            TracePayloadPolicy.recordFailure(span, e);
             throw e;
         } finally {
             span.end();
@@ -177,7 +176,7 @@ public class AgentTracer extends Tracer {
         var span = spanBuilder.startSpan();
 
         // Add input as attribute for Langfuse (tool arguments)
-        if (arguments != null && !arguments.isEmpty()) {
+        if (arguments != null && TracePayloadPolicy.includePayloads() && !arguments.isEmpty()) {
             span.setAttribute(INPUT_VALUE, truncateToolInput(arguments));
         }
 
@@ -185,7 +184,7 @@ public class AgentTracer extends Tracer {
             T result = operation.get();
 
             // Add output as attribute for Langfuse (tool result)
-            if (result != null) {
+            if (result != null && TracePayloadPolicy.includePayloads()) {
                 span.setAttribute(OUTPUT_VALUE, result.toString());
             }
             // A failed tool call is not a failed turn: a tool that ran and reported a negative result
@@ -193,7 +192,7 @@ public class AgentTracer extends Tracer {
             // executor could not run at all marks the span as an error.
             if (result instanceof ToolCallResult toolResult && toolResult.isFailed()) {
                 if (toolResult.isHardFailure()) {
-                    span.setStatus(StatusCode.ERROR, toolResult.getResult());
+                    span.setStatus(StatusCode.ERROR, TracePayloadPolicy.includePayloads() ? toolResult.getResult() : "Tool failed");
                 } else {
                     span.setAttribute(TOOL_RESULT_SEVERITY, "WARNING");
                 }
@@ -201,8 +200,7 @@ public class AgentTracer extends Tracer {
 
             return result;
         } catch (Exception e) {
-            span.setStatus(StatusCode.ERROR, e.getMessage());
-            span.recordException(e);
+            TracePayloadPolicy.recordFailure(span, e);
             throw e;
         } finally {
             span.end();
@@ -217,7 +215,7 @@ public class AgentTracer extends Tracer {
 
         var currentSpan = Span.current();
         if (currentSpan.getSpanContext().isValid()) {
-            if (output != null && !output.isEmpty()) {
+            if (output != null && TracePayloadPolicy.includePayloads() && !output.isEmpty()) {
                 currentSpan.setAttribute(OUTPUT_VALUE, output);
             }
             currentSpan.setAttribute(AGENT_STATUS, status);

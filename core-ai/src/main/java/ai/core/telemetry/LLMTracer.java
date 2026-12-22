@@ -109,8 +109,7 @@ public class LLMTracer extends Tracer {
             if (isCancelled(cancellationSupplier)) {
                 markCancelled(span);
             } else {
-                span.setStatus(StatusCode.ERROR, e.getMessage());
-                span.recordException(e);
+                TracePayloadPolicy.recordFailure(span, e);
             }
             throw e;
         } finally {
@@ -132,6 +131,7 @@ public class LLMTracer extends Tracer {
         if (sink != null) {
             sink.accept(span.getSpanContext());
         }
+        if (!TracePayloadPolicy.includePayloads()) return span;
         var input = LLMTraceInput.build(request);
         span.setAttribute(LANGFUSE_INPUT, input.json());
         span.setAttribute(CORE_AI_TRACE_INPUT_BYTES, (long) input.bytes());
@@ -149,7 +149,7 @@ public class LLMTracer extends Tracer {
             markCancelled(span);
         }
         var message = firstMessage(response);
-        if (message != null) {
+        if (message != null && TracePayloadPolicy.includePayloads()) {
             span.setAttribute(LANGFUSE_OUTPUT, serializeMessageToJson(message));
         }
     }

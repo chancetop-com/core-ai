@@ -7,6 +7,7 @@ import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.TriggerType;
 import ai.core.telemetry.TelemetryConfig;
+import ai.core.telemetry.TracePayloadPolicy;
 import core.framework.inject.Inject;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanBuilder;
@@ -27,8 +28,8 @@ public class AgentRunTracer {
     static final AttributeKey<String> GEN_AI_OPERATION_NAME = AttributeKey.stringKey("gen_ai.operation.name");
     static final AttributeKey<String> GEN_AI_AGENT_NAME = AttributeKey.stringKey("gen_ai.agent.name");
     static final AttributeKey<String> GEN_AI_AGENT_ID = AttributeKey.stringKey("gen_ai.agent.id");
-    static final AttributeKey<String> INPUT_VALUE = AttributeKey.stringKey("gen_ai.prompt");
-    static final AttributeKey<String> OUTPUT_VALUE = AttributeKey.stringKey("gen_ai.completion");
+    static final AttributeKey<Long> INPUT_LENGTH = AttributeKey.longKey("core_ai.input_length");
+    static final AttributeKey<Long> OUTPUT_LENGTH = AttributeKey.longKey("core_ai.output_length");
     static final AttributeKey<String> AGENT_STATUS = AttributeKey.stringKey("agent.status");
     static final AttributeKey<String> SESSION_ID = AttributeKey.stringKey("session.id");
     static final AttributeKey<String> USER_ID = AttributeKey.stringKey("user.id");
@@ -67,7 +68,7 @@ public class AgentRunTracer {
                             WorkflowTraceContext traceContext) {
         return runWithTrace(runEntity, definition, traceContext, "agent.run", span -> {
             var output = agent.run(runEntity.input);
-            if (output != null) span.setAttribute(OUTPUT_VALUE, output);
+            if (output != null) span.setAttribute(OUTPUT_LENGTH, (long) output.length());
             if (agent.getNodeStatus() != null) span.setAttribute(AGENT_STATUS, agent.getNodeStatus().name());
             // Collaborative cancellation (e.g. run timeout) returns normally instead of throwing,
             // so the span would otherwise be ingested as OK and mask the interrupted run.
@@ -94,7 +95,7 @@ public class AgentRunTracer {
             var result = timeoutOverrideSeconds == null
                     ? llmCallExecutor.execute(definition, runEntity.input, attachments)
                     : llmCallExecutor.execute(definition, runEntity.input, attachments, timeoutOverrideSeconds);
-            if (result.output() != null) span.setAttribute(OUTPUT_VALUE, result.output());
+            if (result.output() != null) span.setAttribute(OUTPUT_LENGTH, (long) result.output().length());
             // LLM_CALL runs bypass the agent node tree, so token usage never reaches the
             // ExecutionContext quota callback — meter the run initiator here instead
             apiUserQuotaService.recordUsage(runEntity.userId, result.inputTokens(), result.outputTokens());
@@ -123,12 +124,12 @@ public class AgentRunTracer {
             setRunTraceId(runEntity, spanContext.getTraceId());
         }
         if (runEntity.scheduleId != null) span.setAttribute(CORE_AI_SCHEDULE_ID, runEntity.scheduleId);
-        if (runEntity.input != null) span.setAttribute(INPUT_VALUE, runEntity.input);
-        try (var scope = span.makeCurrent()) {
+        if (runEntity.input != null) span.setAttribute(INPUT_LENGTH, (long) runEntity.input.length());
+        try (var scope = span.makeCurrent();
+             var policy = TracePayloadPolicy.metadataOnly()) {
             return callable.call(span);
         } catch (Exception e) {
-            span.setStatus(StatusCode.ERROR, e.getMessage());
-            span.recordException(e);
+            span.setStatus(StatusCode.ERROR, e.getClass().getSimpleName());
             throw e;
         } finally {
             span.end();

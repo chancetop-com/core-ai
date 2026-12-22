@@ -28,6 +28,7 @@ import ai.core.server.skill.SkillService;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.service.TraceAgentRunLink;
 import ai.core.server.util.IdLists;
+import ai.core.telemetry.TracePayloadPolicy;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
@@ -145,7 +146,7 @@ public class AgentRunService {
         var definition = AgentDependencyAccessPolicy.executablePublishedLlmCall(
             agentDefinitionStore.get(id).orElse(null), callerUserId);
 
-        var result = llmCallExecutor.execute(definition, request.input, request.attachments);
+        var result = directCall(definition, request.input, request.attachments);
         // direct LLM_CALL execution bypasses the agent node tree, so token usage never reaches the
         // ExecutionContext quota callback — meter the caller here instead
         apiUserQuotaService.recordUsage(callerUserId, result.inputTokens(), result.outputTokens());
@@ -173,7 +174,7 @@ public class AgentRunService {
         var input = request.input;
         if (definition.type == DefinitionType.LLM_CALL) {
             if (request.idempotencyKey != null) throw new BadRequestException("idempotency_key is only supported for AGENT runs");
-            var result = llmCallExecutor.execute(definition, input, request.attachments);
+            var result = directCall(definition, input, request.attachments);
             // direct LLM_CALL execution bypasses the agent node tree, so token usage never reaches
             // the ExecutionContext quota callback — meter the caller here instead
             apiUserQuotaService.recordUsage(callerUserId, result.inputTokens(), result.outputTokens());
@@ -187,6 +188,13 @@ public class AgentRunService {
         var runId = start(definition, input, callerUserId, request.runtimeVariables, request.attachments, request.idempotencyKey);
         long wait = request.waitTimeoutSeconds == null ? (long) RunTimeouts.seconds(definition) + callWaitGraceSeconds : request.waitTimeoutSeconds;
         return awaitRun(runId, Math.clamp(wait, 0, MAX_CALL_WAIT_SECONDS));
+    }
+
+    @SuppressWarnings("try")
+    private LLMCallExecutor.Result directCall(AgentDefinition definition, String input, List<LLMCallRequest.Attachment> attachments) {
+        try (var ignored = TracePayloadPolicy.metadataOnly()) {
+            return llmCallExecutor.execute(definition, input, attachments);
+        }
     }
 
     private String start(AgentDefinition definition, String input, String caller, Map<String, String> variables,
