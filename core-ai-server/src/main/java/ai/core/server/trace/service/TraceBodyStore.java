@@ -124,6 +124,10 @@ public class TraceBodyStore {
         }
     }
 
+    private static boolean isOutputField(String field) {
+        return "output".equals(field) || "out".equals(field);
+    }
+
     @Inject
     ObjectStorageServiceResolver objectStorageResolver;
 
@@ -259,10 +263,6 @@ public class TraceBodyStore {
 
     private String container() {
         return container != null ? container : objectStorageResolver.artifactContainer();
-    }
-
-    private static boolean isOutputField(String field) {
-        return "output".equals(field) || "out".equals(field);
     }
 
     private String objectKey(String traceId, String spanId, String field) {
