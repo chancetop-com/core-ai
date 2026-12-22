@@ -28,6 +28,10 @@ public final class RunConcurrencyExecutor {
     public final RunQueueAdmission admission = new RunQueueAdmission(this::queuedCount);
 
     public CompletableFuture<Void> submit(Runnable work) {
+        return submit(work, new CompletableFuture<>());
+    }
+
+    CompletableFuture<Void> submit(Runnable work, CompletableFuture<Void> signal) {
         var limits = admission.limits();
         boolean reserved;
         synchronized (permits) {
@@ -40,7 +44,7 @@ public final class RunConcurrencyExecutor {
             }
         }
         try {
-            return CompletableFuture.runAsync(() -> execute(work, reserved), workers);
+            return CompletableFuture.runAsync(() -> execute(work, reserved, signal), workers);
         } catch (RejectedExecutionException e) {
             if (reserved) permits.release();
             else queued.decrementAndGet();
@@ -60,20 +64,21 @@ public final class RunConcurrencyExecutor {
         RunPools.awaitShutdown(workers, scheduler);
     }
 
-    private void execute(Runnable work, boolean reserved) {
-        if (!reserved) awaitSlot();
+    private void execute(Runnable work, boolean reserved, CompletableFuture<Void> signal) {
+        if (!reserved && !awaitSlot(signal)) return;
         active.incrementAndGet();
         try {
-            work.run();
+            if (!signal.isDone()) work.run();
         } finally {
             active.decrementAndGet();
             permits.release();
         }
     }
 
-    private void awaitSlot() {
+    private boolean awaitSlot(CompletableFuture<Void> signal) {
         try {
             while (!permits.tryAcquire(REFRESH_MILLIS, TimeUnit.MILLISECONDS)) {
+                if (signal.isDone()) return false;
                 long now = System.nanoTime();
                 long next = refreshAt.get();
                 if (now - next >= 0 && refreshAt.compareAndSet(next, now + TimeUnit.MILLISECONDS.toNanos(REFRESH_MILLIS))) {
@@ -83,6 +88,7 @@ public final class RunConcurrencyExecutor {
                     }
                 }
             }
+            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CompletionException(e);

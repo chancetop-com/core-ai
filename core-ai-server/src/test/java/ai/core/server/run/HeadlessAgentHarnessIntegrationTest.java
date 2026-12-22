@@ -32,6 +32,9 @@ import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillResource;
 import ai.core.server.domain.SkillTier;
 import ai.core.server.event.AgentRunLifecycleTransitions;
+import ai.core.server.messaging.RpcClient;
+import ai.core.server.messaging.SessionCommand;
+import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.project.ProjectArtifactBinder;
 import ai.core.server.quality.PublishCandidateBuilder;
 import ai.core.server.quality.PublishQualityGate;
@@ -71,6 +74,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +96,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -278,6 +283,70 @@ class HeadlessAgentHarnessIntegrationTest {
         assertEquals(timedOut.runId, terminal.runId);
         assertEquals("COMPLETED", web.get(terminal.runId).status.name());
         assertEquals("COMPLETED", web.call("agent", retry).status.name());
+    }
+
+    @Test
+    void remoteCancellationOfAQueuedRunWakesTheSubmittingPodBeforeDequeue() throws Exception {
+        var owner = new ConcurrentHashMap<String, String>();
+        var other = remoteCanceller(owner);
+        var limits = new RuntimeLimits();
+        limits.maxConcurrentRunsPerPod = 1;
+        runner.admission.limitsSupplier = () -> limits;
+        llm.release = new CountDownLatch(1);
+        llm.entered = new CountDownLatch(1);
+        var trigger = new TriggerRunRequest();
+        trigger.input = INPUT;
+        var running = web.trigger("agent", trigger);
+        assertTrue(llm.entered.await(5, TimeUnit.SECONDS));
+        var queued = web.trigger("agent", trigger);
+        assertEquals(1, runner.queuedRunCount());
+        var signal = runner.completions.future(queued.runId);
+        assertNotNull(signal);
+        assertNull(other.completions.future(queued.runId));
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var waiting = pool.submit(() -> service.awaitRun(queued.runId, 2));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            while (signal.getNumberOfDependents() == 0 && System.nanoTime() < deadline) Thread.sleep(1);
+            assertTrue(signal.getNumberOfDependents() > 0);
+            other.cancel(queued.runId);
+            assertEquals("CANCELLED", waiting.get(500, TimeUnit.MILLISECONDS).status.name());
+            assertTrue(signal.isDone());
+            assertFalse(owner.containsKey(queued.runId));
+            long released = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            while (runner.queuedRunCount() > 0 && System.nanoTime() < released) Thread.sleep(1);
+            assertEquals(0, runner.queuedRunCount());
+            var executing = runner.completions.future(running.runId);
+            assertNotNull(executing);
+            other.cancel(running.runId);
+            assertEquals("CANCELLED", web.get(running.runId).status.name());
+            assertTrue(executing.isDone());
+            assertFalse(owner.containsKey(running.runId));
+            assertEquals(1L, llm.release.getCount());
+        } finally {
+            llm.release.countDown();
+        }
+    }
+
+    private AgentRunCanceller remoteCanceller(Map<String, String> owner) {
+        var local = mock(SessionOwnershipRegistry.class);
+        when(local.claimOrRenew(anyString())).thenAnswer(call -> {
+            owner.put(call.getArgument(0), "pod-a");
+            return Boolean.TRUE;
+        });
+        doAnswer(call -> owner.remove(call.<String>getArgument(0))).when(local).release(anyString());
+        runner.ownershipRegistry = local;
+        runner.runCanceller.ownershipRegistry = local;
+        var other = new AgentRunCanceller();
+        other.agentRunStore = runs;
+        other.lifecycleTransitions = runner.lifecycleTransitions;
+        other.ownershipRegistry = mock(SessionOwnershipRegistry.class);
+        when(other.ownershipRegistry.getOwner(anyString())).thenAnswer(call -> owner.get(call.<String>getArgument(0)));
+        when(other.ownershipRegistry.getHostname()).thenReturn("pod-b");
+        other.rpcClient = mock(RpcClient.class);
+        when(other.rpcClient.newRequestId()).thenReturn("rpc");
+        when(other.rpcClient.callToPod(eq("pod-a"), any(SessionCommand.class), eq(Map.class), any(Duration.class)))
+            .thenAnswer(call -> Map.of("cancelled", runner.runCanceller.cancelLocal(call.<SessionCommand>getArgument(1).sessionId())));
+        return other;
     }
 
     @Test

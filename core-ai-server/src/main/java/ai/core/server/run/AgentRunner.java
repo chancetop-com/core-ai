@@ -48,8 +48,6 @@ public class AgentRunner {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentRunner.class);
     private static final int RETRY_AFTER_SECONDS = 30;
     private static final int STALE_RUN_THRESHOLD_SECONDS = 1800;
-    // ownership leases last a minute; a run outlives that, so it renews at half the lease
-    private static final int OWNERSHIP_RENEW_SECONDS = 30;
 
     private final RunConcurrencyExecutor executorService = new RunConcurrencyExecutor();
     private final ScheduledExecutorService timeoutScheduler = Executors.newScheduledThreadPool(1);
@@ -166,14 +164,18 @@ public class AgentRunner {
         var traceContext = workflowContext == null ? null : workflowContext.trace();
         var stagedFiles = workflowContext == null ? List.<StagedFile>of() : workflowContext.stagedFiles();
         try {
-            completions.register(runId);
+            var signal = completions.route(runId, ownershipRegistry, timeoutScheduler);
+            if (ownershipRegistry != null && isCancelled(runId)) {
+                completions.complete(runId);
+                return runId;
+            }
             artifactBinder.bindRun(runEntity);
             var sandboxConfig = sandboxService.getEffectiveConfig(definition);
             boolean staged = stagedFiles != null && !stagedFiles.isEmpty();
             if (staged) for (var file : stagedFiles) sandboxService.addStagedFile(runId, file);
             var sandbox = sandboxService.createSandbox(sandboxConfig, runId, definition.userId);
             var execParams = new ExecuteAsyncParams(runEntity, definition, sandbox, resolvedVariables, traceContext, channel, staged, attachments);
-            executorService.submit(() -> executeAsync(execParams)).whenComplete((result, error) -> finishSubmission(runEntity, error));
+            executorService.submit(() -> executeAsync(execParams), signal).whenComplete((result, error) -> finishSubmission(runEntity, error));
         } catch (RejectedExecutionException e) {
             rejectRun(runEntity, "run_queue");
             completions.complete(runId);
@@ -191,6 +193,7 @@ public class AgentRunner {
             if (error != null) markRunFailedIfUnfinished(run, error);
         } finally {
             completions.complete(run.id);
+            if (!timeoutScheduler.isShutdown()) sandboxReleases().schedule(run.id, run.triggeredBy == null ? TriggerType.MANUAL : run.triggeredBy);
         }
     }
 
@@ -220,20 +223,16 @@ public class AgentRunner {
     }
 
     private void executeAsync(ExecuteAsyncParams params) {
-        try {
-            if (!markRunning(params.runEntity())) {
-                LOGGER.info("run is no longer pending, skip execution, runId={}", params.runEntity().id);
-                return;
-            }
-            if (params.staged() && params.sandbox() != null) {
-                sandboxService.ensurePendingFilesUploaded(params.runEntity().id);
-            }
-            execute(params.runEntity(), params.definition(), params.sandbox(), params.resolvedVariables(), params.traceContext(), params.attachments());
-            if (params.channel() != null) {
-                channelDelivery().send(params.runEntity(), params.channel());
-            }
-        } finally {
-            sandboxReleases().schedule(params.runEntity().id, params.runEntity().triggeredBy != null ? params.runEntity().triggeredBy : TriggerType.MANUAL);
+        if (!markRunning(params.runEntity())) {
+            LOGGER.info("run is no longer pending, skip execution, runId={}", params.runEntity().id);
+            return;
+        }
+        if (params.staged() && params.sandbox() != null) {
+            sandboxService.ensurePendingFilesUploaded(params.runEntity().id);
+        }
+        execute(params.runEntity(), params.definition(), params.sandbox(), params.resolvedVariables(), params.traceContext(), params.attachments());
+        if (params.channel() != null) {
+            channelDelivery().send(params.runEntity(), params.channel());
         }
     }
 
@@ -250,7 +249,6 @@ public class AgentRunner {
                               WorkflowTraceContext traceContext, List<LLMCallRequest.Attachment> attachments) {
         var completed = new AtomicBoolean(false);
         Agent agent = null;
-        ScheduledFuture<?> ownershipLease = null;
         try {
             agent = builder.buildAgent(runEntity, definition, sandbox, variables, attachments);
             runCanceller.register(runEntity.id, agent);
@@ -258,7 +256,7 @@ public class AgentRunner {
                 LOGGER.info("run cancelled before the agent started, runId={}", runEntity.id);
                 return;
             }
-            ownershipLease = publishRunAgent(runEntity.id, agent, sandbox);
+            if (sandbox != null) runAgents.register(runEntity.id, agent);
             var timeoutSeconds = RunTimeouts.seconds(definition);
             var timeout = scheduleTimeout(runEntity, agent, timeoutSeconds, completed);
             runWithTimeout(runEntity, agent, timeout, completed, definition, traceContext);
@@ -275,25 +273,8 @@ public class AgentRunner {
             }
         } finally {
             runCanceller.unregister(runEntity.id);
-            if (ownershipLease != null) ownershipLease.cancel(false);
-            if (agent != null) {
-                runAgents.unregister(runEntity.id);
-                if (ownershipRegistry != null) ownershipRegistry.release(runEntity.id);
-            }
+            if (agent != null) runAgents.unregister(runEntity.id);
         }
-    }
-
-    private ScheduledFuture<?> publishRunAgent(String runId, Agent agent, Sandbox sandbox) {
-        // ownership is also the cancel routing key, so it is claimed even when there is no sandbox to serve
-        if (sandbox != null) runAgents.register(runId, agent);
-        if (ownershipRegistry == null) return null;
-        if (!ownershipRegistry.claimOrRenew(runId)) {
-            LOGGER.warn("failed to claim run ownership, sandbox hub calls for it may fail, runId={}", runId);
-            return null;
-        }
-        // the ownership lease is shorter than a run, so the run keeps it fresh while it works
-        return timeoutScheduler.scheduleAtFixedRate(() -> ownershipRegistry.renew(runId),
-            OWNERSHIP_RENEW_SECONDS, OWNERSHIP_RENEW_SECONDS, TimeUnit.SECONDS);
     }
 
     private void runWithTimeout(AgentRun runEntity, Agent agent, ScheduledFuture<?> timeout, AtomicBoolean completed,
@@ -411,12 +392,10 @@ public class AgentRunner {
     private ScheduledFuture<?> scheduleTimeout(AgentRun runEntity, Agent agent, int timeoutSeconds, AtomicBoolean completed) {
         return timeoutScheduler.schedule(() -> {
             if (!completed.compareAndSet(false, true)) return;
-            try {
+            completions.completeAfter(runEntity.id, () -> {
                 agent.cancel(CancelReason.TIMEOUT);
                 builder.updateRunStatus(runEntity, RunStatus.TIMEOUT, null, "execution timed out after " + timeoutSeconds + "s", agent);
-            } finally {
-                completions.complete(runEntity.id);
-            }
+            });
         }, timeoutSeconds, TimeUnit.SECONDS);
     }
 
