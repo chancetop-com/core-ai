@@ -51,6 +51,8 @@ public class AgentRunWebServiceImpl implements AgentRunWebService {
         if (request != null) {
             triggerRequest.input = request.input;
             triggerRequest.attachments = request.attachments;
+            triggerRequest.runtimeVariables = request.runtimeVariables;
+            triggerRequest.idempotencyKey = request.idempotencyKey;
         }
         ActionLogContext.put("agent_id", agentId);
         var response = agentRunService.trigger(agentId, triggerRequest, userId);

@@ -20,6 +20,8 @@ public class RuntimeLimits {
     public static final int DEFAULT_SSE_MAX_QUEUE_DEPTH = 1000;
     public static final long DEFAULT_SSE_MAX_QUEUE_BYTES = 8L * 1024 * 1024;
     public static final int DEFAULT_RUN_QUEUE_CAPACITY = 100;
+    public static final int DEFAULT_CONCURRENT_RUNS_PER_POD = 50;
+    public static final int MAX_CONCURRENT_RUNS_PER_POD = 500;
     public static final int DEFAULT_MAX_SANDBOXES_PER_POD = 50;
     public static final int DEFAULT_MAX_SANDBOXES_PER_USER = 10;
     public static final int DEFAULT_MAX_SANDBOX_MEMORY_MB_PER_USER = 10240;
@@ -40,6 +42,7 @@ public class RuntimeLimits {
         limits.sseMaxQueueDepth = positive(entity.runtimeSseMaxQueueDepth, DEFAULT_SSE_MAX_QUEUE_DEPTH);
         limits.sseMaxQueueBytes = entity.runtimeSseMaxQueueBytes == null || entity.runtimeSseMaxQueueBytes <= 0
                 ? DEFAULT_SSE_MAX_QUEUE_BYTES : entity.runtimeSseMaxQueueBytes;
+        limits.maxConcurrentRunsPerPod = bounded(entity.runtimeMaxConcurrentRunsPerPod, 1, MAX_CONCURRENT_RUNS_PER_POD, DEFAULT_CONCURRENT_RUNS_PER_POD);
         limits.runQueueCapacity = positive(entity.runtimeRunQueueCapacity, DEFAULT_RUN_QUEUE_CAPACITY);
         limits.maxSandboxesPerPod = positive(entity.runtimeMaxSandboxesPerPod, DEFAULT_MAX_SANDBOXES_PER_POD);
         limits.maxSandboxesPerUser = positive(entity.runtimeMaxSandboxesPerUser, DEFAULT_MAX_SANDBOXES_PER_USER);
@@ -64,6 +67,7 @@ public class RuntimeLimits {
                 String.valueOf(entity.runtimeTurnTimeoutSeconds),
                 String.valueOf(entity.runtimeSseMaxQueueDepth),
                 String.valueOf(entity.runtimeSseMaxQueueBytes),
+                String.valueOf(entity.runtimeMaxConcurrentRunsPerPod),
                 String.valueOf(entity.runtimeRunQueueCapacity),
                 String.valueOf(entity.runtimeMaxSandboxesPerPod),
                 String.valueOf(entity.runtimeMaxSandboxesPerUser),
@@ -106,6 +110,7 @@ public class RuntimeLimits {
     public int turnTimeoutSeconds = DEFAULT_TURN_TIMEOUT_SECONDS;
     public int sseMaxQueueDepth = DEFAULT_SSE_MAX_QUEUE_DEPTH;
     public long sseMaxQueueBytes = DEFAULT_SSE_MAX_QUEUE_BYTES;
+    public int maxConcurrentRunsPerPod = DEFAULT_CONCURRENT_RUNS_PER_POD;
     public int runQueueCapacity = DEFAULT_RUN_QUEUE_CAPACITY;
     public int maxSandboxesPerPod = DEFAULT_MAX_SANDBOXES_PER_POD;
     public int maxSandboxesPerUser = DEFAULT_MAX_SANDBOXES_PER_USER;

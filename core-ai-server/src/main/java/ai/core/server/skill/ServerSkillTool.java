@@ -50,6 +50,13 @@ public class ServerSkillTool extends ToolCall {
         return new Builder();
     }
 
+    static boolean needsMaterialization(SkillDefinition definition) {
+        if (definition.resources == null) return false;
+        return definition.resources.stream().anyMatch(resource -> resource != null
+            && (resource.path != null && resource.path.startsWith("scripts/")
+                || resource.storagePath != null && !resource.storagePath.isBlank()));
+    }
+
     private SkillRegistry registry;
     private SkillService skillService;
     private SkillArchiveBuilder archiveBuilder;
@@ -112,7 +119,11 @@ public class ServerSkillTool extends ToolCall {
 
     private String materializeIfPossible(Sandbox sandbox, SkillDefinition def) {
         if (sandbox == null) {
-            LOGGER.warn("no sandbox attached; skill content returned without materialization: {}", def.qualifiedName);
+            if (needsMaterialization(def)) {
+                LOGGER.warn("no sandbox attached; skill content returned without materialization: {}", def.qualifiedName);
+            } else {
+                LOGGER.debug("inline skill loaded without sandbox, skillId={}", def.id);
+            }
             return null;
         }
         try {

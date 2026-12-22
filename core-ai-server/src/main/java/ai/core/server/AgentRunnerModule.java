@@ -5,9 +5,13 @@ import ai.core.api.server.AgentScheduleWebService;
 import ai.core.server.run.AgentRunBuilder;
 import ai.core.server.run.AgentRunCanceller;
 import ai.core.server.run.AgentRunExecutionCore;
+import ai.core.server.run.AgentRunIdempotencyCleanupJob;
+import ai.core.server.run.AgentRunIdempotencyService;
 import ai.core.server.run.AgentRunService;
 import ai.core.server.run.AgentRunTracer;
 import ai.core.server.run.AgentRunner;
+import ai.core.server.run.RunCompletionRegistry;
+import ai.core.server.run.RunHarnessCounters;
 import ai.core.server.schedule.AgentScheduleService;
 import ai.core.server.schedule.AgentScheduler;
 import ai.core.server.schedule.AgentSchedulerJob;
@@ -27,9 +31,13 @@ public class AgentRunnerModule extends Module {
         bindServices();
         bindScheduledJobs();
         bindWebServices();
+        log().maskFields("input", "output", "idempotency_key", "runtime_variables", "attachments", "rubric", "run_nonce");
     }
 
     private void bindServices() {
+        bind(RunCompletionRegistry.class);
+        bind(RunHarnessCounters.class);
+        bind(AgentRunIdempotencyService.class);
         bind(AgentRunTracer.class);
         bind(AgentRunBuilder.class);
         bind(AgentRunExecutionCore.class);
@@ -43,6 +51,7 @@ public class AgentRunnerModule extends Module {
     }
 
     private void bindScheduledJobs() {
+        schedule().fixedRate("agent-run-idempotency-cleanup", bind(AgentRunIdempotencyCleanupJob.class), Duration.ofHours(1));
         schedule().fixedRate("agent-scheduler", bind(AgentSchedulerJob.class), Duration.ofMinutes(1));
     }
 

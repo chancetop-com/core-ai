@@ -33,8 +33,11 @@ import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 
 /**
@@ -51,6 +54,8 @@ public class AgentRunService {
 
     @Inject
     AgentRunner agentRunner;
+    @Inject
+    RunCompletionRegistry completions = new RunCompletionRegistry();
     @Inject
     LLMCallExecutor llmCallExecutor;
     @Inject
@@ -81,8 +86,9 @@ public class AgentRunService {
             source, callerUserId);
         requireAccessibleEditableSkills(source, definition, callerUserId);
 
+        AgentRunIdempotencyService.validate(request.runtimeVariables, request.idempotencyKey);
         var input = request.input != null ? request.input : resolveInputTemplate(definition);
-        var runId = agentRunner.runAs(definition, input, TriggerType.MANUAL, callerUserId, request.attachments);
+        var runId = start(definition, input, callerUserId, request.runtimeVariables, request.attachments, request.idempotencyKey);
 
         var response = new TriggerRunResponse();
         response.runId = runId;
@@ -162,9 +168,11 @@ public class AgentRunService {
             source, callerUserId);
         requireAccessibleEditableSkills(source, definition, callerUserId);
 
+        AgentRunIdempotencyService.validate(request.runtimeVariables, request.idempotencyKey);
+        if (request.waitTimeoutSeconds != null && request.waitTimeoutSeconds <= 0) throw new BadRequestException("wait_timeout_seconds must be positive");
         var input = request.input;
-
         if (definition.type == DefinitionType.LLM_CALL) {
+            if (request.idempotencyKey != null) throw new BadRequestException("idempotency_key is only supported for AGENT runs");
             var result = llmCallExecutor.execute(definition, input, request.attachments);
             // direct LLM_CALL execution bypasses the agent node tree, so token usage never reaches
             // the ExecutionContext quota callback — meter the caller here instead
@@ -176,55 +184,51 @@ public class AgentRunService {
             return response;
         }
 
-        var runId = agentRunner.runAs(definition, input, TriggerType.MANUAL, callerUserId, request.attachments);
-        return awaitRun(runId, Math.min(RunTimeouts.seconds(definition) + callWaitGraceSeconds, MAX_CALL_WAIT_SECONDS));
+        var runId = start(definition, input, callerUserId, request.runtimeVariables, request.attachments, request.idempotencyKey);
+        long wait = request.waitTimeoutSeconds == null ? (long) RunTimeouts.seconds(definition) + callWaitGraceSeconds : request.waitTimeoutSeconds;
+        return awaitRun(runId, Math.clamp(wait, 0, MAX_CALL_WAIT_SECONDS));
     }
 
-    private AgentCallResponse awaitRun(String runId, int waitSeconds) {
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
+    private String start(AgentDefinition definition, String input, String caller, Map<String, String> variables,
+                         List<LLMCallRequest.Attachment> attachments, String key) {
+        if (key != null) {
+            var params = new RunParams(definition, input, TriggerType.MANUAL, caller, null, variables, null, null, attachments);
+            return agentRunner.run(params, key);
+        }
+        if (variables != null) return agentRunner.runAs(definition, input, TriggerType.MANUAL, caller, variables, attachments);
+        return agentRunner.runAs(definition, input, TriggerType.MANUAL, caller, attachments);
+    }
+
+    AgentCallResponse awaitRun(String runId, int waitSeconds) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(waitSeconds);
         AgentRun run = null;
         while (true) {
+            var local = completions.future(runId);
             run = agentRunStore.get(runId).orElse(run);
             if (run != null && !isUnfinished(run.status)) break;
-            if (System.nanoTime() >= deadline || !pause()) break;
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) break;
+            try {
+                if (local == null) {
+                    TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(callPollIntervalMillis)));
+                } else {
+                    local.get(remaining, TimeUnit.NANOSECONDS);
+                }
+            } catch (TimeoutException e) {
+                run = agentRunStore.get(runId).orElse(run);
+                break;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (ExecutionException e) {
+                throw new IllegalStateException("Run completion signal failed", e);
+            }
         }
-        return toCallResponse(runId, run);
-    }
-
-    private boolean pause() {
-        try {
-            Thread.sleep(callPollIntervalMillis);
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
+        return AgentRunViewMapper.toCallResponse(runId, run);
     }
 
     private boolean isUnfinished(RunStatus status) {
         return status == RunStatus.PENDING || status == RunStatus.RUNNING || status == RunStatus.PAUSED;
-    }
-
-    private AgentCallResponse toCallResponse(String runId, AgentRun run) {
-        var response = new AgentCallResponse();
-        response.runId = runId;
-        if (run == null) {
-            response.status = RunStatusViews.of(RunStatus.PENDING.name());
-            return response;
-        }
-        response.status = RunStatusViews.of(run.status.name());
-        response.output = run.output;
-        response.error = run.error;
-        response.tokenUsage = tokenUsage(run);
-        return response;
-    }
-
-    private Map<String, Long> tokenUsage(AgentRun run) {
-        if (run.tokenUsage == null) return null;
-        return Map.of(
-            "input", run.tokenUsage.input != null ? run.tokenUsage.input : 0L,
-            "output", run.tokenUsage.output != null ? run.tokenUsage.output : 0L
-        );
     }
 
     private AgentRun requireRun(String id) {
@@ -326,7 +330,7 @@ public class AgentRunService {
         view.traceId = entity.traceId;
         view.startedAt = entity.startedAt;
         view.completedAt = entity.completedAt;
-        view.tokenUsage = tokenUsage(entity);
+        view.tokenUsage = AgentRunViewMapper.tokenUsage(entity);
         return view;
     }
 
@@ -343,7 +347,8 @@ public class AgentRunService {
         view.traceId = entity.traceId;
         view.startedAt = entity.startedAt;
         view.completedAt = entity.completedAt;
-        view.tokenUsage = tokenUsage(entity);
+        view.tokenUsage = AgentRunViewMapper.tokenUsage(entity);
+        AgentRunViewMapper.fillDetails(view, entity);
         if (entity.transcript != null) {
             view.transcript = entity.transcript.stream().map(t -> {
                 var entry = new AgentRunDetailView.TranscriptEntryView();

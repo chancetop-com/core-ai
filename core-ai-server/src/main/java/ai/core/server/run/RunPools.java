@@ -23,6 +23,7 @@ public final class RunPools {
         try {
             if (!runs.awaitTermination(AWAIT_SECONDS, TimeUnit.SECONDS)) {
                 runs.shutdownNow();
+                if (!runs.awaitTermination(AWAIT_SECONDS, TimeUnit.SECONDS)) LOGGER.warn("run workers still active after shutdown deadline");
             }
         } catch (InterruptedException e) {
             runs.shutdownNow();

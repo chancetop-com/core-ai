@@ -71,6 +71,7 @@ public class RuntimeSettingsService {
         entity.runtimeTurnTimeoutSeconds = request.turnTimeoutSeconds;
         entity.runtimeSseMaxQueueDepth = request.sseMaxQueueDepth;
         entity.runtimeSseMaxQueueBytes = request.sseMaxQueueBytes;
+        entity.runtimeMaxConcurrentRunsPerPod = request.maxConcurrentRunsPerPod;
         entity.runtimeRunQueueCapacity = request.runQueueCapacity;
         entity.runtimeMaxSandboxesPerPod = request.maxSandboxesPerPod;
         entity.runtimeMaxSandboxesPerUser = request.maxSandboxesPerUser;
@@ -91,6 +92,10 @@ public class RuntimeSettingsService {
         requirePositive(request.maxQueuedMessagesPerSession, "maxQueuedMessagesPerSession");
         requirePositive(request.sseMaxQueueDepth, "sseMaxQueueDepth");
         requirePositive(request.sseMaxQueueBytes, "sseMaxQueueBytes");
+        requirePositive(request.maxConcurrentRunsPerPod, "maxConcurrentRunsPerPod");
+        if (request.maxConcurrentRunsPerPod != null && request.maxConcurrentRunsPerPod > RuntimeLimits.MAX_CONCURRENT_RUNS_PER_POD) {
+            throw new BadRequestException("maxConcurrentRunsPerPod exceeds the per-pod safety limit");
+        }
         requirePositive(request.runQueueCapacity, "runQueueCapacity");
         requirePositive(request.maxSandboxesPerPod, "maxSandboxesPerPod");
         requirePositive(request.maxSandboxesPerUser, "maxSandboxesPerUser");
@@ -124,6 +129,7 @@ public class RuntimeSettingsService {
         view.turnTimeoutSeconds = limits.turnTimeoutSeconds;
         view.sseMaxQueueDepth = limits.sseMaxQueueDepth;
         view.sseMaxQueueBytes = limits.sseMaxQueueBytes;
+        view.maxConcurrentRunsPerPod = limits.maxConcurrentRunsPerPod;
         view.runQueueCapacity = limits.runQueueCapacity;
         view.maxSandboxesPerPod = limits.maxSandboxesPerPod;
         view.maxSandboxesPerUser = limits.maxSandboxesPerUser;

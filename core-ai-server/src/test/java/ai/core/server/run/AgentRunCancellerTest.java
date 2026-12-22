@@ -13,6 +13,9 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -22,6 +25,18 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class AgentRunCancellerTest {
+    @Test
+    void onlyCommittedCancellationWakesLocalWaiters() {
+        var canceller = canceller();
+        var pending = canceller.completions.register("run-1");
+        when(canceller.agentRunStore.cancelIfUnfinished(any(), any())).thenReturn(Boolean.FALSE, Boolean.TRUE);
+        assertFalse(canceller.cancelLocal("run-1"));
+        assertFalse(pending.isDone());
+        assertTrue(canceller.cancelLocal("run-1"));
+        assertTrue(pending.isDone());
+        assertNull(canceller.completions.future("run-1"));
+    }
+
     @Test
     void cancelRoutesToTheOwningPodWhenAnotherPodRunsTheAgent() {
         var canceller = canceller();
@@ -35,7 +50,10 @@ class AgentRunCancellerTest {
         when(rpcClient.callToPod(eq("pod-a"), any(SessionCommand.class), eq(Map.class), any(Duration.class)))
             .thenReturn(Map.of("cancelled", Boolean.TRUE));
 
+        var pending = canceller.completions.register("run-1");
         canceller.cancel("run-1");
+        assertTrue(pending.isDone());
+        assertNull(canceller.completions.future("run-1"));
 
         var command = ArgumentCaptor.forClass(SessionCommand.class);
         verify(rpcClient).callToPod(eq("pod-a"), command.capture(), eq(Map.class), any(Duration.class));

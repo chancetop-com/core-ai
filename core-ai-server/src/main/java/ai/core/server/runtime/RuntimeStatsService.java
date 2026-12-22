@@ -3,6 +3,7 @@ package ai.core.server.runtime;
 import ai.core.agent.AgentFootprint;
 import ai.core.api.server.runtime.RuntimeStatsView;
 import ai.core.server.run.AgentRunner;
+import ai.core.server.run.RunHarnessCounters;
 import ai.core.server.sandbox.SandboxManager;
 import ai.core.server.sandbox.agentsandbox.AgentSandbox;
 import ai.core.server.session.AgentSessionManager;
@@ -60,6 +61,8 @@ public class RuntimeStatsService {
     AgentSessionManager sessionManager;
     @Inject
     AgentRunner agentRunner;
+    @Inject
+    RunHarnessCounters counters = new RunHarnessCounters();
     @Inject
     SandboxManager sandboxManager;
     @Inject
@@ -163,6 +166,10 @@ public class RuntimeStatsService {
         stats.active = agentRunner.activeRunCount();
         stats.queued = agentRunner.queuedRunCount();
         stats.maxQueue = limits.runQueueCapacity;
+        stats.maxConcurrent = limits.maxConcurrentRunsPerPod;
+        stats.idempotencyHitTotal = counters.idempotencyHits();
+        stats.outcomeGuardVerdicts = counters.verdicts();
+        stats.jsonSchemaGuardRetryTotal = counters.schemaRetries();
         stats.rejectedTotal = agentRunner.rejectedRunTotal();
         return stats;
     }

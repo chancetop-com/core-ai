@@ -36,6 +36,8 @@ public class AgentRunCanceller {
     AgentRunStore agentRunStore;
     @Inject
     AgentRunLifecycleTransitions lifecycleTransitions;
+    @Inject
+    RunCompletionRegistry completions = new RunCompletionRegistry();
 
     public void register(String runId, Agent agent) {
         runningAgents.put(runId, agent);
@@ -51,7 +53,10 @@ public class AgentRunCanceller {
             try {
                 Map<?, ?> result = rpcClient.callToPod(owner, SessionCommand.cancelAgentRun(runId, rpcClient.newRequestId()),
                     Map.class, RPC_TIMEOUT);
-                if (result != null && Boolean.TRUE.equals(result.get("cancelled"))) return;
+                if (result != null && Boolean.TRUE.equals(result.get("cancelled"))) {
+                    completions.complete(runId);
+                    return;
+                }
             } catch (RuntimeException e) {
                 LOGGER.warn("cross-pod cancel rpc failed, falling back to local cancel, runId={}, owner={}", runId, owner, e);
             }
@@ -64,6 +69,7 @@ public class AgentRunCanceller {
         var transitions = lifecycleTransitions != null
             ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
         var cancelled = transitions.cancelInTransaction(runId, ZonedDateTime.now());
+        if (cancelled) completions.complete(runId);
         var agent = runningAgents.get(runId);
         if (agent != null) agent.cancel(CancelReason.USER_CANCELLED);
         return cancelled;
