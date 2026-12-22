@@ -4,6 +4,7 @@ import ai.core.agent.budget.RunBudget;
 import ai.core.agent.budget.TokenBudget;
 import ai.core.agent.guard.RunHarnessState;
 import ai.core.agent.guard.ToolEvidenceRecord;
+import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.context.Compression;
 import ai.core.context.CompressionConfig;
 import ai.core.context.CompressionLifecycle;
@@ -50,6 +51,37 @@ class ToolExecutorEvidenceCaptureTest {
         assertEquals(RAW, snapshot.rawResult());
         assertFalse(snapshot.argsSummary().contains("sensitive"));
         assertFalse(snapshot.failed());
+    }
+
+    @Test
+    void evidenceIdentityFollowsActualPayloadIncludingLifecycleChangesAndExplicitNulls() {
+        var context = ExecutionContext.empty();
+        var state = RunHarnessState.attach(context);
+        var echo = new ToolCall("echo", "Echo arguments", List.of()) {
+            @Override
+            public ToolCallResult execute(String arguments) {
+                return ToolCallResult.completed(arguments);
+            }
+        };
+        var hook = new AbstractLifecycle() {
+            @Override
+            public void beforeTool(FunctionCall functionCall, ExecutionContext executionContext) {
+                functionCall.function.arguments = "{\"key\":\"actual\"}";
+            }
+        };
+        var executor = new ToolExecutor(List.of(hook), null, status -> { }, () -> null);
+        executor.execute(echo, FunctionCall.of("rewritten", "function", "echo", "{\"key\":\"initial\"}"), context);
+        executor.executeWithoutLifecycle(echo, FunctionCall.of("same", "function", "echo", "{\"key\":\"actual\"}"), context);
+        executor.executeWithoutLifecycle(echo, FunctionCall.of("null", "function", "echo", "{\"key\":\"actual\",\"filter\":null}"), context);
+        executor.executeWithoutLifecycle(echo, FunctionCall.of("reordered", "function", "echo", "{\"filter\":null,\"key\":\"actual\"}"), context);
+        var calls = state.evidenceCollector().snapshot();
+        assertEquals(4, calls.size());
+        assertEquals("{\"key\":\"actual\"}", calls.getFirst().rawResult());
+        assertEquals(calls.getFirst().rawResult(), calls.get(1).rawResult());
+        assertEquals(calls.getFirst().argsSummary(), calls.get(1).argsSummary());
+        assertTrue(calls.get(2).rawResult().contains("\"filter\":null"));
+        assertNotEquals(calls.get(1).argsSummary(), calls.get(2).argsSummary());
+        assertEquals(calls.get(2).argsSummary(), calls.getLast().argsSummary());
     }
 
     @Test
