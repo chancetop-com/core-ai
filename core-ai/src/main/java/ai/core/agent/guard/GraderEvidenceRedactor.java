@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -21,6 +22,7 @@ import java.util.regex.Pattern;
 final class GraderEvidenceRedactor {
     private static final String MASK = "[redacted]";
     private static final Pattern NUMBER = Pattern.compile("-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
+    private static final Pattern UNICODE_ESCAPE = Pattern.compile("\\\\+u([0-9A-Fa-f]{4})");
     private static final Set<String> LITERALS = Set.of("true", "false", "null");
 
     private static boolean isDocument(String text) {
@@ -64,9 +66,7 @@ final class GraderEvidenceRedactor {
         if (!text.startsWith("{") && !text.startsWith("[")) return copy(call, redactText(raw), call.failed());
         if (!mayContainValue(text) && fields.stream().noneMatch(text::contains)) return call;
         try {
-            var node = parse(text);
-            var cleaned = clean(node, true);
-            return node.equals(cleaned) ? call : copy(call, JsonUtil.toJson(cleaned), call.failed());
+            return copy(call, cleanDocument(text, true), call.failed());
         } catch (IOException e) {
             return copy(call, MASK, true);
         }
@@ -78,9 +78,7 @@ final class GraderEvidenceRedactor {
         if (!mayContainValue(text)) return input;
         if (!isDocument(text)) return mask(input);
         try {
-            var node = parse(text);
-            var cleaned = clean(node, false);
-            return node.equals(cleaned) ? input : JsonUtil.toJson(cleaned);
+            return cleanDocument(text, false);
         } catch (IOException e) {
             return mask(input);
         }
@@ -90,9 +88,10 @@ final class GraderEvidenceRedactor {
         return !numbers.isEmpty() || text.contains("\\") || values.stream().anyMatch(text::contains);
     }
 
-    private JsonNode parse(String text) throws IOException {
-        return JsonUtil.OBJECT_MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+    private String cleanDocument(String text, boolean excludeFields) throws IOException {
+        var node = JsonUtil.OBJECT_MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
             DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(text);
+        return JsonUtil.toJson(clean(node, excludeFields));
     }
 
     private JsonNode clean(JsonNode node, boolean excludeFields) {
@@ -115,6 +114,16 @@ final class GraderEvidenceRedactor {
     }
 
     private String mask(String input) {
+        var masked = maskValues(input);
+        if (values.isEmpty() || !masked.contains("\\")) return masked;
+        var decoded = UNICODE_ESCAPE.matcher(masked).replaceAll(match ->
+            Matcher.quoteReplacement(Character.toString(Integer.parseInt(match.group(1), 16)))).replace("\\/", "/");
+        if (decoded.equals(masked)) return masked;
+        var safe = maskValues(decoded);
+        return decoded.equals(safe) ? masked : safe;
+    }
+
+    private String maskValues(String input) {
         var result = input;
         for (var secret : values) {
             if (!result.contains(secret)) continue;
