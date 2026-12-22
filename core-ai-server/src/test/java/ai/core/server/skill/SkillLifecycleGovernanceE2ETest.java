@@ -64,6 +64,7 @@ class SkillLifecycleGovernanceE2ETest {
         database.password = System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai");
         database.view(PgDocumentRow.class);
         database.view(PgSkillCountRow.class);
+        database.view(PgSkillRefRow.class);
         createTables();
         return database;
     }
@@ -84,6 +85,7 @@ class SkillLifecycleGovernanceE2ETest {
                 statement.execute("CREATE TABLE IF NOT EXISTS app." + table
                     + " (id text PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())");
             }
+            statement.execute(Files.readString(Path.of("src/main/resources/db/migration/V76__skill_namespace_transfer.sql")));
         } catch (Exception e) {
             throw new IllegalStateException("failed to initialize E2E test schema", e);
         }
