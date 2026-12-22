@@ -38,6 +38,11 @@ final class AgentUpdateHelper {
         if (request.responseSchema != null) entity.responseSchema = request.responseSchema;
         if (request.type != null) entity.type = DefinitionType.valueOf(request.type);
         if (request.subAgentIds != null) entity.subAgentIds = IdLists.cleanOrNull(request.subAgentIds);
+        if (request.subAgentDispatchIds != null) {
+            entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(request.subAgentDispatchIds, entity.subAgentIds);
+        } else if (request.subAgentIds != null && entity.subAgentDispatchIds != null) {
+            entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(entity.subAgentDispatchIds, entity.subAgentIds);
+        }
         if (request.skillIds != null) entity.skillIds = IdLists.cleanOrNull(request.skillIds);
         if (request.sandboxConfig != null) entity.sandboxConfig = AgentViewHelper.fromSandboxConfigView(request.sandboxConfig);
         if (request.datasetConfig != null) entity.datasetConfig = AgentViewHelper.toDatasetConfigs(request.datasetConfig);

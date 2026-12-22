@@ -7,6 +7,7 @@ import ai.core.api.server.run.LLMCallRequest;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.file.FileService;
 import ai.core.server.messaging.PodRegistry;
 import ai.core.server.run.AgentRunExecutionCore;
@@ -93,6 +94,8 @@ public class AsyncInvocationWorker {
     AsyncKafkaControlStore kafkaControlStore;
     @Inject
     AgentRunStore agentRunStore;
+    @Inject
+    AgentRunLifecycleTransitions lifecycleTransitions;
     @Inject
     AgentRunExecutionCore executionCore;
     @Inject
@@ -289,7 +292,9 @@ public class AsyncInvocationWorker {
             invocation.stateVersion = (invocation.stateVersion != null ? invocation.stateVersion : 1) + 1;
             invocation.executionStartedAt = startedAt;
             if (invocation.runId != null) {
-                agentRunStore.markRunningIfPending(invocation.runId, startedAt);
+                var transitions = lifecycleTransitions != null
+                        ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
+                transitions.markRunningInTransaction(invocation.runId, startedAt);
             }
             return true;
         }

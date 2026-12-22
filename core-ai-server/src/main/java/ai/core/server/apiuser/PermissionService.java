@@ -71,6 +71,13 @@ public class PermissionService {
         return user != null && USER_TYPE_API.equals(user.userType);
     }
 
+    /** Human platform admin by role only: permission grants and API users never count. */
+    public boolean isAdmin(String userId) {
+        if (userId == null) return false;
+        var user = userStore.get(userId).orElse(null);
+        return user != null && RoleRegistry.ROLE_ADMIN.equals(user.role);
+    }
+
     public boolean ownsApiUser(String managerUserId, String subUserId) {
         if (managerUserId == null || subUserId == null) return false;
         var manager = userStore.get(managerUserId).orElse(null);

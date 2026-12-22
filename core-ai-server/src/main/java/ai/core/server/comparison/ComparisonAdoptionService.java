@@ -76,6 +76,7 @@ public class ComparisonAdoptionService {
         entity.tools = config.tools != null ? List.copyOf(config.tools) : null;
         entity.skillIds = IdLists.cleanOrNull(config.skillIds);
         entity.subAgentIds = IdLists.cleanOrNull(config.subAgentIds);
+        entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(config.subAgentDispatchIds, entity.subAgentIds);
         entity.inputTemplate = config.inputTemplate;
         entity.variables = config.variables;
         entity.responseSchema = config.responseSchema;

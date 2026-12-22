@@ -16,6 +16,6 @@ public class FileThumbnailController implements Controller {
 
     @Override
     public Response execute(Request request) {
-        return FileResponseSupport.thumbnail(fileService.get(request.pathParam("id")), fileService);
+        return FileResponseSupport.thumbnail(fileService.resolve(request.pathParam("id")), fileService);
     }
 }

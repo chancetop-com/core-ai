@@ -29,6 +29,15 @@ public class PgAgentRunRow {
     @Column(name = "trace_id")
     public String traceId;
 
+    @Column(name = "idempotency_key")
+    public String idempotencyKey;
+
+    @Column(name = "parent_run_id")
+    public String parentRunId;
+
+    @Column(name = "parent_session_id")
+    public String parentSessionId;
+
     @Column(name = "started_at")
     public ZonedDateTime startedAt;
 

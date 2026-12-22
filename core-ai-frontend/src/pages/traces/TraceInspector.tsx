@@ -29,6 +29,7 @@ import type { Span, Trace } from '../../api/client';
 import { api } from '../../api/client';
 import { usePermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
+import StopRunButton from './StopRunButton';
 import { sourceColors, typeColors } from './colors';
 import {
   buildSpanTree,
@@ -68,6 +69,7 @@ interface TraceInspectorProps {
   mode?: InspectorMode;
   onBack?: () => void;
   onClose?: () => void;
+  onStopped?: () => void;
   readOnly?: boolean;
   loadSpan?: (traceId: string, spanId: string) => Promise<Span>;
 }
@@ -88,7 +90,7 @@ const SPAN_ICONS: Record<string, ComponentType<{ size?: number; style?: CSSPrope
   GROUP: Users,
 };
 
-export default function TraceInspector({ trace, spans, mode = 'panel', onBack, onClose, readOnly = false, loadSpan = api.traces.span }: TraceInspectorProps) {
+export default function TraceInspector({ trace, spans, mode = 'panel', onBack, onClose, onStopped, readOnly = false, loadSpan = api.traces.span }: TraceInspectorProps) {
   const [tabState, setTabState] = useState<{ traceId: string; tab: TraceTab }>({ traceId: trace.traceId, tab: 'timeline' });
   const tab = tabState.traceId === trace.traceId ? tabState.tab : 'timeline';
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
@@ -134,13 +136,18 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
   const containerClass = mode === 'page'
     ? 'p-6 h-full overflow-auto'
     : 'h-full min-h-0 flex flex-col';
+  // In page mode the outer container scrolls, so the tab body must not become a nested
+  // scroll container: position: sticky resolves against the nearest scrolling ancestor.
+  const bodyClass = mode === 'page'
+    ? 'flex-1 min-h-0'
+    : 'flex-1 min-h-0 overflow-auto';
   const setTraceTab = (nextTab: TraceTab) => {
     setTabState({ traceId: trace.traceId, tab: nextTab });
   };
 
   const content = (
     <>
-      <TraceHeader trace={trace} spans={spans} mode={mode} onClose={onClose} readOnly={readOnly} />
+      <TraceHeader trace={trace} spans={spans} mode={mode} onClose={onClose} onStopped={onStopped} readOnly={readOnly} />
       <div className="flex border-b shrink-0" style={{ borderColor: 'var(--color-border)' }}>
         <TraceTabButton active={tab === 'timeline'} icon={<ListTree size={14} />} onClick={() => setTraceTab('timeline')}>
           Timeline
@@ -153,7 +160,7 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
         </TraceTabButton>
       </div>
       {spanError && <p role="status" className="px-4 py-2 text-xs" style={{ color: 'var(--color-warning)' }}>{spanError}</p>}
-      <div className="flex-1 min-h-0 overflow-auto">
+      <div className={bodyClass}>
         {tab === 'timeline' && (
           <TimelineTab trace={trace} spans={spans} selectedSpan={selectedSpan} onSelectSpan={span => setSelectedSpanId(span.spanId)} mode={mode} loading={loadingSpanKey === selectedSpanKey} readOnly={readOnly} />
         )}
@@ -173,7 +180,7 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
             <ArrowLeft size={16} /> Back to traces
           </button>
         )}
-        <div className="rounded-lg border overflow-hidden min-h-[640px] flex flex-col"
+        <div className="rounded-lg border min-h-[640px] flex flex-col"
           style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
           {content}
         </div>
@@ -184,11 +191,12 @@ export default function TraceInspector({ trace, spans, mode = 'panel', onBack, o
   return <div className={containerClass}>{content}</div>;
 }
 
-function TraceHeader({ trace, spans, mode, onClose, readOnly }: {
+function TraceHeader({ trace, spans, mode, onClose, onStopped, readOnly }: {
   trace: Trace;
   spans: Span[];
   mode: InspectorMode;
   onClose?: () => void;
+  onStopped?: () => void;
   readOnly?: boolean;
 }) {
   const traceType = typeColors(resolveTraceType(trace));
@@ -256,6 +264,7 @@ function TraceHeader({ trace, spans, mode, onClose, readOnly }: {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {!readOnly && onStopped && <StopRunButton trace={trace} onStopped={onStopped} />}
           {!readOnly && trace.sessionId && (
             <a href={`/chat?sessionId=${encodeURIComponent(trace.sessionId)}`}
               className="px-2 py-1.5 rounded-md text-xs inline-flex items-center gap-1 cursor-pointer"
@@ -346,6 +355,11 @@ function TimelineTab({ trace, spans, selectedSpan, onSelectSpan, mode, loading, 
   const layoutClass = mode === 'page'
     ? 'grid gap-4 p-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(360px,0.85fr)]'
     : 'p-3 space-y-3';
+  // Pin the span detail panel to the top of the page scroll container so it stays visible
+  // while the left span timeline scrolls; self-start keeps the grid item from stretching.
+  const inspectorClass = mode === 'page'
+    ? 'min-w-0 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100vh-2rem)] lg:overflow-auto'
+    : 'min-w-0';
 
   const parentSpan = selectedSpan?.parentSpanId
     ? spans.find(item => item.spanId === selectedSpan.parentSpanId)
@@ -354,7 +368,11 @@ function TimelineTab({ trace, spans, selectedSpan, onSelectSpan, mode, loading, 
   return (
     <div className={layoutClass}>
       <SpanTimeline trace={trace} spans={spans} selectedSpanId={selectedSpan?.spanId} onSelectSpan={onSelectSpan} />
-      {selectedSpan && <SpanInspector span={selectedSpan} parentSpan={parentSpan} loading={loading} readOnly={readOnly} />}
+      {selectedSpan && (
+        <div className={inspectorClass}>
+          <SpanInspector span={selectedSpan} parentSpan={parentSpan} loading={loading} readOnly={readOnly} />
+        </div>
+      )}
     </div>
   );
 }
@@ -560,7 +578,7 @@ function SpanInspector({ span, parentSpan, loading, readOnly }: { span: Span; pa
                 onClick={startReplay}
                 disabled={creatingReplay || !canReplay || !replayable}
                 title={!canReplay ? 'Missing experiment.replay permission'
-                  : !replayable ? (loading ? 'Loading span payload...' : 'Span input is not a replayable ChatML request')
+                  : !replayable ? (loading ? 'Loading span payload...' : 'Span input is not a replayable chat request')
                   : 'Create a replay experiment from this LLM call'}>
                 <Play size={12} /> {creatingReplay ? 'Creating...' : 'Replay'}
               </button>

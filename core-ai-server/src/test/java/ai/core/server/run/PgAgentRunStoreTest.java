@@ -14,6 +14,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import java.sql.DriverManager;
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,6 +35,7 @@ class PgAgentRunStoreTest {
         database.password = System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai");
         database.view(PgAgentRunRow.class);
         database.view(PgAgentRunCountRow.class);
+        database.view(PgAgentRunStatusRow.class);
         createTable();
         return database;
     }
@@ -52,6 +54,9 @@ class PgAgentRunStoreTest {
                 + "data jsonb NOT NULL)");
             statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS output text");
             statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS error text");
+            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS idempotency_key text");
+            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_run_id text");
+            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_session_id text");
         } catch (Exception e) {
             throw new IllegalStateException("failed to initialize agent run test schema", e);
         }
@@ -84,6 +89,18 @@ class PgAgentRunStoreTest {
         assertTrue(store.claimTraceId("run-1", "trace-1"));
         assertFalse(store.claimTraceId("run-1", "trace-2"));
         assertEquals("trace-1", store.get("run-1").orElseThrow().traceId);
+    }
+
+    @Test
+    void findStatusesReturnsOnlyExistingRuns() {
+        var store = new PgAgentRunStore();
+        store.database = DATABASE;
+        store.insert(run("run-1", RunStatus.RUNNING));
+        store.insert(run("run-2", RunStatus.COMPLETED));
+
+        assertEquals(Map.of("run-1", RunStatus.RUNNING, "run-2", RunStatus.COMPLETED),
+            store.findStatuses(List.of("run-1", "run-2", "missing")));
+        assertTrue(store.findStatuses(List.of()).isEmpty());
     }
 
     @Test

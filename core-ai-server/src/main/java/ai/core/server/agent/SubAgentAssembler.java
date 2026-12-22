@@ -14,6 +14,8 @@ import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.ToolRef;
+import ai.core.server.event.DetachedAgentInvocationService;
+import ai.core.server.event.DispatchSubAgentToolCall;
 import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.session.SessionDatasetHelper;
@@ -33,6 +35,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -50,8 +53,12 @@ public class SubAgentAssembler {
         return effort != null ? effort.name().toLowerCase(Locale.ROOT) : null;
     }
 
-    private static String normalizedAgentName(String name) {
+    public static String normalizedAgentName(String name) {
         return name != null && !name.isBlank() ? name.trim().replaceAll("[\\s<|\\\\/>]+", "-") : "assistant";
+    }
+
+    public static String dispatchToolName(String normalizedName) {
+        return "dispatch_" + normalizedName;
     }
 
     private final Logger logger = LoggerFactory.getLogger(SubAgentAssembler.class);
@@ -79,7 +86,12 @@ public class SubAgentAssembler {
     @Inject
     DatasetRecordService datasetRecordService;
 
+    private volatile DetachedAgentInvocationService detachedInvocationService;
     private SessionDatasetHelper datasetHelper;
+
+    public void setDetachedAgentInvocationService(DetachedAgentInvocationService detachedInvocationService) {
+        this.detachedInvocationService = detachedInvocationService;
+    }
 
     private SessionDatasetHelper datasetHelper() {
         if (datasetHelper == null) datasetHelper = new SessionDatasetHelper(datasetService, datasetRecordService);
@@ -109,6 +121,42 @@ public class SubAgentAssembler {
             }
         }
         return tools;
+    }
+
+    public List<ToolCall> assembleForSession(AgentDefinition parentDefinition, List<String> subAgentIds,
+                                             List<String> subAgentDispatchIds, String sessionId, String callerUserId) {
+        var ids = IdLists.clean(subAgentIds);
+        if (ids.isEmpty()) return List.of();
+        var dispatchSet = new HashSet<>(IdLists.cleanSubset(subAgentDispatchIds, ids));
+        var tools = new ArrayList<ToolCall>();
+        var seenNames = new HashSet<String>();
+        for (var id : ids) {
+            var definition = agentDefinitionStore.get(id).orElse(null);
+            if (definition == null) {
+                logger.warn("failed to assemble subagent id={}: subagent not found", id);
+                continue;
+            }
+            ToolCall tool;
+            try {
+                tool = dispatchSet.contains(id)
+                        ? dispatchSubAgentTool(parentDefinition, definition, callerUserId)
+                        : lazySubAgentTool(definition, sessionId, callerUserId);
+            } catch (Exception e) {
+                logger.warn("failed to assemble subagent id={}: {}", id, e.getMessage());
+                continue;
+            }
+            if (!seenNames.add(tool.getName().toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("subagent tool name conflict: " + tool.getName());
+            }
+            tools.add(tool);
+        }
+        return tools;
+    }
+
+    public ToolCall dispatchSubAgentTool(AgentDefinition parentDefinition, AgentDefinition definition, String callerUserId) {
+        requireUsablePublishedSubAgent(definition);
+        var toolName = dispatchToolName(normalizedAgentName(definition.name));
+        return DispatchSubAgentToolCall.create(toolName, parentDefinition, definition, callerUserId, detachedInvocationService);
     }
 
     /**

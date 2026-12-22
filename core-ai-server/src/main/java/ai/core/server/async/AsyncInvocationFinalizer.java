@@ -6,6 +6,7 @@ import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.TranscriptEntry;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.file.FileService;
 import ai.core.server.run.AgentRunStore;
 import ai.core.utils.JsonUtil;
@@ -58,6 +59,8 @@ public class AsyncInvocationFinalizer {
     AsyncOutboxStore outboxStore;
     @Inject
     AgentRunStore agentRunStore;
+    @Inject
+    AgentRunLifecycleTransitions lifecycleTransitions;
     @Inject
     AsyncTransactionRunner transactionRunner;
     @Inject
@@ -122,7 +125,7 @@ public class AsyncInvocationFinalizer {
             invocation.retryable = Boolean.FALSE;
             invocation.dispatchPayload = null;
             if (invocation.runId != null) {
-                agentRunStore.cancelIfUnfinished(invocation.runId, finishedAt);
+                transitions().cancel(invocation.runId, finishedAt);
             }
             enqueueOutboxIfRequested(invocation, nextStateVersion, finishedAt);
             finalized.set(true);
@@ -143,7 +146,7 @@ public class AsyncInvocationFinalizer {
             invocation.retryable = Boolean.TRUE;
             invocation.dispatchPayload = null;
             if (invocation.runId != null) {
-                agentRunStore.failIfUnfinished(invocation.runId, invocation.errorMessage, finishedAt);
+                transitions().failInterrupted(invocation.runId, invocation.errorMessage, finishedAt);
             }
             enqueueOutboxIfRequested(invocation, nextStateVersion, finishedAt);
             finalized.set(true);
@@ -203,7 +206,11 @@ public class AsyncInvocationFinalizer {
         if (transcript != null) {
             existingRun.transcript = transcript;
         }
-        agentRunStore.replaceIfUnfinished(existingRun);
+        transitions().finish(existingRun);
+    }
+
+    private AgentRunLifecycleTransitions transitions() {
+        return lifecycleTransitions != null ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
     }
 
     private void enqueueOutboxIfRequested(AsyncInvocation invocation, int stateVersion, ZonedDateTime occurredAt) {

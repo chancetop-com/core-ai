@@ -26,7 +26,7 @@ public class FileWebServiceImpl implements FileWebService {
     @Override
     @PermissionsRequired(PermissionCodes.DASHBOARD_VIEW)
     public FileView get(String id) {
-        var record = fileService.get(id);
+        var record = fileService.resolve(id);
         var view = new FileView();
         view.id = record.id;
         view.fileName = record.fileName;
@@ -39,7 +39,7 @@ public class FileWebServiceImpl implements FileWebService {
     @Override
     @PermissionsRequired(PermissionCodes.DASHBOARD_VIEW)
     public DownloadUrlView getDownloadUrl(String id) {
-        var record = fileService.get(id);
+        var record = fileService.resolve(id);
         var credential = fileService.downloadCredential(record);
         if (credential == null) {
             throw new NotFoundException("file content is not stored in object storage, id=" + id);

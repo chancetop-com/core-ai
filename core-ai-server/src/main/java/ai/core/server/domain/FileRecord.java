@@ -10,6 +10,8 @@ import java.time.ZonedDateTime;
 public class FileRecord {
     public String id;
 
+    public String shortId;
+
     @NotNull
     public String userId;
 

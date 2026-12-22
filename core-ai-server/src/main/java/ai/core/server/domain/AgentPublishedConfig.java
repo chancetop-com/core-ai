@@ -37,6 +37,8 @@ public class AgentPublishedConfig {
 
     public List<String> subAgentIds;
 
+    public List<String> subAgentDispatchIds;
+
     public String inputTemplate;
 
     public Map<String, String> variables;

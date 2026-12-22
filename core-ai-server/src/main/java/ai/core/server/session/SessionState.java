@@ -41,6 +41,7 @@ public class SessionState {
     public List<ToolRef> tools;
     public List<String> skillIds;
     public List<String> subAgentIds;
+    public List<String> subAgentDispatchIds;
 
     public String toJson() {
         return JSON.toJSON(this);

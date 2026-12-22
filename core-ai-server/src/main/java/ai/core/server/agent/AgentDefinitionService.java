@@ -125,6 +125,7 @@ public class AgentDefinitionService {
     private void applyCreateConfiguration(AgentDefinition entity, CreateAgentRequest request) {
         entity.tools = request.tools != null ? AgentViewHelper.toToolRefs(request.tools) : null;
         entity.subAgentIds = IdLists.cleanOrNull(request.subAgentIds);
+        entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(request.subAgentDispatchIds, entity.subAgentIds);
         entity.skillIds = IdLists.cleanOrNull(request.skillIds);
         entity.inputTemplate = request.inputTemplate;
         entity.variables = request.variables;
@@ -345,6 +346,7 @@ public class AgentDefinitionService {
         var publishedSkillIds = requireAccessibleSkills(entity.skillIds, userId);
         AgentDependencyPrecheck.check(entity, agentDefinitionStore);
         entity.subAgentIds = IdLists.cleanOrNull(entity.subAgentIds);
+        entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(entity.subAgentDispatchIds, entity.subAgentIds);
         entity.skillIds = publishedSkillIds;
 
         var result = agentPublishService.publish(entity, userId, options);

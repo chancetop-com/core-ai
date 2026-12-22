@@ -25,6 +25,8 @@ import ai.core.server.domain.TriggerType;
 import ai.core.server.file.FileService;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.skill.SkillService;
+import ai.core.server.trace.TraceStore;
+import ai.core.server.trace.service.TraceAgentRunLink;
 import ai.core.server.util.IdLists;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
@@ -67,6 +69,8 @@ public class AgentRunService {
     ApiUserQuotaService apiUserQuotaService;
     @Inject
     PersonalAssistantService personalAssistantService;
+    @Inject
+    TraceStore traceStore;
 
     public TriggerRunResponse trigger(String agentId, TriggerRunRequest request, String callerUserId) {
         var resolvedAgentId = personalAssistantService.resolve(agentId, callerUserId);
@@ -84,6 +88,16 @@ public class AgentRunService {
         response.runId = runId;
         response.status = RunStatusViews.of(RunStatus.PENDING.name());
         return response;
+    }
+
+    public String triggerFromSubscription(String agentId, String renderedPrompt, String callerUserId, String deliveryId) {
+        var resolvedAgentId = personalAssistantService.resolve(agentId, callerUserId);
+        permissionService.check(callerUserId, PermissionService.RESOURCE_TYPE_AGENT, resolvedAgentId);
+        apiUserQuotaService.checkQuota(callerUserId);
+        var source = agentDefinitionStore.get(resolvedAgentId).orElse(null);
+        var definition = AgentDependencyAccessPolicy.executableTopLevelAgent(source, callerUserId);
+        requireAccessibleEditableSkills(source, definition, callerUserId);
+        return agentRunner.runSubscriptionTrigger(definition, renderedPrompt, callerUserId, deliveryId);
     }
 
     public ListRunsResponse listByAgent(String agentId, ListRunsRequest request, String callerUserId) {
@@ -246,9 +260,35 @@ public class AgentRunService {
 
     public void cancel(String id, String callerUserId) {
         requireReadable(id, callerUserId);
+        cancelRun(id);
+    }
+
+    // Admin recovery action on the trace page: stops the run behind the trace, including runs triggered
+    // by api / schedule / webhook / workflow that have no run UI of their own.
+    public void stopByTrace(String traceId, String callerUserId) {
+        if (!permissionService.isAdmin(callerUserId)) {
+            throw new ForbiddenException("admin required");
+        }
+        var trace = traceStore.findByTraceId(traceId);
+        if (trace == null) {
+            throw new NotFoundException("trace not found, traceId=" + traceId);
+        }
+        var runId = TraceAgentRunLink.runIdOf(trace);
+        if (runId == null) {
+            throw new BadRequestException("trace has no agent run, traceId=" + traceId, "TRACE_NOT_AGENT_RUN");
+        }
+        var run = agentRunStore.get(runId).orElseThrow(() -> new NotFoundException("run not found, id=" + runId));
+        if (run.traceId != null && !run.traceId.isBlank() && !run.traceId.equals(traceId)) {
+            throw new BadRequestException("run does not belong to trace, runId=" + runId, "RUN_TRACE_MISMATCH");
+        }
+        if (!isUnfinished(run.status)) return;
+        cancelRun(runId);
+    }
+
+    private void cancelRun(String runId) {
         var handler = managedRunCancelHandler;
-        if (handler != null && handler.test(id)) return;
-        agentRunner.cancel(id);
+        if (handler != null && handler.test(runId)) return;
+        agentRunner.cancel(runId);
     }
 
     private void checkRunAccess(AgentRun run, String callerUserId) {

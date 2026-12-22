@@ -15,6 +15,7 @@ import ai.core.tool.registry.ToolRegistry;
 import ai.core.tool.registry.ToolRegistryFactory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -69,12 +70,18 @@ public class SessionSubAgentManager {
                                                     String callerUserId) {
         var subAgentIds = definition.publishedConfig != null
                 ? definition.publishedConfig.subAgentIds : definition.subAgentIds;
+        var subAgentDispatchIds = definition.publishedConfig != null
+                ? definition.publishedConfig.subAgentDispatchIds : definition.subAgentDispatchIds;
         var cleanSubAgentIds = IdLists.clean(subAgentIds);
-        var subAgents = subAgentAssembler.assemble(cleanSubAgentIds, session.id(), callerUserId);
+        var cleanDispatchIds = IdLists.cleanSubset(subAgentDispatchIds, cleanSubAgentIds);
+        List<? extends ToolCall> tools = cleanDispatchIds.isEmpty()
+                ? subAgentAssembler.assemble(cleanSubAgentIds, session.id(), callerUserId)
+                : subAgentAssembler.assembleForSession(definition, cleanSubAgentIds, cleanDispatchIds,
+                session.id(), callerUserId);
         var names = new ArrayList<String>();
-        for (var subAgent : subAgents) {
-            session.loadTools(List.of(subAgent));
-            names.add(subAgent.getName());
+        for (var tool : tools) {
+            session.loadTools(List.of(tool));
+            names.add(tool.getName());
         }
         chatMessageService.addLoadedSubAgentIds(session.id(), cleanSubAgentIds);
         return names;
@@ -86,10 +93,20 @@ public class SessionSubAgentManager {
 
     List<String> applySubAgentsToSession(InProcessAgentSession session, List<AgentDefinition> definitions,
                                          String callerUserId) {
+        return applySubAgentsToSession(session, null, definitions, List.of(), callerUserId);
+    }
+
+    List<String> applySubAgentsToSession(InProcessAgentSession session, AgentDefinition parentDefinition,
+                                         List<AgentDefinition> definitions, List<String> dispatchIds,
+                                         String callerUserId) {
+        var dispatchSet = new HashSet<>(IdLists.clean(dispatchIds));
         var names = new ArrayList<String>();
         for (var definition : definitions) {
-            session.loadTools(List.of(subAgentAssembler.lazySubAgentTool(definition, session.id(), callerUserId)));
-            names.add(definition.name);
+            ToolCall tool = dispatchSet.contains(definition.id)
+                    ? subAgentAssembler.dispatchSubAgentTool(parentDefinition, definition, callerUserId)
+                    : subAgentAssembler.lazySubAgentTool(definition, session.id(), callerUserId);
+            session.loadTools(List.of(tool));
+            names.add(tool.getName());
         }
         return names;
     }

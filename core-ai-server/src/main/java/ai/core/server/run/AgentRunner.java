@@ -14,6 +14,7 @@ import ai.core.server.domain.ChannelTarget;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.runtime.CapacityExceededException;
 import ai.core.server.sandbox.SandboxService;
@@ -63,7 +64,6 @@ public class AgentRunner {
             Executors.defaultThreadFactory(), new ThreadPoolExecutor.AbortPolicy());
     private final ScheduledExecutorService timeoutScheduler = Executors.newScheduledThreadPool(1);
     private final Map<String, Future<?>> runningFutures = new ConcurrentHashMap<>();
-    private final Map<String, Agent> runningAgents = new ConcurrentHashMap<>();
     /** Queue depth and refusals of this pod's pool; the live capacity comes from system settings. */
     public final RunQueueAdmission admission = new RunQueueAdmission(() -> executorService.getQueue().size());
     private RunChannelDelivery channelDelivery;
@@ -80,11 +80,11 @@ public class AgentRunner {
     @Inject
     AgentRunStore agentRunStore;
     @Inject
+    AgentRunLifecycleTransitions lifecycleTransitions;
+    @Inject
     ai.core.server.project.ProjectArtifactBinder artifactBinder;
-
     @Inject
     LLMCallExecutor llmCallExecutor;
-
     @Inject
     AgentRunTracer tracer;
     @Inject
@@ -93,6 +93,8 @@ public class AgentRunner {
     RunAgentRegistry runAgents;
     @Inject
     SessionOwnershipRegistry ownershipRegistry;
+    @Inject
+    AgentRunCanceller runCanceller;
 
     void requireTrustedDefinitionSkills(AgentDefinition definition) {
         if (definition == null) return;
@@ -129,36 +131,47 @@ public class AgentRunner {
     }
 
     private String run(RunParams params) {
-        SessionKnowledgeHelper.requireNoKnowledgeForRun(params.definition);
-        requireTrustedDefinitionSkills(params.definition);
+        SessionKnowledgeHelper.requireNoKnowledgeForRun(params.definition());
+        requireTrustedDefinitionSkills(params.definition());
         var resolvedVariables = new HashMap<String, Object>();
-        if (params.runtimeVariables != null) {
-            resolvedVariables.putAll(params.runtimeVariables);
-        }
-        var runEntity = createRunRecord(
-            params.definition, params.input, params.trigger, params.scheduleId, params.callerUserId);
+        if (params.runtimeVariables() != null) resolvedVariables.putAll(params.runtimeVariables());
+        var runEntity = createRunRecord(params.definition(), params.input(), params.trigger(), params.scheduleId(), params.callerUserId());
         agentRunStore.insert(runEntity);
-        rejectWhenRunQueueFull(runEntity);
-        artifactBinder.bindRun(runEntity);   // schedule → subject binding, deterministic (no-op without a bound schedule)
+        return admitAndSubmit(runEntity, params.definition(), resolvedVariables, params.workflowContext(), params.channel(), params.attachments());
+    }
 
+    public String runSubscriptionTrigger(AgentDefinition definition, String input, String callerUserId, String idempotencyKey) {
+        requireCaller(callerUserId);
+        SessionKnowledgeHelper.requireNoKnowledgeForRun(definition);
+        requireTrustedDefinitionSkills(definition);
+        if (admission.queueFull()) throw new CapacityExceededException("run_queue", RETRY_AFTER_SECONDS,
+                "run queue is full (" + admission.queued() + " waiting), retry later");
+        var runEntity = createRunRecord(definition, input, TriggerType.SUBSCRIPTION, null, callerUserId);
+        runEntity.idempotencyKey = idempotencyKey;
+        if (!agentRunStore.insertIfIdempotencyAbsent(runEntity)) return agentRunStore.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> new IllegalStateException("idempotent run missing, key=" + idempotencyKey)).id;
+        return admitAndSubmit(runEntity, definition, new HashMap<>(), null, null, null);
+    }
+
+    public String submitPreparedRun(AgentRun runEntity, AgentDefinition definition) {
+        SessionKnowledgeHelper.requireNoKnowledgeForRun(definition);
+        requireTrustedDefinitionSkills(definition);
+        return admitAndSubmit(runEntity, definition, new HashMap<>(), null, null, null);
+    }
+
+    private String admitAndSubmit(AgentRun runEntity, AgentDefinition definition, Map<String, Object> resolvedVariables,
+                                  WorkflowRunContext workflowContext, ChannelTarget channel, List<LLMCallRequest.Attachment> attachments) {
+        rejectWhenRunQueueFull(runEntity);
+        artifactBinder.bindRun(runEntity);
         var runId = runEntity.id;
-        var workflowContext = params.workflowContext;
         var traceContext = workflowContext == null ? null : workflowContext.trace();
         var stagedFiles = workflowContext == null ? List.<StagedFile>of() : workflowContext.stagedFiles();
-
         try {
-            var sandboxConfig = sandboxService.getEffectiveConfig(params.definition);
+            var sandboxConfig = sandboxService.getEffectiveConfig(definition);
             boolean staged = stagedFiles != null && !stagedFiles.isEmpty();
-            if (staged) {
-                for (var file : stagedFiles) {
-                    sandboxService.addStagedFile(runId, file);
-                }
-            }
-            var sandbox = sandboxService.createSandbox(sandboxConfig, runId, params.definition.userId);
-            var execParams = new ExecuteAsyncParams(runEntity, params.definition, sandbox, resolvedVariables, traceContext, params.channel, staged, params.attachments);
-            CompletableFuture<Void> future = CompletableFuture.runAsync(
-                    () -> executeAsync(execParams),
-                    executorService);
+            if (staged) for (var file : stagedFiles) sandboxService.addStagedFile(runId, file);
+            var sandbox = sandboxService.createSandbox(sandboxConfig, runId, definition.userId);
+            var execParams = new ExecuteAsyncParams(runEntity, definition, sandbox, resolvedVariables, traceContext, channel, staged, attachments);
+            CompletableFuture<Void> future = CompletableFuture.runAsync(() -> executeAsync(execParams), executorService);
             runningFutures.put(runId, future);
             future.whenComplete((result, error) -> {
                 runningFutures.remove(runId);
@@ -172,7 +185,6 @@ public class AgentRunner {
             markRunFailedIfUnfinished(runEntity, e);
             throw e;
         }
-
         return runId;
     }
 
@@ -202,19 +214,19 @@ public class AgentRunner {
 
     private void executeAsync(ExecuteAsyncParams params) {
         try {
-            if (!markRunning(params.runEntity)) {
-                LOGGER.info("run is no longer pending, skip execution, runId={}", params.runEntity.id);
+            if (!markRunning(params.runEntity())) {
+                LOGGER.info("run is no longer pending, skip execution, runId={}", params.runEntity().id);
                 return;
             }
-            if (params.staged && params.sandbox != null) {
-                sandboxService.ensurePendingFilesUploaded(params.runEntity.id);
+            if (params.staged() && params.sandbox() != null) {
+                sandboxService.ensurePendingFilesUploaded(params.runEntity().id);
             }
-            execute(params.runEntity, params.definition, params.sandbox, params.resolvedVariables, params.traceContext, params.attachments);
-            if (params.channel != null) {
-                channelDelivery().send(params.runEntity, params.channel);
+            execute(params.runEntity(), params.definition(), params.sandbox(), params.resolvedVariables(), params.traceContext(), params.attachments());
+            if (params.channel() != null) {
+                channelDelivery().send(params.runEntity(), params.channel());
             }
         } finally {
-            sandboxReleases().schedule(params.runEntity.id, params.runEntity.triggeredBy != null ? params.runEntity.triggeredBy : TriggerType.MANUAL);
+            sandboxReleases().schedule(params.runEntity().id, params.runEntity().triggeredBy != null ? params.runEntity().triggeredBy : TriggerType.MANUAL);
         }
     }
 
@@ -234,7 +246,7 @@ public class AgentRunner {
         ScheduledFuture<?> ownershipLease = null;
         try {
             agent = builder.buildAgent(runEntity, definition, sandbox, variables, attachments);
-            runningAgents.put(runEntity.id, agent);
+            runCanceller.register(runEntity.id, agent);
             if (isCancelled(runEntity.id)) {
                 LOGGER.info("run cancelled before the agent started, runId={}", runEntity.id);
                 return;
@@ -255,7 +267,7 @@ public class AgentRunner {
                 builder.updateRunStatus(runEntity, RunStatus.FAILED, null, AgentRunErrors.message(e), AgentRunErrors.stackTrace(e), agent);
             }
         } finally {
-            runningAgents.remove(runEntity.id);
+            runCanceller.unregister(runEntity.id);
             if (ownershipLease != null) ownershipLease.cancel(false);
             if (agent != null) {
                 runAgents.unregister(runEntity.id);
@@ -270,8 +282,8 @@ public class AgentRunner {
      * call, wherever it arrives, is routed here.
      */
     private ScheduledFuture<?> publishRunAgent(String runId, Agent agent, Sandbox sandbox) {
-        if (sandbox == null) return null;
-        runAgents.register(runId, agent);
+        // ownership is also the cancel routing key, so it is claimed even when there is no sandbox to serve
+        if (sandbox != null) runAgents.register(runId, agent);
         if (ownershipRegistry == null) return null;
         if (!ownershipRegistry.claimOrRenew(runId)) {
             LOGGER.warn("failed to claim run ownership, sandbox hub calls for it may fail, runId={}", runId);
@@ -303,7 +315,7 @@ public class AgentRunner {
             runEntity.output = result.output();
             runEntity.completedAt = ZonedDateTime.now();
             runEntity.transcript = builder.buildLLMCallTranscript(systemPrompt, runEntity.input, result.output());
-            if (!agentRunStore.replaceIfUnfinished(runEntity)) {
+            if (!transitions().completeLlmCallInTransaction(runEntity)) {
                 LOGGER.info("llm run already finished, keep its terminal status, runId={}", runEntity.id);
                 return;
             }
@@ -332,9 +344,7 @@ public class AgentRunner {
     }
 
     public void cancel(String runId) {
-        if (!agentRunStore.cancelIfUnfinished(runId, ZonedDateTime.now())) return;
-        var agent = runningAgents.get(runId);
-        if (agent != null) agent.cancel(CancelReason.USER_CANCELLED);
+        runCanceller.cancel(runId);
     }
 
     private boolean isCancelled(String runId) {
@@ -374,26 +384,26 @@ public class AgentRunner {
         if (!admission.queueFull()) return;
         var queued = admission.queued();
         rejectRun(runEntity, "run_queue");
-        throw new CapacityExceededException("run_queue", RETRY_AFTER_SECONDS,
-                "run queue is full (" + queued + " waiting), retry later");
+        throw new CapacityExceededException("run_queue", RETRY_AFTER_SECONDS, "run queue is full (" + queued + " waiting), retry later");
     }
 
     private void rejectRun(AgentRun runEntity, String scope) {
         admission.recordRejection();
-        runEntity.status = RunStatus.REJECTED;
-        runEntity.completedAt = ZonedDateTime.now();
-        runEntity.error = "rejected by runtime admission: " + scope;
-        agentRunStore.replace(runEntity);
+        transitions().rejectInTransaction(runEntity, scope);
         LOGGER.warn("run rejected by runtime admission, runId={}, scope={}, queued={}", runEntity.id, scope, admission.queued());
     }
 
     /** The queue wait ends here: the run is executing, so started_at stops meaning "accepted". */
     private boolean markRunning(AgentRun runEntity) {
         var startedAt = ZonedDateTime.now();
-        if (!agentRunStore.markRunningIfPending(runEntity.id, startedAt)) return false;
+        if (!transitions().markRunningInTransaction(runEntity.id, startedAt)) return false;
         runEntity.status = RunStatus.RUNNING;
         runEntity.startedAt = startedAt;
         return true;
+    }
+
+    private AgentRunLifecycleTransitions transitions() {
+        return lifecycleTransitions != null ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
     }
 
     private RunChannelDelivery channelDelivery() {
@@ -432,17 +442,6 @@ public class AgentRunner {
     private Throwable unwrapCause(Throwable e) {
         Throwable cause = e.getCause();
         return cause != null ? cause : e;
-    }
-
-    record RunParams(AgentDefinition definition, String input, TriggerType trigger, String callerUserId,
-                     String scheduleId,
-                     Map<String, String> runtimeVariables, WorkflowRunContext workflowContext,
-                     ChannelTarget channel, List<LLMCallRequest.Attachment> attachments) {
-    }
-
-    private record ExecuteAsyncParams(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox,
-                                      Map<String, Object> resolvedVariables, WorkflowTraceContext traceContext,
-                                      ChannelTarget channel, boolean staged, List<LLMCallRequest.Attachment> attachments) {
     }
 }
 

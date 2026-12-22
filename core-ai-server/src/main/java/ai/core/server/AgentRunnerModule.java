@@ -3,6 +3,7 @@ package ai.core.server;
 import ai.core.api.server.AgentRunWebService;
 import ai.core.api.server.AgentScheduleWebService;
 import ai.core.server.run.AgentRunBuilder;
+import ai.core.server.run.AgentRunCanceller;
 import ai.core.server.run.AgentRunExecutionCore;
 import ai.core.server.run.AgentRunService;
 import ai.core.server.run.AgentRunTracer;
@@ -33,6 +34,7 @@ public class AgentRunnerModule extends Module {
         bind(AgentRunBuilder.class);
         bind(AgentRunExecutionCore.class);
         onShutdown(bean(AgentRunExecutionCore.class)::shutdown);
+        bind(AgentRunCanceller.class);
         bind(AgentRunner.class);
         onShutdown(bean(AgentRunner.class)::shutdown);
         bind(AgentRunService.class);

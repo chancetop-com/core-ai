@@ -18,10 +18,13 @@ import java.util.UUID;
  * providers bypass this class: their body already speaks the protocol. The SSE translation lives in
  * {@link AnthropicMessagesStream}.
  */
-final class AnthropicMessagesProtocol {
+public final class AnthropicMessagesProtocol {
     private static final Logger LOGGER = LoggerFactory.getLogger(AnthropicMessagesProtocol.class);
 
-    static Map<String, Object> toChatRequest(Map<String, Object> body, String upstreamModel) {
+    /**
+     * Translates an Anthropic Messages request body into a chat completions request body.
+     */
+    public static Map<String, Object> toChatRequest(Map<String, Object> body, String upstreamModel) {
         var chat = new LinkedHashMap<String, Object>();
         chat.put("model", upstreamModel);
         var messages = new ArrayList<Object>();

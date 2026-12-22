@@ -2,10 +2,13 @@ package ai.core.sse.internal;
 
 import ai.core.sse.SseChannelInterceptor;
 import ai.core.sse.SsePreflight;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonToken;
 import core.framework.http.HTTPMethod;
 import core.framework.internal.async.VirtualThread;
 import core.framework.internal.log.ActionLog;
 import core.framework.internal.log.LogManager;
+import core.framework.internal.web.HTTPHandler;
 import core.framework.internal.web.HTTPHandlerContext;
 import core.framework.internal.web.controller.WebContextImpl;
 import core.framework.internal.web.http.RateControl;
@@ -26,6 +29,7 @@ import org.xnio.ChannelListeners;
 import org.xnio.IoUtils;
 import org.xnio.channels.StreamSinkChannel;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -43,15 +47,35 @@ public class PatchedServerSentEventHandler extends ServerSentEventHandler {
     static final HttpString HEADER_TRACE_ID = new HttpString("x-trace-id");
 
     private static final HttpString LAST_EVENT_ID = new HttpString("Last-Event-ID");
+    private static final JsonFactory JSON_FACTORY = new JsonFactory();
+
+    static boolean requestsStream(byte[] body) {
+        if (body == null || body.length == 0) return false;
+        try (var parser = JSON_FACTORY.createParser(body)) {
+            if (parser.nextToken() != JsonToken.START_OBJECT) return false;
+            while (parser.nextToken() == JsonToken.FIELD_NAME) {
+                var name = parser.currentName();
+                var value = parser.nextToken();
+                if ("stream".equals(name)) return value == JsonToken.VALUE_TRUE;
+                parser.skipChildren();
+            }
+            return false;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     private final Logger logger = LoggerFactory.getLogger(PatchedServerSentEventHandler.class);
     private final LogManager logManager;
     private final SessionManager sessionManager;
     private final HTTPHandlerContext handlerContext;
     private final Map<String, PatchedChannelSupport<?>> supports = new HashMap<>();
     private final Set<String> acceptGatedKeys = new HashSet<>();
+    private final Set<String> bodyStreamKeys = new HashSet<>();
     private final List<SseChannelInterceptor> interceptors = new ArrayList<>();
     private final Map<String, SsePreflight> preflights = new HashMap<>();
     public WebContextImpl webContext;
+    public HTTPHandler httpHandler;
 
     public PatchedServerSentEventHandler(LogManager logManager, SessionManager sessionManager, HTTPHandlerContext handlerContext) {
         super(logManager, sessionManager, handlerContext);
@@ -82,6 +106,7 @@ public class PatchedServerSentEventHandler extends ServerSentEventHandler {
             return false;
         }
         logger.debug("sse route found, method={}, path={}", method, path);
+        if (bodyStreamKeys.contains(routeKey)) return true;     // the request body decides in handleRequest, after the body is read
         //todo wait implementation check method
 //        if (headers != null && headers.getFirst(Headers.ACCEPT) != null) {
 //            return headers.getFirst(Headers.ACCEPT).contains("text/event-stream");
@@ -101,6 +126,16 @@ public class PatchedServerSentEventHandler extends ServerSentEventHandler {
         acceptGatedKeys.add(key(method.name(), path));
     }
 
+    /**
+     * Only take over requests on this route when the JSON request body asks for streaming
+     * ("stream": true), letting non-streaming requests fall through to a regular http route on the
+     * same path. Streaming SDKs such as Anthropic's keep Accept: application/json, so the Accept
+     * header cannot tell streaming calls apart.
+     */
+    public void requireBodyStreamFlag(HTTPMethod method, String path) {
+        bodyStreamKeys.add(key(method.name(), path));
+    }
+
     @Override
     public void handleRequest(HttpServerExchange exchange) {
         // todo: add options support
@@ -117,13 +152,37 @@ public class PatchedServerSentEventHandler extends ServerSentEventHandler {
             return;
         }
 
-        var preflight = preflights.get(key(exchange.getRequestMethod().toString(), exchange.getRequestPath()));
+        var routeKey = key(exchange.getRequestMethod().toString(), exchange.getRequestPath());
+        if (bodyStreamKeys.contains(routeKey)) {
+            exchange.dispatch(() -> routeByBodyStream(exchange));
+            return;
+        }
+        var preflight = preflights.get(routeKey);
         if (preflight != null) {
             exchange.dispatch(() -> handlePreflight(exchange, preflight));
             return;
         }
 
         startStream(exchange, false);
+    }
+
+    private void routeByBodyStream(HttpServerExchange exchange) {
+        if (bodyRequestsStream(exchange)) {
+            startStream(exchange, true);
+            return;
+        }
+        if (httpHandler == null) throw new Error("httpHandler is required to serve non-streaming requests of body stream route");
+        httpHandler.handleRequest(exchange);
+    }
+
+    boolean bodyRequestsStream(HttpServerExchange exchange) {
+        var request = new RequestImpl(exchange, handlerContext.requestBeanReader);
+        try {
+            handlerContext.requestParser.parse(request, exchange, new ActionLog("sse-route", null));
+        } catch (Throwable e) {
+            return false;   // the http handler re-parses and reports the malformed request in the endpoint's own error format
+        }
+        return requestsStream(request.body().orElse(null));
     }
 
     private void handlePreflight(HttpServerExchange exchange, SsePreflight preflight) {

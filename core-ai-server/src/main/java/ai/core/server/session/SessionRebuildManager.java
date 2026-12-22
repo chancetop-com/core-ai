@@ -147,6 +147,9 @@ public class SessionRebuildManager {
                 state.agentConfig = SessionAgentSnapshotSecurity.buildSnapshot(variantDefinition);
                 state.subAgentIds = IdLists.clean(variantDefinition.publishedConfig != null
                         ? variantDefinition.publishedConfig.subAgentIds : variantDefinition.subAgentIds);
+                state.subAgentDispatchIds = IdLists.cleanSubset(variantDefinition.publishedConfig != null
+                        ? variantDefinition.publishedConfig.subAgentDispatchIds : variantDefinition.subAgentDispatchIds,
+                        state.subAgentIds);
                 populateDynamicLoads(state, meta);
                 return state;
             }
@@ -164,7 +167,10 @@ public class SessionRebuildManager {
         state.agentConfig = SessionAgentSnapshotSecurity.buildSnapshot(definition);
         var defaultSubAgentIds = definition.publishedConfig != null
                 ? definition.publishedConfig.subAgentIds : definition.subAgentIds;
+        var defaultSubAgentDispatchIds = definition.publishedConfig != null
+                ? definition.publishedConfig.subAgentDispatchIds : definition.subAgentDispatchIds;
         state.subAgentIds = IdLists.clean(defaultSubAgentIds);
+        state.subAgentDispatchIds = IdLists.cleanSubset(defaultSubAgentDispatchIds, state.subAgentIds);
         populateDynamicLoads(state, meta);
         return state;
     }

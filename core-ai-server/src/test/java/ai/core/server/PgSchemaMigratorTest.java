@@ -37,5 +37,6 @@ class PgSchemaMigratorTest {
 
         assertNotNull(classLoader.getResource("db/migration/V1__dataset.sql"));
         assertNotNull(classLoader.getResource("db/migration/V76__skill_namespace_transfer.sql"));
+        assertNotNull(classLoader.getResource("db/migration/V78__file_record_short_id.sql"));
     }
 }

@@ -59,6 +59,7 @@ final class AgentPublishDrift {
         if (differsSet(draft.tools, published.tools)) changed.add("tools");
         if (differsSet(draft.skillIds, published.skillIds)) changed.add("skillIds");
         if (differsSet(draft.subAgentIds, published.subAgentIds)) changed.add("subAgentIds");
+        if (differsSet(draft.subAgentDispatchIds, published.subAgentDispatchIds)) changed.add("subAgentDispatchIds");
         if (differs(draft.inputTemplate, published.inputTemplate)) changed.add("inputTemplate");
         if (differsMap(draft.variables, published.variables)) changed.add("variables");
         if (differs(draft.responseSchema, published.responseSchema)) changed.add("responseSchema");

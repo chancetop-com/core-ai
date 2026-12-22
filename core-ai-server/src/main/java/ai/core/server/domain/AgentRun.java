@@ -41,6 +41,12 @@ public class AgentRun {
 
     public String traceId;
 
+    public String idempotencyKey;
+
+    public String parentRunId;
+
+    public String parentSessionId;
+
     @NotNull
     public ZonedDateTime startedAt;
 

@@ -217,6 +217,16 @@ export function resolveTraceType(trace: Trace): string {
   return 'external';
 }
 
+const UNFINISHED_AGENT_RUN_STATUSES = new Set(['PENDING', 'RUNNING', 'PAUSED']);
+
+// A trace produced by a server-side agent run can be stopped while the run is still running; the caller
+// still has to be an admin. Chat / CLI / desktop traces have no AgentRun record behind them.
+export function isTraceStoppable(trace: Trace): boolean {
+  return trace.status === 'RUNNING'
+    && Boolean(trace.agentRunId)
+    && Boolean(trace.agentRunStatus && UNFINISHED_AGENT_RUN_STATUSES.has(trace.agentRunStatus));
+}
+
 export function resolveTraceSource(trace: Trace): string {
   if (trace.source) return trace.source;
   if (trace.metadata?.source) return trace.metadata.source;
@@ -370,12 +380,15 @@ function anthropicText(value: unknown): string {
     .join('\n');
 }
 
-// Replay runs the stored request through the ChatML codec, so responses-style inputs are not replayable yet.
+// The server normalizes ChatML, Anthropic Messages and Responses requests into one ChatML
+// request before replaying, so all three request shapes are replayable.
 export function isReplayableRequest(input?: string | null): boolean {
   if (!input) return false;
   const parsed = tryParseJson(input);
   if (!parsed || typeof parsed !== 'object') return false;
-  return Array.isArray((parsed as { messages?: unknown }).messages);
+  const body = parsed as { messages?: unknown; input?: unknown; instructions?: unknown };
+  if (Array.isArray(body.messages)) return true;
+  return Array.isArray(body.input) || typeof body.input === 'string' || typeof body.instructions === 'string';
 }
 
 // Oversized payloads are stored as a summary (LLMTracer#serializeSummary / #compactSummary).

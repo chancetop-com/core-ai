@@ -17,14 +17,15 @@ import java.util.Optional;
  */
 public class PgFileRecordStore implements FileRecordStore {
     private static final String TABLE = "app.file_records";
-    private static final String SELECT = "SELECT id, user_id, file_name, content_type, size, content_hash, storage_path, "
+    private static final String SELECT = "SELECT id, short_id, user_id, file_name, content_type, size, content_hash, storage_path, "
         + "thumb_storage_path, share_token, shared_at, created_at FROM " + TABLE;
-    private static final String INSERT = "INSERT INTO " + TABLE + " (id, user_id, file_name, content_type, size, content_hash, "
+    private static final String INSERT = "INSERT INTO " + TABLE + " (id, short_id, user_id, file_name, content_type, size, content_hash, "
         + "storage_path, thumb_storage_path, share_token, shared_at, created_at, updated_at) ";
 
     private static FileRecord toRecord(PgFileRecordRow row) {
         var record = new FileRecord();
         record.id = row.id;
+        record.shortId = row.shortId;
         record.userId = row.userId;
         record.fileName = row.fileName;
         record.contentType = row.contentType;
@@ -44,6 +45,11 @@ public class PgFileRecordStore implements FileRecordStore {
     @Override
     public Optional<FileRecord> get(String id) {
         return database.selectOne(SELECT + " WHERE id = ?", PgFileRecordRow.class, id).map(PgFileRecordStore::toRecord);
+    }
+
+    @Override
+    public Optional<FileRecord> getByShortId(String shortId) {
+        return database.selectOne(SELECT + " WHERE short_id = ?", PgFileRecordRow.class, shortId).map(PgFileRecordStore::toRecord);
     }
 
     @Override
@@ -129,8 +135,8 @@ public class PgFileRecordStore implements FileRecordStore {
         if (record.data != null && record.storagePath == null) {
             throw new IllegalStateException("inline file content requires object storage in pg mode, fileId=" + record.id);
         }
-        database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())",
-            record.id, record.userId, record.fileName, record.contentType, record.size, record.contentHash,
+        database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now())",
+            record.id, record.shortId, record.userId, record.fileName, record.contentType, record.size, record.contentHash,
             record.storagePath, record.thumbStoragePath, record.shareToken, record.sharedAt, record.createdAt);
     }
 
@@ -139,8 +145,8 @@ public class PgFileRecordStore implements FileRecordStore {
         if (record.data != null && record.storagePath == null) {
             throw new IllegalStateException("inline file content requires object storage in pg mode, fileId=" + record.id);
         }
-        return database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now()) ON CONFLICT DO NOTHING",
-            record.id, record.userId, record.fileName, record.contentType, record.size, record.contentHash,
+        return database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now()) ON CONFLICT DO NOTHING",
+            record.id, record.shortId, record.userId, record.fileName, record.contentType, record.size, record.contentHash,
             record.storagePath, record.thumbStoragePath, record.shareToken, record.sharedAt, record.createdAt) > 0;
     }
 
@@ -164,6 +170,12 @@ public class PgFileRecordStore implements FileRecordStore {
         return database.execute("UPDATE " + TABLE + " SET share_token = ?, shared_at = ?, updated_at = now() "
             + "WHERE id = ? AND user_id = ? AND (share_token IS NULL OR share_token = ?)",
             token, sharedAt, id, userId, "") > 0;
+    }
+
+    @Override
+    public boolean claimShortId(String id, String shortId) {
+        return database.execute("UPDATE " + TABLE + " SET short_id = ?, updated_at = now() "
+            + "WHERE id = ? AND short_id IS NULL", shortId, id) > 0;
     }
 
     @Override

@@ -302,6 +302,9 @@ export interface Trace {
   sessionId: string;
   // true when the server derived the session id itself (the client sent none)
   sessionIdDerived?: boolean;
+  // server-side agent run behind this trace (api / scheduled / webhook / workflow / manual trigger)
+  agentRunId?: string;
+  agentRunStatus?: string;
   userId: string;
   account?: TraceAccount;
   status: 'RUNNING' | 'COMPLETED' | 'CANCELLED' | 'ERROR';
@@ -2746,6 +2749,9 @@ export const api = {
     },
     scopeUsers: async () =>
       (await request<{ users: TraceAccount[] }>('/api/traces/scope-users')).users,
+    // admin only: stops the agent run behind the trace
+    stop: (traceId: string) =>
+      request<void>(`/api/traces/${traceId}/stop`, { method: 'POST' }),
   },
   mediaJobs: {
     list: async (offset = 0, limit = 20, filters?: { mediaType?: string; costSource?: string; userId?: string }, signal?: AbortSignal) => {
@@ -2967,8 +2973,13 @@ export const api = {
       request<void>(`/api/agents/${id}/favorite`, { method: 'DELETE' }),
     trigger: (agentId: string, input: string) =>
       request<TriggerRunResponse>(`/api/runs/agent/${agentId}/trigger`, { method: 'POST', body: JSON.stringify({ input }) }),
-    runs: (agentId: string) =>
-      request<ListRunsResponse>(`/api/runs/agent/${agentId}/list`),
+    runs: (agentId: string, options?: { status?: string; limit?: number }) => {
+      const params = new URLSearchParams();
+      if (options?.status) params.set('status', options.status);
+      if (options?.limit !== undefined) params.set('limit', String(options.limit));
+      const qs = params.toString();
+      return request<ListRunsResponse>(`/api/runs/agent/${agentId}/list${qs ? `?${qs}` : ''}`);
+    },
     getRun: (runId: string) =>
       request<AgentRunDetail>(`/api/runs/${runId}`),
     llmCall: (id: string, input: string, attachments?: { url?: string; type: string; data?: string; media_type?: string }[]) =>

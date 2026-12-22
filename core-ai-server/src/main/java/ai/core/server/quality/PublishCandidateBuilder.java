@@ -30,6 +30,7 @@ public class PublishCandidateBuilder {
     public PublishCandidate build(AgentDefinition entity) {
         int revision = entity.definitionRevision == null ? 0 : entity.definitionRevision;
         entity.subAgentIds = IdLists.cleanOrNull(entity.subAgentIds);
+        entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(entity.subAgentDispatchIds, entity.subAgentIds);
         entity.skillIds = IdLists.cleanOrNull(entity.skillIds);
 
         var config = AgentExecutableConfigFactory.fromEditableDefinition(entity);

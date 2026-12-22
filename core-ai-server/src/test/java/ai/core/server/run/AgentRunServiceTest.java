@@ -17,6 +17,8 @@ import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.skill.SkillService;
+import ai.core.server.trace.TraceStore;
+import ai.core.server.trace.domain.Trace;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -446,6 +449,100 @@ class AgentRunServiceTest {
         assertThrows(NotFoundException.class, () -> service.requireReadable("missing", "run-owner"));
     }
 
+    @Test
+    void stopByTraceRequiresAdmin() {
+        var runner = mock(AgentRunner.class);
+        var service = service(definition(), runner, null);
+        when(service.permissionService.isAdmin("agent-owner")).thenReturn(Boolean.FALSE);
+
+        assertThrows(ForbiddenException.class, () -> service.stopByTrace("trace-1", "agent-owner"));
+        verifyNoInteractions(runner, service.traceStore);
+    }
+
+    @Test
+    void stopByTraceCancelsTheUnfinishedRunBehindTheTrace() {
+        var runner = mock(AgentRunner.class);
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var run = run("run-1", RunStatus.RUNNING, null, null);
+        run.traceId = "trace-1";
+        when(runStore.get("run-1")).thenReturn(Optional.of(run));
+        var service = service(definition(), runner, runStore);
+        when(service.permissionService.isAdmin("admin")).thenReturn(Boolean.TRUE);
+        var trace = new Trace();
+        trace.traceId = "trace-1";
+        trace.metadata = Map.of("agent_run_id", "run-1");
+        when(service.traceStore.findByTraceId("trace-1")).thenReturn(trace);
+
+        service.stopByTrace("trace-1", "admin");
+
+        verify(runner).cancel("run-1");
+    }
+
+    @Test
+    void stopByTraceLeavesFinishedRunAlone() {
+        var runner = mock(AgentRunner.class);
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var run = run("run-1", RunStatus.TIMEOUT, null, "execution timed out");
+        run.traceId = "trace-1";
+        when(runStore.get("run-1")).thenReturn(Optional.of(run));
+        var service = service(definition(), runner, runStore);
+        when(service.permissionService.isAdmin("admin")).thenReturn(Boolean.TRUE);
+        var trace = new Trace();
+        trace.traceId = "trace-1";
+        trace.sessionId = "run:run-1";
+        when(service.traceStore.findByTraceId("trace-1")).thenReturn(trace);
+
+        service.stopByTrace("trace-1", "admin");
+
+        verifyNoInteractions(runner);
+    }
+
+    @Test
+    void stopByTraceRejectsTraceWithoutAgentRun() {
+        var runner = mock(AgentRunner.class);
+        var service = service(definition(), runner, null);
+        when(service.permissionService.isAdmin("admin")).thenReturn(Boolean.TRUE);
+        var trace = new Trace();
+        trace.traceId = "trace-1";
+        trace.sessionId = "chat-session-1";
+        when(service.traceStore.findByTraceId("trace-1")).thenReturn(trace);
+
+        var error = assertThrows(BadRequestException.class, () -> service.stopByTrace("trace-1", "admin"));
+
+        assertEquals("TRACE_NOT_AGENT_RUN", error.errorCode());
+        verifyNoInteractions(runner);
+    }
+
+    @Test
+    void stopByTraceMissingTraceIsNotFound() {
+        var runner = mock(AgentRunner.class);
+        var service = service(definition(), runner, null);
+        when(service.permissionService.isAdmin("admin")).thenReturn(Boolean.TRUE);
+
+        assertThrows(NotFoundException.class, () -> service.stopByTrace("missing", "admin"));
+        verifyNoInteractions(runner);
+    }
+
+    @Test
+    void stopByTraceRejectsRunLinkedToAnotherTrace() {
+        var runner = mock(AgentRunner.class);
+        AgentRunStore runStore = mock(AgentRunStore.class);
+        var run = run("run-1", RunStatus.RUNNING, null, null);
+        run.traceId = "trace-2";
+        when(runStore.get("run-1")).thenReturn(Optional.of(run));
+        var service = service(definition(), runner, runStore);
+        when(service.permissionService.isAdmin("admin")).thenReturn(Boolean.TRUE);
+        var trace = new Trace();
+        trace.traceId = "trace-1";
+        trace.metadata = Map.of("agent_run_id", "run-1");
+        when(service.traceStore.findByTraceId("trace-1")).thenReturn(trace);
+
+        var error = assertThrows(BadRequestException.class, () -> service.stopByTrace("trace-1", "admin"));
+
+        assertEquals("RUN_TRACE_MISMATCH", error.errorCode());
+        verifyNoInteractions(runner);
+    }
+
     private LLMCallRequest.Attachment attachment() {
         var attachment = new LLMCallRequest.Attachment();
         attachment.url = "https://example.com/invoice.png";
@@ -477,6 +574,7 @@ class AgentRunServiceTest {
         service.permissionService = mock(PermissionService.class);
         service.apiUserQuotaService = mock(ai.core.server.apiuser.ApiUserQuotaService.class);
         service.personalAssistantService = PersonalAssistantStubs.passThrough();
+        service.traceStore = mock(TraceStore.class);
         return service;
     }
 

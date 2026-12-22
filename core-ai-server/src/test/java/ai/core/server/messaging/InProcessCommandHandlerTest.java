@@ -358,4 +358,20 @@ class InProcessCommandHandlerTest {
         assertEquals(Boolean.TRUE, parsed.get("cancelled"));
         verify(sessionManager, never()).touchActivity(any());
     }
+
+    @Test
+    void cancelAgentRunRpcInvokesRegisteredHandlerWithoutTouchingSessionActivity() {
+        var sessionManager = mock(AgentSessionManager.class);
+        var sessionDependencies = new SessionCommandDependencies(sessionManager, null,
+                mock(SessionOwnershipRegistry.class), null, null, null, null, null, null);
+        var rpcDependencies = new CommandRpcDependencies(null, null, null, null, null);
+        var handler = new InProcessCommandHandler(sessionDependencies, rpcDependencies);
+        handler.setAgentRunCancelHandler("run-1"::equals);
+
+        var response = handler.handleRpc(SessionCommand.cancelAgentRun("run-1", "req-1"));
+
+        var parsed = RpcClient.parseResponse(response, Map.class);
+        assertEquals(Boolean.TRUE, parsed.get("cancelled"));
+        verify(sessionManager, never()).touchActivity(any());
+    }
 }

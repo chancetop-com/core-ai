@@ -91,4 +91,13 @@ public class AgentRunWebServiceImpl implements AgentRunWebService {
         ActionLogContext.put("run_id", id);
         agentRunService.cancel(id, userId);
     }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.TRACE_VIEW)
+    public void stopByTrace(String traceId) {
+        var userId = AuthContext.userId(webContext);
+        ActionLogContext.put("user_id", userId);
+        ActionLogContext.put("trace_id", traceId);
+        agentRunService.stopByTrace(traceId, userId);
+    }
 }

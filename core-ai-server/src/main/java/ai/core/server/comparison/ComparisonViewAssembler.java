@@ -65,6 +65,7 @@ public class ComparisonViewAssembler {
         appendListDiff(parts, "skill", from.skillIds, to.skillIds);
         appendListDiff(parts, "tool", toolIds(from.tools), toolIds(to.tools));
         appendListDiff(parts, "subagent", from.subAgentIds, to.subAgentIds);
+        appendListDiff(parts, "subagent_dispatch", from.subAgentDispatchIds, to.subAgentDispatchIds);
         return parts.isEmpty() ? "same as the other variant" : String.join("; ", parts);
     }
 

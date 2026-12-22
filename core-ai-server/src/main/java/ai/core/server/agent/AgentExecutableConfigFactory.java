@@ -21,6 +21,7 @@ public final class AgentExecutableConfigFactory {
         config.tools = definition.tools;
         config.skillIds = IdLists.cleanOrNull(definition.skillIds);
         config.subAgentIds = IdLists.cleanOrNull(definition.subAgentIds);
+        config.subAgentDispatchIds = IdLists.cleanSubsetOrNull(definition.subAgentDispatchIds, config.subAgentIds);
         config.inputTemplate = definition.inputTemplate;
         config.variables = definition.variables;
         config.responseSchema = definition.responseSchema;

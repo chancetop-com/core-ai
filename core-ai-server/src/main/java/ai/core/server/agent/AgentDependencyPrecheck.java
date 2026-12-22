@@ -5,6 +5,9 @@ import ai.core.server.domain.DefinitionType;
 import ai.core.server.util.IdLists;
 import core.framework.web.exception.BadRequestException;
 
+import java.util.HashSet;
+import java.util.Locale;
+
 /**
  * Fast, message-compatible dependency checks that predate the quality gate. The A1 rules re-check the same
  * facts against the publish candidate; keeping this layer avoids turning a known dependency error into a
@@ -37,10 +40,18 @@ final class AgentDependencyPrecheck {
 
     private static void requirePublishedSubAgentDependencies(AgentDefinition entity, AgentDefinitionStore store) {
         if (entity.type != DefinitionType.AGENT) return;
-        for (String subAgentId : IdLists.clean(entity.subAgentIds)) {
+        var cleanIds = IdLists.clean(entity.subAgentIds);
+        var dispatchSet = new HashSet<>(IdLists.cleanSubset(entity.subAgentDispatchIds, cleanIds));
+        var toolNames = new HashSet<String>();
+        for (String subAgentId : cleanIds) {
             AgentDefinition dependency = store.get(subAgentId).orElse(null);
             if (!AgentDependencyAccessPolicy.hasUsablePublishedSubAgent(dependency)) {
                 throw new BadRequestException("agent has an unavailable sub-agent dependency");
+            }
+            var normalized = SubAgentAssembler.normalizedAgentName(dependency.name);
+            var toolName = dispatchSet.contains(subAgentId) ? SubAgentAssembler.dispatchToolName(normalized) : normalized;
+            if (!toolNames.add(toolName.toLowerCase(Locale.ROOT))) {
+                throw new BadRequestException("subagent tool name conflict: " + toolName, "TOOL_NAME_CONFLICT");
             }
         }
     }

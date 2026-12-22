@@ -26,6 +26,22 @@ public final class IdLists {
         return cleaned.isEmpty() ? null : cleaned;
     }
 
+    public static List<String> cleanSubset(List<String> subset, List<String> allowed) {
+        if (subset == null || allowed == null || subset.isEmpty() || allowed.isEmpty()) return List.of();
+        var allowedSet = new LinkedHashSet<>(clean(allowed));
+        if (allowedSet.isEmpty()) return List.of();
+        var result = new ArrayList<String>();
+        for (var id : clean(subset)) {
+            if (allowedSet.contains(id)) result.add(id);
+        }
+        return result;
+    }
+
+    public static List<String> cleanSubsetOrNull(List<String> subset, List<String> allowed) {
+        var cleaned = cleanSubset(subset, allowed);
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
     private IdLists() {
     }
 }

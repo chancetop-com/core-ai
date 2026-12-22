@@ -270,6 +270,34 @@ class PersonalAssistantServiceTest {
         var fork = capturedFork();
         assertEquals(List.of("kept-skill"), fork.skillIds);
         assertNull(fork.subAgentIds);
+        assertNull(fork.subAgentDispatchIds);
+    }
+
+    @Test
+    void forkPropagatesUsableSubAgentDispatchIds() {
+        var service = service();
+        when(userStore.get("user-1")).thenReturn(Optional.of(platformUser("user-1")));
+        var sub = new AgentDefinition();
+        sub.id = "kept-sub";
+        sub.name = "worker";
+        sub.type = DefinitionType.AGENT;
+        sub.status = AgentStatus.PUBLISHED;
+        sub.publishedConfig = new AgentPublishedConfig();
+        sub.publishedConfig.systemPrompt = "hi";
+        AgentDependencyAccessPolicy.markPublishedSkillsValidated(sub.publishedConfig);
+        when(agentDefinitionStore.get("kept-sub")).thenReturn(Optional.of(sub));
+
+        var template = template();
+        template.subAgentIds = List.of("kept-sub", "missing-sub");
+        template.subAgentDispatchIds = List.of("kept-sub", "missing-sub");
+        when(agentDefinitionStore.get(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID)).thenReturn(Optional.of(template));
+
+        service.resolve(PersonalAssistantService.DEFAULT_ASSISTANT_TEMPLATE_ID, "user-1");
+
+        var fork = capturedFork();
+        assertEquals(List.of("kept-sub"), fork.subAgentIds);
+        assertEquals(List.of("kept-sub"), fork.subAgentDispatchIds);
+        assertEquals(List.of("kept-sub"), fork.publishedConfig.subAgentDispatchIds);
     }
 
     @Test

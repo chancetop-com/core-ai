@@ -91,6 +91,10 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
         return new SessionCommand(CommandType.TASK_NOTIFICATION, sessionId, userId, JsonUtil.toJson(payloadMap), null);
     }
 
+    public static SessionCommand agentEventTrigger(String sessionId, String userId, String deliveryId, Map<String, Object> payloadMap) {
+        return new SessionCommand(CommandType.AGENT_EVENT_TRIGGER, sessionId, userId, JsonUtil.toJson(payloadMap), deliveryId);
+    }
+
     public static SessionCommand approveToolCall(String sessionId, String userId, String callId, ApprovalDecision decision) {
         var payload = JsonUtil.toJson(Map.of(
                 "callId", callId,
@@ -158,6 +162,12 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
     public static SessionCommand cancelInvocation(String invocationId, String runId, String requestId) {
         var payload = JsonUtil.toJson(Map.of("invocationId", invocationId, "runId", runId));
         return new SessionCommand(CommandType.CANCEL_INVOCATION, invocationId, null, payload, requestId);
+    }
+
+    // sessionId carries the run id so the RPC is routed to the pod that owns the run
+    public static SessionCommand cancelAgentRun(String runId, String requestId) {
+        var payload = JsonUtil.toJson(Map.of("runId", runId));
+        return new SessionCommand(CommandType.CANCEL_AGENT_RUN, runId, null, payload, requestId);
     }
 
     public Map<String, String> toStreamMap() {

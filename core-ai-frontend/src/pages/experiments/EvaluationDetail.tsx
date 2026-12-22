@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, Database, FlaskConical, Play, Save, ScrollText, ShieldCheck, Upload } from 'lucide-react';
+import { useAuth } from '../../api/auth';
 import {
   evaluationApi,
+  newRequestKey,
   type DatasetRevision,
   type EvalCase,
   type EvalRun,
@@ -10,6 +12,8 @@ import {
   type Evaluation,
   type GraderSuite,
 } from '../../api/evaluation';
+import { hasPermission } from '../../api/permissions';
+import ImportFromRunsPanel from './ImportFromRunsPanel';
 
 const DEFAULT_SUITE = JSON.stringify({
   graders: [
@@ -33,16 +37,12 @@ function statusColor(status?: string) {
   return 'var(--color-text-secondary)';
 }
 
-function newRequestKey() {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `eval-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
 export default function EvaluationDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const evaluationId = id || '';
+  const canManageEvaluation = hasPermission(user?.permissions, 'evaluation.manage');
 
   const [tab, setTab] = useState<Tab>('data');
   const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
@@ -97,6 +97,18 @@ export default function EvaluationDetail() {
       setLoading(false);
     }
   }, [evaluationId, datasetId, suiteId]);
+
+  const refreshDatasets = useCallback(async () => {
+    if (!evaluationId) return;
+    setError(null);
+    try {
+      const datasetsResponse = await evaluationApi.listDatasets(evaluationId);
+      setDatasets(datasetsResponse.datasets);
+      setDatasetId(prev => prev || datasetsResponse.datasets[0]?.id || '');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [evaluationId]);
 
   useEffect(() => {
     load();
@@ -255,6 +267,14 @@ export default function EvaluationDetail() {
               </label>
             </div>
           </div>
+
+          {canManageEvaluation && (
+            <ImportFromRunsPanel
+              evaluationId={evaluationId}
+              agentId={evaluation.agent_id}
+              onImported={refreshDatasets}
+            />
+          )}
 
           <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--color-border)' }}>
             <table className="w-full text-sm">

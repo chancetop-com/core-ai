@@ -77,6 +77,10 @@ public class SessionCommandQueue {
         return enqueue(CommandMode.TASK_NOTIFICATION, new QueuedMessage(value, null, null, null));
     }
 
+    public boolean enqueueEventTrigger(String value) {
+        return enqueue(CommandMode.EVENT_TRIGGER, new QueuedMessage(value, null, null, null));
+    }
+
     /**
      * Returns a batch already accepted from the queue without applying the capacity limit again.
      * Used when a queued Task Run must wait for the previous run to finish.
@@ -256,7 +260,8 @@ public class SessionCommandQueue {
 
     public enum CommandMode {
         TASK_NOTIFICATION(0),
-        USER_INPUT(1);
+        USER_INPUT(1),
+        EVENT_TRIGGER(2);
 
         final int priority;
 

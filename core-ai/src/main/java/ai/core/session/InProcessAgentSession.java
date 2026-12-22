@@ -207,6 +207,10 @@ public class InProcessAgentSession implements AgentSession {
         return commandQueue.enqueueUserInput(message, variables, attachedContents, turnId);
     }
 
+    public boolean enqueueEventTrigger(String prompt) {
+        return commandQueue.enqueueEventTrigger(prompt);
+    }
+
     private void executeCommands(SessionCommandQueue.CommandBatch batch) {
         if (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT && deferUserBatch(batch)) return;
         var executingThread = Thread.currentThread();
@@ -228,11 +232,7 @@ public class InProcessAgentSession implements AgentSession {
 
         var before = turnUsageBefore();
         try {
-            if (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT) {
-                executeUserInput(batch.values(), before, turnId);
-            } else if (batch.mode() == SessionCommandQueue.CommandMode.TASK_NOTIFICATION) {
-                executeTaskNotifications(batch.values(), before);
-            }
+            dispatchBatch(batch, before, turnId);
         } catch (ToolCallDeniedException e) {
             debug("tool call denied: " + e.getMessage());
             var cancelled = SessionTurnUsage.cancelled(agent, sessionId, "", before);
@@ -256,6 +256,16 @@ public class InProcessAgentSession implements AgentSession {
             dispatchTerminal(error, SessionStatus.ERROR);
         } finally {
             finishTurn(turnDeadline, threadUnbind, turnToken);
+        }
+    }
+
+    private void dispatchBatch(SessionCommandQueue.CommandBatch batch, SessionTurnUsage.Before before, String turnId) {
+        if (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT) {
+            executeUserInput(batch.values(), before, turnId);
+        } else if (batch.mode() == SessionCommandQueue.CommandMode.TASK_NOTIFICATION) {
+            executeTaskNotifications(batch.values(), before);
+        } else if (batch.mode() == SessionCommandQueue.CommandMode.EVENT_TRIGGER) {
+            executeEventTriggers(batch.values(), before);
         }
     }
 
@@ -323,6 +333,15 @@ public class InProcessAgentSession implements AgentSession {
             inputs.add(new TranscriptInput(value.value(), null, null));
         }
         recorder.beginTurn(inputs, TranscriptKinds.SOURCE_TASK_NOTE, agent.getModel(), null);
+    }
+
+    private void beginEventTriggerTurn(List<SessionCommandQueue.QueuedMessage> values) {
+        if (recorder == null) return;
+        var inputs = new ArrayList<TranscriptInput>();
+        for (var value : values) {
+            inputs.add(new TranscriptInput(value.value(), null, null));
+        }
+        recorder.beginTurn(inputs, TranscriptKinds.SOURCE_AGENT_EVENT, agent.getModel(), null);
     }
 
     private void persistOnFailure() {
@@ -409,6 +428,36 @@ public class InProcessAgentSession implements AgentSession {
             agent.save(sessionId);
         }
         debug("task notifications processed");
+        var turnComplete = TurnCompleteEvent.of(sessionId, result);
+        populateTokenUsage(turnComplete, before);
+        dispatchTerminal(turnComplete, SessionStatus.IDLE);
+    }
+
+    private void executeEventTriggers(List<SessionCommandQueue.QueuedMessage> values, SessionTurnUsage.Before before) {
+        var prompt = String.join("\n", values.stream().map(SessionCommandQueue.QueuedMessage::value).toList());
+        debug("injecting event triggers");
+        String result;
+        beginEventTriggerTurn(values);
+        try {
+            agent.injectUserMessage(prompt);
+            result = agent.continueWithInjectedMessage();
+        } catch (RuntimeException e) {
+            if (!dispatchMaxTurns(e, before, null)) throw e;
+            return;
+        } finally {
+            Thread.interrupted();
+        }
+        if (agent.isCancelled()) {
+            debug("agent run cancelled");
+            persistCancelledTurn();
+            dispatchTerminal(SessionTurnUsage.cancelled(agent, sessionId, agent.getOutput(), before), SessionStatus.IDLE);
+            commandQueue.drainTaskNotifications();
+            return;
+        }
+        if (agent.hasPersistenceProvider()) {
+            agent.save(sessionId);
+        }
+        debug("event triggers processed");
         var turnComplete = TurnCompleteEvent.of(sessionId, result);
         populateTokenUsage(turnComplete, before);
         dispatchTerminal(turnComplete, SessionStatus.IDLE);

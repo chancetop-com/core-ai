@@ -7,6 +7,7 @@ import { useListState } from '../../hooks/useListState';
 import StatusBadge from '../../components/StatusBadge';
 import Pagination from '../../components/Pagination';
 import TraceDetailPanel from './TraceDetailPanel';
+import StopRunButton from './StopRunButton';
 import { sourceColors, typeColors } from './colors';
 import {
   extractTracePreview,
@@ -450,6 +451,7 @@ export default function TraceList() {
                     onSelect={() => setSelectedTraceId(traceId)}
                     onOpenSession={() => navigate(`/chat?sessionId=${encodeURIComponent(trace.sessionId)}`)}
                     onFilterSession={() => updateFilter({ sessionId: trace.sessionId, q: '' })}
+                    onStopped={() => setRefreshKey(key => key + 1)}
                   />
                 );
               })}
@@ -470,7 +472,8 @@ export default function TraceList() {
       </div>
 
       {selectedTraceId && (
-        <TraceDetailPanel traceId={selectedTraceId} onClose={() => setSelectedTraceId(null)} />
+        <TraceDetailPanel traceId={selectedTraceId} onClose={() => setSelectedTraceId(null)}
+          onStopped={() => setRefreshKey(key => key + 1)} />
       )}
     </div>
   );
@@ -533,12 +536,13 @@ function SessionSummaryBar({ summary, onOpenChat, onClear }: {
   );
 }
 
-function TraceRow({ trace, selected, onSelect, onOpenSession, onFilterSession }: {
+function TraceRow({ trace, selected, onSelect, onOpenSession, onFilterSession, onStopped }: {
   trace: Trace;
   selected: boolean;
   onSelect: () => void;
   onOpenSession: () => void;
   onFilterSession: () => void;
+  onStopped: () => void;
 }) {
   const traceType = typeColors(resolveTraceType(trace));
   const source = sourceColors(resolveTraceSource(trace));
@@ -611,6 +615,7 @@ function TraceRow({ trace, selected, onSelect, onOpenSession, onFilterSession }:
           <div className="flex items-center gap-2 flex-wrap justify-end">
             {model && <NeutralChip mono>{model}{servedModel ? ` → ${servedModel}` : ''}</NeutralChip>}
             <StatusBadge status={trace.status} />
+            <StopRunButton trace={trace} onStopped={onStopped} />
           </div>
           <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             <span className="inline-flex items-center gap-1"><Clock size={12} /> {formatDuration(trace.durationMs)}</span>

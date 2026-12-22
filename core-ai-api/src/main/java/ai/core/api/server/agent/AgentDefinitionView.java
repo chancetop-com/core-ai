@@ -81,6 +81,9 @@ public class AgentDefinitionView {
     @Property(name = "subagent_ids")
     public List<String> subAgentIds;
 
+    @Property(name = "subagent_dispatch_ids")
+    public List<String> subAgentDispatchIds;
+
     @Property(name = "skill_ids")
     public List<String> skillIds;
 

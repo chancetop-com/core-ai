@@ -72,6 +72,17 @@ public class PatchedServerSentEventConfig extends Config {
     }
 
     /**
+     * Gate an already-registered SSE route on the JSON request body asking for streaming
+     * ("stream": true), so non-streaming requests fall through to a regular http route registered
+     * on the same path. Streaming SDKs keep Accept: application/json, so the body is the reliable
+     * signal.
+     */
+    public void requireBodyStreamFlag(HTTPMethod method, String path) {
+        ensureHandler();
+        patchedServerSentEventHandler.requireBodyStreamFlag(method, path);
+    }
+
+    /**
      * Register an SSE channel interceptor that runs before all channel listeners' onConnect.
      * Must be called before any {@link #listen} calls, or the handler will be lazily initialized.
      */
@@ -94,6 +105,7 @@ public class PatchedServerSentEventConfig extends Config {
             patchedServerSentEventHandler = new PatchedServerSentEventHandler(context.logManager, context.httpServer.siteManager.sessionManager, context.httpServer.handlerContext);
             context.httpServer.sseHandler = patchedServerSentEventHandler;
             patchedServerSentEventHandler.webContext = context.httpServer.httpHandler.webContext;
+            patchedServerSentEventHandler.httpHandler = context.httpServer.httpHandler;
             metrics = new PatchedServerSentEventMetrics();
             context.collector.metrics.add(metrics);
         }

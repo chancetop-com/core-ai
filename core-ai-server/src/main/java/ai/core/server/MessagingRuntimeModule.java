@@ -27,6 +27,7 @@ import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionRegistry;
 import ai.core.server.sse.SseEndpointRegistry;
+import ai.core.server.sse.SseRouteGate;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.web.AgentSessionWebServiceImpl;
 import ai.core.server.web.sse.AgentMessageStreamChannelListener;
@@ -85,6 +86,6 @@ class MessagingRuntimeModule extends Module {
 
     private void registerSseEndpoints() {
         var registry = bean(SseEndpointRegistry.class);
-        registry.register(HTTPMethod.POST, "/api/sessions/messages/stream", SseBaseEvent.class, bind(AgentMessageStreamChannelListener.class), false);
+        registry.register(HTTPMethod.POST, "/api/sessions/messages/stream", SseBaseEvent.class, bind(AgentMessageStreamChannelListener.class), SseRouteGate.ALWAYS);
     }
 }

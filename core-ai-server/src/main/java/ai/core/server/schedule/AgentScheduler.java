@@ -11,6 +11,7 @@ import ai.core.server.domain.AgentSchedule;
 import ai.core.server.domain.ConcurrencyPolicy;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.run.AgentRunner;
 import core.framework.inject.Inject;
 import org.slf4j.Logger;
@@ -34,6 +35,9 @@ public class AgentScheduler {
 
     @Inject
     AgentRunStore agentRunStore;
+
+    @Inject
+    AgentRunLifecycleTransitions lifecycleTransitions;
 
     @Inject
     AgentRunner agentRunner;
@@ -136,7 +140,9 @@ public class AgentScheduler {
         run.error = reason;
         run.startedAt = ZonedDateTime.now();
         run.completedAt = run.startedAt;
-        agentRunStore.insert(run);
+        var transitions = lifecycleTransitions != null
+                ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
+        transitions.insertSkippedInTransaction(run);
     }
 }
 
