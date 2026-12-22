@@ -55,7 +55,9 @@ public final class LlmJudgeGrader implements OutcomeGrader {
         data.put("evidence_truncated", envelope.evidenceTruncated());
         if (input.iterationIndex() > 1 && !input.priorFailedCriteria().isEmpty()) {
             var prior = data.putArray("prior_failed_criteria");
-            input.priorFailedCriteria().stream().limit(16).forEach(name -> prior.add(name.substring(0, Math.min(256, name.length()))));
+            var redactor = new GraderEvidenceRedactor(input.executionContext());
+            input.priorFailedCriteria().stream().limit(16).map(redactor::redactText)
+                .forEach(name -> prior.add(name.substring(0, Math.min(256, name.length()))));
         }
         return JsonUtil.toJson(data);
     }

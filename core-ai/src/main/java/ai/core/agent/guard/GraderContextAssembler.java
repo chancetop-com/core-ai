@@ -19,17 +19,17 @@ public final class GraderContextAssembler {
 
     public static AssembledEnvelope assemble(GradingInput input, GraderEnvelopeConfig config) {
         var envelope = JsonUtil.OBJECT_MAPPER.createObjectNode();
-        var task = Objects.requireNonNullElse(input.taskInput(), "");
+        var redactor = new GraderEvidenceRedactor(input.executionContext());
+        var task = redactor.redactText(Objects.requireNonNullElse(input.taskInput(), ""));
         envelope.put("task_input", prefix(task, TASK_INPUT_LIMIT));
         var called = envelope.putArray("tools_called");
         var latest = new LinkedHashMap<CallKey, ToolEvidenceRecord>();
         for (var call : input.runToolResults()) {
-            called.add(call.toolName());
+            called.add(redactor.redactText(call.toolName()));
             if (config.includes(call.toolName())) {
                 latest.putLast(new CallKey(call.toolName(), call.argsSummary()), call);
             }
         }
-        var redactor = new GraderEvidenceRedactor(input.executionContext());
         var results = latest.values().stream().map(redactor::redact).toList();
         var quotas = allocate(results, config.toolEvidenceMaxChars());
         var evidence = envelope.putArray("tool_evidence");
@@ -38,16 +38,16 @@ public final class GraderContextAssembler {
             var raw = Objects.requireNonNullElse(call.rawResult(), "");
             int quota = quotas.get(call);
             truncated |= raw.length() > quota;
-            append(evidence, call, headTail(raw, quota));
+            append(evidence, call, headTail(raw, quota), redactor);
         }
-        envelope.put("candidate_output", input.candidateOutput());
+        envelope.put("candidate_output", redactor.redactText(input.candidateOutput()));
         return new AssembledEnvelope(JsonUtil.toJson(envelope), truncated);
     }
 
-    private static void append(ArrayNode evidence, ToolEvidenceRecord call, String result) {
+    private static void append(ArrayNode evidence, ToolEvidenceRecord call, String result, GraderEvidenceRedactor redactor) {
         var item = evidence.addObject();
-        item.put("tool_name", call.toolName());
-        item.put("tool_call_id", call.toolCallId());
+        item.put("tool_name", redactor.redactText(call.toolName()));
+        item.put("tool_call_id", redactor.redactText(call.toolCallId()));
         item.put("turn_index", call.turnIndex());
         item.put("failed", call.failed());
         item.put("result", result);

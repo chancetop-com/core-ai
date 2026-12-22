@@ -29,6 +29,8 @@ final class GraderEvidenceRedactor {
             if (name.startsWith(ExecutionContext.INTERNAL_VARIABLE_PREFIX) || !(value instanceof String text) || text.isBlank()) return;
             fields.add(name);
             values.add(text);
+            var encoded = JsonUtil.toJson(text);
+            if (encoded.length() > text.length() + 2) values.add(encoded.substring(1, encoded.length() - 1));
         });
         values.sort(Comparator.comparingInt(String::length).reversed());
     }
@@ -40,25 +42,42 @@ final class GraderEvidenceRedactor {
         if (!text.startsWith("{") && !text.startsWith("[")) return copy(call, mask(raw), call.failed());
         if (!text.contains("\\") && fields.stream().noneMatch(text::contains) && values.stream().noneMatch(text::contains)) return call;
         try {
-            var node = JsonUtil.OBJECT_MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
-                DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(text);
-            return copy(call, JsonUtil.toJson(clean(node)), call.failed());
+            return copy(call, JsonUtil.toJson(clean(parse(text), true)), call.failed());
         } catch (IOException e) {
             return copy(call, MASK, true);
         }
     }
 
-    private JsonNode clean(JsonNode node) {
+    String redactText(String input) {
+        if (input == null || values.isEmpty()) return input;
+        var text = input.stripLeading();
+        if (!text.startsWith("{") && !text.startsWith("[")) return mask(input);
+        if (!text.contains("\\") && values.stream().noneMatch(text::contains)) return input;
+        try {
+            var node = parse(text);
+            var cleaned = clean(node, false);
+            return node.equals(cleaned) ? input : JsonUtil.toJson(cleaned);
+        } catch (IOException e) {
+            return mask(input);
+        }
+    }
+
+    private JsonNode parse(String text) throws IOException {
+        return JsonUtil.OBJECT_MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+            DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(text);
+    }
+
+    private JsonNode clean(JsonNode node, boolean excludeFields) {
         if (node.isTextual()) return TextNode.valueOf(mask(node.textValue()));
         if (node.isArray()) {
             var array = JsonUtil.OBJECT_MAPPER.createArrayNode();
-            for (var child : node) array.add(clean(child));
+            for (var child : node) array.add(clean(child, excludeFields));
             return array;
         }
         if (node.isObject()) {
             var clean = JsonUtil.OBJECT_MAPPER.createObjectNode();
             node.properties().forEach(entry -> {
-                if (!fields.contains(entry.getKey())) clean.set(mask(entry.getKey()), clean(entry.getValue()));
+                if (!excludeFields || !fields.contains(entry.getKey())) clean.set(mask(entry.getKey()), clean(entry.getValue(), excludeFields));
             });
             return clean;
         }

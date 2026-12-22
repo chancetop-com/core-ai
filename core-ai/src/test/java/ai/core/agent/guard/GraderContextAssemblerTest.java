@@ -59,6 +59,32 @@ class GraderContextAssemblerTest {
     }
 
     @Test
+    void removesEscapedCopiesAndMasksBeforeTheTaskBoundary() {
+        var nonce = "probe-37740";
+        var special = "key\"slash\\demo";
+        var task = "t".repeat(1995) + nonce + " tail";
+        var candidate = """
+            {"items":["copy probe-\\u00337740","key\\"slash\\\\demo",{"public":42}],"run_nonce":"public label"}
+            """;
+        var context = ExecutionContext.builder().customVariable("run_nonce", nonce).customVariable("tag", special).build();
+        var raw = "quoted " + JsonUtil.toJson(special);
+        var input = new GradingInput(task, candidate, List.of(call("lookup-" + nonce, "summary", raw)),
+            null, null, null, null, null, 1, context);
+        var result = GraderContextAssembler.assemble(input, GraderEnvelopeConfig.defaults());
+        var envelope = JsonUtil.fromJson(JsonNode.class, result.json());
+        var output = JsonUtil.fromJson(JsonNode.class, envelope.get("candidate_output").textValue());
+        assertFalse(result.json().contains("probe"));
+        assertFalse(output.at("/items/0").asText().contains(nonce));
+        assertFalse(output.at("/items/1").asText().contains(special));
+        assertEquals(42, output.at("/items/2/public").asInt());
+        assertEquals("public label", output.path("run_nonce").textValue());
+        assertTrue(result.evidenceTruncated());
+        assertEquals("quoted \"[redacted]\"", envelope.at("/tool_evidence/0/result").textValue());
+        assertEquals(candidate, input.candidateOutput());
+        assertEquals(raw, input.runToolResults().getFirst().rawResult());
+    }
+
+    @Test
     void budgetIsFairPerToolThenPerCallAndUnusedSharesAreRedistributed() {
         var large = "HEAD" + "a".repeat(20_000) + "TAIL";
         var calls = List.of(call("first", "one", large), call("first", "two", large),

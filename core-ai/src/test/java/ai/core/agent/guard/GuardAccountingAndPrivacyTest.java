@@ -33,6 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+/**
+ * @author Lim Chen
+ */
 class GuardAccountingAndPrivacyTest {
     private static final String MODEL = "gpt-4o";
     private static final String SECRET = "sensitive-tool-argument";
