@@ -30,7 +30,6 @@ import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.SessionAttachmentRefRepository;
-import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.TranscriptEntry;
 import ai.core.server.event.AgentRunLifecycleTransitions;
@@ -43,6 +42,7 @@ import ai.core.server.memory.MemoryCapability;
 import ai.core.server.memory.experiment.AgentMemoryExperimentService;
 import ai.core.server.sandbox.SandboxLifecycle;
 import ai.core.server.settings.SystemSettingsService;
+import ai.core.server.skill.SkillService;
 import ai.core.server.skill.SkillToolAssembler;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.tool.CallerContexts;
@@ -99,6 +99,10 @@ public class AgentRunBuilder {
     ToolRegistryService toolRegistryService;
     @Inject
     SkillToolAssembler skillToolAssembler;
+    @Inject
+    SkillService skillService;
+    @Inject
+    RunHarnessCounters harnessCounters;
     @Inject
     SubAgentAssembler subAgentAssembler;
     @Inject
@@ -172,6 +176,7 @@ public class AgentRunBuilder {
         }
         var builder = createBaseBuilder(definition, registry, context);
         configureAgentBuilder(builder, config, definition, runEntity, context, sandbox);
+        AgentHarnessAssembler.apply(builder, definition, context, skillService);
         var agent = builder.build();
         var evalHistoryJson = EvalConversationHistory.extractHistoryJson(variables);
         if (evalHistoryJson != null) {
@@ -242,9 +247,6 @@ public class AgentRunBuilder {
                         new ServerImageOutputSink(definition.userId, fileService,
                                 new AgentRunArtifactSink(runEntity.id, agentRunStore, artifactBinder), publicUrlConfiguration))
                 .customVariables(mediaModelVariables())
-                // Server runs use a fixed platform-thread pool (AgentRunner). A parked run would hold one
-                // of its ten slots while its completion producer cannot get one, so live-stack waits stay
-                // disabled here until the stackless continuation phase.
                 .waitCapability(WaitCapability.DISABLED)
                 .build();
         // quota metering per LLM call: sub-agents and tool-internal calls share this context, so the
@@ -332,19 +334,14 @@ public class AgentRunBuilder {
         runEntity.errorStack = errorStack;
         runEntity.completedAt = ZonedDateTime.now();
 
-        if (agent != null) {
-            var usage = agent.getCurrentTokenUsage();
-            var tokenUsage = new TokenUsage();
-            tokenUsage.input = (long) usage.getPromptTokens();
-            tokenUsage.output = (long) usage.getCompletionTokens();
-            runEntity.tokenUsage = tokenUsage;
-
-            runEntity.transcript = buildTranscript(agent);
-        }
+        AgentHarnessAssembler.populateRunTelemetry(runEntity, agent);
+        if (agent != null) runEntity.transcript = buildTranscript(agent);
 
         var transitions = lifecycleTransitions != null
                 ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
-        if (!transitions.finishInTransaction(runEntity)) {
+        if (transitions.finishInTransaction(runEntity)) {
+            AgentHarnessAssembler.countCommitted(runEntity, agent, harnessCounters);
+        } else {
             LOGGER.info("run already finished, keep its terminal status, runId={}, ignoredStatus={}", runEntity.id, status);
         }
     }
@@ -392,7 +389,7 @@ public class AgentRunBuilder {
                         dataset.id, agentId, runId, runStartedAt, data, definition.userId, definition.userId));
             }
         } catch (Exception e) {
-            LOGGER.warn("failed to extract dataset record, datasetId={}, runId={}", outputDatasetId, runId, e);
+            LOGGER.warn("failed to extract dataset record, datasetId={}, runId={}, cause={}", outputDatasetId, runId, e.getClass().getSimpleName());
         }
     }
 

@@ -175,7 +175,8 @@ public class GatewayLLMProvider extends LLMProvider {
         throw new IllegalStateException("gateway failover exhausted every attempt without a result");
     }
 
-    CompletionResponse executeAttempt(CompletionRequest request, StreamingCallback attemptCallback, AttemptTarget target) {
+    CompletionResponse executeAttempt(CompletionRequest source, StreamingCallback attemptCallback, AttemptTarget target) {
+        var request = GatewayResponseFormat.forAttempt(source);
         var provider = target.provider();
         if (hasText(provider.id)) Span.current().setAttribute(GATEWAY_PROVIDER_ID, provider.id);
         if (hasText(target.servedModel())) Span.current().setAttribute(GEN_AI_RESOLVED_MODEL, target.servedModel());
@@ -201,12 +202,14 @@ public class GatewayLLMProvider extends LLMProvider {
             return upstream.delegateCompletionStream(request, callback);
         } catch (RuntimeException e) {
             if (tracking == null || tracking.outputEmitted() || !GatewayResponseFormat.canDowngrade(request, e)) throw e;
-            LOGGER.warn("model rejected json_schema response format, downgrading to json_object and retrying, model={}, error={}",
-                    target.servedModel(), e.getMessage());
-            ResponseFormatRuntimeOverrides.markJsonModeOnly(target.servedModel());
-            if (target.modelConfig() != null) ResponseFormatRuntimeOverrides.markJsonModeOnly(target.modelConfig().modelId);
+            LOGGER.warn("model rejected json_schema, retrying with json_object, model={}", target.servedModel());
             GatewayResponseFormat.downgrade(request);
-            return upstream.delegateCompletionStream(request, callback);
+            var response = upstream.delegateCompletionStream(request, callback);
+            if (request.tools == null || request.tools.isEmpty()) {
+                ResponseFormatRuntimeOverrides.markJsonModeOnly(target.servedModel());
+                if (target.modelConfig() != null) ResponseFormatRuntimeOverrides.markJsonModeOnly(target.modelConfig().modelId);
+            }
+            return response;
         }
     }
 

@@ -56,6 +56,17 @@ class ResponseSchemaConverterTest {
             """;
 
     @Test
+    void delegatesBothStrictOverloadsAndRetainsLegacyDefaults() {
+        assertEquals(Boolean.FALSE, ResponseSchemaConverter.fromJsonSchema("{}").jsonSchema.strict);
+        assertTrue(ResponseSchemaConverter.fromJsonSchema("{}", true).jsonSchema.strict);
+        var object = Map.of("title", "example");
+        assertEquals(Boolean.FALSE, ResponseSchemaConverter.fromJsonSchema(object).jsonSchema.strict);
+        var strict = ResponseSchemaConverter.fromJsonSchema(object, true);
+        assertEquals("example", strict.jsonSchema.name);
+        assertTrue(strict.jsonSchema.strict);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void keepsEveryTopLevelPropertyAndUnionType() {
         var format = ResponseSchemaConverter.fromJsonSchema(CREATOR_SCORER_SCHEMA);

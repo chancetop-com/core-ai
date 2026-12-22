@@ -64,12 +64,14 @@ public class AgentRunExecutionCore {
         return false;
     }
 
-    private static TokenUsage tokenUsage(Agent agent) {
+    static TokenUsage tokenUsage(Agent agent) {
         if (agent == null || agent.getCurrentTokenUsage() == null) return null;
         var usage = agent.getCurrentTokenUsage();
         var tokenUsage = new TokenUsage();
         tokenUsage.input = (long) usage.getPromptTokens();
         tokenUsage.output = (long) usage.getCompletionTokens();
+        var details = usage.getPromptTokensDetails();
+        tokenUsage.cached = details == null ? 0L : (long) details.cachedTokens;
         return tokenUsage;
     }
 

@@ -19,6 +19,18 @@ import java.util.List;
  * @author stephen
  */
 final class GatewayResponseFormat {
+    static CompletionRequest forAttempt(CompletionRequest source) {
+        if (!isJsonSchema(source)) return source;
+        var messages = new ArrayList<>(source.messages);
+        for (int i = 0; i < messages.size(); i++) {
+            var msg = messages.get(i);
+            if (msg.role == RoleType.SYSTEM) {
+                messages.set(i, Message.of(new Message.MessageRecord(msg.role, msg.content, msg.reasoningContent, msg.name, msg.toolCallId, msg.toolCalls)));
+            }
+        }
+        return source.withMessages(messages);
+    }
+
     static void apply(CompletionRequest request, GatewayModelConfig modelConfig) {
         if (!isJsonSchema(request)) return;
         var jsonModeOnly = modelConfig != null

@@ -20,6 +20,8 @@ import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.session.SessionDatasetHelper;
 import ai.core.server.settings.SystemSettingsService;
+import ai.core.server.run.AgentHarnessAssembler;
+import ai.core.server.skill.SkillService;
 import ai.core.server.skill.SkillToolAssembler;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.tool.ToolRegistryService;
@@ -42,6 +44,7 @@ import java.util.Map;
 
 /**
  * Builds sub-agents (tools + skills included) from agent definitions.
+ * Session rebuilds use the current published harness snapshot for the configured agent ID.
  * Shared by the run path (AgentRunner) and the session path (SessionSubAgentManager) so both assemble
  * sub-agents identically — in particular both wire skills, which previously only the top-level agent did.
  *
@@ -75,6 +78,8 @@ public class SubAgentAssembler {
     PersistenceProviders persistenceProviders;
     @Inject
     SkillToolAssembler skillToolAssembler;
+    @Inject
+    SkillService skillService;
     @Inject
     SystemSettingsService systemSettingsService;
     @Inject
@@ -189,7 +194,7 @@ public class SubAgentAssembler {
         }
         skillToolAssembler.attach(resolveSkillIds(definition), toolRegistry);
         var bc = new BuildAgentConfig(config, toolRegistry, null, definition.name, extraVars, definition.id, null, null, null);
-        return buildAgent(bc);
+        return buildAgent(bc, definition);
     }
 
     private List<String> resolveSkillIds(AgentDefinition definition) {
@@ -258,6 +263,11 @@ public class SubAgentAssembler {
     }
 
     public Agent buildAgent(BuildAgentConfig c) {
+        var definition = agentDefinitionStore == null || Strings.isBlank(c.agentId) ? null : agentDefinitionStore.get(c.agentId).orElse(null);
+        return buildAgent(c, definition);
+    }
+
+    private Agent buildAgent(BuildAgentConfig c, AgentDefinition definition) {
         var llmProvider = llmProviders.getProvider();
         var builder = Agent.builder()
                 .name(normalizedAgentName(c.agentName))
@@ -265,9 +275,7 @@ public class SubAgentAssembler {
                 .toolRegistry(c.toolRegistry)
                 .temperature(c.config != null && c.config.temperature != null ? c.config.temperature : 0.8)
                 .tracer(agentTracer);
-        if (c.agentId != null && !c.agentId.isBlank()) {
-            builder.id(c.agentId);
-        }
+        if (!Strings.isBlank(c.agentId)) builder.id(c.agentId);
         // mirrors AgentRunBuilder.resolveModel: a blank configured model must not leak into the LLM
         // request (it would fall back to the static provider default), so resolve the gateway default
         var model = c.config != null && c.config.model != null && !c.config.model.isBlank()
@@ -309,6 +317,7 @@ public class SubAgentAssembler {
         if (c.context != null) {
             c.context.getPromptSections().forEach(builder::systemPromptSection);
         }
+        AgentHarnessAssembler.apply(builder, definition, c.context, skillService);
         return builder.build();
     }
 

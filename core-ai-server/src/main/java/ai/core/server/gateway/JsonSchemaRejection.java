@@ -10,10 +10,11 @@ import java.util.regex.Pattern;
  * @author stephen
  */
 final class JsonSchemaRejection {
-    private static final Pattern STATUS_CODE = Pattern.compile("statusCode=(\\d{3})");
+    private static final Pattern STATUS_CODE = Pattern.compile("(?i)(?:^|http(?:/\\d(?:\\.\\d)?)?\\s*|status(?:_?code)?[\\s:=]+)(\\d{3})\\b");
+    private static final Pattern INVALID = Pattern.compile("invalid (?:json )?schema|invalid_json_schema|schema validation|schema is invalid", Pattern.CASE_INSENSITIVE);
     private static final Pattern SUBJECT = Pattern.compile("response[_ ]format|structured outputs?", Pattern.CASE_INSENSITIVE);
     private static final Pattern REASON = Pattern.compile(
-            "not supported|unsupported|not available|unavailable|does not support|only supports|must be (?:set to )?json_object",
+            "not supported|unsupported|not available|unavailable|does not support|only supports|incompatible|cannot be used|not allowed|must be (?:set to )?json_object",
             Pattern.CASE_INSENSITIVE);
 
     static boolean matches(Throwable error) {
@@ -24,7 +25,7 @@ final class JsonSchemaRejection {
             // only a request rejection is safe to retry: an in-stream failure may already have
             // delivered output, and a 5xx says nothing about the response format
             if (statusCode == null || statusCode != 400 && statusCode != 422) continue;
-            if (SUBJECT.matcher(message).find() && REASON.matcher(message).find()) return true;
+            if (!INVALID.matcher(message).find() && SUBJECT.matcher(message).find() && REASON.matcher(message).find()) return true;
         }
         return false;
     }
