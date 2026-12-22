@@ -7,6 +7,10 @@ import ai.core.agent.guard.GuardStatus;
 import ai.core.agent.guard.JsonSchemaCompletionGuard;
 import ai.core.agent.guard.OutcomeRubricGuard;
 import ai.core.agent.guard.RunHarnessState;
+import ai.core.decision.DecisionAnswer;
+import ai.core.decision.DecisionResponse;
+import ai.core.decision.DecisionType;
+import ai.core.decision.DecisionUsage;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.domain.Choice;
 import ai.core.llm.domain.CompletionRequest;
@@ -23,10 +27,12 @@ import ai.core.server.domain.AgentDoomLoopConfig;
 import ai.core.server.domain.AgentOutcomeGuardConfig;
 import ai.core.server.domain.AgentOutcomeProbeConfig;
 import ai.core.server.domain.AgentPublishedConfig;
+import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.OutcomeGraderMode;
 import ai.core.server.domain.OutcomeProbeType;
+import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillResource;
 import ai.core.server.skill.SkillService;
@@ -34,8 +40,10 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -144,6 +152,54 @@ class AgentHarnessAssemblerTest {
     }
 
     @Test
+    void exhaustedOutputBudgetPreventsNewPaidReviews() {
+        verifyBudget(OutcomeGraderMode.LLM_ONLY, 256, 0, 0, GuardStatus.MAX_ITERATIONS_REACHED);
+        verifyBudget(OutcomeGraderMode.DECISION_WITH_LLM_FALLBACK, 256, 0, 0, GuardStatus.MAX_ITERATIONS_REACHED);
+        verifyBudget(OutcomeGraderMode.DECISION_WITH_LLM_FALLBACK, 258, 1, 0, GuardStatus.GRADER_ERROR);
+    }
+
+    @Test
+    void judgeReceivesRemainingOutputAllowanceAndIsChargedOnce() {
+        verifyBudget(OutcomeGraderMode.LLM_ONLY, 512, 0, 1, GuardStatus.SATISFIED);
+        verifyBudget(OutcomeGraderMode.DECISION_WITH_LLM_FALLBACK, 512, 1, 1, GuardStatus.SATISFIED);
+    }
+
+    @Test
+    void overreportedUsageCannotTurnAnExhaustedReviewIntoAPass() {
+        verifyBudget(OutcomeGraderMode.LLM_ONLY, 258, 0, 1, GuardStatus.GRADER_ERROR);
+    }
+
+    private void verifyBudget(OutcomeGraderMode mode, long limit, int decisions, int judges, GuardStatus expected) {
+        var definition = definition();
+        definition.publishedConfig.budgetConfig.maxOutputTokens = limit;
+        definition.publishedConfig.outcomeGuard.graderMode = mode;
+        var context = ExecutionContext.empty();
+        var count = new AtomicInteger();
+        context.setDecisionProvider(request -> {
+            count.incrementAndGet();
+            var answer = new DecisionAnswer("valid", DecisionType.NOUL, 0.1, null, null, null, null, null);
+            return new DecisionResponse(Map.of("valid", answer), "decision", new DecisionUsage(6, 2));
+        });
+        var llm = new ScriptedProvider(OUTPUT, PASS);
+        llm.mainOutputTokens = 256;
+        var builder = Agent.builder().llmProvider(llm).compression(false);
+        AgentHarnessAssembler.apply(builder, definition, context, null);
+        var agent = builder.build();
+        agent.run("query", context);
+        var run = new AgentRun();
+        run.status = RunStatus.COMPLETED;
+        AgentHarnessAssembler.populateRunTelemetry(run, agent);
+        assertEquals(decisions, count.get());
+        assertEquals(1 + judges, llm.requests.size());
+        if (judges == 1) assertEquals(limit - 256 - 2L * decisions, llm.requests.getLast().maxCompletionTokens.longValue());
+        var spent = 256 + 2 * decisions + 3 * judges;
+        assertEquals(spent, context.getRunBudget().tokens().completionTokens());
+        assertEquals(spent, agent.getCurrentTokenUsage().getCompletionTokens());
+        assertEquals(expected.name(), run.outcomeEvaluation.status.name());
+        assertEquals(limit <= spent, run.budgetExhausted);
+    }
+
+    @Test
     void unconfiguredAgentHasNoNewBehavior() {
         var context = ExecutionContext.empty();
         var builder = Agent.builder().llmProvider(new ScriptedProvider("answer")).compression(false);
@@ -157,6 +213,7 @@ class AgentHarnessAssemblerTest {
 
     static final class ScriptedProvider extends LiteLLMProvider {
         final List<CompletionRequest> requests = new ArrayList<>();
+        int mainOutputTokens = 3;
         private final Queue<String> replies = new ConcurrentLinkedQueue<>();
 
         ScriptedProvider(String... responses) {
@@ -168,7 +225,8 @@ class AgentHarnessAssemblerTest {
         protected CompletionResponse doCompletionStream(CompletionRequest request, StreamingCallback callback) {
             requests.add(request);
             String content = replies.remove();
-            var usage = new Usage(9, 3, 12);
+            int output = requests.size() == 1 ? mainOutputTokens : 3;
+            var usage = new Usage(9, output, 9 + output);
             var details = new Usage.PromptTokensDetails();
             details.cachedTokens = 4;
             usage.setPromptTokensDetails(details);

@@ -82,7 +82,7 @@ public final class DecisionGrader implements OutcomeGrader {
         var context = input.executionContext();
         var provider = context.getDecisionProvider();
         if (provider == null || !provider.isAvailable()) throw new IllegalStateException("Decision provider unavailable");
-        var budget = context.getRunBudget();
+        var budget = OutcomeRubricGuard.checkBudget(context);
         long timeout = budget == null || budget.time() == null ? 5000 : Math.min(5000, budget.time().remainingMillis());
         var options = DecisionOptions.withTimeout(Duration.ofMillis(timeout));
         long started = System.nanoTime();

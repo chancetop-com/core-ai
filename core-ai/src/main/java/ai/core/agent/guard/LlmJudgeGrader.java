@@ -91,7 +91,11 @@ public final class LlmJudgeGrader implements OutcomeGrader {
         var model = config.llmGraderModel() == null ? context.getModel() : config.llmGraderModel();
         var request = CompletionRequest.of(messages, null, 0.0, model, "outcome-guard-llm");
         request.responseFormat = ResponseFormat.jsonObject();
-        var budget = context.getRunBudget();
+        var budget = OutcomeRubricGuard.checkBudget(context);
+        if (budget != null && budget.tokens() != null) {
+            long allowance = budget.tokens().remainingOutputTokens();
+            if (allowance <= Integer.MAX_VALUE) request.maxCompletionTokens = Math.toIntExact(allowance);
+        }
         long remaining = budget == null || budget.time() == null ? 30 : budget.time().remainingSeconds();
         request.setTimeoutSeconds(Math.clamp(remaining, 1, 30));
         var response = provider.completionStream(request, new DefaultStreamingCallback(), null, false);

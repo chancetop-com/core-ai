@@ -18,7 +18,15 @@ public final class OutcomeRubricGuard implements CompletionGuard {
     private static final Logger LOGGER = LoggerFactory.getLogger(OutcomeRubricGuard.class);
 
     static boolean exhausted(ExecutionContext context, RunBudget budget) {
-        return context.isCancelled() || budget != null && (budget.isHardLimitReached() || budget.time() != null && budget.time().isExpired());
+        return context.isCancelled() || budget != null && (budget.isHardLimitReached()
+            || budget.time() != null && budget.time().isExpired()
+            || budget.tokens() != null && budget.tokens().remainingOutputTokens() == 0);
+    }
+
+    static RunBudget checkBudget(ExecutionContext context) {
+        var budget = context.getRunBudget();
+        if (exhausted(context, budget)) throw new IllegalStateException("Grading budget exhausted or run cancelled");
+        return budget;
     }
 
     private final OutcomeRubricGuardConfig config;
