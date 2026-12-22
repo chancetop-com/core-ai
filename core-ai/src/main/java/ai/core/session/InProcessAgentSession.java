@@ -128,7 +128,8 @@ public class InProcessAgentSession implements AgentSession {
             context.setTaskManager(new BackgroundTaskManager(commandQueue, context.getSubagentOutputSinkFactory(),
                     sessionId, this::dispatch, taskRuns, context.getBackgroundTaskStore()));
         }
-        agent.setStreamingCallback(new SessionStreamingCallback(sessionId, this::dispatch, context, this::onLlmFirstToken));
+        var streaming = new SessionStreamingCallback(sessionId, this::dispatch, context, this::onLlmFirstToken);
+        agent.setStreamingCallback(agent.hasStructuredOrOutcomeGuard() ? new GuardedStreamingCallback(streaming) : streaming);
         var permissionLifecycle = new ServerPermissionLifecycle(sessionId, this::dispatch, permissionGate, autoApproveAll, permissionStore, toolTypeResolver());
         agent.addLifecycle(permissionLifecycle);
         agent.addLifecycle(new PlanUpdateLifecycle(this::dispatch));

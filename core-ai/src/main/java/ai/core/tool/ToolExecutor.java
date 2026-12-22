@@ -1,7 +1,10 @@
 package ai.core.tool;
 
+import ai.core.agent.AgentHarnessOptions;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.NodeStatus;
+import ai.core.agent.guard.RunHarnessState;
+import ai.core.agent.guard.ToolEvidenceRecord;
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Usage;
@@ -9,13 +12,16 @@ import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxImageReader;
 import ai.core.telemetry.AgentTracer;
 import ai.core.tool.async.AsyncToolTaskExecutor;
+import ai.core.tool.mcp.McpToolCall;
 import ai.core.tool.tools.AsyncTaskOutputTool;
+import ai.core.tool.tools.DecideTool;
 import ai.core.tool.tools.ReadFileTool;
 import ai.core.tool.tools.WriteFileTool;
 import ai.core.tool.tools.WriteTodosTool;
 import ai.core.tool.wait.RuntimeWaitTool;
 import ai.core.tool.wait.TaskAwaitCoordinator;
 import ai.core.utils.JsonUtil;
+import core.framework.crypto.Hash;
 import core.framework.json.JSON;
 import core.framework.util.Strings;
 import io.opentelemetry.api.trace.Span;
@@ -152,7 +158,10 @@ public class ToolExecutor {
         }
 
         var validationResult = validate(tool, args, useSandbox);
-        if (validationResult != null) return validationResult;
+        if (validationResult != null) {
+            recordEvidence(context, tool, functionCall, validationResult);
+            return validationResult;
+        }
 
         var sanitizedArgs = tool.sanitizeTraceArguments(functionCall.function.arguments);
         LOGGER.debug("tool {}: {}", functionCall.function.name, sanitizedArgs);
@@ -177,6 +186,7 @@ public class ToolExecutor {
         consumeLlmUsage(result, context);
         handleAsyncResult(result, tool, functionCall, context);
         result = SandboxJobToolGuard.postExecute(result, tool, args, context);
+        if (!isolatedTrace) recordEvidence(context, tool, functionCall, result);
         if (result.isCompleted()) markTaskOutputRead(tool, args, context);
 
         if (saveToFile != null && result.isCompleted()) {
@@ -188,6 +198,23 @@ public class ToolExecutor {
 
         LOGGER.debug("tool {} completed in {}ms, stats: {}", result.getToolName(), result.getDurationMs(), result.getStats());
         return result;
+    }
+
+    private void recordEvidence(ExecutionContext context, ToolCall tool, FunctionCall call, ToolCallResult result) {
+        var state = RunHarnessState.of(context);
+        if (state == null) return;
+        if (tool instanceof McpToolCall) state.stageTimings().addMcpMs(result.getDurationMs());
+        if (tool instanceof DecideTool) {
+            state.stageTimings().addDecisionMs(result.getDurationMs());
+            if (result.isHardFailure() && RunHarnessState.isDecideFailClosed(context)) {
+                context.getCustomVariables().put(AgentHarnessOptions.DECISION_FAILURE, Boolean.TRUE);
+            }
+        }
+        var index = context.getCustomVariable(AgentHarnessOptions.TURN_INDEX, Integer.class);
+        if (index != null && index == 0) return;
+        var summary = Hash.sha256Hex(call.function.arguments == null ? "" : call.function.arguments);
+        state.evidenceCollector().recordToolResult(new ToolEvidenceRecord(index == null ? 1 : index, call.id,
+            tool.getName(), summary, result.getResult(), !result.isCompleted()));
     }
 
     private ToolCallResult validate(ToolCall tool, Map<String, Object> args, boolean useSandbox) {

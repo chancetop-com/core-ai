@@ -95,8 +95,8 @@ public final class ExecutionContext {
         this.taskName = builder.taskName;
         this.parentCallId = builder.parentCallId;
         this.attachedContents = builder.attachedContent == null ? null : List.of(builder.attachedContent);
-        this.customVariables = Maps.newHashMap();
-        this.customVariables.putAll(builder.customVariables);
+        this.customVariables = Maps.newConcurrentHashMap();
+        builder.customVariables.entrySet().stream().filter(e -> e.getKey() != null && e.getValue() != null).forEach(e -> customVariables.put(e.getKey(), e.getValue()));
         this.asyncTaskManager = builder.asyncTaskManager;
         this.persistenceProvider = builder.persistenceProvider;
         this.subagentOutputSinkFactory = builder.subagentOutputSinkFactory;

@@ -5,7 +5,12 @@ import ai.core.agent.doomloop.DoomLoopStrategy;
 import ai.core.agent.doomloop.RepetitiveCallStrategy;
 import ai.core.agent.doomloop.TaskReminderStrategy;
 import ai.core.agent.doomloop.TodoReminderStrategy;
+import ai.core.agent.guard.CompletionGuard;
+import ai.core.agent.guard.JsonSchemaCompletionGuard;
+import ai.core.agent.lifecycle.ResponseValidationLifecycle;
 import ai.core.agent.todo.TodoCompletionGuard;
+import ai.core.context.Compression;
+import ai.core.context.CompressionLifecycle;
 import ai.core.context.ToolCallPruning;
 import ai.core.context.ToolCallPruningLifecycle;
 import ai.core.memory.MemoryConfig;
@@ -18,12 +23,20 @@ import ai.core.reflection.ReflectionConfig;
 import ai.core.termination.terminations.MaxRoundTermination;
 import ai.core.termination.terminations.StopMessageTermination;
 import ai.core.tool.ToolCall;
+import ai.core.tool.registry.BuiltinToolProvider;
+import ai.core.tool.registry.ListToolProvider;
 import ai.core.tool.registry.ToolExposure;
+import ai.core.tool.registry.ToolProvider;
+import ai.core.tool.registry.ToolRegistryFactory;
+import ai.core.tool.tools.CaptionImageTool;
+import ai.core.tool.tools.SkillTool;
 import ai.core.tool.tools.ToolActivationTool;
 import ai.core.tool.tools.WriteTodoTaskTool;
 import ai.core.tool.tools.WriteTodosTool;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 
 /**
  * @author stephen
@@ -62,7 +75,7 @@ final class AgentAssembler {
             });
         }
         agent.reasoningEffort = builder.reasoningEffort;
-        agent.todoCompletionGuard = new TodoCompletionGuard(builder.todoCompletionGuardConfig);
+        configureGuards(builder, agent);
         if (builder.reflectionConfig == null && Boolean.TRUE.equals(builder.enableReflection)) {
             agent.reflectionConfig = ReflectionConfig.defaultReflectionConfig();
         }
@@ -75,6 +88,17 @@ final class AgentAssembler {
             agent.ragConfig = new RagConfig();
         }
         agent.getSystemVariables().putAll(builder.extraSystemVariables);
+    }
+
+    private static void configureGuards(AgentBuilder builder, Agent agent) {
+        agent.harnessOptions = builder.harnessOptions;
+        agent.responseFormat = builder.responseFormat;
+        var guards = new ArrayList<CompletionGuard>();
+        if (builder.responseSchema != null) guards.add(new JsonSchemaCompletionGuard(builder.responseSchema));
+        agent.todoCompletionGuard = new TodoCompletionGuard(builder.todoCompletionGuardConfig);
+        guards.add(agent.todoCompletionGuard);
+        guards.addAll(builder.completionGuards);
+        agent.completionGuards = List.copyOf(guards);
     }
 
     static void configureMemory(AgentBuilder builder) {
@@ -152,6 +176,68 @@ final class AgentAssembler {
                 tool.setExposure(ToolExposure.DEFERRED);
             }
             builder.toolCalls.add(ToolActivationTool.builder().allToolCalls(builder.toolCalls).build());
+        }
+    }
+
+    static void configureToolRegistry(AgentBuilder builder) {
+        if (builder.toolNames != null && !builder.toolNames.isEmpty()) {
+            if (builder.toolRegistry == null) {
+                throw new IllegalStateException("toolNames is set but no ToolRegistry provided — pass a ToolRegistry via toolRegistry()");
+            }
+            builder.toolRegistry = ToolRegistryFactory.derive(builder.toolRegistry, Set.copyOf(builder.toolNames));
+            return;
+        }
+        if (builder.toolRegistry == null) {
+            builder.toolRegistry = ToolRegistryFactory.createEmpty();
+        }
+        for (var tc : builder.toolCalls) {
+            builder.toolRegistry.registerProvider(ListToolProvider.of(tc.getName(), List.of(tc)));
+        }
+    }
+
+    static void configureModalityTools(AgentBuilder builder) {
+        if (builder.multiModalModel == null && !builder.preferCaptionPath) {
+            return;
+        }
+        if (builder.toolRegistry.getToolCalls().stream().anyMatch(tool -> CaptionImageTool.TOOL_NAME.equals(tool.getName()))) {
+            return;
+        }
+        builder.toolRegistry.registerProvider(BuiltinToolProvider.fromSet(ToolProvider.BUILTIN_MULTIMODAL));
+    }
+
+    static void configureSystemPrompt(AgentBuilder builder) {
+        var sections = new StringBuilder();
+        for (var section : builder.systemPromptSections) {
+            var text = section.inject();
+            if (text != null && !text.isEmpty()) {
+                if (!sections.isEmpty()) sections.append("\n\n");
+                sections.append(text);
+            }
+        }
+        builder.systemPromptAppendix = sections.toString();
+        if (builder.systemPrompt == null || builder.systemPrompt.isEmpty()) {
+            builder.systemPrompt = sections.isEmpty() ? "you are a helpful assistant" : "";
+        }
+    }
+
+    static void configureResponseValidation(AgentBuilder builder) {
+        builder.agentLifecycles.add(new ResponseValidationLifecycle());
+    }
+
+    static void configureCompression(AgentBuilder builder) {
+        if (builder.compressionEnabled) {
+            if (builder.compression == null) {
+                builder.compression = new Compression(builder.llmProvider, builder.resolveCompressionModel());
+            }
+            builder.agentLifecycles.add(new CompressionLifecycle(builder.compression));
+        }
+    }
+
+    static void configureSkills(AgentBuilder builder) {
+        if (builder.skillRegistry == null) return;
+        if (builder.skillRegistry.listAll().isEmpty()) return;
+        if (builder.toolCalls.stream().noneMatch(t -> SkillTool.TOOL_NAME.equals(t.getName()))) {
+            builder.toolCalls.add(SkillTool.builder().registry(builder.skillRegistry).build());
         }
     }
 

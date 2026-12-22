@@ -3,6 +3,10 @@ package ai.core.agent.todo;
 import ai.core.agent.Agent;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.NodeStatus;
+import ai.core.agent.guard.CompletionGuard;
+import ai.core.agent.guard.CompletionGuardContext;
+import ai.core.agent.guard.GuardStatus;
+import ai.core.agent.guard.GuardVerdict;
 import ai.core.decision.DecisionAnswer;
 import ai.core.decision.DecisionOptions;
 import ai.core.decision.DecisionProvider;
@@ -28,7 +32,8 @@ import java.util.function.BooleanSupplier;
  *
  * @author stephen
  */
-public final class TodoCompletionGuard {
+public final class TodoCompletionGuard implements CompletionGuard {
+    private static final String LOOP = ExecutionContext.INTERNAL_VARIABLE_PREFIX + "todo_guard_loop";
     private static final Logger LOGGER = LoggerFactory.getLogger(TodoCompletionGuard.class);
     private static final String SPAN_NAME = "agent.todo_completion_decision";
     private static final double DOMINANT_LABEL_THRESHOLD = 0.50;
@@ -43,6 +48,10 @@ public final class TodoCompletionGuard {
     private static final AttributeKey<Double> ATTR_DECISION_CONFIDENCE = AttributeKey.doubleKey("decision.confidence");
     private static final AttributeKey<String> ATTR_GUARD_OUTCOME = AttributeKey.stringKey("todo.guard.outcome");
     private static final AttributeKey<String> ATTR_SEVERITY = AttributeKey.stringKey("tool.result.severity");
+
+    public static void beginRun(ExecutionContext context, Tracer tracer) {
+        context.getCustomVariables().put(LOOP, new RunState(tracer, newLoopState()));
+    }
 
     public static LoopState newLoopState() {
         return new LoopState();
@@ -107,6 +116,14 @@ public final class TodoCompletionGuard {
 
     public TodoCompletionGuardConfig config() {
         return config;
+    }
+
+    @Override
+    public GuardVerdict evaluate(CompletionGuardContext context) {
+        var run = context.executionContext().getCustomVariable(LOOP, RunState.class);
+        if (run == null) run = new RunState(null, newLoopState());
+        boolean nudged = shouldContinue(context.agent(), run.tracer(), run.loop(), context.remainingTurns(), context.canInject());
+        return nudged ? new GuardVerdict(GuardStatus.NEEDS_REVISION, null, null) : GuardVerdict.satisfied();
     }
 
     public boolean shouldContinue(Agent agent, Tracer tracer, LoopState loopState,
@@ -267,6 +284,9 @@ public final class TodoCompletionGuard {
 
         private LoopState() {
         }
+    }
+
+    private record RunState(Tracer tracer, LoopState loop) {
     }
 
     private record GuardInvocation(

@@ -1,6 +1,7 @@
 package ai.core.agent;
 
 import ai.core.agent.atmention.AtMentionParser;
+import ai.core.agent.guard.CompletionGuard;
 import ai.core.agent.internal.AgentHelper;
 import ai.core.agent.slashcommand.SlashCommandParser;
 import ai.core.agent.todo.TodoCompletionGuard;
@@ -13,6 +14,7 @@ import ai.core.llm.domain.FinishReason;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.ReasoningEffort;
+import ai.core.llm.domain.ResponseFormat;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Tool;
 import ai.core.prompt.Prompts;
@@ -38,7 +40,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
-import java.util.stream.Collectors;
 
 /**
  * @author stephen
@@ -69,6 +70,9 @@ public class Agent extends Node<Agent> {
     Compression compression;
     ReasoningEffort reasoningEffort;
     TodoCompletionGuard todoCompletionGuard;
+    List<CompletionGuard> completionGuards = List.of();
+    AgentHarnessOptions harnessOptions = AgentHarnessOptions.defaults();
+    ResponseFormat responseFormat;
     List<SubAgentToolCall> subAgents = new ArrayList<>();
     // Span context of the LLM call whose response triggered the current tool execution, scoped to THIS agent.
     // Kept per-agent (not on the shared ExecutionContext) so a parent agent and its sub-agents each track
@@ -101,7 +105,7 @@ public class Agent extends Node<Agent> {
         // the query is user (or model) text: only the templates around it are rendered
         var prompt = PromptRenderer.renderUserTurn(promptTemplate, query, ragTemplate, context);
 
-        chatTurns(prompt, variables, (m, t) -> ModelGateway.handLLM(this, m, t));
+        chatTurns(query, prompt, variables, (m, t) -> ModelGateway.handLLM(this, m, t));
 
         if (reflectionConfig != null && !skipReflection && reflectionConfig.enabled()) {
             ReflectionOrchestrator.reflectionLoop(this, variables);
@@ -152,46 +156,33 @@ public class Agent extends Node<Agent> {
     }
 
     protected void chatTurns(String query, Map<String, Object> variables, BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
-        buildUserQueryToMessage(query, variables);
-        runTurnsLoop(constructionAssistantMsg);
+        chatTurns(query, query, variables, constructionAssistantMsg);
     }
 
-    private String runTurnsLoop(BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
+    private void chatTurns(String query, String prompt, Map<String, Object> variables, BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
+        buildUserQueryToMessage(prompt, variables);
+        runTurnsLoop(query, constructionAssistantMsg);
+    }
+
+    private String runTurnsLoop(String query, BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
         var tracker = TodoStateTracker.of(getExecutionContext());
         if (tracker != null) tracker.beginRun();
-        var todoGuardState = TodoCompletionGuard.newLoopState();
-        var currentIteCount = 0;
-        var agentOut = new StringBuilder();
-        do {
-            if (isCancelled()) break;
-            PendingUserInputInjector.inject(this);
-            var mat = toolRegistry.materialize(getExecutionContext());
-            var turnMsgList = turn(getMessages(), mat, constructionAssistantMsg);
-            logger.debug("Agent[{}] turn {}: received {} messages", getName(), currentIteCount + 1, turnMsgList.size());
-            turnMsgList.forEach(this::addMessage);
-            var turnText = turnMsgList.stream().filter(m -> RoleType.ASSISTANT.equals(m.role)).map(Message::getTextContent).collect(Collectors.joining(""));
-            // insert a paragraph break between turns that produce text,
-            // so persisted chat history and page reloads display each text output separately
-            if (!turnText.isEmpty()) {
-                if (!agentOut.isEmpty()) {
-                    agentOut.append("\n\n");
-                }
-                agentOut.append(turnText);
+        var guards = new AgentCompletionGuardRunner(this, query);
+        int turns = 0;
+        try {
+            while (!isCancelled() && turns < maxTurnNumber) {
+                guards.beginTurn(++turns);
+                PendingUserInputInjector.inject(this);
+                var mat = toolRegistry.materialize(getExecutionContext());
+                var messages = turn(getMessages(), mat, constructionAssistantMsg);
+                logger.debug("Agent[{}] turn {}: received {} messages", getName(), turns, messages.size());
+                messages.forEach(this::addMessage);
+                if (!guards.afterTurn(messages, maxTurnNumber - turns)) break;
             }
-            currentIteCount++;
-        } while (!isCancelled()
-                && (AgentHelper.lastIsToolMsg(getMessages())
-                    || PendingUserInputInjector.hasPending(this)
-                    || shouldContinueForIncompleteTodos(todoGuardState, currentIteCount))
-                && currentIteCount < maxTurnNumber);
-
-        applyRetentionBudget();
-        setOutput(agentOut.toString());
-        if (currentIteCount >= maxTurnNumber) {
-            logger.warn("agent run out of turns: maxTurnNumber - {}", maxTurnNumber);
-            throw new MaxTurnsExceededException(maxTurnNumber);
+            return guards.finish(turns);
+        } finally {
+            guards.close();
         }
-        return agentOut.toString();
     }
 
     public List<Message> turn(List<Message> messages, ToolMaterialization toolMaterialization, BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
@@ -338,11 +329,12 @@ public class Agent extends Node<Agent> {
         return todoCompletionGuard;
     }
 
-    private boolean shouldContinueForIncompleteTodos(TodoCompletionGuard.LoopState loopState, int currentIteCount) {
-        if (todoCompletionGuard == null) return false;
-        int remainingTurns = maxTurnNumber - currentIteCount;
-        return todoCompletionGuard.shouldContinue(this, getTracer(), loopState, remainingTurns,
-                () -> !isCancelled() && !PendingUserInputInjector.hasPending(this));
+    public List<CompletionGuard> getCompletionGuards() {
+        return completionGuards;
+    }
+
+    public boolean hasStructuredOrOutcomeGuard() {
+        return responseFormat != null || completionGuards.stream().anyMatch(guard -> !(guard instanceof TodoCompletionGuard));
     }
 
     public void setAuthenticated(boolean authenticated) {
@@ -429,12 +421,12 @@ public class Agent extends Node<Agent> {
     public String continueWithInjectedMessage() {
         var activeTracer = (AgentTracer) getTracer();
         if (activeTracer == null) {
-            return runTurnsLoop((m, t) -> ModelGateway.handLLM(this, m, t));
+            return runTurnsLoop(AgentHelper.lastUserMessageText(getMessages()), (m, t) -> ModelGateway.handLLM(this, m, t));
         }
         var context = AgentTurnTracing.start(this, AgentHelper.lastUserMessageText(getMessages()));
 
         return activeTracer.traceAgentExecution(context, () -> {
-            var result = runTurnsLoop((m, t) -> ModelGateway.handLLM(this, m, t));
+            var result = runTurnsLoop(AgentHelper.lastUserMessageText(getMessages()), (m, t) -> ModelGateway.handLLM(this, m, t));
             AgentTurnTracing.complete(this, context);
             return result;
         }, this::isCancelled);

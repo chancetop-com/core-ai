@@ -1,6 +1,7 @@
 package ai.core.agent;
 
 import ai.core.agent.budget.BudgetCall;
+import ai.core.agent.guard.RunHarnessState;
 import ai.core.agent.internal.AgentHelper;
 import ai.core.llm.domain.Choice;
 import ai.core.llm.domain.CompletionRequest;
@@ -11,6 +12,7 @@ import ai.core.media.LegacyImageMigration;
 import ai.core.media.SessionMediaContext;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -32,12 +34,12 @@ final class ModelGateway {
         if (mediaStore != null && mediaKey != null) {
             LegacyImageMigration.migrate(messages, mediaStore, mediaKey);
         }
-        var req = CompletionRequest.of(new CompletionRequest.CompletionRequestOptions(messages, reqTools, resolveTemperature(agent), effectiveModel, agent.getName(), null, null, reasoningEffort));
+        var req = CompletionRequest.of(new CompletionRequest.CompletionRequestOptions(messages, reqTools, resolveTemperature(agent), effectiveModel, agent.getName(), null, agent.responseFormat, reasoningEffort));
         req.setSessionId(context.getSessionId());
         req.setMediaStore(mediaStore);
         req.setMediaKey(mediaKey);
         agent.lastLLMSpanContext = null;
-        return aroundLLM(agent, r -> agent.llmProvider.completionStream(r, AgentHelper.elseDefaultCallback(agent.getStreamingCallback()), sc -> agent.lastLLMSpanContext = sc), req);
+        return aroundLLM(agent, r -> ResponseFormatFallbackHandler.invoke(agent, r), req);
     }
 
     static String resolveEffectiveModel(Agent agent) {
@@ -113,6 +115,7 @@ final class ModelGateway {
             if (token != null) token.cancel(CancelReason.BUDGET_LIMITED);
             throw new CancellationException(CancelReason.BUDGET_LIMITED);
         }
+        long started = System.nanoTime();
         try {
             var resp = func.apply(request);
             // Main-loop cost was previously ignored; addLlmUsage keeps token and estimated cost in one place.
@@ -128,6 +131,9 @@ final class ModelGateway {
         } catch (RuntimeException e) {
             if (budgetCall != null && !budgetCall.settled()) budget.release(budgetCall);
             throw e;
+        } finally {
+            var state = RunHarnessState.of(agent.getExecutionContext());
+            if (state != null) state.stageTimings().addLlmMs(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         }
     }
 

@@ -1,6 +1,7 @@
 package ai.core.tool.tools;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.guard.RunHarnessState;
 import ai.core.decision.DecisionAnswer;
 import ai.core.decision.DecisionInputBlock;
 import ai.core.decision.DecisionInputParser;
@@ -115,7 +116,11 @@ public final class DecideTool extends ToolCall {
     public ToolCallResult execute(String arguments, ExecutionContext context) {
         var startTime = System.currentTimeMillis();
         DecisionProvider provider = context.getDecisionProvider();
-        if (provider == null) return ToolCallResult.failed("no decision provider configured");
+        boolean failClosed = RunHarnessState.isDecideFailClosed(context);
+        if (provider == null) {
+            return failClosed ? ToolCallResult.hardFailed("DECIDE_FAIL_CLOSED: no decision provider configured")
+                : ToolCallResult.failed("no decision provider configured");
+        }
         try {
             var args = parseArguments(arguments);
             var request = buildRequest(args);
@@ -123,9 +128,11 @@ public final class DecideTool extends ToolCall {
             var response = provider.decide(request, DecisionOptions.withTimeout(Duration.ofMillis(timeoutMs)));
             return ToolCallResult.completed(render(response)).withDuration(System.currentTimeMillis() - startTime);
         } catch (IllegalArgumentException e) {
+            if (failClosed) return ToolCallResult.hardFailed("DECIDE_FAIL_CLOSED: invalid decision request", e);
             return ToolCallResult.failed("Invalid decision request: " + e.getMessage())
                     .withDuration(System.currentTimeMillis() - startTime);
         } catch (Exception e) {
+            if (failClosed) return ToolCallResult.hardFailed("DECIDE_FAIL_CLOSED: decision request failed", e);
             return ToolCallResult.failed("Decision request failed: " + DecisionInputParser.sanitizeErrorMessage(e.getMessage()), e)
                     .withDuration(System.currentTimeMillis() - startTime);
         }

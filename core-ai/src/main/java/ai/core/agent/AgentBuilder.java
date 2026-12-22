@@ -1,18 +1,18 @@
 package ai.core.agent;
 
+import ai.core.agent.guard.CompletionGuard;
+import ai.core.agent.guard.JsonSchemaResponseFormatConverter;
 import ai.core.agent.lifecycle.AbstractLifecycle;
-import ai.core.agent.lifecycle.ResponseValidationLifecycle;
 import ai.core.agent.todo.TodoCompletionGuardConfig;
 import ai.core.context.Compression;
 import ai.core.context.CompressionConfig;
-import ai.core.context.CompressionLifecycle;
 import ai.core.context.ToolCallPruning;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.domain.ReasoningEffort;
+import ai.core.llm.domain.ResponseFormat;
 import ai.core.mcp.client.McpClientManagerRegistry;
 import ai.core.memory.Memory;
 import ai.core.memory.MemoryConfig;
-
 import ai.core.prompt.PromptInject;
 import ai.core.rag.RagConfig;
 import ai.core.reflection.ReflectionConfig;
@@ -20,13 +20,7 @@ import ai.core.reflection.ReflectionListener;
 import ai.core.skill.SkillRegistry;
 import ai.core.tool.ToolCall;
 import ai.core.tool.mcp.McpToolCalls;
-import ai.core.tool.registry.BuiltinToolProvider;
-import ai.core.tool.registry.ListToolProvider;
-import ai.core.tool.registry.ToolProvider;
 import ai.core.tool.registry.ToolRegistry;
-import ai.core.tool.registry.ToolRegistryFactory;
-import ai.core.tool.tools.CaptionImageTool;
-import ai.core.tool.tools.SkillTool;
 import ai.core.tool.tools.SubAgentToolCall;
 import core.framework.util.Lists;
 import core.framework.util.Maps;
@@ -34,19 +28,24 @@ import core.framework.util.Maps;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
  * @author stephen
  */
 public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
+    ResponseFormat responseFormat;
+    String responseSchema;
+    final List<CompletionGuard> completionGuards = new ArrayList<>();
+    AgentHarnessOptions harnessOptions = AgentHarnessOptions.defaults();
     String systemPrompt;
     String systemPromptAppendix;
     final List<PromptInject> systemPromptSections = new ArrayList<>();
     String promptTemplate;
     LLMProvider llmProvider;
     final List<ToolCall> toolCalls = Lists.newArrayList();
-    private List<String> toolNames;
+    List<String> toolNames;
     ToolRegistry toolRegistry;
     RagConfig ragConfig;
     Double temperature;
@@ -59,7 +58,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     Boolean enableReflection = Boolean.FALSE;
     Integer maxTurnNumber;
     Compression compression;
-    private boolean compressionEnabled = true;
+    boolean compressionEnabled = true;
     boolean toolCallPruningEnabled = false;
     ToolCallPruning.Config toolCallPruningConfig;
     ReasoningEffort reasoningEffort;
@@ -69,7 +68,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     TodoCompletionGuardConfig todoCompletionGuardConfig = TodoCompletionGuardConfig.defaultConfig();
     Memory memory;
     MemoryConfig memoryConfig;
-    private SkillRegistry skillRegistry;
+    SkillRegistry skillRegistry;
     List<SubAgentToolCall> subAgents = Lists.newArrayList();
     String langfuseSystemPromptName;
     String langfusePromptTemplateName;
@@ -331,6 +330,29 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
         return this;
     }
 
+    public AgentBuilder responseFormat(ResponseFormat format) {
+        responseFormat = format;
+        responseSchema = null;
+        return this;
+    }
+
+    public AgentBuilder responseSchema(String schema, boolean strict) {
+        responseFormat = JsonSchemaResponseFormatConverter.fromJsonSchema(schema, strict);
+        if (responseFormat == null) throw new IllegalArgumentException("Expected a JSON schema object");
+        responseSchema = schema;
+        return this;
+    }
+
+    public AgentBuilder completionGuard(CompletionGuard guard) {
+        completionGuards.add(Objects.requireNonNull(guard));
+        return this;
+    }
+
+    public AgentBuilder harnessOptions(AgentHarnessOptions options) {
+        harnessOptions = Objects.requireNonNull(options);
+        return this;
+    }
+
     public Agent build() {
         beforeAgentBuildLifecycle();
         var agent = new Agent();
@@ -342,47 +364,21 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
         AgentAssembler.configureToolCallPruning(this);
         AgentAssembler.configureMemory(this);
         AgentAssembler.configureDoomLoop(this);
-        configureResponseValidation();
-        configureCompression();
+        AgentAssembler.configureResponseValidation(this);
+        AgentAssembler.configureCompression(this);
 
         // Fetch prompts from Langfuse if configured
         AgentAssembler.fetchLangfusePromptsIfConfigured(this);
-        configureSkills();
+        AgentAssembler.configureSkills(this);
         AgentAssembler.configureToolDiscovery(this);
-        configureSystemPrompt();
-        configureToolRegistry();
-        configureModalityTools();
+        AgentAssembler.configureSystemPrompt(this);
+        AgentAssembler.configureToolRegistry(this);
+        AgentAssembler.configureModalityTools(this);
 
         AgentAssembler.assemble(this, agent);
 
         afterAgentBuildLifecycle(agent);
         return agent;
-    }
-
-    private void configureToolRegistry() {
-        if (toolNames != null && !toolNames.isEmpty()) {
-            if (toolRegistry == null) {
-                throw new IllegalStateException("toolNames is set but no ToolRegistry provided — pass a ToolRegistry via toolRegistry()");
-            }
-            toolRegistry = ToolRegistryFactory.derive(toolRegistry, Set.copyOf(toolNames));
-            return;
-        }
-        if (toolRegistry == null) {
-            toolRegistry = ToolRegistryFactory.createEmpty();
-        }
-        for (var tc : toolCalls) {
-            toolRegistry.registerProvider(ListToolProvider.of(tc.getName(), List.of(tc)));
-        }
-    }
-
-    private void configureModalityTools() {
-        if (multiModalModel == null && !preferCaptionPath) {
-            return;
-        }
-        if (toolRegistry.getToolCalls().stream().anyMatch(tool -> CaptionImageTool.TOOL_NAME.equals(tool.getName()))) {
-            return;
-        }
-        toolRegistry.registerProvider(BuiltinToolProvider.fromSet(ToolProvider.BUILTIN_MULTIMODAL));
     }
 
     private void beforeAgentBuildLifecycle() {
@@ -399,47 +395,9 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
         }
     }
 
-    // sections carry runtime data (memory, identity, hook output) that must not be parsed as a Mustache
-    // template, so they are kept apart from the prompt and appended only after it is rendered
-    private void configureSystemPrompt() {
-        var sections = new StringBuilder();
-        for (var section : systemPromptSections) {
-            var text = section.inject();
-            if (text != null && !text.isEmpty()) {
-                if (!sections.isEmpty()) sections.append("\n\n");
-                sections.append(text);
-            }
-        }
-        this.systemPromptAppendix = sections.toString();
-        if (this.systemPrompt == null || this.systemPrompt.isEmpty()) {
-            this.systemPrompt = sections.isEmpty() ? "you are a helpful assistant" : "";
-        }
-    }
-
-    private void configureResponseValidation() {
-        agentLifecycles.add(new ResponseValidationLifecycle());
-    }
-
-    private void configureCompression() {
-        if (compressionEnabled) {
-            if (compression == null) {
-                compression = new Compression(this.llmProvider, resolveCompressionModel());
-            }
-            agentLifecycles.add(new CompressionLifecycle(compression));
-        }
-    }
-
-    private String resolveCompressionModel() {
+    String resolveCompressionModel() {
         if (this.model != null) return this.model;
         return this.llmProvider != null && this.llmProvider.config != null ? this.llmProvider.config.getModel() : null;
-    }
-
-    private void configureSkills() {
-        if (skillRegistry == null) return;
-        if (skillRegistry.listAll().isEmpty()) return;
-        if (toolCalls.stream().noneMatch(t -> SkillTool.TOOL_NAME.equals(t.getName()))) {
-            toolCalls.add(SkillTool.builder().registry(skillRegistry).build());
-        }
     }
 
     @Override
