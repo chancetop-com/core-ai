@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -19,9 +20,28 @@ import java.util.regex.Pattern;
  */
 final class GraderEvidenceRedactor {
     private static final String MASK = "[redacted]";
+    private static final Pattern NUMBER = Pattern.compile("-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?");
+    private static final Set<String> LITERALS = Set.of("true", "false", "null");
+
+    private static boolean isDocument(String text) {
+        if (text.startsWith("{") || text.startsWith("[") || text.startsWith("\"")) return true;
+        var scalar = text.stripTrailing();
+        return LITERALS.contains(scalar) || NUMBER.matcher(scalar).matches();
+    }
+
+    private static BigDecimal number(String text) {
+        if (!NUMBER.matcher(text).matches()) return null;
+        try {
+            return new BigDecimal(text).stripTrailingZeros();
+        } catch (NumberFormatException | ArithmeticException e) {
+            return null;
+        }
+    }
+
     private final Set<String> fields = new HashSet<>(Set.of("runtime_variables", "runtimeVariables", "reasoning_content",
         "reasoningContent", "chain_of_thought", "run_nonce"));
     private final List<String> values = new ArrayList<>();
+    private final Set<BigDecimal> numbers = new HashSet<>();
 
     GraderEvidenceRedactor(ExecutionContext context) {
         if (context == null) return;
@@ -29,6 +49,8 @@ final class GraderEvidenceRedactor {
             if (name.startsWith(ExecutionContext.INTERNAL_VARIABLE_PREFIX) || !(value instanceof String text) || text.isBlank()) return;
             fields.add(name);
             values.add(text);
+            var numeric = number(text);
+            if (numeric != null) numbers.add(numeric);
             var encoded = JsonUtil.toJson(text);
             if (encoded.length() > text.length() + 2) values.add(encoded.substring(1, encoded.length() - 1));
         });
@@ -39,10 +61,12 @@ final class GraderEvidenceRedactor {
         var raw = call.rawResult();
         if (raw == null) return call;
         var text = raw.stripLeading();
-        if (!text.startsWith("{") && !text.startsWith("[")) return copy(call, mask(raw), call.failed());
-        if (!text.contains("\\") && fields.stream().noneMatch(text::contains) && values.stream().noneMatch(text::contains)) return call;
+        if (!text.startsWith("{") && !text.startsWith("[")) return copy(call, redactText(raw), call.failed());
+        if (!mayContainValue(text) && fields.stream().noneMatch(text::contains)) return call;
         try {
-            return copy(call, JsonUtil.toJson(clean(parse(text), true)), call.failed());
+            var node = parse(text);
+            var cleaned = clean(node, true);
+            return node.equals(cleaned) ? call : copy(call, JsonUtil.toJson(cleaned), call.failed());
         } catch (IOException e) {
             return copy(call, MASK, true);
         }
@@ -51,8 +75,8 @@ final class GraderEvidenceRedactor {
     String redactText(String input) {
         if (input == null || values.isEmpty()) return input;
         var text = input.stripLeading();
-        if (!text.startsWith("{") && !text.startsWith("[")) return mask(input);
-        if (!text.contains("\\") && values.stream().noneMatch(text::contains)) return input;
+        if (!mayContainValue(text)) return input;
+        if (!isDocument(text)) return mask(input);
         try {
             var node = parse(text);
             var cleaned = clean(node, false);
@@ -62,6 +86,10 @@ final class GraderEvidenceRedactor {
         }
     }
 
+    private boolean mayContainValue(String text) {
+        return !numbers.isEmpty() || text.contains("\\") || values.stream().anyMatch(text::contains);
+    }
+
     private JsonNode parse(String text) throws IOException {
         return JsonUtil.OBJECT_MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
             DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readTree(text);
@@ -69,6 +97,8 @@ final class GraderEvidenceRedactor {
 
     private JsonNode clean(JsonNode node, boolean excludeFields) {
         if (node.isTextual()) return TextNode.valueOf(mask(node.textValue()));
+        if (node.isNumber() && !numbers.isEmpty() && numbers.contains(node.decimalValue().stripTrailingZeros())) return TextNode.valueOf(MASK);
+        if ((node.isBoolean() || node.isNull()) && values.contains(node.asText())) return TextNode.valueOf(MASK);
         if (node.isArray()) {
             var array = JsonUtil.OBJECT_MAPPER.createArrayNode();
             for (var child : node) array.add(clean(child, excludeFields));

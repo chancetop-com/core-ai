@@ -85,6 +85,33 @@ class GraderContextAssemblerTest {
     }
 
     @Test
+    void masksMatchingScalarValuesWithoutChangingPublicNumbersOrRawInputs() {
+        var context = ExecutionContext.builder().customVariable("key", "97004.700")
+            .customVariable("flag", "true").customVariable("private_value", "null").build();
+        var raw = """
+            {"refs":[9.70047e4,true,null],"total":970047,"complete":false}
+            """;
+        var input = new GradingInput(raw, "97004.7", List.of(call("lookup", "args", raw), call("check", "args", "true")),
+            null, null, null, null, null, 1, context);
+        var assembled = GraderContextAssembler.assemble(input, GraderEnvelopeConfig.defaults());
+        var envelope = JsonUtil.fromJson(JsonNode.class, assembled.json());
+        assertEquals("\"[redacted]\"", envelope.path("candidate_output").textValue());
+        assertEquals("\"[redacted]\"", envelope.at("/tool_evidence/1/result").textValue());
+        for (var path : List.of("/task_input", "/tool_evidence/0/result")) {
+            var data = JsonUtil.fromJson(JsonNode.class, envelope.at(path).textValue());
+            assertEquals(3, data.path("refs").size());
+            for (var value : data.path("refs")) assertEquals("[redacted]", value.textValue());
+            assertTrue(data.path("total").isIntegralNumber());
+            assertEquals(970047, data.path("total").intValue());
+            assertTrue(data.path("complete").isBoolean());
+            assertFalse(data.path("complete").booleanValue());
+        }
+        assertEquals(raw, input.taskInput());
+        assertEquals("97004.7", input.candidateOutput());
+        assertEquals(raw, input.runToolResults().getFirst().rawResult());
+    }
+
+    @Test
     void budgetIsFairPerToolThenPerCallAndUnusedSharesAreRedistributed() {
         var large = "HEAD" + "a".repeat(20_000) + "TAIL";
         var calls = List.of(call("first", "one", large), call("first", "two", large),
