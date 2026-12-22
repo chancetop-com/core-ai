@@ -9,11 +9,14 @@ import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Usage;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentRun;
+import ai.core.server.domain.TriggerType;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.telemetry.AgentTracer;
 import ai.core.telemetry.LLMTracer;
 import ai.core.telemetry.TelemetryConfig;
 import ai.core.telemetry.context.AgentTraceContext;
 import ai.core.tool.ToolCallResult;
+import core.framework.internal.log.LogManager;
 import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.sdk.OpenTelemetrySdk;
@@ -29,6 +32,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -42,6 +47,51 @@ class AgentRunTracePrivacyTest {
     private final Recorder recorder = new Recorder();
     private final AgentRun run = new AgentRun();
     private final AgentRunTracer root = new AgentRunTracer();
+
+    @Test
+    void idempotencyTagCorrelatesRetriesWithoutRevealingTheKeyOrLinkingTenants() {
+        var receipts = new AgentRunIdempotencyService();
+        receipts.store = new AgentRunIdempotencyServiceTest.Receipts();
+        receipts.runs = mock(AgentRunStore.class);
+        receipts.transitions = AgentRunLifecycleTransitions.withoutEvents(receipts.runs);
+        receipts.counters = new RunHarnessCounters();
+        var provider = SdkTracerProvider.builder().addSpanProcessor(recorder).build();
+        try (var sdk = OpenTelemetrySdk.builder().setTracerProvider(provider).build()) {
+            root.telemetryConfig = mock(TelemetryConfig.class);
+            when(root.telemetryConfig.getOpenTelemetry()).thenReturn(sdk);
+            root.agentRunStore = receipts.runs;
+            var first = tagged(receipts, "one", "agent", "run-a");
+            var retry = tagged(receipts, "one", "agent", "replay");
+            var otherCaller = tagged(receipts, "two", "agent", "run-b");
+            var otherAgent = tagged(receipts, "one", "different", "run-c");
+            assertEquals(first, retry);
+            assertNotEquals(first, otherCaller);
+            assertNotEquals(first, otherAgent);
+            assertTrue(first.matches("[a-f0-9]{64}"));
+            assertEquals(3, recorder.spans.size());
+            var attrs = recorder.spans.getFirst().getAttributes();
+            assertEquals("run-a", attrs.get(AgentRunTracer.CORE_AI_RUN_ID));
+            assertEquals(first, attrs.get(AttributeKey.stringKey("core_ai.idempotency_key_hash")));
+            assertFalse(attrs.toString().contains(PRIVATE_MARKER));
+        }
+    }
+
+    private String tagged(AgentRunIdempotencyService receipts, String caller, String agent, String id) {
+        var candidate = new AgentRun();
+        candidate.id = id;
+        candidate.agentId = agent;
+        candidate.userId = caller;
+        var params = new RunParams(null, "task", TriggerType.MANUAL, caller, null, null, null, null, null);
+        return new LogManager().run("call", id, log -> {
+            var actual = receipts.submit(candidate, params, PRIVATE_MARKER, () -> root.runWithTrace(candidate, new AgentDefinition(),
+                null, "agent.run", span -> candidate.id));
+            receipts.completions.complete(actual);
+            assertNull(candidate.idempotencyKey);
+            assertEquals(candidate.requestKeyHash, log.context.get("idempotency_key_hash").getFirst());
+            assertFalse(log.trace().contains(PRIVATE_MARKER));
+            return candidate.requestKeyHash;
+        });
+    }
 
     @Test
     void headlessSpansKeepMetricsAndLinksWithoutPayloadsOrErrorMessages() {

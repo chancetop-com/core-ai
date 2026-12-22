@@ -1,11 +1,13 @@
 package ai.core.server.runtime;
 
 import ai.core.api.server.runtime.RuntimeLimitsRequest;
+import ai.core.api.server.runtime.RuntimeStatsView;
 import ai.core.server.domain.SystemSettings;
 import ai.core.server.domain.User;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.settings.SystemSettingsStore;
 import ai.core.server.user.UserStore;
+import core.framework.internal.log.LogManager;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.AfterEach;
@@ -15,6 +17,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +43,25 @@ class RuntimeLimitsConcurrencyTest {
     @AfterEach
     void close() throws Exception {
         mocks.close();
+    }
+
+    @Test
+    void actionLogIncludesTheRunGaugesAndBucketedCounters() {
+        var stats = new RuntimeStatsView.RunStats();
+        stats.active = 7;
+        stats.idempotencyHitTotal = 3L;
+        stats.jsonSchemaGuardRetryTotal = 4L;
+        stats.outcomeGuardVerdicts = Map.of("SATISFIED", 2L, "GRADER_ERROR", 3L);
+        var metrics = new LogManager().run("stats", "sample", log -> {
+            RuntimeStatsJob.statRuns(stats);
+            return Map.copyOf(log.stats);
+        });
+        assertEquals(7.0, metrics.get("runtime.runs_active"));
+        assertEquals(7.0, metrics.get("agent_run_concurrency_active"));
+        assertEquals(3.0, metrics.get("agent_run_idempotency_hit_total"));
+        assertEquals(4.0, metrics.get("json_schema_guard_retry_total"));
+        assertEquals(5.0, metrics.get("outcome_guard_verdict_total"));
+        assertEquals(3.0, metrics.get("outcome_guard_verdict_total.GRADER_ERROR"));
     }
 
     @Test

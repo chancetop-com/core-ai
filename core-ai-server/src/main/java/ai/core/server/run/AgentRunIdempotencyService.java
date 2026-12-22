@@ -9,6 +9,7 @@ import ai.core.server.runtime.CapacityExceededException;
 import ai.core.utils.JsonUtil;
 import core.framework.crypto.Hash;
 import core.framework.inject.Inject;
+import core.framework.log.ActionLogContext;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ConflictException;
 
@@ -73,6 +74,8 @@ public class AgentRunIdempotencyService {
     RunCompletionRegistry completions = new RunCompletionRegistry();
 
     String submit(AgentRun run, RunParams params, String key, Supplier<String> start) {
+        run.requestKeyHash = Hash.sha256Hex(JsonUtil.toJson(List.of(run.userId, run.agentId, key)));
+        ActionLogContext.put("idempotency_key_hash", run.requestKeyHash);
         var receipt = new AgentRunRequestRecord();
         receipt.id = UUID.randomUUID().toString();
         receipt.callerUserId = run.userId;
@@ -87,6 +90,7 @@ public class AgentRunIdempotencyService {
         try {
             var id = resolve(receipt, run, start);
             accepted = run.id.equals(id);
+            ActionLogContext.put("run_id", id);
             return id;
         } finally {
             if (!accepted) completions.complete(run.id);

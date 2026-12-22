@@ -51,6 +51,8 @@ public class AgentRun {
 
     public String idempotencyKey;
 
+    public transient String requestKeyHash;
+
     public String parentRunId;
 
     public String parentSessionId;

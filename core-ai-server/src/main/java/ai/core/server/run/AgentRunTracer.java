@@ -115,6 +115,7 @@ public class AgentRunTracer {
                 .setAttribute(CLIENT_TYPE, traceSource(triggerFor(runEntity)))
                 .setAttribute(CORE_AI_RUN_ID, runEntity.id);
         addWorkflowTraceAttributes(spanBuilder, traceContext);
+        if (runEntity.requestKeyHash != null) spanBuilder.setAttribute("core_ai.idempotency_key_hash", runEntity.requestKeyHash);
         if (definition.id != null) spanBuilder.setAttribute(GEN_AI_AGENT_ID, definition.id);
         if (definition.name != null) spanBuilder.setAttribute(GEN_AI_AGENT_NAME, definition.name);
         if (definition.userId != null) spanBuilder.setAttribute(USER_ID, definition.userId);

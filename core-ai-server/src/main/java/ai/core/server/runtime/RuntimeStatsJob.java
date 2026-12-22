@@ -22,6 +22,20 @@ public class RuntimeStatsJob implements Job {
         if (value != null) ActionLogContext.stat(key, value.doubleValue());
     }
 
+    static void statRuns(RuntimeStatsView.RunStats runs) {
+        stat("runtime.runs_active", runs.active);
+        stat("agent_run_concurrency_active", runs.active);
+        stat("runtime.runs_queued", runs.queued);
+        stat("runtime.runs_rejected_total", runs.rejectedTotal);
+        stat("runtime.runs_max_concurrent", runs.maxConcurrent);
+        stat("agent_run_idempotency_hit_total", runs.idempotencyHitTotal);
+        stat("json_schema_guard_retry_total", runs.jsonSchemaGuardRetryTotal);
+        if (runs.outcomeGuardVerdicts != null) {
+            stat("outcome_guard_verdict_total", runs.outcomeGuardVerdicts.values().stream().mapToLong(Long::longValue).sum());
+            runs.outcomeGuardVerdicts.forEach((status, count) -> stat("outcome_guard_verdict_total." + status, count));
+        }
+    }
+
     @Inject
     RuntimeStatsService statsService;
     @Inject
@@ -61,16 +75,6 @@ public class RuntimeStatsJob implements Job {
         ActionLogContext.put("runtime_pod", stats.pod);
         ActionLogContext.put("runtime_admission_enabled", limits.admissionEnabled);
         recordSample(stats);
-    }
-
-    private void statRuns(RuntimeStatsView.RunStats runs) {
-        stat("runtime.runs_active", runs.active);
-        stat("runtime.runs_queued", runs.queued);
-        stat("runtime.runs_rejected_total", runs.rejectedTotal);
-        stat("runtime.runs_max_concurrent", runs.maxConcurrent);
-        stat("agent_run_idempotency_hit_total", runs.idempotencyHitTotal);
-        stat("json_schema_guard_retry_total", runs.jsonSchemaGuardRetryTotal);
-        if (runs.outcomeGuardVerdicts != null) runs.outcomeGuardVerdicts.forEach((status, count) -> stat("outcome_guard_verdict_total." + status, count));
     }
 
     /** Session footprint log line: totals, distribution and high-water marks. */
