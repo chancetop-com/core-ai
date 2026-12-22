@@ -228,4 +228,59 @@ describe('EvaluationDetail Import from runs permission gating', () => {
     expect(await screen.findByText('Import from runs')).toBeTruthy();
     expect(await screen.findByText('Visible completed run')).toBeTruthy();
   });
+
+  it('keeps Import from runs result and warnings visible after refreshing datasets', async () => {
+    const newRevision = {
+      id: 'ds-1',
+      evaluation_id: 'eval-1',
+      revision: 1,
+      status: 'READY',
+      case_count: 1,
+      content_hash: 'abcdef1234567890',
+      manifest_json: '{}',
+      created_by: 'user-1',
+      created_at: '2026-12-22T07:00:00Z',
+    };
+
+    let resolveRefresh!: (value: { datasets: (typeof newRevision)[] }) => void;
+    const refreshPromise = new Promise<{ datasets: (typeof newRevision)[] }>(resolve => {
+      resolveRefresh = resolve;
+    });
+
+    vi.spyOn(evaluationApi, 'get').mockResolvedValue(SAMPLE_EVALUATION);
+    const listDatasetsSpy = vi.spyOn(evaluationApi, 'listDatasets')
+      .mockResolvedValueOnce({ datasets: [] })
+      .mockImplementationOnce(() => refreshPromise);
+    vi.spyOn(evaluationApi, 'listSuites').mockResolvedValue({ suites: [] });
+    vi.spyOn(evaluationApi, 'listSpecs').mockResolvedValue({ specs: [] });
+    vi.spyOn(evaluationApi, 'listRuns').mockResolvedValue({ runs: [], total: 0 });
+    const runsSpy = vi.spyOn(api.agents, 'runs').mockResolvedValue({
+      runs: [makeRun({ id: 'run-1', input: 'Production checkout query' })],
+      total: 1,
+    });
+    vi.spyOn(evaluationApi, 'importFromRuns').mockResolvedValue({
+      dataset: newRevision,
+      imported_count: 1,
+      skipped_duplicate_run_ids: [],
+      already_in_previous_revision_run_ids: [],
+      warnings: ['No tool calls recorded in run-1'],
+    });
+
+    renderDetail(EVAL_MANAGER);
+
+    const user = userEvent.setup();
+    const checkbox = await screen.findByLabelText('Select run run-1');
+    await user.click(checkbox);
+    await user.click(screen.getByRole('button', { name: /import 1 selected run/i }));
+
+    await waitFor(() => expect(listDatasetsSpy.mock.calls.length).toBeGreaterThanOrEqual(2));
+    resolveRefresh({ datasets: [newRevision] });
+
+    expect(await screen.findByText('v1')).toBeTruthy();
+    expect(screen.getByText(/imported 1 run into dataset v1/i)).toBeTruthy();
+    expect(screen.getByText('No tool calls recorded in run-1')).toBeTruthy();
+    expect(screen.getByText('Production checkout query')).toBeTruthy();
+    expect((screen.getByLabelText('Select run run-1') as HTMLInputElement).checked).toBe(false);
+    expect(runsSpy).toHaveBeenCalledTimes(1);
+  });
 });

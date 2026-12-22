@@ -98,6 +98,18 @@ export default function EvaluationDetail() {
     }
   }, [evaluationId, datasetId, suiteId]);
 
+  const refreshDatasets = useCallback(async () => {
+    if (!evaluationId) return;
+    setError(null);
+    try {
+      const datasetsResponse = await evaluationApi.listDatasets(evaluationId);
+      setDatasets(datasetsResponse.datasets);
+      setDatasetId(prev => prev || datasetsResponse.datasets[0]?.id || '');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [evaluationId]);
+
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -260,7 +272,7 @@ export default function EvaluationDetail() {
             <ImportFromRunsPanel
               evaluationId={evaluationId}
               agentId={evaluation.agent_id}
-              onImported={load}
+              onImported={refreshDatasets}
             />
           )}
 
