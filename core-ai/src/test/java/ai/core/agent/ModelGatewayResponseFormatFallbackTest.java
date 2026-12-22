@@ -1,6 +1,7 @@
 package ai.core.agent;
 
 import ai.core.agent.guard.RunHarnessState;
+import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.domain.ResponseFormat;
@@ -23,6 +24,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author Lim Chen
  */
 class ModelGatewayResponseFormatFallbackTest {
+    @Test
+    void nullableProviderTemperatureCanBeResolvedByTheGateway() {
+        var llm = new MockLLMProvider(new LLMProviderConfig("gateway-model", null, null));
+        llm.addResponse(AgentStructuredOutputTest.text(AgentStructuredOutputTest.FINAL));
+        var agent = agent(llm);
+        assertNull(ModelGateway.resolveTemperature(agent));
+        assertEquals(AgentStructuredOutputTest.FINAL, agent.run("test"));
+    }
+
     @Test
     void nativeFormatIsForwardedWithToolsAndStrictMode() {
         var provider = new RejectingProvider(null, false);

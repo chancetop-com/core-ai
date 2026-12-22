@@ -52,7 +52,8 @@ final class ModelGateway {
         if (agent.getTemperature() != null) {
             return agent.getTemperature();
         }
-        return agent.llmProvider.config == null ? 0.0 : agent.llmProvider.config.getTemperature();
+        if (agent.llmProvider.config == null) return 0.0;
+        return agent.llmProvider.config.getTemperature();
     }
 
     static Choice aroundLLM(Agent agent, Function<CompletionRequest, CompletionResponse> func, CompletionRequest request) {
