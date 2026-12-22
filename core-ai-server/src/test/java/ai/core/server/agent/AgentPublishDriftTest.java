@@ -17,6 +17,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AgentPublishDriftTest {
     @Test
+    void detectsAllHarnessFieldsButNotTheResolvedSnapshot() {
+        var entity = AgentHarnessConfigTest.configured();
+        entity.publishedConfig = AgentExecutableConfigFactory.fromEditableDefinition(entity);
+        entity.publishedConfig.outcomeGuard.resolvedRubricSnapshot = "snapshot";
+        assertTrue(AgentPublishDrift.changedFields(entity, null).isEmpty());
+        entity.responseSchemaStrict = Boolean.FALSE;
+        entity.outcomeGuard.maxIterations = 4;
+        entity.budgetConfig.maxTokens = 2000L;
+        entity.doomLoopConfig.threshold = 3;
+        entity.decideFailClosed = Boolean.FALSE;
+        assertEquals(List.of("responseSchemaStrict", "outcomeGuard", "budgetConfig", "doomLoopConfig", "decideFailClosed"),
+            AgentPublishDrift.changedFields(entity, null));
+    }
+
+    @Test
     void agentWithoutPublishReceiptHasNothingUnpublished() {
         var entity = published(3, 3);
         entity.qualityReceipt = null;

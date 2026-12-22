@@ -25,11 +25,18 @@ public final class AgentExecutableConfigFactory {
         config.inputTemplate = definition.inputTemplate;
         config.variables = definition.variables;
         config.responseSchema = definition.responseSchema;
+        config.responseSchemaStrict = definition.responseSchemaStrict;
+        config.outcomeGuard = definition.outcomeGuard;
+        config.budgetConfig = definition.budgetConfig;
+        config.doomLoopConfig = definition.doomLoopConfig;
+        config.decideFailClosed = definition.decideFailClosed;
         config.enableMemory = definition.enableMemory;
         config.sandboxConfig = definition.sandboxConfig;
         config.datasetConfig = definition.datasetConfig;
         config.knowledgeConfig = definition.knowledgeConfig;
-        return JSON.fromJSON(AgentPublishedConfig.class, JSON.toJSON(config));
+        var copy = JSON.fromJSON(AgentPublishedConfig.class, JSON.toJSON(config));
+        if (copy.outcomeGuard != null) copy.outcomeGuard.resolvedRubricSnapshot = null;
+        return copy;
     }
 
     public static AgentPublishedConfig fromPublishedConfig(AgentPublishedConfig config) {

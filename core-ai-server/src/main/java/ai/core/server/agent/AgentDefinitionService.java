@@ -10,7 +10,6 @@ import ai.core.server.domain.AgentDefinition;
 import ai.core.server.agenthealth.AgentHealthService;
 import ai.core.server.agenthealth.AgentReferenceTracker;
 import ai.core.server.domain.AgentStatus;
-import ai.core.server.domain.DefinitionType;
 import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.util.IdLists;
 import ai.core.server.user.UserStore;
@@ -100,7 +99,7 @@ public class AgentDefinitionService {
             entity.maxTurns = request.maxTurns != null ? request.maxTurns : 200;
             entity.timeoutSeconds = request.timeoutSeconds != null ? request.timeoutSeconds : 600;
         }
-        applyCreateConfiguration(entity, request);
+        AgentUpdateHelper.applyCreate(entity, request);
         if (Boolean.TRUE.equals(request.systemDefault)) {
             if (!isAdmin(userId)) {
                 throw new ForbiddenException("only admin can create system default agents");
@@ -120,21 +119,6 @@ public class AgentDefinitionService {
         var view = toView(entity);
         view.health = AgentHealthViewAttachment.health(entity, userId, agentHealthService);
         return view;
-    }
-
-    private void applyCreateConfiguration(AgentDefinition entity, CreateAgentRequest request) {
-        entity.tools = request.tools != null ? AgentViewHelper.toToolRefs(request.tools) : null;
-        entity.subAgentIds = IdLists.cleanOrNull(request.subAgentIds);
-        entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(request.subAgentDispatchIds, entity.subAgentIds);
-        entity.skillIds = IdLists.cleanOrNull(request.skillIds);
-        entity.inputTemplate = request.inputTemplate;
-        entity.variables = request.variables;
-        entity.type = request.type != null ? DefinitionType.valueOf(request.type) : DefinitionType.AGENT;
-        entity.responseSchema = request.responseSchema;
-        entity.sandboxConfig = request.sandboxConfig != null ? AgentViewHelper.fromSandboxConfigView(request.sandboxConfig) : null;
-        entity.datasetConfig = AgentViewHelper.toDatasetConfigs(request.datasetConfig);
-        entity.knowledgeConfig = AgentViewHelper.toKnowledgeConfigs(request.knowledgeConfig);
-        entity.enableMemory = Boolean.TRUE.equals(request.enableMemory);
     }
 
     public ListAgentsResponse list(String userId) {

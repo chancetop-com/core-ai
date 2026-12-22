@@ -102,6 +102,11 @@ public class AgentPortService {
         response.inputTemplate = definition.inputTemplate;
         response.variables = definition.variables;
         response.responseSchema = definition.responseSchema;
+        response.responseSchemaStrict = definition.responseSchemaStrict;
+        response.outcomeGuard = AgentHarnessConfigMapper.toView(definition.outcomeGuard);
+        response.budgetConfig = AgentHarnessConfigMapper.toView(definition.budgetConfig);
+        response.doomLoopConfig = AgentHarnessConfigMapper.toView(definition.doomLoopConfig);
+        response.decideFailClosed = definition.decideFailClosed;
         response.enableMemory = definition.enableMemory;
         response.sandboxConfig = AgentViewHelper.toSandboxConfigView(definition.sandboxConfig);
         return response;
@@ -298,6 +303,11 @@ public class AgentPortService {
         config.inputTemplate = envelope.inputTemplate;
         config.variables = envelope.variables;
         config.responseSchema = envelope.responseSchema;
+        config.responseSchemaStrict = envelope.responseSchemaStrict;
+        config.outcomeGuard = envelope.outcomeGuard;
+        config.budgetConfig = envelope.budgetConfig;
+        config.doomLoopConfig = envelope.doomLoopConfig;
+        config.decideFailClosed = envelope.decideFailClosed;
         config.enableMemory = envelope.enableMemory;
         config.sandboxConfig = envelope.sandboxConfig;
         return config;
@@ -333,6 +343,11 @@ public class AgentPortService {
         request.inputTemplate = config.inputTemplate;
         request.variables = config.variables;
         request.responseSchema = config.responseSchema;
+        request.responseSchemaStrict = config.responseSchemaStrict;
+        request.outcomeGuard = config.outcomeGuard;
+        request.budgetConfig = config.budgetConfig;
+        request.doomLoopConfig = config.doomLoopConfig;
+        request.decideFailClosed = config.decideFailClosed;
         request.enableMemory = config.enableMemory;
         request.sandboxConfig = config.sandboxConfig;
         return request;

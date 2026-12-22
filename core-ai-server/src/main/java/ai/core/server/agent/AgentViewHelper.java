@@ -108,6 +108,7 @@ final class AgentViewHelper {
         view.systemPrompt = null;
         view.inputTemplate = null;
         view.responseSchema = null;
+        view.outcomeGuard = null;
         return view;
     }
 
@@ -135,6 +136,11 @@ final class AgentViewHelper {
         view.enableMemory = entity.enableMemory;
         view.type = entity.type != null ? entity.type.name() : DefinitionType.AGENT.name();
         view.responseSchema = entity.responseSchema;
+        view.responseSchemaStrict = entity.responseSchemaStrict;
+        view.outcomeGuard = AgentHarnessConfigMapper.toView(entity.outcomeGuard);
+        view.budgetConfig = AgentHarnessConfigMapper.toView(entity.budgetConfig);
+        view.doomLoopConfig = AgentHarnessConfigMapper.toView(entity.doomLoopConfig);
+        view.decideFailClosed = entity.decideFailClosed;
     }
 
     private static void applyReferences(AgentDefinitionView view, AgentDefinition entity,

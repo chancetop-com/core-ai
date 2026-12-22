@@ -1,5 +1,6 @@
 package ai.core.server.agent;
 
+import ai.core.api.server.agent.CreateAgentRequest;
 import ai.core.api.server.agent.UpdateAgentRequest;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.DefinitionType;
@@ -14,6 +15,23 @@ import core.framework.web.exception.ForbiddenException;
  * @author core-ai
  */
 final class AgentUpdateHelper {
+    static void applyCreate(AgentDefinition entity, CreateAgentRequest request) {
+        entity.tools = request.tools != null ? AgentViewHelper.toToolRefs(request.tools) : null;
+        entity.subAgentIds = IdLists.cleanOrNull(request.subAgentIds);
+        entity.subAgentDispatchIds = IdLists.cleanSubsetOrNull(request.subAgentDispatchIds, entity.subAgentIds);
+        entity.skillIds = IdLists.cleanOrNull(request.skillIds);
+        entity.inputTemplate = request.inputTemplate;
+        entity.variables = request.variables;
+        entity.type = request.type != null ? DefinitionType.valueOf(request.type) : DefinitionType.AGENT;
+        entity.responseSchema = request.responseSchema;
+        AgentHarnessConfigValidator.validate(request.responseSchema, request.outcomeGuard, request.budgetConfig, request.doomLoopConfig);
+        AgentHarnessConfigMapper.apply(entity, request.responseSchemaStrict, request.outcomeGuard, request.budgetConfig, request.doomLoopConfig, request.decideFailClosed);
+        entity.sandboxConfig = request.sandboxConfig != null ? AgentViewHelper.fromSandboxConfigView(request.sandboxConfig) : null;
+        entity.datasetConfig = AgentViewHelper.toDatasetConfigs(request.datasetConfig);
+        entity.knowledgeConfig = AgentViewHelper.toKnowledgeConfigs(request.knowledgeConfig);
+        entity.enableMemory = Boolean.TRUE.equals(request.enableMemory);
+    }
+
     static void apply(AgentDefinition entity, UpdateAgentRequest request, boolean admin) {
         if (request.displayName != null) {
             entity.displayName = AgentDisplayName.normalizeAndValidate(request.displayName);
@@ -36,6 +54,8 @@ final class AgentUpdateHelper {
         if (request.inputTemplate != null) entity.inputTemplate = request.inputTemplate;
         if (request.variables != null) entity.variables = request.variables;
         if (request.responseSchema != null) entity.responseSchema = request.responseSchema;
+        AgentHarnessConfigValidator.validate(request.responseSchema, request.outcomeGuard, request.budgetConfig, request.doomLoopConfig);
+        AgentHarnessConfigMapper.apply(entity, request.responseSchemaStrict, request.outcomeGuard, request.budgetConfig, request.doomLoopConfig, request.decideFailClosed);
         if (request.type != null) entity.type = DefinitionType.valueOf(request.type);
         if (request.subAgentIds != null) entity.subAgentIds = IdLists.cleanOrNull(request.subAgentIds);
         if (request.subAgentDispatchIds != null) {

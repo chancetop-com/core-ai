@@ -63,6 +63,11 @@ final class AgentPublishDrift {
         if (differs(draft.inputTemplate, published.inputTemplate)) changed.add("inputTemplate");
         if (differsMap(draft.variables, published.variables)) changed.add("variables");
         if (differs(draft.responseSchema, published.responseSchema)) changed.add("responseSchema");
+        if (differs(draft.responseSchemaStrict, published.responseSchemaStrict)) changed.add("responseSchemaStrict");
+        if (differsJson(AgentHarnessConfigMapper.toView(draft.outcomeGuard), AgentHarnessConfigMapper.toView(published.outcomeGuard))) changed.add("outcomeGuard");
+        if (differsJson(draft.budgetConfig, published.budgetConfig)) changed.add("budgetConfig");
+        if (differsJson(draft.doomLoopConfig, published.doomLoopConfig)) changed.add("doomLoopConfig");
+        if (differs(draft.decideFailClosed, published.decideFailClosed)) changed.add("decideFailClosed");
         if (differs(draft.enableMemory, published.enableMemory)) changed.add("enableMemory");
         if (differsJson(draft.sandboxConfig, published.sandboxConfig)) changed.add("sandboxConfig");
         if (differsJsonList(draft.datasetConfig, published.datasetConfig)) changed.add("datasetConfig");
@@ -103,7 +108,7 @@ final class AgentPublishDrift {
     private static boolean differsJson(Object draft, Object published) {
         if (draft == null && published == null) return false;
         if (draft == null || published == null) return true;
-        return !JsonUtil.toJson(draft).equals(JsonUtil.toJson(published));
+        return !JsonUtil.OBJECT_MAPPER.valueToTree(draft).equals(JsonUtil.OBJECT_MAPPER.valueToTree(published));
     }
 
     private static boolean differsJsonList(List<?> draft, List<?> published) {

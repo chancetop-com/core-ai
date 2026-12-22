@@ -21,6 +21,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AgentExecutableConfigFactoryTest {
     @Test
+    void harnessCopiesAreIndependentAndPublishedSnapshotsRetainFrozenRubrics() {
+        var source = AgentHarnessConfigTest.configured();
+        var config = AgentExecutableConfigFactory.fromEditableDefinition(source);
+        source.outcomeGuard.probes.getFirst().name = "edited";
+        source.budgetConfig.maxTokens = 400L;
+        source.doomLoopConfig.windowSize = 2;
+        assertEquals("kind", config.outcomeGuard.probes.getFirst().name);
+        assertEquals(1000L, config.budgetConfig.maxTokens);
+        assertEquals(8, config.doomLoopConfig.windowSize);
+        config.outcomeGuard.resolvedRubricSnapshot = "frozen";
+        var copy = AgentExecutableConfigFactory.fromPublishedConfig(config);
+        assertEquals("frozen", copy.outcomeGuard.resolvedRubricSnapshot);
+        assertNotSame(copy.outcomeGuard, config.outcomeGuard);
+    }
+
+    @Test
     void editableFactoryCopiesEveryExecutableFieldWithoutAliasing() {
         var source = fullyConfiguredEditableDefinition();
         AgentPublishedConfig config = AgentExecutableConfigFactory.fromEditableDefinition(source);

@@ -3,9 +3,11 @@ import ai.core.server.domain.AgentDefinition;
 
 import ai.core.prompt.engines.MustachePromptTemplate;
 import ai.core.server.agent.AgentExecutableConfigFactory;
+import ai.core.server.agent.AgentHarnessConfigValidator;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.DefinitionType;
+import ai.core.server.skill.SkillService;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.util.IdLists;
 import core.framework.inject.Inject;
@@ -26,6 +28,8 @@ public class PublishCandidateBuilder {
 
     @Inject
     SystemPromptService systemPromptService;
+    @Inject
+    SkillService skillService;
 
     public PublishCandidate build(AgentDefinition entity) {
         int revision = entity.definitionRevision == null ? 0 : entity.definitionRevision;
@@ -35,6 +39,10 @@ public class PublishCandidateBuilder {
 
         var config = AgentExecutableConfigFactory.fromEditableDefinition(entity);
         AgentDependencyAccessPolicy.markPublishedSkillsValidated(config);
+        var guard = config.outcomeGuard;
+        if (guard != null && Boolean.TRUE.equals(guard.enabled) && !isBlank(guard.rubricRef)) {
+            guard.resolvedRubricSnapshot = AgentHarnessConfigValidator.resolveRubric(skillService, guard.rubricRef, entity.userId);
+        }
 
         var managed = !isBlank(entity.systemPromptId);
         if (managed) {

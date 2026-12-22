@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -71,6 +72,29 @@ class AgentPortServiceTest {
         sandbox.workspaceStartScript = "#!/usr/bin/env bash\necho start\n";
         sandbox.workspaceIdleSleepMinutes = 30;
         return sandbox;
+    }
+
+    @Test
+    void exportPreviewAndImportPreserveHarnessSettingsWithoutResolvedSecrets() {
+        var fixture = service();
+        var agent = AgentHarnessConfigTest.configured();
+        agent.outcomeGuard.resolvedRubricSnapshot = "not-portable";
+        when(fixture.definitionService.getEntity("id")).thenReturn(agent);
+        var exported = fixture.port.export("id");
+        String content = JSON.toJSON(exported);
+        assertFalse(content.contains("not-portable"));
+        var preview = fixture.port.importAgent(content, null, true, "owner");
+        assertEquals(JSON.toJSON(exported.outcomeGuard), JSON.toJSON(preview.config.outcomeGuard));
+        when(fixture.definitionService.create(any(), eq("owner"))).thenReturn(new AgentDefinitionView());
+        fixture.port.importAgent(content, null, false, "owner");
+        var captured = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(fixture.definitionService).create(captured.capture(), eq("owner"));
+        var imported = captured.getValue();
+        assertEquals(JSON.toJSON(exported.outcomeGuard), JSON.toJSON(imported.outcomeGuard));
+        assertTrue(imported.responseSchemaStrict);
+        assertTrue(imported.decideFailClosed);
+        assertEquals(1000L, imported.budgetConfig.maxTokens);
+        assertEquals(8, imported.doomLoopConfig.windowSize);
     }
 
     @Test

@@ -13,6 +13,8 @@ public class AgentOutcomeGuardConfig {
 
     public String rubricRef;
 
+    public String resolvedRubricSnapshot;
+
     public List<AgentOutcomeProbeConfig> probes;
 
     public OutcomeGraderMode graderMode;
