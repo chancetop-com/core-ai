@@ -45,6 +45,16 @@ public class AgentPublishedConfig {
 
     public String responseSchema;
 
+    public Boolean responseSchemaStrict;
+
+    public AgentOutcomeGuardConfig outcomeGuard;
+
+    public AgentBudgetConfig budgetConfig;
+
+    public AgentDoomLoopConfig doomLoopConfig;
+
+    public Boolean decideFailClosed;
+
     public Boolean enableMemory;
 
     public AgentSandboxConfig sandboxConfig;

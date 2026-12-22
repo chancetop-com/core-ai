@@ -68,6 +68,21 @@ public class AgentImportConfigView {
     @Property(name = "response_schema")
     public String responseSchema;
 
+    @Property(name = "response_schema_strict")
+    public Boolean responseSchemaStrict;
+
+    @Property(name = "outcome_guard")
+    public AgentOutcomeGuardConfigView outcomeGuard;
+
+    @Property(name = "budget_config")
+    public AgentBudgetConfigView budgetConfig;
+
+    @Property(name = "doom_loop_config")
+    public AgentDoomLoopConfigView doomLoopConfig;
+
+    @Property(name = "decide_fail_closed")
+    public Boolean decideFailClosed;
+
     @Property(name = "enable_memory")
     public Boolean enableMemory;
 

@@ -33,6 +33,14 @@ public class AgentRun {
 
     public TokenUsage tokenUsage;
 
+    public OutcomeEvaluationRecord outcomeEvaluation;
+
+    public StageLatenciesRecord stageLatenciesMs;
+
+    public Double costUsd;
+
+    public Boolean budgetExhausted;
+
     public String error;
 
     public String errorStack;

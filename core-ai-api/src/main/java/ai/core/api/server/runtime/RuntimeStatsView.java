@@ -199,6 +199,18 @@ public class RuntimeStatsView {
         @Property(name = "max_queue")
         public Integer maxQueue;
 
+        @Property(name = "max_concurrent")
+        public Integer maxConcurrent;
+
+        @Property(name = "idempotency_hit_total")
+        public Long idempotencyHitTotal;
+
+        @Property(name = "outcome_guard_verdicts")
+        public Map<String, Long> outcomeGuardVerdicts;
+
+        @Property(name = "json_schema_guard_retry_total")
+        public Long jsonSchemaGuardRetryTotal;
+
         @Property(name = "rejected_total")
         public Long rejectedTotal;
     }

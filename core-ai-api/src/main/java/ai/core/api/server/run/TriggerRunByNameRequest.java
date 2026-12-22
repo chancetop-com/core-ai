@@ -5,6 +5,7 @@ import core.framework.api.validate.NotBlank;
 import core.framework.api.validate.NotNull;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * @author stephen
@@ -20,4 +21,10 @@ public class TriggerRunByNameRequest {
 
     @Property(name = "attachments")
     public List<LLMCallRequest.Attachment> attachments;
+
+    @Property(name = "runtime_variables")
+    public Map<String, String> runtimeVariables;
+
+    @Property(name = "idempotency_key")
+    public String idempotencyKey;
 }

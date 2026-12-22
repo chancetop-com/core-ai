@@ -44,6 +44,9 @@ public class RuntimeLimitsView {
     @Property(name = "run_queue_capacity")
     public Integer runQueueCapacity;
 
+    @Property(name = "max_concurrent_runs_per_pod")
+    public Integer maxConcurrentRunsPerPod;
+
     @Property(name = "max_sandboxes_per_pod")
     public Integer maxSandboxesPerPod;
 

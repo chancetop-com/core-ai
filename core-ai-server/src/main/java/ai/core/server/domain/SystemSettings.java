@@ -101,6 +101,8 @@ public class SystemSettings {
 
     public Integer runtimeRunQueueCapacity;
 
+    public Integer runtimeMaxConcurrentRunsPerPod;
+
     public Integer runtimeMaxSandboxesPerPod;
 
     public Integer runtimeMaxSandboxesPerUser;

@@ -2,16 +2,22 @@ package ai.core.server.run;
 
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentRunArtifact;
+import ai.core.server.domain.OutcomeEvaluationRecord;
+import ai.core.server.domain.OutcomeGuardStatus;
 import ai.core.server.domain.RunStatus;
+import ai.core.server.domain.StageLatenciesRecord;
+import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.TriggerType;
 import core.framework.internal.db.DatabaseImpl;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
@@ -24,43 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author stephen
  */
 @EnabledIfEnvironmentVariable(named = "CORE_AI_PG_TEST_URL", matches = ".+")
-@SuppressFBWarnings("REC_CATCH_EXCEPTION")
 class PgAgentRunStoreTest {
-    private static final DatabaseImpl DATABASE = database();
-
-    private static DatabaseImpl database() {
-        var database = new DatabaseImpl("agent-run-test");
-        database.url(System.getenv("CORE_AI_PG_TEST_URL"));
-        database.user = System.getenv().getOrDefault("CORE_AI_PG_TEST_USER", "core_ai");
-        database.password = System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai");
-        database.view(PgAgentRunRow.class);
-        database.view(PgAgentRunCountRow.class);
-        database.view(PgAgentRunStatusRow.class);
-        createTable();
-        return database;
-    }
-
-    private static void createTable() {
-        try (var connection = DriverManager.getConnection(
-                System.getenv("CORE_AI_PG_TEST_URL"),
-                System.getenv().getOrDefault("CORE_AI_PG_TEST_USER", "core_ai"),
-                System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai"));
-             var statement = connection.createStatement()) {
-            statement.execute("CREATE SCHEMA IF NOT EXISTS app");
-            statement.execute("CREATE TABLE IF NOT EXISTS app.agent_runs ("
-                + "id text PRIMARY KEY, agent_id text NOT NULL, user_id text NOT NULL, triggered_by text NOT NULL, "
-                + "status text NOT NULL, schedule_id text, trace_id text, started_at timestamptz NOT NULL, "
-                + "queued_at timestamptz, completed_at timestamptz, has_artifacts boolean NOT NULL DEFAULT false, output text, error text, "
-                + "data jsonb NOT NULL)");
-            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS output text");
-            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS error text");
-            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS idempotency_key text");
-            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_run_id text");
-            statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_session_id text");
-        } catch (Exception e) {
-            throw new IllegalStateException("failed to initialize agent run test schema", e);
-        }
-    }
+    private static final DatabaseImpl DATABASE = Schema.database("agent-run-test");
 
     @AfterAll
     static void closeDatabase() {
@@ -89,6 +60,44 @@ class PgAgentRunStoreTest {
         assertTrue(store.claimTraceId("run-1", "trace-1"));
         assertFalse(store.claimTraceId("run-1", "trace-2"));
         assertEquals("trace-1", store.get("run-1").orElseThrow().traceId);
+    }
+
+    @Test
+    void harnessMetricsAndParentLinksSurviveFinalization() {
+        var store = new PgAgentRunStore();
+        store.database = DATABASE;
+        var run = run("run-1", RunStatus.RUNNING);
+        run.idempotencyKey = "subscription";
+        run.parentRunId = "parent";
+        run.parentSessionId = "session";
+        run.outcomeEvaluation = new OutcomeEvaluationRecord();
+        run.outcomeEvaluation.schemaValid = Boolean.FALSE;
+        run.stageLatenciesMs = new StageLatenciesRecord();
+        run.stageLatenciesMs.llmMs = 10L;
+        run.tokenUsage = new TokenUsage();
+        run.tokenUsage.cached = 34L;
+        run.costUsd = 0.25;
+        run.budgetExhausted = Boolean.FALSE;
+        store.insert(run);
+        assertFalse(store.get(run.id).orElseThrow().outcomeEvaluation.schemaValid);
+        run.outcomeEvaluation.schemaValid = Boolean.TRUE;
+        store.replace(run);
+        assertTrue(store.get(run.id).orElseThrow().outcomeEvaluation.schemaValid);
+        run.status = RunStatus.COMPLETED;
+        run.outcomeEvaluation.status = OutcomeGuardStatus.SATISFIED;
+        run.stageLatenciesMs.llmMs = 20L;
+        run.tokenUsage.cached = 75L;
+        run.costUsd = 0.5;
+        run.budgetExhausted = Boolean.TRUE;
+        assertTrue(store.replaceIfUnfinished(run));
+        var stored = store.findByIdempotencyKey("subscription").orElseThrow();
+        assertEquals("parent", stored.parentRunId);
+        assertEquals("session", stored.parentSessionId);
+        assertEquals(OutcomeGuardStatus.SATISFIED, stored.outcomeEvaluation.status);
+        assertEquals(20L, stored.stageLatenciesMs.llmMs);
+        assertEquals(75L, stored.tokenUsage.cached);
+        assertEquals(0.5, stored.costUsd);
+        assertTrue(stored.budgetExhausted);
     }
 
     @Test
@@ -217,7 +226,47 @@ class PgAgentRunStoreTest {
         run.startedAt = ZonedDateTime.now();
         return run;
     }
+
+    static final class Schema {
+        static DatabaseImpl database(String name) {
+            var database = new DatabaseImpl(name);
+            database.url(System.getenv("CORE_AI_PG_TEST_URL"));
+            database.user = System.getenv().getOrDefault("CORE_AI_PG_TEST_USER", "core_ai");
+            database.password = System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai");
+            database.view(PgAgentRunRow.class);
+            database.view(PgAgentRunCountRow.class);
+            database.view(PgAgentRunStatusRow.class);
+            database.view(PgAgentRunIdempotencyRow.class);
+            createTable();
+            return database;
+        }
+
+        private static void createTable() {
+            try (var connection = DriverManager.getConnection(
+                    System.getenv("CORE_AI_PG_TEST_URL"),
+                    System.getenv().getOrDefault("CORE_AI_PG_TEST_USER", "core_ai"),
+                    System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai"));
+                 var statement = connection.createStatement();
+                 var migration = PgAgentRunStoreTest.class.getResourceAsStream("/db/migration/V79__headless_agent_harness.sql")) {
+                if (migration == null) throw new IllegalStateException("Missing V79 migration");
+                statement.execute("CREATE SCHEMA IF NOT EXISTS app");
+                statement.execute("CREATE TABLE IF NOT EXISTS app.agent_runs ("
+                    + "id text PRIMARY KEY, agent_id text NOT NULL, user_id text NOT NULL, triggered_by text NOT NULL, "
+                    + "status text NOT NULL, schedule_id text, trace_id text, started_at timestamptz NOT NULL, "
+                    + "queued_at timestamptz, completed_at timestamptz, has_artifacts boolean NOT NULL DEFAULT false, output text, error text, "
+                    + "data jsonb NOT NULL)");
+                statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS output text");
+                statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS error text");
+                statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS idempotency_key text");
+                statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_run_id text");
+                statement.execute("ALTER TABLE app.agent_runs ADD COLUMN IF NOT EXISTS parent_session_id text");
+                statement.execute(new String(migration.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (SQLException | IOException e) {
+                throw new IllegalStateException("failed to initialize agent run test schema", e);
+            }
+        }
+
+        private Schema() {
+        }
+    }
 }
-
-
-

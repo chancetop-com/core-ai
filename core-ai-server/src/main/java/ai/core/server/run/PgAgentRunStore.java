@@ -2,7 +2,10 @@ package ai.core.server.run;
 
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentRunArtifact;
+import ai.core.server.domain.OutcomeEvaluationRecord;
 import ai.core.server.domain.RunStatus;
+import ai.core.server.domain.StageLatenciesRecord;
+import ai.core.server.domain.TokenUsage;
 import ai.core.server.domain.TriggerType;
 import ai.core.server.util.JsonSanitizer;
 import ai.core.utils.JsonUtil;
@@ -27,13 +30,20 @@ public class PgAgentRunStore implements AgentRunStore {
     private static final String TABLE = "app.agent_runs";
     private static final String SELECT = "SELECT id, agent_id, user_id, triggered_by, status, schedule_id, trace_id, "
         + "idempotency_key, parent_run_id, parent_session_id, "
-        + "started_at, queued_at, completed_at, has_artifacts, output, error, data::text AS data FROM " + TABLE;
+        + "started_at, queued_at, completed_at, has_artifacts, output, error, "
+        + "outcome_evaluation::text AS outcome_evaluation, stage_latencies_ms::text AS stage_latencies_ms, "
+        + "cached_tokens, cost_usd, budget_exhausted, data::text AS data FROM " + TABLE;
     private static final String INSERT = "INSERT INTO " + TABLE + " (id, agent_id, user_id, triggered_by, status, "
         + "schedule_id, trace_id, idempotency_key, parent_run_id, parent_session_id, "
-        + "started_at, queued_at, completed_at, has_artifacts, output, error, data) ";
+        + "started_at, queued_at, completed_at, has_artifacts, output, error, "
+        + "outcome_evaluation, stage_latencies_ms, cached_tokens, cost_usd, budget_exhausted, data) "
+        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb)";
+    private static final String HARNESS_UPDATE = "outcome_evaluation = ?::jsonb, stage_latencies_ms = ?::jsonb, "
+        + "cached_tokens = ?, cost_usd = ?, budget_exhausted = ?, ";
     private static final String REPLACE = "UPDATE " + TABLE + " SET agent_id = ?, user_id = ?, triggered_by = ?, status = ?, "
         + "schedule_id = ?, trace_id = ?, idempotency_key = ?, parent_run_id = ?, parent_session_id = ?, "
-        + "started_at = ?, queued_at = ?, completed_at = ?, has_artifacts = ?, output = ?, error = ?, data = ?::jsonb";
+        + "started_at = ?, queued_at = ?, completed_at = ?, has_artifacts = ?, output = ?, error = ?, "
+        + HARNESS_UPDATE + "data = ?::jsonb";
 
     private static AgentRun toRun(PgAgentRunRow row) {
         var run = JsonUtil.fromJson(AgentRun.class, row.data);
@@ -52,6 +62,12 @@ public class PgAgentRunStore implements AgentRunStore {
         run.completedAt = row.completedAt;
         run.output = row.output;
         run.error = row.error;
+        run.outcomeEvaluation = row.outcomeEvaluation == null ? null : JsonUtil.fromJson(OutcomeEvaluationRecord.class, row.outcomeEvaluation);
+        run.stageLatenciesMs = row.stageLatenciesMs == null ? null : JsonUtil.fromJson(StageLatenciesRecord.class, row.stageLatenciesMs);
+        run.costUsd = row.costUsd;
+        run.budgetExhausted = row.budgetExhausted;
+        if (row.cachedTokens != null && run.tokenUsage == null) run.tokenUsage = new TokenUsage();
+        if (run.tokenUsage != null) run.tokenUsage.cached = row.cachedTokens;
         return run;
     }
 
@@ -84,18 +100,18 @@ public class PgAgentRunStore implements AgentRunStore {
 
     @Override
     public void insert(AgentRun run) {
-        database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)", params(run));
+        database.execute(INSERT, writeParams(run, true));
     }
 
     @Override
     public boolean insertIfIdempotencyAbsent(AgentRun run) {
-        return database.execute(INSERT + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb) "
-            + "ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING", params(run)) > 0;
+        return database.execute(INSERT
+            + " ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING", writeParams(run, true)) > 0;
     }
 
     @Override
     public void replace(AgentRun run) {
-        database.execute(REPLACE + " WHERE id = ?", replaceParams(run));
+        database.execute(REPLACE + " WHERE id = ?", writeParams(run, false));
     }
 
     @Override
@@ -119,12 +135,15 @@ public class PgAgentRunStore implements AgentRunStore {
         return database.execute("UPDATE " + TABLE + " SET agent_id = ?, user_id = ?, triggered_by = ?, status = ?, "
                 + "schedule_id = ?, trace_id = ?, started_at = ?, queued_at = ?, completed_at = ?, "
                 + "has_artifacts = (has_artifacts OR ?), output = ?, error = ?, "
+                + HARNESS_UPDATE
                 + "data = CASE WHEN jsonb_typeof(data -> ?) = ? AND jsonb_array_length(data -> ?) > ? "
                 + "THEN jsonb_set(?::jsonb, ARRAY[?]::text[], data -> ?, true) ELSE ?::jsonb END "
                 + "WHERE id = ? AND status IN (?, ?)",
             run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
             run.status != null ? run.status.name() : null, run.scheduleId, run.traceId, run.startedAt,
             run.queuedAt, run.completedAt, incomingArtifactCount > 0, JsonSanitizer.text(run.output), JsonSanitizer.text(run.error),
+            jsonColumn(run.outcomeEvaluation), jsonColumn(run.stageLatenciesMs),
+            run.tokenUsage == null ? null : run.tokenUsage.cached, run.costUsd, run.budgetExhausted,
             ARTIFACTS_KEY, JSONB_ARRAY, ARTIFACTS_KEY, incomingArtifactCount,
             runJson, ARTIFACTS_KEY, ARTIFACTS_KEY, runJson,
             run.id, RunStatus.RUNNING.name(), RunStatus.PENDING.name()) > 0;
@@ -152,13 +171,22 @@ public class PgAgentRunStore implements AgentRunStore {
             RunStatus.CANCELLED.name(), completedAt, id, RunStatus.RUNNING.name(), RunStatus.PENDING.name()) > 0;
     }
 
-    private Object[] replaceParams(AgentRun run) {
-        return new Object[]{run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
+    private String jsonColumn(Object value) {
+        return value == null ? null : JsonSanitizer.json(JsonUtil.toJson(value));
+    }
+
+    private Object[] writeParams(AgentRun run, boolean insert) {
+        var params = new ArrayList<>(22);
+        if (insert) params.add(run.id);
+        Collections.addAll(params, run.agentId, run.userId, run.triggeredBy != null ? run.triggeredBy.name() : null,
             run.status != null ? run.status.name() : null, run.scheduleId, run.traceId,
             run.idempotencyKey, run.parentRunId, run.parentSessionId,
             run.startedAt, run.queuedAt, run.completedAt, run.artifacts != null && !run.artifacts.isEmpty(),
             JsonSanitizer.text(run.output), JsonSanitizer.text(run.error),
-            JsonSanitizer.json(JsonUtil.toJson(run)), run.id};
+            jsonColumn(run.outcomeEvaluation), jsonColumn(run.stageLatenciesMs),
+            run.tokenUsage == null ? null : run.tokenUsage.cached, run.costUsd, run.budgetExhausted, jsonColumn(run));
+        if (!insert) params.add(run.id);
+        return params.toArray();
     }
 
     @Override
@@ -282,28 +310,4 @@ public class PgAgentRunStore implements AgentRunStore {
     private String placeholders(int count) {
         return String.join(", ", Collections.nCopies(count, "?"));
     }
-
-    private Object[] params(AgentRun run) {
-        return new Object[]{
-            run.id,
-            run.agentId,
-            run.userId,
-            run.triggeredBy != null ? run.triggeredBy.name() : null,
-            run.status != null ? run.status.name() : null,
-            run.scheduleId,
-            run.traceId,
-            run.idempotencyKey,
-            run.parentRunId,
-            run.parentSessionId,
-            run.startedAt,
-            run.queuedAt,
-            run.completedAt,
-            run.artifacts != null && !run.artifacts.isEmpty(),
-            JsonSanitizer.text(run.output),
-            JsonSanitizer.text(run.error),
-            JsonSanitizer.json(JsonUtil.toJson(run))
-        };
-    }
 }
-
-

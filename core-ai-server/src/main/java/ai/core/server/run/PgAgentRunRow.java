@@ -56,6 +56,21 @@ public class PgAgentRunRow {
     @Column(name = "error")
     public String error;
 
+    @Column(name = "outcome_evaluation")
+    public String outcomeEvaluation;
+
+    @Column(name = "stage_latencies_ms")
+    public String stageLatenciesMs;
+
+    @Column(name = "cached_tokens")
+    public Long cachedTokens;
+
+    @Column(name = "cost_usd")
+    public Double costUsd;
+
+    @Column(name = "budget_exhausted")
+    public Boolean budgetExhausted;
+
     @Column(name = "data")
     public String data;
 }

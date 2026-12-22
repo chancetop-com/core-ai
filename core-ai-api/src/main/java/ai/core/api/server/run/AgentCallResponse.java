@@ -26,6 +26,21 @@ public class AgentCallResponse {
     @Property(name = "token_usage")
     public Map<String, Long> tokenUsage;
 
+    @Property(name = "trace_id")
+    public String traceId;
+
+    @Property(name = "outcome_evaluation")
+    public OutcomeEvaluationView outcomeEvaluation;
+
+    @Property(name = "stage_latencies_ms")
+    public StageLatenciesView stageLatenciesMs;
+
+    @Property(name = "cost_usd")
+    public Double costUsd;
+
+    @Property(name = "budget_exhausted")
+    public Boolean budgetExhausted;
+
     @Property(name = "run_id")
     public String runId;
 }
