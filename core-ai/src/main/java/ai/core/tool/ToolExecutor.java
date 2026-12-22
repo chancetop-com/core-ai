@@ -21,6 +21,9 @@ import ai.core.tool.tools.WriteTodosTool;
 import ai.core.tool.wait.RuntimeWaitTool;
 import ai.core.tool.wait.TaskAwaitCoordinator;
 import ai.core.utils.JsonUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import core.framework.crypto.Hash;
 import core.framework.json.JSON;
 import core.framework.util.Strings;
@@ -45,6 +48,7 @@ import java.util.function.Supplier;
  */
 public class ToolExecutor {
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolExecutor.class);
+    private static final ObjectWriter EVIDENCE_ARGUMENTS = JsonUtil.OBJECT_MAPPER_WITH_NULLS.writer(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     public static void setSleepPollListener(SleepPollListener listener) {
         SandboxJobToolGuard.setSleepPollListener(listener);
@@ -159,7 +163,7 @@ public class ToolExecutor {
 
         var validationResult = validate(tool, args, useSandbox);
         if (validationResult != null) {
-            recordEvidence(context, tool, functionCall, validationResult);
+            recordEvidence(context, tool, functionCall, args, validationResult);
             return validationResult;
         }
 
@@ -186,7 +190,7 @@ public class ToolExecutor {
         consumeLlmUsage(result, context);
         handleAsyncResult(result, tool, functionCall, context);
         result = SandboxJobToolGuard.postExecute(result, tool, args, context);
-        if (!isolatedTrace) recordEvidence(context, tool, functionCall, result);
+        if (!isolatedTrace) recordEvidence(context, tool, functionCall, args, result);
         if (result.isCompleted()) markTaskOutputRead(tool, args, context);
 
         if (saveToFile != null && result.isCompleted()) {
@@ -200,7 +204,7 @@ public class ToolExecutor {
         return result;
     }
 
-    private void recordEvidence(ExecutionContext context, ToolCall tool, FunctionCall call, ToolCallResult result) {
+    private void recordEvidence(ExecutionContext context, ToolCall tool, FunctionCall call, Map<String, ?> args, ToolCallResult result) {
         var state = RunHarnessState.of(context);
         if (state == null) return;
         if (tool instanceof McpToolCall) state.stageTimings().addMcpMs(result.getDurationMs());
@@ -212,9 +216,17 @@ public class ToolExecutor {
         }
         var index = context.getCustomVariable(AgentHarnessOptions.TURN_INDEX, Integer.class);
         if (index != null && index == 0) return;
-        var summary = Hash.sha256Hex(call.function.arguments == null ? "" : call.function.arguments);
+        var summary = argumentSummary(args, call.function.arguments);
         state.evidenceCollector().recordToolResult(new ToolEvidenceRecord(index == null ? 1 : index, call.id,
             tool.getName(), summary, result.getResult(), !result.isCompleted()));
+    }
+
+    private String argumentSummary(Map<String, ?> args, String original) {
+        try {
+            return Hash.sha256Hex(EVIDENCE_ARGUMENTS.writeValueAsString(args));
+        } catch (JsonProcessingException e) {
+            return Hash.sha256Hex(original == null ? "" : original);
+        }
     }
 
     private ToolCallResult validate(ToolCall tool, Map<String, Object> args, boolean useSandbox) {
