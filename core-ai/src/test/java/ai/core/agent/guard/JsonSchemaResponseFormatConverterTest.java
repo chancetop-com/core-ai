@@ -2,9 +2,12 @@ package ai.core.agent.guard;
 
 import ai.core.api.jsonschema.JsonSchema;
 import ai.core.utils.JsonUtil;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -32,6 +35,24 @@ class JsonSchemaResponseFormatConverterTest {
         var payload = JsonUtil.fromJson(JsonNode.class, JsonUtil.toJson(format));
         assertEquals(JsonUtil.fromJson(JsonNode.class, schema), payload.at("/json_schema/schema"));
         assertFalse(JsonSchemaResponseFormatConverter.fromJsonSchema(schema, false).jsonSchema.strict);
+    }
+
+    @Test
+    void numericBoundsAndExplicitNullsSurviveDirectAndMappedRequests() throws IOException {
+        var schema = """
+            {"title":"precise","type":"object","properties":{"n":{"type":"number","minimum":0.10000000000000000001,
+             "maximum":12.34567890123456789,"enum":[0.10000000000000000001,12.34567890123456789,9007199254740993]}},
+             "enum":[{"n":null}],"default":null}
+            """;
+        var reader = JsonUtil.OBJECT_MAPPER.reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+        var expected = reader.readTree(schema);
+        for (var strict : List.of(Boolean.TRUE, Boolean.FALSE)) {
+            var format = JsonSchemaResponseFormatConverter.fromJsonSchema(schema, strict);
+            assertEquals(strict, format.jsonSchema.strict);
+            assertEquals(expected, reader.readTree(JsonUtil.toJson(format.jsonSchema.schema)));
+            var body = reader.readTree(JsonUtil.toJson(JsonUtil.toMap(format)));
+            assertEquals(expected, body.at("/json_schema/schema"));
+        }
     }
 
     @Test
