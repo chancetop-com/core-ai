@@ -71,6 +71,7 @@ class PgEventSubscriptionStoreTest {
             stmt.execute("CREATE SCHEMA IF NOT EXISTS app");
             stmt.execute(Files.readString(Path.of("src/main/resources/db/migration/V27__agent_runs.sql")));
             stmt.execute(Files.readString(Path.of("src/main/resources/db/migration/V77__agent_event_subscription.sql")));
+            stmt.execute(Files.readString(Path.of("src/main/resources/db/migration/V79__headless_agent_harness.sql")));
         } catch (Exception e) {
             throw new IllegalStateException("failed to apply event subscription migration", e);
         }

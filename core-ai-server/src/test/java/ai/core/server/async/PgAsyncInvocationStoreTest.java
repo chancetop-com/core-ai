@@ -80,6 +80,7 @@ class PgAsyncInvocationStoreTest {
                 eventMigrationPath = Path.of("core-ai-server/src/main/resources/db/migration/V77__agent_event_subscription.sql");
             }
             statement.execute(Files.readString(eventMigrationPath));
+            statement.execute(Files.readString(eventMigrationPath.resolveSibling("V79__headless_agent_harness.sql")));
         } catch (Exception e) {
             throw new IllegalStateException("failed to apply V72 async test schema", e);
         }
