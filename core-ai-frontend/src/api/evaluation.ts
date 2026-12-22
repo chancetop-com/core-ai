@@ -60,6 +60,34 @@ export interface DatasetRevision {
   created_at: string;
 }
 
+export type EvalDatasetSplit = 'DEV' | 'VALIDATION' | 'HOLDOUT';
+export type EvalArgMatchMode = 'EXACT' | 'SUBSET' | 'IGNORE';
+
+export interface EvalImportFromRunsRequest {
+  request_key: string;
+  agent_run_ids: string[];
+  name?: string;
+  split?: EvalDatasetSplit | string;
+  default_arg_match_mode?: EvalArgMatchMode | string;
+  include_trajectory?: boolean;
+  include_mock_responses?: boolean;
+  tags?: string[];
+}
+
+export interface EvalImportFromRunsResponse {
+  dataset: DatasetRevision;
+  imported_count: number;
+  skipped_duplicate_run_ids: string[];
+  already_in_previous_revision_run_ids: string[];
+  warnings: string[];
+}
+
+export function newRequestKey(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `eval-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 export interface EvalCase {
   case_id: string;
   split: string;
@@ -243,6 +271,11 @@ export const evaluationApi = {
     request<{ datasets: DatasetRevision[] }>(`/api/evaluations/${id}/datasets`),
   importDataset: (id: string, data: { file_id: string; name?: string }) =>
     request<DatasetRevision>(`/api/evaluations/${id}/dataset-imports`, { method: 'POST', body: JSON.stringify(data) }),
+  importFromRuns: (id: string, data: EvalImportFromRunsRequest) =>
+    request<EvalImportFromRunsResponse>(`/api/evaluations/${id}/dataset-imports/from-runs`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   listCases: (id: string, datasetId: string, split?: string, offset = 0, limit = 50) =>
     request<{ cases: EvalCase[]; total: number }>(
       `/api/evaluations/${id}/datasets/${datasetId}/cases${query({ split, offset, limit })}`),

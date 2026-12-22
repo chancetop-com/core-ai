@@ -1,13 +1,23 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Bot, User, Wrench, Settings, Zap, Clock, Copy, Check, Link } from 'lucide-react';
+import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
+import { ArrowLeft, Bot, User, Wrench, Settings, Zap, Clock, Copy, Check, Link, Database } from 'lucide-react';
+import { useAuth } from '../../api/auth';
 import { api } from '../../api/client';
 import type { AgentRunDetail, AgentDefinition, ToolRef } from '../../api/client';
+import {
+  evaluationApi,
+  newRequestKey,
+  type EvalImportFromRunsResponse,
+  type Evaluation,
+} from '../../api/evaluation';
+import { hasPermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
 
 export default function RunDetail() {
   const { id: runId } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const canManageEvaluation = hasPermission(user?.permissions, 'evaluation.manage');
 
   const [run, setRun] = useState<AgentRunDetail | null>(null);
   const [agent, setAgent] = useState<AgentDefinition | null>(null);
@@ -210,6 +220,10 @@ export default function RunDetail() {
             </div>
           )}
 
+          {canManageEvaluation && run.status === 'COMPLETED' && (
+            <ImportRunToEvalCard key={run.id} run={run} />
+          )}
+
           {agent?.tools && agent.tools.length > 0 && (
             <div className="rounded-xl border p-4"
               style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
@@ -282,6 +296,149 @@ export default function RunDetail() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ImportRunToEvalCard({ run }: { run: AgentRunDetail }) {
+  const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selectedEvaluationId, setSelectedEvaluationId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importResult, setImportResult] = useState<{
+    evaluationId: string;
+    response: EvalImportFromRunsResponse;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!run.agent_id) return;
+    let cancelled = false;
+    evaluationApi.list(run.agent_id, 0, 100)
+      .then(res => {
+        if (cancelled) return;
+        const list = res.evaluations ?? [];
+        setEvaluations(list);
+        setSelectedEvaluationId(list[0]?.id ?? '');
+        setLoadError(null);
+      })
+      .catch(e => {
+        if (cancelled) return;
+        setLoadError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [run.agent_id]);
+
+  const handleImport = async () => {
+    if (!selectedEvaluationId || submitting) return;
+    setSubmitting(true);
+    setImportError(null);
+    const targetEvalId = selectedEvaluationId;
+    try {
+      const response = await evaluationApi.importFromRuns(targetEvalId, {
+        request_key: newRequestKey(),
+        agent_run_ids: [run.id],
+      });
+      setImportResult({ evaluationId: targetEvalId, response });
+    } catch (e) {
+      setImportError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border p-4"
+      style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
+      <h3 className="font-medium text-sm mb-1 flex items-center gap-1.5">
+        <Database size={14} /> Import to Evaluation
+      </h3>
+      <p className="text-xs mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+        Defaults: DEV split, SUBSET arg match, trajectory on, mock responses off. For more options, open the Evaluation page.
+      </p>
+
+      {loading ? (
+        <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>Loading evaluations...</div>
+      ) : loadError ? (
+        <div className="rounded-lg border px-2.5 py-2 text-xs"
+          style={{ borderColor: 'rgba(239,68,68,0.4)', color: '#ef4444', background: 'rgba(239,68,68,0.06)' }}>
+          {loadError}
+        </div>
+      ) : evaluations.length === 0 ? (
+        <div className="text-xs space-y-1.5" style={{ color: 'var(--color-text-secondary)' }}>
+          <div>No evaluations for this agent yet.</div>
+          <RouterLink
+            to="/experiments/evaluations"
+            className="inline-block hover:underline"
+            style={{ color: 'var(--color-primary)' }}
+          >
+            Go to Evaluations
+          </RouterLink>
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          <label className="block text-xs">
+            <span style={{ color: 'var(--color-text-secondary)' }}>Target evaluation</span>
+            <select
+              value={selectedEvaluationId}
+              onChange={e => setSelectedEvaluationId(e.target.value)}
+              className="w-full mt-1 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer"
+              style={{ background: 'var(--color-bg)', borderColor: 'var(--color-border)', color: 'var(--color-text)' }}
+            >
+              {evaluations.map(ev => (
+                <option key={ev.id} value={ev.id}>{ev.name}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={handleImport}
+            disabled={!selectedEvaluationId || submitting}
+            className="w-full px-3 py-1.5 rounded-lg text-xs font-medium text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            style={{ background: 'var(--color-primary)' }}
+          >
+            {submitting ? 'Importing...' : 'Import this run'}
+          </button>
+        </div>
+      )}
+
+      {importError && (
+        <div className="mt-2.5 rounded-lg border px-2.5 py-2 text-xs"
+          style={{ borderColor: 'rgba(239,68,68,0.4)', color: '#ef4444', background: 'rgba(239,68,68,0.06)' }}>
+          {importError}
+        </div>
+      )}
+
+      {importResult && (
+        <div className="mt-2.5 rounded-lg border px-2.5 py-2 text-xs space-y-1"
+          style={{ borderColor: 'rgba(34,197,94,0.4)', background: 'rgba(34,197,94,0.06)' }}>
+          <div style={{ color: '#22c55e' }} className="font-medium">
+            Imported into dataset v{importResult.response.dataset.revision} (
+            {importResult.response.dataset.case_count}{' '}
+            {importResult.response.dataset.case_count === 1 ? 'case' : 'cases'})
+          </div>
+          <RouterLink
+            to={`/experiments/evaluations/${importResult.evaluationId}`}
+            className="inline-block hover:underline"
+            style={{ color: 'var(--color-primary)' }}
+          >
+            Open evaluation
+          </RouterLink>
+          {importResult.response.warnings && importResult.response.warnings.length > 0 && (
+            <ul className="list-disc pl-4 space-y-0.5" style={{ color: '#eab308' }}>
+              {importResult.response.warnings.map((warning, idx) => (
+                <li key={idx}>{warning}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
   );
 }

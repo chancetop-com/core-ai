@@ -2973,8 +2973,13 @@ export const api = {
       request<void>(`/api/agents/${id}/favorite`, { method: 'DELETE' }),
     trigger: (agentId: string, input: string) =>
       request<TriggerRunResponse>(`/api/runs/agent/${agentId}/trigger`, { method: 'POST', body: JSON.stringify({ input }) }),
-    runs: (agentId: string) =>
-      request<ListRunsResponse>(`/api/runs/agent/${agentId}/list`),
+    runs: (agentId: string, options?: { status?: string; limit?: number }) => {
+      const params = new URLSearchParams();
+      if (options?.status) params.set('status', options.status);
+      if (options?.limit !== undefined) params.set('limit', String(options.limit));
+      const qs = params.toString();
+      return request<ListRunsResponse>(`/api/runs/agent/${agentId}/list${qs ? `?${qs}` : ''}`);
+    },
     getRun: (runId: string) =>
       request<AgentRunDetail>(`/api/runs/${runId}`),
     llmCall: (id: string, input: string, attachments?: { url?: string; type: string; data?: string; media_type?: string }[]) =>
