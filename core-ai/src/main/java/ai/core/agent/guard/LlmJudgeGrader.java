@@ -93,7 +93,7 @@ public final class LlmJudgeGrader implements OutcomeGrader {
         long remaining = budget == null || budget.time() == null ? 30 : budget.time().remainingSeconds();
         request.setTimeoutSeconds(Math.clamp(remaining, 1, 30));
         var response = provider.completionStream(request, new DefaultStreamingCallback(), null, false);
-        if (budget != null) budget.recordExternalUsage("outcome-guard-llm", response.model == null ? request.model : response.model, response.usage);
+        RunHarnessState.charge(context, "outcome-guard-llm", response.model == null ? request.model : response.model, response.usage);
         var choice = response.choices.getFirst();
         if (choice.finishReason != FinishReason.STOP) throw new IllegalStateException("Incomplete judge response");
         return parse(choice.message.content, envelope.evidenceTruncated());

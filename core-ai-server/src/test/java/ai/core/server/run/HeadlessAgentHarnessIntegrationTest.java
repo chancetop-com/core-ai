@@ -200,7 +200,10 @@ class HeadlessAgentHarnessIntegrationTest {
         assertNotNull(response.stageLatenciesMs.totalMs);
         assertNotNull(response.costUsd);
         assertFalse(response.budgetExhausted);
-        assertEquals(8L, response.tokenUsage.get("cached"));
+        assertEquals(8L, response.tokenUsage.get("cached") - llm.judgeCached.get());
+        assertEquals(12L, response.tokenUsage.get("cached"));
+        assertEquals(27L, response.tokenUsage.get("input"));
+        assertEquals(9L, response.tokenUsage.get("output"));
         var detail = web.get(response.runId);
         assertEquals(response.traceId, detail.traceId);
         assertEquals(response.output, detail.output);
@@ -464,6 +467,7 @@ class HeadlessAgentHarnessIntegrationTest {
 
     private static final class Transport extends LiteLLMProvider {
         private final AtomicInteger calls = new AtomicInteger();
+        private final AtomicInteger judgeCached = new AtomicInteger();
         private final AtomicInteger virtual = new AtomicInteger();
         private final AtomicReference<String> observed = new AtomicReference<>();
         private final AtomicReference<String> judgePrompt = new AtomicReference<>();
@@ -481,6 +485,7 @@ class HeadlessAgentHarnessIntegrationTest {
             calls.incrementAndGet();
             if (Thread.currentThread().isVirtual()) virtual.incrementAndGet();
             if ("judge".equals(request.model)) {
+                judgeCached.addAndGet(4);
                 judgePrompt.set(request.messages.getFirst().getTextContent());
                 assertFalse(request.messages.getLast().getTextContent().contains(SECRET));
                 return response(FinishReason.STOP, Message.of(RoleType.ASSISTANT, verdict));

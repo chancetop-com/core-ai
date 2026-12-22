@@ -87,7 +87,13 @@ class AgentRunBuilderHarnessTest {
         assertEquals(OutcomeGuardStatus.MAX_ITERATIONS_REACHED, run.outcomeEvaluation.status);
         assertEquals(List.of("value"), run.outcomeEvaluation.failedCriteria);
         assertTrue(run.outcomeEvaluation.schemaValid);
-        assertEquals(8L, run.tokenUsage.cached);
+        long judgeCalls = llm.requests.stream().filter(request -> "judge".equals(request.model)).count();
+        assertEquals(1, judgeCalls);
+        assertEquals(8L, run.tokenUsage.cached - judgeCalls * 4);
+        assertEquals(12L, run.tokenUsage.cached);
+        assertEquals(27L, run.tokenUsage.input);
+        assertEquals(9L, run.tokenUsage.output);
+        assertEquals(36L, context.getRunBudget().tokens().spentTokens());
         assertEquals(0.3, run.costUsd, 0.00001);
         assertFalse(run.budgetExhausted);
         assertEquals(250L, run.stageLatenciesMs.queueWaitMs);

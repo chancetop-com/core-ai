@@ -34,7 +34,7 @@ final class AgentCompletionGuardRunner {
     AgentCompletionGuardRunner(Agent agent, String query) {
         this.agent = agent;
         context = agent.getExecutionContext();
-        state = RunHarnessState.attach(context);
+        state = RunHarnessState.attach(context, agent::addLlmUsage);
         state.evidenceCollector().beginRun(query);
         state.setDecideFailClosed(agent.harnessOptions.decideFailClosed());
         context.getCustomVariables().remove(AgentHarnessOptions.DECISION_FAILURE);
@@ -78,6 +78,7 @@ final class AgentCompletionGuardRunner {
     }
 
     private boolean evaluate(String candidate, int remaining) {
+        state.beginAssessment();
         String current = candidate;
         for (var guard : agent.getCompletionGuards()) {
             var input = new CompletionGuardContext(agent, context, state.evidenceCollector().taskInput(), current,
@@ -98,6 +99,7 @@ final class AgentCompletionGuardRunner {
             }
         }
         if (PendingUserInputInjector.hasPending(agent)) return true;
+        state.confirmAssessment();
         if (guarded && !agent.isCancelled()) output.append(current);
         accepted = true;
         return false;

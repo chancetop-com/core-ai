@@ -1,18 +1,14 @@
 package ai.core.agent.guard;
 
 import ai.core.utils.JsonUtil;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.ToLongFunction;
 
 /**
@@ -20,7 +16,6 @@ import java.util.function.ToLongFunction;
  */
 public final class GraderContextAssembler {
     private static final int TASK_INPUT_LIMIT = 2_000;
-    private static final Set<String> PRIVATE_FIELDS = Set.of("runtime_variables", "runtimeVariables", "reasoning_content", "reasoningContent", "chain_of_thought");
 
     public static AssembledEnvelope assemble(GradingInput input, GraderEnvelopeConfig config) {
         var envelope = JsonUtil.OBJECT_MAPPER.createObjectNode();
@@ -34,7 +29,8 @@ public final class GraderContextAssembler {
                 latest.putLast(new CallKey(call.toolName(), call.argsSummary()), call);
             }
         }
-        var results = latest.values().stream().map(GraderContextAssembler::publicEvidence).toList();
+        var redactor = new GraderEvidenceRedactor(input.executionContext());
+        var results = latest.values().stream().map(redactor::redact).toList();
         var quotas = allocate(results, config.toolEvidenceMaxChars());
         var evidence = envelope.putArray("tool_evidence");
         boolean truncated = task.length() > TASK_INPUT_LIMIT;
@@ -46,26 +42,6 @@ public final class GraderContextAssembler {
         }
         envelope.put("candidate_output", input.candidateOutput());
         return new AssembledEnvelope(JsonUtil.toJson(envelope), truncated);
-    }
-
-    private static ToolEvidenceRecord publicEvidence(ToolEvidenceRecord call) {
-        var raw = call.rawResult();
-        if (raw == null) return call;
-        var text = raw.stripLeading();
-        if (!text.startsWith("{") && !text.startsWith("[")) return call;
-        if (!text.contains("\\u") && PRIVATE_FIELDS.stream().noneMatch(text::contains)) return call;
-        try {
-            var node = JsonUtil.OBJECT_MAPPER.readTree(text);
-            removePrivateFields(node);
-            return new ToolEvidenceRecord(call.turnIndex(), call.toolCallId(), call.toolName(), call.argsSummary(), JsonUtil.toJson(node), call.failed());
-        } catch (IOException e) {
-            return new ToolEvidenceRecord(call.turnIndex(), call.toolCallId(), call.toolName(), call.argsSummary(), "[redacted]", true);
-        }
-    }
-
-    private static void removePrivateFields(JsonNode node) {
-        if (node instanceof ObjectNode object) object.remove(PRIVATE_FIELDS);
-        node.forEach(GraderContextAssembler::removePrivateFields);
     }
 
     private static void append(ArrayNode evidence, ToolEvidenceRecord call, String result) {

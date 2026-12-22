@@ -44,6 +44,7 @@ public final class OutcomeRubricGuard implements CompletionGuard {
     public GuardVerdict evaluate(CompletionGuardContext context) {
         var state = RunHarnessState.of(context.executionContext());
         if (state == null) state = RunHarnessState.attach(context.executionContext());
+        state.grading(config.graderMode(), context.iterationIndex());
         long start = System.nanoTime();
         var span = OutcomeGuardTracer.start(tracer);
         try (var ignored = span.makeCurrent()) {
@@ -84,6 +85,7 @@ public final class OutcomeRubricGuard implements CompletionGuard {
         var status = grade.status();
         boolean degraded = grade.graderDegraded();
         boolean stopped = exhausted(context.executionContext(), context.runBudget());
+        if (status == GuardStatus.SATISFIED && stopped) status = GuardStatus.GRADER_ERROR;
         if (status == GuardStatus.GRADER_ERROR && !stopped && config.onGraderError() == OnGraderError.FAIL_OPEN) {
             LOGGER.warn("outcome grader unavailable, policy=FAIL_OPEN, iteration={}", context.iterationIndex());
             status = GuardStatus.SATISFIED;
@@ -94,7 +96,7 @@ public final class OutcomeRubricGuard implements CompletionGuard {
             status = GuardStatus.MAX_ITERATIONS_REACHED;
         }
         var schemaValid = grade.schemaValid();
-        if (schemaValid == null && state.outcomeGuardResult() != null) schemaValid = state.outcomeGuardResult().schemaValid();
+        if (schemaValid == null) schemaValid = state.schemaValid();
         return new OutcomeGuardResult(status, schemaValid, state.nativeResponseFormatDegraded(), grade.evidenceTruncated(),
             context.iterationIndex(), config.graderMode(), grade.probeScores(), grade.failedCriteria(), degraded, grade.errorMessage());
     }

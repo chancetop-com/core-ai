@@ -29,6 +29,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -104,6 +105,7 @@ class HeadlessAgentHarnessE2ETest {
         assertEquals(id, trigger("shared"));
         assertEquals(hits + 2, stats.stats().runs.idempotencyHitTotal);
         assertEquals(4, transport.requests.size());
+        assertEquals(8L, response.at("/token_usage/cached").asLong() - transport.judgments.size() * 2L);
         var run = app.bean(AgentRunStore.class).get(id).orElseThrow();
         assertNull(run.idempotencyKey);
         assertEquals(app.first, run.userId);
@@ -123,7 +125,9 @@ class HeadlessAgentHarnessE2ETest {
         assertTrue(verdict.path("schema_valid").asBoolean());
         assertEquals("LLM_ONLY", verdict.path("grader_mode").asText());
         assertEquals(2, verdict.path("iterations_used").asInt());
-        assertEquals(8L, response.at("/token_usage/cached").asLong());
+        assertEquals(12L, response.at("/token_usage/cached").asLong());
+        assertEquals(60L, response.at("/token_usage/input").asLong());
+        assertEquals(30L, response.at("/token_usage/output").asLong());
         assertTrue(response.path("cost_usd").isNumber());
         assertTrue(response.path("budget_exhausted").isBoolean());
         assertFalse(response.path("budget_exhausted").asBoolean());
@@ -308,6 +312,38 @@ class HeadlessAgentHarnessE2ETest {
         assertEquals(3, transport.judgments.size());
     }
 
+    @Test
+    void timeoutDuringJudgeNeverPublishesProvisionalSchemaPass() throws Exception {
+        var transport = new Transport();
+        transport.judgePaused = new CompletableFuture<>();
+        app.useTransport(transport);
+        var timeout = app.replacePublishedTimeout(2);
+        var counters = app.bean(RunHarnessCounters.class);
+        var before = counters.verdicts().getOrDefault("GRADER_ERROR", 0L);
+        var passed = counters.verdicts().getOrDefault("SATISFIED", 0L);
+        try {
+            var response = call("judge-timeout", 9);
+            assertEquals(1, transport.judgments.size());
+            assertEquals("TIMEOUT", response.path("status").asText());
+            var evaluation = response.path("outcome_evaluation");
+            assertEquals("GRADER_ERROR", evaluation.path("status").asText());
+            assertEquals("LLM_ONLY", evaluation.path("grader_mode").asText());
+            assertTrue(evaluation.path("schema_valid").asBoolean());
+            var path = "/api/runs/" + response.path("run_id").asText();
+            assertEquals(evaluation, app.exchange(path, null, app.first, 200).path("outcome_evaluation"));
+            transport.judgePaused.complete(null);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+            while (app.bean(AgentRunner.class).activeRunCount() != 0 && System.nanoTime() < deadline) Thread.sleep(10);
+            assertEquals(0, app.bean(AgentRunner.class).activeRunCount());
+            assertEquals(evaluation, app.exchange(path, null, app.first, 200).path("outcome_evaluation"));
+            assertEquals(before + 1, counters.verdicts().get("GRADER_ERROR"));
+            assertEquals(passed, counters.verdicts().getOrDefault("SATISFIED", 0L));
+        } finally {
+            transport.judgePaused.complete(null);
+            app.replacePublishedTimeout(timeout);
+        }
+    }
+
     private JsonNode call(String key, int timeout) throws IOException, InterruptedException {
         return app.exchange(app.callPath(), JsonUtil.toJson(request(key, timeout)), app.first, 200);
     }
@@ -335,6 +371,7 @@ class HeadlessAgentHarnessE2ETest {
         CountDownLatch entered = new CountDownLatch(0);
         CountDownLatch release = new CountDownLatch(0);
         boolean rejectNative;
+        CompletableFuture<Void> judgePaused;
 
         Transport() {
             super(new LLMProviderConfig("main", 0.0, null), "https://unit.invalid", "test");
@@ -353,6 +390,7 @@ class HeadlessAgentHarnessE2ETest {
         protected CompletionResponse doCompletionStream(CompletionRequest request, StreamingCallback callback) {
             if ("judge".equals(request.model)) {
                 judgments.add(request);
+                if (judgePaused != null) judgePaused.completeOnTimeout(null, 12, TimeUnit.SECONDS).join();
                 var review = reviews.poll();
                 return respond(Message.of(RoleType.ASSISTANT, review == null ? PASS : review));
             }

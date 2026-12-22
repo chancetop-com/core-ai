@@ -34,13 +34,12 @@ public final class DecisionGrader implements OutcomeGrader {
     }
 
     private static void charge(GradingInput input, DecisionResponse response) {
-        var budget = input.executionContext().getRunBudget();
-        if (budget == null || response.usage() == null) return;
+        if (response.usage() == null) return;
         var usage = new Usage();
         usage.setPromptTokens(Math.max(0, response.usage().inputTokens()));
         usage.setCompletionTokens(Math.max(0, response.usage().outputTokens()));
         usage.setTotalTokens(usage.getPromptTokens() + usage.getCompletionTokens());
-        budget.recordExternalUsage("outcome-guard-decision", response.model(), usage);
+        RunHarnessState.charge(input.executionContext(), "outcome-guard-decision", response.model(), usage);
     }
 
     private static double probability(Double value) {

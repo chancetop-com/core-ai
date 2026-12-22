@@ -1,8 +1,12 @@
 package ai.core.agent.guard;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.llm.domain.Usage;
 
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 
 /**
  * @author Lim Chen
@@ -11,7 +15,11 @@ public final class RunHarnessState {
     private static final String KEY = ExecutionContext.INTERNAL_VARIABLE_PREFIX + "run_harness_state";
 
     public static RunHarnessState attach(ExecutionContext context) {
-        var state = new RunHarnessState(context);
+        return attach(context, null);
+    }
+
+    public static RunHarnessState attach(ExecutionContext context, BiConsumer<String, Usage> graderUsage) {
+        var state = new RunHarnessState(context, graderUsage);
         var variables = context.getCustomVariables();
         synchronized (variables) {
             variables.put(KEY, state);
@@ -32,7 +40,23 @@ public final class RunHarnessState {
         return state != null && state.decideFailClosed;
     }
 
+    static void charge(ExecutionContext context, String source, String model, Usage usage) {
+        if (usage == null) return;
+        var budget = context.getRunBudget();
+        if (budget != null) budget.recordExternalUsage(source, model, usage);
+        var state = of(context);
+        if (state != null && state.graderUsage != null) {
+            state.graderUsage.accept(model, usage);
+        } else if (context.getTokenCostCallback() != null) {
+            context.getTokenCostCallback().accept(usage);
+        }
+    }
+
     private final ExecutionContext owner;
+    private final BiConsumer<String, Usage> graderUsage;
+    private volatile boolean assessing;
+    private volatile GraderMode gradingMode;
+    private volatile int iteration;
     private final RunEvidenceCollector evidenceCollector = new RunEvidenceCollector();
     private final RunStageTimings stageTimings = new RunStageTimings();
     private final AtomicInteger schemaRetryCount = new AtomicInteger();
@@ -40,8 +64,9 @@ public final class RunHarnessState {
     private volatile boolean nativeResponseFormatDegraded;
     private volatile OutcomeGuardResult outcomeGuardResult;
 
-    private RunHarnessState(ExecutionContext owner) {
+    private RunHarnessState(ExecutionContext owner, BiConsumer<String, Usage> graderUsage) {
         this.owner = owner;
+        this.graderUsage = graderUsage;
     }
 
     public RunEvidenceCollector evidenceCollector() {
@@ -52,8 +77,39 @@ public final class RunHarnessState {
         return stageTimings;
     }
 
+    public void beginAssessment() {
+        assessing = true;
+    }
+
+    void grading(GraderMode mode, int attempt) {
+        gradingMode = mode;
+        iteration = attempt;
+    }
+
+    public void confirmAssessment() {
+        if (!owner.isCancelled()) assessing = false;
+    }
+
+    Boolean schemaValid() {
+        var latest = outcomeGuardResult;
+        return latest == null ? null : latest.schemaValid();
+    }
+
     public OutcomeGuardResult outcomeGuardResult() {
-        return outcomeGuardResult;
+        var latest = outcomeGuardResult;
+        if (assessing && latest != null && latest.status() == GuardStatus.SATISFIED) return null;
+        return latest;
+    }
+
+    public OutcomeGuardResult terminalOutcome(boolean completed) {
+        var latest = outcomeGuardResult;
+        if (latest == null && gradingMode == null) return null;
+        if (latest != null && (latest.status() == GuardStatus.GRADER_ERROR || latest.status() == GuardStatus.MAX_ITERATIONS_REACHED)) return latest;
+        if (completed && !assessing) return latest;
+        return new OutcomeGuardResult(GuardStatus.GRADER_ERROR, schemaValid(), nativeResponseFormatDegraded,
+            latest != null && latest.evidenceTruncated(), Math.max(1, iteration), gradingMode,
+            latest == null ? Map.of() : latest.probeScores(), latest == null ? List.of() : latest.failedCriteria(),
+            false, "Outcome assessment interrupted");
     }
 
     void recordOutcome(OutcomeGuardResult result) {

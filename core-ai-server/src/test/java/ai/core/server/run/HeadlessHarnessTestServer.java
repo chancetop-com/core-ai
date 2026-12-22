@@ -117,6 +117,15 @@ final class HeadlessHarnessTestServer extends ServerApp implements AutoCloseable
         if (!"agent.properties".equals(classpath)) super.loadProperties(classpath);
     }
 
+    Integer replacePublishedTimeout(Integer seconds) {
+        var store = bean(AgentDefinitionStore.class);
+        var current = store.get(id).orElseThrow();
+        var old = current.publishedConfig.timeoutSeconds;
+        current.publishedConfig.timeoutSeconds = seconds;
+        store.replace(current);
+        return old;
+    }
+
     void useTransport(LLMProvider provider) {
         var providers = bean(LLMProviders.class);
         providers.addProvider("offline", provider);

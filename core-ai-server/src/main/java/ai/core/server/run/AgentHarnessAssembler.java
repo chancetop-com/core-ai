@@ -31,6 +31,7 @@ import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.OutcomeEvaluationRecord;
 import ai.core.server.domain.OutcomeGraderMode;
 import ai.core.server.domain.OutcomeGuardStatus;
+import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.StageLatenciesRecord;
 import ai.core.server.skill.SkillService;
 import core.framework.util.Strings;
@@ -139,7 +140,8 @@ public final class AgentHarnessAssembler {
         run.tokenUsage = AgentRunExecutionCore.tokenUsage(agent);
         run.costUsd = agent.getCurrentCostUsd();
         run.budgetExhausted = exhausted(context);
-        if (state != null && state.outcomeGuardResult() != null) run.outcomeEvaluation = evaluation(state.outcomeGuardResult());
+        var outcome = state == null ? null : state.terminalOutcome(run.status == RunStatus.COMPLETED);
+        if (outcome != null) run.outcomeEvaluation = evaluation(outcome);
     }
 
     static void countCommitted(AgentRun run, Agent agent, RunHarnessCounters counters) {
