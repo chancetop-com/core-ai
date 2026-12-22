@@ -2,6 +2,7 @@ package ai.core.tool.tools;
 
 import ai.core.AgentRuntimeException;
 import ai.core.agent.Agent;
+import ai.core.agent.AgentHarnessOptions;
 import ai.core.agent.CancelReason;
 import ai.core.agent.CancellationException;
 import ai.core.agent.CancellationToken;
@@ -112,7 +113,7 @@ public class SubAgentToolCall extends ToolCall {
             freshRunning.set(false);
             releaseThread(registry, thread);
         };
-        return startAndAwait(agent, query, context, onFinish);
+        return startAndAwait(agent, query, AgentHarnessOptions.forSubAgent(agent, context), onFinish);
     }
 
     private ToolCallResult startAndAwait(Agent agent, String query, ExecutionContext context, Runnable onFinish) {
