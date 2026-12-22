@@ -33,5 +33,5 @@ object Versions {
 
 object ProjectVersions {
     const val CORE_AI_VERSION = "1.4.0-SNAPSHOT"
-    const val CORE_AI_API_VERSION = "1.3.0-SNAPSHOT"
+    const val CORE_AI_API_VERSION = "1.4.0-SNAPSHOT"
 }
