@@ -20,8 +20,9 @@ const html = `<!doctype html>
     <div class="role">ASSISTANT</div>
     <div class="bubble md"><div class="md-body">
       <h2 id="h2">Heading</h2>
-      <p id="p1">First paragraph with <code id="inline-code">code</code>.</p>
-      <p id="p2">Second paragraph.</p>
+      <h3 id="h3">Subheading</h3>
+      <p id="p1">First paragraph with <code id="inline-code">code</code> and <strong>bold</strong>.</p>
+      <p id="p2">Second paragraph with <a id="link" href="https://example.com">link</a>.</p>
       <ul id="ul"><li>item</li><li>item<ul><li>nested</li></ul></li></ul>
       <ul id="tasks"><li><input type="checkbox" checked disabled>done</li><li><input type="checkbox" disabled>todo</li></ul>
       <ul id="tasks-loose"><li><p><input type="checkbox" disabled>loose</p></li></ul>
@@ -29,9 +30,26 @@ const html = `<!doctype html>
 const y = 2;</code></pre>
       <table id="table"><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
       <blockquote id="bq"><p>quote</p></blockquote>
-      <p><a id="link" href="https://example.com">link</a></p>
       <hr id="hr">
     </div></div>
+  </div>
+</div>
+<div class="right-dock" style="width: 520px">
+  <div class="artifact-panel">
+    <div class="artifact-preview">
+      <div class="artifact-markdown md-body">
+        <h2>Heading</h2>
+        <h3>Subheading</h3>
+        <p>First paragraph with <code>code</code> and <strong>bold</strong>.</p>
+        <p>Second paragraph with <a href="https://example.com">link</a>.</p>
+        <ul><li>item</li><li>item<ul><li>nested</li></ul></li></ul>
+        <pre><code>const x = 1;
+const y = 2;</code></pre>
+        <table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
+        <blockquote><p>quote</p></blockquote>
+        <hr>
+      </div>
+    </div>
   </div>
 </div></div></body></html>`;
 writeFileSync(page, html);
@@ -84,6 +102,47 @@ function near(value, expected, tolerance = 0.75) {
   return Math.abs(parseFloat(value) - expected) <= tolerance;
 }
 
+/** Every computed property that defines the markdown reading experience for one .md-body surface. */
+function surfaceStyles(rootSelector) {
+  const root = document.querySelector(rootSelector);
+  const first = (selector) => root.querySelector(selector);
+  const cs = (selector, prop) => getComputedStyle(first(selector))[prop];
+  const style = (selector, props) => props.map((prop) => cs(selector, prop)).join('|');
+  const text = (selector) => first(selector).textContent;
+  const paragraphs = [...root.querySelectorAll('p')].filter((p) => p.parentElement === root);
+  const p1 = paragraphs[0];
+  const p2 = paragraphs[1];
+  return {
+    lineHeight: getComputedStyle(root).lineHeight,
+    paragraphGap: Math.round((p2.getBoundingClientRect().top - p1.getBoundingClientRect().bottom) * 10) / 10,
+    paragraphMargin: style('p', ['marginTop', 'marginBottom']),
+    firstChildTop: cs('h2', 'marginTop'),
+    lastChildBottom: cs('hr', 'marginBottom'),
+    h1: style('h2', ['fontSize', 'lineHeight', 'fontWeight', 'color', 'marginTop', 'marginBottom']),
+    h3: style('h3', ['fontSize', 'lineHeight', 'fontWeight', 'color', 'marginTop', 'marginBottom']),
+    headingTracking: style('h2', ['letterSpacing']),
+    strong: style('strong', ['fontWeight']),
+    list: style('ul', ['marginTop', 'marginBottom', 'paddingLeft', 'listStyleType']),
+    item: style('li', ['marginTop', 'marginBottom', 'paddingLeft']),
+    marker: style('li', ['listStyleType']),
+    inlineCode: style('p code', ['fontFamily', 'fontSize', 'color', 'backgroundColor', 'borderTopWidth', 'borderTopColor', 'borderRadius', 'paddingLeft']),
+    pre: style('pre', ['backgroundColor', 'borderTopColor', 'borderRadius', 'paddingTop', 'paddingLeft', 'marginTop', 'overflowX', 'fontSize', 'lineHeight', 'tabSize']),
+    preCode: style('pre code', ['fontFamily', 'fontSize', 'color', 'backgroundColor', 'whiteSpace']),
+    link: style('a', ['color', 'textDecorationLine', 'textUnderlineOffset', 'textDecorationThickness']),
+    quote: style('blockquote', ['borderLeftWidth', 'borderLeftColor', 'marginTop', 'paddingLeft', 'color']),
+    quoteText: style('blockquote p', ['marginTop', 'marginBottom']),
+    table: style('table', ['display', 'overflowX', 'maxWidth', 'borderCollapse', 'marginTop', 'fontSize', 'lineHeight']),
+    th: style('th', ['backgroundColor', 'borderTopWidth', 'borderTopColor', 'paddingTop', 'paddingLeft', 'fontWeight', 'textAlign']),
+    td: style('td', ['borderTopWidth', 'borderTopColor', 'paddingTop', 'paddingLeft', 'verticalAlign']),
+    hr: style('hr', ['borderTopWidth', 'borderTopColor', 'marginTop', 'marginBottom']),
+    text: [text('h2'), text('p'), text('pre')].join('/'),
+  };
+}
+
+async function measureSurface(win, rootSelector) {
+  return win.webContents.executeJavaScript(`(${surfaceStyles.toString()})(${JSON.stringify(rootSelector)})`);
+}
+
 async function main() {
   await app.whenReady();
   const win = new BrowserWindow({ show: false, width: 1200, height: 900 });
@@ -115,6 +174,10 @@ async function main() {
   assert.equal(dark.bubblePadding, '11px 14px', 'assistant bubble has the larger padding');
   assert.equal(dark.lastMargin, '0px', 'last child has no bottom margin');
 
+  const chatSurface = await measureSurface(win, '.msg.assistant .md-body');
+  const artifactSurface = await measureSurface(win, '.artifact-preview .artifact-markdown');
+  assert.deepEqual(artifactSurface, chatSurface, 'artifact preview markdown uses the chat markdown spec');
+
   nativeTheme.themeSource = 'light';
   const reloaded = waitForLoad(win);
   win.reload();
@@ -122,6 +185,10 @@ async function main() {
   const light = await win.webContents.executeJavaScript(measure);
   assert.equal(light.bodyBackground, 'rgb(244, 246, 248)', 'light palette applies');
   assert.equal(light.h2Color, 'rgb(47, 138, 78)', 'light heading keeps the terminal hue');
+
+  const lightChat = await measureSurface(win, '.msg.assistant .md-body');
+  const lightArtifact = await measureSurface(win, '.artifact-preview .artifact-markdown');
+  assert.deepEqual(lightArtifact, lightChat, 'light theme artifact preview matches chat markdown');
 
   win.destroy();
   console.log('chat typography smoke passed');

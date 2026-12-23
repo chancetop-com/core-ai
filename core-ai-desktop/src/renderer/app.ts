@@ -4662,7 +4662,7 @@ async function renderArtifactMarkdown(url: string): Promise<void> {
   try {
     const text = await readArtifactText(url);
     if (target !== artifactBodyEl) return;
-    const container = el('div', 'artifact-markdown');
+    const container = el('div', 'artifact-markdown md-body');
     target.replaceChildren(container);
     renderMarkdownInto(container, text);
   } catch (error) {
