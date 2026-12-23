@@ -24,7 +24,8 @@ class GradingEnvelopePrivacyTest {
     private static final String NONCE = "run-private-49610";
     private static final String TASK_SECRET = "task-private-73304";
     private static final String CALL_SECRET = "call-private-40375";
-    private static final String PRIOR_SECRET = "prior-private-26813";
+    // Fake fixture value, not a credential
+    private static final String PRIOR_SECRET = "prior-private-26813"; // gitleaks:allow
 
     @Test
     void bothGradersMaskCopiedRuntimeValuesWithoutClippingPublicCandidateData() {

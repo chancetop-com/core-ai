@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author Lim Chen
  */
 class GraderRequestRedactionTest {
-    private static final String SECRET = "private-ref-9713";
+    // Fake fixture value, not a credential
+    private static final String SECRET = "private-ref-9713"; // gitleaks:allow
     private static final String NUMBER = "45293412478";
     private static final String ESCAPED = "private-ref-\\u0039713";
 
