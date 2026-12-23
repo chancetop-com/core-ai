@@ -1,6 +1,10 @@
 package ai.core.server.skill;
 
 import ai.core.server.apiuser.PermissionService;
+import ai.core.server.domain.ToolRef;
+import ai.core.server.domain.ToolRegistryEntry;
+import ai.core.server.domain.ToolSourceType;
+import ai.core.server.domain.ToolType;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.skill.SkillCapability;
@@ -15,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -40,6 +45,16 @@ class SkillSdkCapabilityResolverTest {
                 .metadata(metadata)
                 .allowedTools(List.of(allowedTools))
                 .build();
+    }
+
+    private static ToolRegistryEntry builtinGroup(String id) {
+        var entry = new ToolRegistryEntry();
+        entry.id = id;
+        entry.name = id;
+        entry.type = ToolType.BUILTIN;
+        entry.enabled = Boolean.TRUE;
+        entry.config = Map.of();
+        return entry;
     }
 
     @Test
@@ -82,6 +97,47 @@ class SkillSdkCapabilityResolverTest {
 
         assertEquals(1, capabilities.size());
         assertEquals("mcp", capabilities.getFirst().kind());
+    }
+
+    @Test
+    void resolvesBuiltinToolDeclaredWithHyphen() {
+        var registry = mock(ToolRegistryService.class);
+        var webSearch = tool("web_search");
+        when(registry.listTools(null)).thenReturn(List.of(builtinGroup("builtin:builtin-web")));
+        when(registry.resolveToolRefs(
+                eq(List.of(ToolRef.of("builtin:builtin-web:web_search", ToolSourceType.BUILTIN))),
+                eq("session-1"), eq("user-1"))).thenReturn(List.of(webSearch));
+
+        var capabilities = new SkillSdkCapabilityResolver(registry, mock(PermissionService.class))
+                .resolve("session-1", "user-1", Map.of("skill-1", skill(
+                        Map.of(SkillSdkCapabilityManifest.CONTRACT_VERSION_KEY, "1"),
+                        "tool:web-search")));
+
+        assertEquals(1, capabilities.size());
+        var capability = capabilities.getFirst();
+        assertEquals("builtin", capability.kind());
+        assertEquals("web_search", capability.refId());
+        assertEquals("web_search", capability.path());
+        assertSame(webSearch, capability.tool());
+    }
+
+    @Test
+    void resolvesBuiltinAliasAndSkipsUnknownBuiltin() {
+        var registry = mock(ToolRegistryService.class);
+        var read = tool("read_file");
+        when(registry.listTools(null)).thenReturn(List.of(builtinGroup("builtin:builtin-files")));
+        when(registry.resolveToolRefs(
+                eq(List.of(ToolRef.of("builtin:builtin-files:read_file", ToolSourceType.BUILTIN))),
+                eq("session-1"), eq("user-1"))).thenReturn(List.of(read));
+
+        var capabilities = new SkillSdkCapabilityResolver(registry, mock(PermissionService.class))
+                .resolve("session-1", "user-1", Map.of("skill-1", skill(
+                        Map.of(SkillSdkCapabilityManifest.CONTRACT_VERSION_KEY, "1"),
+                        "read", "tool:missing-tool")));
+
+        assertEquals(1, capabilities.size());
+        assertEquals("builtin", capabilities.getFirst().kind());
+        assertSame(read, capabilities.getFirst().tool());
     }
 
     @Test

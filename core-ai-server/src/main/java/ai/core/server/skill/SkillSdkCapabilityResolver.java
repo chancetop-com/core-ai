@@ -7,6 +7,7 @@ import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
+import ai.core.server.domain.ToolType;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.skill.SkillCapability;
@@ -19,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -34,6 +36,8 @@ public class SkillSdkCapabilityResolver {
     private static final Logger LOGGER = LoggerFactory.getLogger(SkillSdkCapabilityResolver.class);
     private static final String KIND_MCP = "mcp";
     private static final String KIND_API = "api";
+    private static final String KIND_TOOL = "tool";
+    private static final String KIND_BUILTIN = "builtin";
 
     private final ToolRegistryService toolRegistryService;
     private final PermissionService permissionService;
@@ -71,6 +75,10 @@ public class SkillSdkCapabilityResolver {
 
     private void resolveEntry(Resolution resolution, String skillId, SkillMetadata metadata,
                               SkillSdkCapabilityManifest.Entry entry) {
+        if (KIND_TOOL.equals(entry.kind())) {
+            resolveBuiltin(resolution, skillId, metadata, entry);
+            return;
+        }
         if (!canGrant(resolution.userId, entry)) return;
         var ref = toToolRef(resolution.userId, entry);
         if (ref == null) {
@@ -89,6 +97,44 @@ public class SkillSdkCapabilityResolver {
             LOGGER.warn("failed to resolve skill capability, skill={}, entry={}, error={}",
                     metadata.getQualifiedName(), entry.raw(), e.getMessage());
         }
+    }
+
+    private void resolveBuiltin(Resolution resolution, String skillId, SkillMetadata metadata,
+                                SkillSdkCapabilityManifest.Entry entry) {
+        if (entry.parts().size() != 1) return;
+        var tool = findBuiltinTool(resolution, entry.parts().getFirst());
+        if (tool == null) {
+            LOGGER.debug("skip unresolved builtin skill capability, skill={}, entry={}", metadata.getQualifiedName(), entry.raw());
+            return;
+        }
+        var capability = new SkillCapability(skillId, metadata.getQualifiedName(), KIND_BUILTIN,
+                tool.getName(), tool.getName(), tool.getNamespace(), tool);
+        if (resolution.seen.add(capability.skillId() + "|" + capability.refId() + "|" + tool.getName())) {
+            resolution.result.add(capability);
+        }
+    }
+
+    private ToolCall findBuiltinTool(Resolution resolution, String declared) {
+        for (var name : builtinToolNames(declared)) {
+            for (var group : toolRegistryService.listTools(null)) {
+                if (group.type != ToolType.BUILTIN || group.id == null) continue;
+                try {
+                    var ref = ToolRef.of(group.id + ":" + name, ToolSourceType.BUILTIN);
+                    var tools = toolRegistryService.resolveToolRefs(List.of(ref), resolution.sessionId, resolution.userId);
+                    if (!tools.isEmpty()) return tools.getFirst();
+                } catch (RuntimeException e) {
+                    LOGGER.debug("skip builtin group for skill capability, group={}, tool={}, error={}",
+                            group.id, name, e.getMessage());
+                }
+            }
+        }
+        return null;
+    }
+
+    private List<String> builtinToolNames(String declared) {
+        var normalized = declared.trim().toLowerCase(Locale.ROOT);
+        var underscore = normalized.replace('-', '_');
+        return underscore.equals(normalized) ? List.of(normalized) : List.of(underscore, normalized);
     }
 
     private boolean canGrant(String userId, SkillSdkCapabilityManifest.Entry entry) {

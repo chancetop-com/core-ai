@@ -441,6 +441,21 @@ class ToolRefResolutionServiceTest {
     }
 
     @Test
+    void resolveToolRefsResolvesIndividualBuiltinToolFromRegisteredGroup() {
+        var group = new ToolRegistryEntry();
+        group.id = "builtin:builtin-web";
+        group.type = ToolType.BUILTIN;
+        group.config = Map.of("set", ToolProvider.BUILTIN_WEB);
+        var service = service(mock(AgentDefinitionService.class), Map.of(group.id, group),
+                Map.of("builtin:builtin-web", List.of(tool("web_search"), tool("web_fetch"))));
+
+        var resolved = service.resolveToolRefs(
+                List.of(ToolRef.of("builtin:builtin-web:web_search", ToolSourceType.BUILTIN)), null);
+
+        assertEquals(List.of("web_search"), resolved.stream().map(ToolCall::getName).toList());
+    }
+
+    @Test
     void registryResolutionResolvesWholeDynamicallyRegisteredBuiltinGroup() {
         var group = new ToolRegistryEntry();
         group.id = "builtin:short-drama";
