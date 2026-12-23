@@ -9,6 +9,11 @@ export interface TaskNotification {
   detail: string;
 }
 
+export interface ScheduledTaskPrompt {
+  name: string;
+  input: string;
+}
+
 export function parseArguments(value: unknown): Record<string, unknown> | null {
   try {
     const parsed = typeof value === 'string' ? JSON.parse(value) : value;
@@ -100,4 +105,12 @@ function xmlTag(xml: string, tag: string): string | null {
   const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(xml);
   const value = match?.[1].trim();
   return value ? value : null;
+}
+
+/** Engine-injected scheduled trigger: `[Scheduled task: <name>]` followed by the task input, if any. */
+export function parseScheduledTaskPrompt(text: string | undefined): ScheduledTaskPrompt | null {
+  if (!text) return null;
+  const match = /^\s*\[Scheduled task:\s*([^\]\r\n]+)\]\s*([\s\S]*)$/.exec(text);
+  if (!match) return null;
+  return { name: match[1].trim(), input: match[2].trim() };
 }

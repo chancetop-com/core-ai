@@ -68,7 +68,7 @@ import {
   type DockKind,
   type ArtifactScope,
 } from './sessionSurfaces';
-import { toolUseKind, toolUseLabel, type ToolUseKind } from './transcript/classify';
+import { parseScheduledTaskPrompt, toolUseKind, toolUseLabel, type ScheduledTaskPrompt, type ToolUseKind } from './transcript/classify';
 import type { TranscriptPage, TranscriptRecord, RecordAttachment } from './transcript/records';
 import {
   emptyModel,
@@ -5241,6 +5241,32 @@ function taskNoteElement(notification: TaskNotification): HTMLElement {
   return note;
 }
 
+/** Scheduled triggers are engine prompts, not something the user typed: one hint line, full input on click. */
+function scheduledNoteElement(prompt: ScheduledTaskPrompt): HTMLElement {
+  const note = el('div', 'task-note scheduled-note');
+  const head = el(prompt.input ? 'button' : 'div', prompt.input ? 'task-note-head' : 'task-note-head static');
+  const chevron = el('span', 'task-note-chevron', '▸');
+  const title = el('span', 'task-note-title', 'Scheduled task');
+  const label = el('span', 'task-note-label', prompt.name);
+  head.append(chevron, title, label);
+  const preview = prompt.input.replace(/\s+/g, ' ').trim();
+  if (preview) head.append(el('span', 'scheduled-note-preview', preview));
+  note.append(head);
+  if (!prompt.input) {
+    chevron.hidden = true;
+    return note;
+  }
+  const body = el('div', 'task-note-body');
+  body.hidden = true;
+  body.append(el('pre', undefined, prompt.input));
+  head.onclick = () => {
+    body.hidden = !body.hidden;
+    chevron.textContent = body.hidden ? '▸' : '▾';
+  };
+  note.append(body);
+  return note;
+}
+
 /**
  * History stores one assistant message per model round while a live turn renders as a single
  * bubble. Reload folds consecutive assistant messages back into that same grouping, keeping each
@@ -5872,6 +5898,12 @@ function addMessageBubble(view: SessionView, role: 'user' | 'assistant', text: s
     const reminder = systemReminderText(text);
     if (reminder !== null) {
       const note = el('div', 'system-note', reminder);
+      view.transcript.append(note);
+      return note;
+    }
+    const scheduled = attachments.length ? null : parseScheduledTaskPrompt(text);
+    if (scheduled) {
+      const note = scheduledNoteElement(scheduled);
       view.transcript.append(note);
       return note;
     }
