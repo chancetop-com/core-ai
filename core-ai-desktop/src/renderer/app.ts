@@ -669,7 +669,7 @@ declare global {
   }
 }
 
-type NavKey = 'sessions' | 'hub' | 'artifacts' | 'skills' | 'memory' | 'schedules' | 'plugins' | 'settings';
+type NavKey = 'sessions' | 'hub' | 'skills' | 'memory' | 'schedules' | 'plugins' | 'settings';
 
 interface SessionRow { sessionId: string; title?: string; updatedAt?: string; status?: string; state?: string; persistenceFailed?: boolean }
 interface UiTool {
@@ -708,7 +708,6 @@ type SessionsTab = 'local' | 'server';
 
 const NAV: Array<{ key: NavKey; label: string; icon: keyof typeof ICONS }> = [
   { key: 'sessions', label: 'Sessions', icon: 'sessions' },
-  { key: 'artifacts', label: 'Artifacts', icon: 'artifacts' },
   { key: 'skills', label: 'Skills', icon: 'skills' },
   { key: 'memory', label: 'Memory', icon: 'memory' },
   { key: 'schedules', label: 'Scheduled tasks', icon: 'refresh' },
@@ -7098,7 +7097,6 @@ function loadingLine(text: string): HTMLElement {
 const PANEL_TITLES: Record<string, string> = {
   schedules: 'Scheduled tasks',
   hub: 'Hub',
-  artifacts: 'Artifacts',
   skills: 'Skills',
   memory: 'Memory',
   plugins: 'Plugins',
@@ -7981,56 +7979,6 @@ async function renderHubPanel(): Promise<HTMLElement> {
 }
 
 
-async function renderArtifactsPanel(): Promise<HTMLElement> {
-  const { root, body } = panel('Artifacts', 'Local outputs: .core-ai/media (images/videos) and .core-ai/tasks (sub-agent output)');
-  const listed = await call('artifacts/list', { limit: 200 });
-  if (!listed) return root;
-  const files: any[] = listed.files ?? [];
-  if (!files.length) {
-    body.append(el('div', 'notice', 'No artifacts yet.'));
-    return root;
-  }
-  const table = el('table');
-  const headRow = el('tr');
-  for (const label of ['Name', 'Kind', 'Size', 'Modified', '']) headRow.append(el('th', undefined, label));
-  table.append(headRow);
-  for (const file of files) {
-    const row = el('tr');
-    row.append(el('td', undefined, file.name));
-    row.append(el('td', undefined, file.kind));
-    row.append(el('td', undefined, fmtBytes(file.size)));
-    row.append(el('td', undefined, fmtTime(file.createdAt)));
-    const actions = el('td');
-    const preview = el('button', 'btn small', 'Preview');
-    preview.onclick = async () => {
-      await showConversationView();
-      openArtifactInDock({
-        path: String(file.path),
-        name: String(file.name ?? baseName(String(file.path))),
-        kind: typeof file.kind === 'string' ? file.kind : 'file',
-        size: Number(file.size ?? 0),
-        contentType: null,
-        createdAt: typeof file.createdAt === 'string' ? file.createdAt : null,
-        tool: null,
-      });
-    };
-    const open = el('button', 'btn small', 'Open');
-    open.style.marginLeft = '6px';
-    open.onclick = async () => {
-      const error = await window.coreai.openPath(state.workspace as string, file.path);
-      if (error) toast(error, 'error');
-    };
-    const reveal = el('button', 'btn small', 'Reveal');
-    reveal.style.marginLeft = '6px';
-    reveal.onclick = () => window.coreai.revealPath(state.workspace as string, file.path);
-    actions.append(preview, open, reveal);
-    row.append(actions);
-    table.append(row);
-  }
-  body.append(table);
-  return root;
-}
-
 async function renderSkillsPanel(): Promise<HTMLElement> {
   const { root, body } = panel('Skills', 'Built-in capabilities plus workspace and user-level skills (~/.core-ai/skills and {workspace}/.core-ai/skills)');
   const builtinHost = el('div');
@@ -8452,6 +8400,24 @@ function collapsibleSettingsSection(title: string, hint: string): { root: HTMLEl
   return { root, body };
 }
 
+/**
+ * Settings sections that probe external tools (CLI versions, daemon state, version lookups) take
+ * seconds; the rest of the panel paints immediately and each section fills its slot when ready.
+ */
+function settingsAsyncSection(load: () => Promise<HTMLElement>): HTMLElement {
+  const slot = el('div', 'settings-async-slot');
+  slot.append(loadingLine('Loading…'));
+  void load().then(
+    (section) => {
+      slot.replaceWith(section);
+    },
+    (error: unknown) => {
+      slot.replaceChildren(el('div', 'notice error', error instanceof Error ? error.message : String(error)));
+    },
+  );
+  return slot;
+}
+
 async function renderWatchesSection(): Promise<HTMLElement> {
   const section = collapsibleSettingsSection('Watches', 'Task run watches created from IM conversations');
   const result = await window.coreai.observationsList().catch((error: unknown): {
@@ -8636,10 +8602,10 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   body.append(await renderProvidersSection());
   if (state.workspace) body.append(await renderMediaGenerationSection());
   body.append(await renderBuiltinSkillsSection());
-  body.append(await renderBrowserAutomationSection());
-  body.append(await renderChannelsSection());
+  body.append(settingsAsyncSection(renderBrowserAutomationSection));
+  body.append(settingsAsyncSection(renderChannelsSection));
   body.append(await renderWatchesSection());
-  body.append(await renderComputerUseSection());
+  body.append(settingsAsyncSection(renderComputerUseSection));
   body.append(renderWorkspaceTrustSection());
   body.append(await renderPluginsSection());
   body.append(renderAboutSection());
@@ -11587,7 +11553,7 @@ async function renderContent(): Promise<void> {
       return;
     }
     // The other panels are engine-backed but not about one specific workspace (hub, skills,
-    // memory, artifacts, scheduled tasks): stand up the default workspace on first use instead
+    // memory, scheduled tasks): stand up the default workspace on first use instead
     // of asking the user to pick a folder — connect() re-renders this same panel against it.
     await materializeDefaultWorkspace();
     return;
@@ -11617,8 +11583,6 @@ async function renderContent(): Promise<void> {
     pending = renderSchedulesPanel();
   } else if (state.nav === 'hub') {
     pending = renderHubPanel();
-  } else if (state.nav === 'artifacts') {
-    pending = renderArtifactsPanel();
   } else if (state.nav === 'skills') {
     pending = renderSkillsPanel();
   } else if (state.nav === 'memory') {

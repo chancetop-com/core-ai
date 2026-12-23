@@ -208,8 +208,7 @@ export async function probeCommand(name: string, args: string[] = ['--version'])
 }
 
 export async function browserUseStatus(): Promise<RuntimeStatus> {
-  const status = await probeCommand('browser-use');
-  const latest = await latestBrowserUseVersion();
+  const [status, latest] = await Promise.all([probeCommand('browser-use'), latestBrowserUseVersion()]);
   return {
     ...status,
     latest,
@@ -218,8 +217,7 @@ export async function browserUseStatus(): Promise<RuntimeStatus> {
 }
 
 export async function ocgStatus(): Promise<RuntimeStatus & { daemon: string | null }> {
-  const status = await probeCommand('ocg');
-  const latest = await latestOcgVersion();
+  const [status, latest] = await Promise.all([probeCommand('ocg'), latestOcgVersion()]);
   const enriched = {
     ...status,
     latest,

@@ -213,13 +213,17 @@ export class CuaManager {
   async status(enabled: boolean): Promise<ComputerStatus> {
     const bin = this.resolveBin();
     const problems = this.syncProblems();
+    // Both probes spawn the CLI; running them together halves the wait for the Settings section.
+    const [version, host] = bin
+      ? await Promise.all([this.cliVersion(bin), this.hostInfo(bin)])
+      : [null, { configured: false, installed: false, running: false, mode: null, directUrl: null, envTokenPath: null }];
     return {
       enabled,
       ready: problems.length === 0,
       problems,
-      cli: { present: Boolean(bin), path: bin, version: bin ? await this.cliVersion(bin) : null },
+      cli: { present: Boolean(bin), path: bin, version },
       consent: existsSync(path.join(this.cuaDir, 'host_consented')),
-      host: bin ? await this.hostInfo(bin) : { configured: false, installed: false, running: false, mode: null, directUrl: null, envTokenPath: null },
+      host,
       target: { host: this.hostTargetSelected() },
       token: this.encryptedTokenStored(),
       skill: this.options.skillStatus
