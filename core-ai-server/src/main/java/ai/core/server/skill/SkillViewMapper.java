@@ -1,6 +1,7 @@
 package ai.core.server.skill;
 
 import ai.core.api.server.skill.SkillDefinitionView;
+import ai.core.api.server.skill.SkillRuntimeRequirementView;
 import ai.core.api.server.skill.SkillSdkCapabilityView;
 import ai.core.server.domain.SkillDefinition;
 import ai.core.server.user.UserStore;
@@ -32,6 +33,9 @@ public final class SkillViewMapper {
         var manifest = SkillSdkCapabilityManifest.parse(entity.allowedTools, entity.metadata);
         view.sdkCapabilitiesVersion = manifest.enabled() ? manifest.contractVersion() : null;
         view.sdkCapabilities = sdkCapabilities(manifest);
+        var runtime = SkillRuntimeRequirements.analyze(entity.allowedTools);
+        view.runtimeRequirements = runtimeRequirements(runtime.requirements());
+        view.runtimeSuggestedRefs = runtime.suggestedRefs();
         view.metadata = entity.metadata;
         view.version = entity.version;
         view.digest = entity.digest;
@@ -67,6 +71,18 @@ public final class SkillViewMapper {
         }
         for (var entry : manifest.unsupported()) {
             views.add(sdkCapability(entry));
+        }
+        return views;
+    }
+
+    private static List<SkillRuntimeRequirementView> runtimeRequirements(
+            List<SkillRuntimeRequirements.Requirement> requirements) {
+        var views = new ArrayList<SkillRuntimeRequirementView>(requirements.size());
+        for (var requirement : requirements) {
+            var view = new SkillRuntimeRequirementView();
+            view.tool = requirement.tool();
+            view.satisfiedBy = requirement.satisfiedBy();
+            views.add(view);
         }
         return views;
     }

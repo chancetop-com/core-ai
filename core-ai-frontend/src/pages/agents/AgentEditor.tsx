@@ -18,6 +18,7 @@ import { ApiError, publishAgent, qualityApi, type QualityReport } from '../../ap
 import { findReferenceIssue, qualityMessage, referenceLabel, referenceReason } from './agentHealth';
 import { isChatModel } from './modelOptions';
 import { unpublishedFieldLabels } from './unpublishedChanges';
+import { skillRuntimeGaps, skillSuggestedRefs } from './skillRuntimeRequirements';
 
 const NEW_AGENT_SKELETON: AgentDefinition = {
   id: '', name: '', description: '', display_name: '', system_prompt: '', system_prompt_id: '',
@@ -315,6 +316,22 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
 
   const update = (field: string, value: unknown) => {
     setAgent({ ...agent, [field]: value } as AgentDefinition);
+  };
+
+  const selectedSkills = allSkills.filter(s => agent.skill_ids?.includes(s.id));
+  const runtimeGaps = skillRuntimeGaps(selectedSkills, agent.tools);
+  const runtimeSuggestedRefs = skillSuggestedRefs(selectedSkills, agent.tools);
+  const addMissingRuntimeTools = () => {
+    const existing = agent.tools || [];
+    const existingIds = new Set(existing.map((t: ToolRef) => t.id));
+    const additions: ToolRef[] = runtimeSuggestedRefs
+      .filter(ref => !existingIds.has(ref))
+      .map(ref => {
+        const tool = allTools.find(t => t.id === ref);
+        return { id: ref, type: 'BUILTIN', source: tool?.category };
+      });
+    if (additions.length === 0) return;
+    update('tools', [...existing, ...additions]);
   };
 
   // self-harness group tools as selectable items; a whole-group ref selects every tool
@@ -2381,6 +2398,34 @@ The system prompt should define how this agent behaves, its capabilities, and it
                 </div>
               )}
             </div>
+
+            {runtimeGaps.length > 0 && (
+              <div className="mt-3 rounded-lg border p-3 text-xs"
+                style={{ background: 'rgba(245,158,11,0.08)', borderColor: 'rgba(245,158,11,0.35)' }}>
+                <div className="flex items-start gap-2">
+                  <AlertTriangle size={14} style={{ color: '#f59e0b', flexShrink: 0, marginTop: 1 }} />
+                  <div className="flex-1">
+                    <p className="font-medium" style={{ color: 'var(--color-text)' }}>
+                      Skill scripts need model tools that are not bound on this agent.
+                    </p>
+                    <ul className="mt-1 space-y-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                      {runtimeGaps.map(gap => (
+                        <li key={gap.skillId}>
+                          {gap.skillName}: {gap.missingTools.join(', ')}
+                        </li>
+                      ))}
+                    </ul>
+                    {!isVersionMode && runtimeSuggestedRefs.length > 0 && (
+                      <button type="button" onClick={addMissingRuntimeTools}
+                        className="mt-2 inline-flex items-center gap-1 px-2 py-1 rounded cursor-pointer"
+                        style={{ background: 'rgba(245,158,11,0.15)', color: '#b45309' }}>
+                        <Plus size={12} /> Add missing builtin tools
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
           </>
           )}

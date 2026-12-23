@@ -46,6 +46,12 @@ public class SkillDefinitionView {
     @Property(name = "sdk_capabilities_version")
     public String sdkCapabilitiesVersion;
 
+    @Property(name = "runtime_requirements")
+    public List<SkillRuntimeRequirementView> runtimeRequirements;
+
+    @Property(name = "runtime_suggested_refs")
+    public List<String> runtimeSuggestedRefs;
+
     @Property(name = "metadata")
     public Map<String, String> metadata;
 

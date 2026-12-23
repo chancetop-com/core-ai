@@ -1046,6 +1046,11 @@ export interface SkillSdkCapability {
     supported: boolean;
 }
 
+export interface SkillRuntimeRequirement {
+    tool: string;
+    satisfied_by: string[];
+}
+
 export interface SkillSdkPlanResponse {
     plan_digest: string;
     skills: {
@@ -1070,6 +1075,8 @@ export interface SkillDefinition {
     allowed_tools: string[];
     sdk_capabilities?: SkillSdkCapability[];
     sdk_capabilities_version?: string;
+    runtime_requirements?: SkillRuntimeRequirement[];
+    runtime_suggested_refs?: string[];
     metadata: Record<string, string>;
     version: string;
     digest?: string;
