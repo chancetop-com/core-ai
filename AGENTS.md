@@ -10,7 +10,7 @@ This file provides guidance to codeAgent when working with code in this reposito
 ./gradlew :core-ai:test                                  # run tests for a specific module
 ./gradlew :core-ai:test --tests "ai.core.agent.AgentTest"  # run a single test class
 ./gradlew :core-ai-server:run                            # run server from gradle
-./gradlew :core-ai-cli:nativeCompile                     # build CLI native binary (needs GraalVM JDK 21+)
+./gradlew :core-ai-cli:nativeCompile                     # build CLI native binary (needs GraalVM JDK 25)
 ./gradlew :core-ai-cli:run                               # run CLI from gradle
 
 # Frontend
@@ -25,7 +25,7 @@ make update-model-context                                # update model_prices_a
 
 ## Project Structure
 
-Multi-module Gradle (Java 21+, Gradle 8.0+) with Kotlin DSL buildSrc:
+This multi-module project uses Java 25 and Gradle 8.0+ with Kotlin DSL build logic in `buildSrc`.
 
 | Module | Purpose |
 |--------|---------|
@@ -48,6 +48,7 @@ references [README.md](docs/en/README.md)
 - Comments: **English only**, class-level javadoc only — no inline/method comments unless explicitly requested
 - Code self-description is preferred over comments
 - Always import classes, never use fully-qualified names inline
+- In try-with-resources, use `_` when the resource is never referenced, as in `try (var _ = span.makeCurrent())`. Avoid placeholder names like `ignored` and redundant `@SuppressWarnings("try")` annotations.
 - Newly added files（*.java） need to be subject to Git version control
 - The author of a newly created file must be the same person (git author or computer user).
 
