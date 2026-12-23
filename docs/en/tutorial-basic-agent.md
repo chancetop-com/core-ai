@@ -18,6 +18,7 @@
 <span class="legacy-anchor" id="_3-prompt-template-for-user-query"></span>
 <span class="legacy-anchor" id="_4-langfuse-prompt-integration"></span>
 <span class="legacy-anchor" id="reflection-mechanism"></span>
+<span class="legacy-anchor" id="反思机制"></span>
 <span class="legacy-anchor" id="_1-basic-reflection"></span>
 <span class="legacy-anchor" id="_2-custom-reflection-configuration"></span>
 <span class="legacy-anchor" id="_3-reflection-with-listener"></span>
@@ -88,10 +89,6 @@ var agent = Agent.builder()
     }).build();
 ```
 Then call `agent.run(query, context)`. Keep callbacks responsive and handle sensitive output deliberately. This fragment was compile-checked; live streaming was not executed.
-
-## Reflection {#反思机制}
-
-Reflection uses `reflectionConfig(...)`, evaluation settings and provider capabilities and may add model calls. Begin with a minimal Agent, then consult [AgentBuilder source](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/AgentBuilder.java) for the options you need.
 
 ## Execution status {#状态管理}
 

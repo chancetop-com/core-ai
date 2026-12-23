@@ -19,9 +19,6 @@ import ai.core.prompt.langfuse.LangfusePrompt;
 import ai.core.prompt.langfuse.LangfusePromptProvider;
 import ai.core.prompt.langfuse.LangfusePromptProviderRegistry;
 import ai.core.rag.RagConfig;
-import ai.core.reflection.ReflectionConfig;
-import ai.core.termination.terminations.MaxRoundTermination;
-import ai.core.termination.terminations.StopMessageTermination;
 import ai.core.tool.ToolCall;
 import ai.core.tool.registry.BuiltinToolProvider;
 import ai.core.tool.registry.ListToolProvider;
@@ -59,8 +56,6 @@ final class AgentAssembler {
         agent.toolRegistry = builder.toolRegistry;
         agent.subAgents = builder.subAgents;
         agent.ragConfig = builder.ragConfig;
-        agent.reflectionConfig = builder.reflectionConfig;
-        agent.reflectionListener = builder.reflectionListener;
         agent.useGroupContext = builder.useGroupContext;
         agent.setPersistence(new AgentPersistence());
         agent.agentLifecycles = new ArrayList<>(builder.agentLifecycles);
@@ -76,14 +71,6 @@ final class AgentAssembler {
         }
         agent.reasoningEffort = builder.reasoningEffort;
         configureGuards(builder, agent);
-        if (builder.reflectionConfig == null && Boolean.TRUE.equals(builder.enableReflection)) {
-            agent.reflectionConfig = ReflectionConfig.defaultReflectionConfig();
-        }
-        if (agent.reflectionConfig != null) {
-            agent.setMaxRound(agent.reflectionConfig.maxRound());
-            agent.addTermination(new MaxRoundTermination());
-            agent.addTermination(new StopMessageTermination());
-        }
         if (agent.ragConfig == null) {
             agent.ragConfig = new RagConfig();
         }

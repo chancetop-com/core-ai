@@ -59,10 +59,6 @@ final class AgentInterruptionHandler {
         persistInterruptionMarkerIfExists(agent);
     }
 
-    static void throwIfCancelled(Agent agent) {
-        agent.getExecutionContext().throwIfCancelled();
-    }
-
     static void injectInterruptionMarker(Agent agent) {
         injectInterruptionMarker(agent, getCancellationToken(agent).getReason());
     }

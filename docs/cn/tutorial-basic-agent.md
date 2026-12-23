@@ -14,6 +14,7 @@
 <span class="legacy-anchor" id="_2-动态模板-mustache"></span>
 <span class="legacy-anchor" id="_3-用户查询的提示模板"></span>
 <span class="legacy-anchor" id="_4-langfuse-提示集成"></span>
+<span class="legacy-anchor" id="反思机制"></span>
 <span class="legacy-anchor" id="_1-基本反思"></span>
 <span class="legacy-anchor" id="_2-自定义反思配置"></span>
 <span class="legacy-anchor" id="_3-带监听器的反思"></span>
@@ -86,10 +87,6 @@ var agent = Agent.builder()
     }).build();
 ```
 随后使用 `agent.run(query, context)`。回调避免阻塞和泄露敏感内容。这个片段只做编译核对，未运行真实 Streaming。
-
-## 反思机制
-
-反思通过 `reflectionConfig(...)`、相关评估设置及 provider 实现配合，可能增加模型调用。首次示例先保持最小配置，再按 [AgentBuilder 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/AgentBuilder.java)核对需要的选项。
 
 ## 状态管理
 

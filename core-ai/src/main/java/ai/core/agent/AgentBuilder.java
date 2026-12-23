@@ -15,8 +15,6 @@ import ai.core.memory.Memory;
 import ai.core.memory.MemoryConfig;
 import ai.core.prompt.PromptInject;
 import ai.core.rag.RagConfig;
-import ai.core.reflection.ReflectionConfig;
-import ai.core.reflection.ReflectionListener;
 import ai.core.skill.SkillRegistry;
 import ai.core.tool.ToolCall;
 import ai.core.tool.mcp.McpToolCalls;
@@ -52,10 +50,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     String model;
     String multiModalModel;
     boolean preferCaptionPath;
-    ReflectionConfig reflectionConfig;
-    ReflectionListener reflectionListener;
     Boolean useGroupContext = Boolean.FALSE;
-    Boolean enableReflection = Boolean.FALSE;
     Integer maxTurnNumber;
     Compression compression;
     boolean compressionEnabled = true;
@@ -235,28 +230,8 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
         return this;
     }
 
-    public AgentBuilder reflectionConfig(ReflectionConfig config) {
-        this.reflectionConfig = config;
-        return this;
-    }
-
-    public AgentBuilder reflectionListener(ReflectionListener listener) {
-        this.reflectionListener = listener;
-        return this;
-    }
-
     public AgentBuilder useGroupContext(Boolean useGroupContext) {
         this.useGroupContext = useGroupContext;
-        return this;
-    }
-
-    public AgentBuilder enableReflection(Boolean enableReflection) {
-        this.enableReflection = enableReflection;
-        return this;
-    }
-
-    public AgentBuilder reflectionEvaluationCriteria(String evaluationCriteria) {
-        this.reflectionConfig = ReflectionConfig.withEvaluationCriteria(evaluationCriteria);
         return this;
     }
 

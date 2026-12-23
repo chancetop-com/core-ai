@@ -9,8 +9,7 @@ import java.util.Map;
 /**
  * Renders the text the agent sends to the model. Only author-written templates (the system prompt, the
  * prompt template, the RAG context template) go through Mustache; runtime data (prompt sections, the user
- * query, a reflection prompt built from model output) is attached verbatim, so a stray "{{" written by a
- * model or a user can never fail the turn.
+ * query) is attached verbatim, so a stray "{{" written by a model or a user can never fail the turn.
  *
  * @author Xander
  */

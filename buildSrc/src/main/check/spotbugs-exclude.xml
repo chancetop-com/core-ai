@@ -147,12 +147,6 @@
         <Bug pattern="NM_CONFUSING" />
     </Match>
 
-    <!-- SEO_SUBOPTIMAL_EXPRESSION_ORDER: semantic order is correct, reordering hurts readability -->
-    <Match>
-        <Class name="ai.core.reflection.ReflectionEvaluation" />
-        <Bug pattern="SEO_SUBOPTIMAL_EXPRESSION_ORDER" />
-    </Match>
-
     <!-- Intentional: tool-call identity is isolated by both execution context and thread. -->
     <Match>
         <Class name="ai.core.agent.ExecutionContext" />

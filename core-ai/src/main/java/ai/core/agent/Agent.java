@@ -19,8 +19,6 @@ import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Tool;
 import ai.core.prompt.Prompts;
 import ai.core.rag.RagConfig;
-import ai.core.reflection.ReflectionConfig;
-import ai.core.reflection.ReflectionListener;
 import ai.core.telemetry.AgentTracer;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
@@ -61,8 +59,6 @@ public class Agent extends Node<Agent> {
     String model;
     String multiModalModel;
     boolean preferCaptionPath;
-    ReflectionConfig reflectionConfig;
-    ReflectionListener reflectionListener;
     Boolean useGroupContext;
     Integer maxTurnNumber;
     Boolean authenticated = Boolean.FALSE;
@@ -83,12 +79,12 @@ public class Agent extends Node<Agent> {
     String execute(String query, Map<String, Object> variables) {
         var activeTracer = (AgentTracer) getTracer();
         if (activeTracer == null) {
-            return doExecute(query, variables, false);
+            return doExecute(query, variables);
         }
         var context = AgentTurnTracing.start(this, query);
 
         return activeTracer.traceAgentExecution(context, () -> {
-            var result = doExecute(query, variables, false);
+            var result = doExecute(query, variables);
             AgentTurnTracing.complete(this, context);
             return result;
         }, this::isCancelled);
@@ -98,7 +94,7 @@ public class Agent extends Node<Agent> {
         chatTurns(query, variables, SyntheticMessageFactory.wrapFirstTurn(this, (m, t) -> SyntheticMessageFactory.constructionFakeSlashCommandAssistantMsg(this, m, t)));
     }
 
-    private void chatLoops(String query, Map<String, Object> variables, boolean skipReflection) {
+    private void chatLoops(String query, Map<String, Object> variables) {
         Map<String, Object> context = variables == null ? Maps.newConcurrentHashMap() : new HashMap<>(variables);
         var ragTemplate = ragConfig.useRag() ? RagConfig.AGENT_RAG_CONTEXT_TEMPLATE : null;
         if (ragTemplate != null) rag(getInput(), context);
@@ -106,10 +102,6 @@ public class Agent extends Node<Agent> {
         var prompt = PromptRenderer.renderUserTurn(promptTemplate, query, ragTemplate, context);
 
         chatTurns(query, prompt, variables, (m, t) -> ModelGateway.handLLM(this, m, t));
-
-        if (reflectionConfig != null && !skipReflection && reflectionConfig.enabled()) {
-            ReflectionOrchestrator.reflectionLoop(this, variables);
-        }
     }
 
     /**
@@ -121,7 +113,7 @@ public class Agent extends Node<Agent> {
         setId(id);
     }
 
-    String doExecute(String query, Map<String, Object> variables, boolean skipReflection) {
+    private String doExecute(String query, Map<String, Object> variables) {
         boolean isFirstExecution = getInput() == null;
         if (isFirstExecution) {
             setInput(query);
@@ -130,20 +122,20 @@ public class Agent extends Node<Agent> {
             }
             updateNodeStatus(NodeStatus.RUNNING);
         }
-        commandOrLoops(query, variables, skipReflection);
+        commandOrLoops(query, variables);
         if (isFirstExecution && getNodeStatus() == NodeStatus.RUNNING) {
             updateNodeStatus(NodeStatus.COMPLETED);
         }
         return getOutput();
     }
 
-    private void commandOrLoops(String query, Map<String, Object> variables, boolean skipReflection) {
+    private void commandOrLoops(String query, Map<String, Object> variables) {
         if (SlashCommandParser.isSlashCommand(query)) {
             chatCommand(query, variables);
         } else if (isAtMention(query)) {
             chatAtMention(query, variables);
         } else {
-            chatLoops(query, variables, skipReflection);
+            chatLoops(query, variables);
         }
     }
 

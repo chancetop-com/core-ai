@@ -15,8 +15,6 @@ import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Tool;
 import ai.core.media.SessionMediaContext;
 import ai.core.prompt.Prompts;
-import ai.core.reflection.ReflectionConfig;
-import ai.core.reflection.ReflectionEvaluation;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
 import ai.core.tool.tools.CaptionImageTool;
@@ -65,18 +63,8 @@ public class AgentHelper {
         return lastMessage.getTextContent();
     }
 
-    public static boolean isValidEvaluation(ReflectionEvaluation evaluation) {
-        return evaluation.getScore() >= 1 && evaluation.getScore() <= 10;
-    }
-
     public static String buildRequestName(boolean isToolCall) {
         return isToolCall ? "tool" : "user";
-    }
-
-    public static boolean shouldTerminateReflection(ReflectionConfig reflectionConfig, ReflectionEvaluation eval, int round) {
-        if (eval.isPass() && eval.getScore() >= ReflectionConfig.DEFAULT_REFLECTION_CONTINUE_SCORE) return true;
-        if (!eval.isShouldContinue()) return true;
-        return round >= reflectionConfig.minRound() && eval.getScore() >= ReflectionConfig.DEFAULT_REFLECTION_CONTINUE_SCORE;
     }
 
     public static String generateToolCallId() {
