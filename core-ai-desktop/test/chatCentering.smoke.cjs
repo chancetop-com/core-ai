@@ -28,7 +28,12 @@ const html = `<!doctype html>
   <main id="main"><section id="content">
     <div class="chat" id="chat">
       <div class="chat-main" id="chat-main">
-        <div class="chat-header"><span class="chat-title">Session</span></div>
+        <div class="chat-header"><span class="chat-title">Session</span>
+          <div class="dock-toggles" id="dock-toggles">
+            <button class="browser-toggle" id="browser-toggle" type="button"><span class="browser-toggle-label">Browser</span><span class="browser-dot on"></span></button>
+            <button class="browser-toggle" id="artifacts-toggle" type="button"><span class="browser-toggle-label">Artifacts</span><span class="browser-dot"></span></button>
+          </div>
+        </div>
         <div class="session-stack"><div class="session-view" id="session-view">
           <div class="transcript" id="transcript">
 ${messages}
@@ -47,7 +52,10 @@ ${messages}
         </div>
       </div>
       <div class="right-dock" id="dock" hidden>
-        <div class="right-dock-tabs"><button class="right-dock-tab active" type="button">Browser</button></div>
+        <div class="right-dock-tabs" id="dock-tabs">
+          <button class="right-dock-tab" id="browser-tab" type="button"><span>Browser</span><span class="browser-dot on"></span></button>
+          <button class="right-dock-tab active" id="artifacts-tab" type="button"><span>Artifacts</span><span class="browser-dot"></span></button>
+        </div>
         <div class="browser-panel"><div class="browser-toolbar"></div><div class="browser-body"></div></div>
         <div class="artifact-panel" id="artifact-panel"><div class="artifact-head"></div><div class="artifact-preview"></div></div>
       </div>
@@ -84,7 +92,29 @@ const measure = `(() => {
   };
   const composerStyle = getComputedStyle(document.getElementById('composer'));
   const artifactStrip = getComputedStyle(document.getElementById('artifact-panel'), '::after');
+  const metrics = (selector) => {
+    const el = document.querySelector(selector);
+    if (!el) return null;
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    return {
+      display: s.display,
+      top: r.top, bottom: r.bottom, width: r.width, height: r.height,
+      padding: s.padding,
+      fontSize: s.fontSize,
+      fontFamily: s.fontFamily,
+      borderTopWidth: s.borderTopWidth,
+      borderTopColor: s.borderTopColor,
+      borderRadius: s.borderRadius,
+      gap: s.columnGap,
+    };
+  };
   return {
+    toggles: metrics('#dock-toggles'),
+    browserToggle: metrics('#browser-toggle'),
+    artifactsToggle: metrics('#artifacts-toggle'),
+    browserTab: metrics('#browser-tab'),
+    artifactsTab: metrics('#artifacts-tab'),
     viewportWidth: window.innerWidth,
     composerBackground: composerStyle.backgroundColor,
     composerBorderTop: composerStyle.borderTopWidth,
@@ -147,6 +177,10 @@ async function main() {
   assert.equal(wide.composerBorderTop, '0px', 'composer has no top rule separating it from the chat');
   assert.equal(wide.artifactStripBackground, 'rgba(0, 0, 0, 0)', 'artifact panel bottom strip is transparent');
   assert.equal(wide.artifactStripBorderTop, '0px', 'artifact panel bottom strip has no rule');
+  assert.notEqual(wide.toggles.display, 'none', 'dock closed: header toggles are the dock controls');
+  assert.equal(wide.browserToggle.height, 30, 'header toggle is 30px tall like a dock tab');
+  assert.equal(wide.browserToggle.borderTopColor, 'rgba(0, 0, 0, 0)', 'header toggle has no button box');
+  assert.ok(near(wide.browserToggle.bottom, 39), `header toggle sits on the header rule (${wide.browserToggle.bottom})`);
   assert.ok(near(wide.chatMain.width, wide.viewportWidth - 216), `chat pane owns the window minus the sidebar (${wide.chatMain.width}px)`);
   assert.ok(wide.chatMain.width > 944, `window is wide enough for the centered column (${wide.chatMain.width}px)`);
   assertCentered(wide, 900, 'dock closed, wide window');
@@ -166,6 +200,16 @@ async function main() {
   await sleep(320);
   const docked = await js(measure);
   assert.equal(docked.dockHidden, false, 'right dock is open');
+  assert.equal(docked.toggles.display, 'none', 'dock open: its tab strip replaces the header toggles');
+  for (const key of ['height', 'padding', 'fontSize', 'fontFamily', 'borderTopWidth', 'borderRadius', 'gap']) {
+    assert.equal(docked.browserTab[key], wide.browserToggle[key], `Browser tab and toggle share ${key} (${docked.browserTab[key]} vs ${wide.browserToggle[key]})`);
+    assert.equal(docked.artifactsTab[key], wide.artifactsToggle[key], `Artifacts tab and toggle share ${key} (${docked.artifactsTab[key]} vs ${wide.artifactsToggle[key]})`);
+  }
+  assert.equal(docked.browserTab.borderTopColor, wide.browserToggle.borderTopColor, 'inactive tab has the toggle’s frameless border');
+  assert.equal(wide.artifactsToggle.borderTopColor, 'rgba(0, 0, 0, 0)', 'header toggle never grows a button box');
+  assert.ok(near(docked.browserTab.width, wide.browserToggle.width), `Browser tab and toggle are the same width (${docked.browserTab.width} vs ${wide.browserToggle.width})`);
+  assert.ok(near(docked.artifactsTab.width, wide.artifactsToggle.width), `Artifacts tab and toggle are the same width (${docked.artifactsTab.width} vs ${wide.artifactsToggle.width})`);
+  assert.ok(near(docked.browserTab.bottom, wide.browserToggle.bottom), `inactive tab and toggle end on the same line (${docked.browserTab.bottom} vs ${wide.browserToggle.bottom})`);
   assert.ok(docked.chatMain.width < 944, `dock narrows the chat pane (${docked.chatMain.width}px)`);
   assert.ok(near(docked.assistantMsg.width, docked.chatMain.width - 44), `narrow pane keeps the 22px gutters (${docked.assistantMsg.width}px)`);
   assert.ok(near(docked.assistantMsg.left, docked.chatMain.left + 22), 'narrow pane column starts at the gutter');
@@ -175,6 +219,7 @@ async function main() {
   await js(`document.getElementById('dock').hidden = true;`);
   await resize(1200, 600);
   const medium = await js(measure);
+  assert.notEqual(medium.toggles.display, 'none', 'closing the dock brings the header toggles back');
   assert.ok(near(medium.chatMain.width, medium.viewportWidth - 216), `chat pane resizes with the window (${medium.chatMain.width}px)`);
   assert.ok(medium.chatMain.width > 944, `medium window still has room for the centered column (${medium.chatMain.width}px)`);
   assertCentered(medium, 900, 'dock closed, medium window');

@@ -875,7 +875,9 @@ let rightDockWasOpen = false;
 /** The window-level fullscreen class follows the mounted surface but is applied once. */
 let appliedDockFullscreen = false;
 let browserTabEl: HTMLButtonElement | null = null;
+let browserTabDotEl: HTMLElement | null = null;
 let artifactsTabEl: HTMLButtonElement | null = null;
+let artifactsTabDotEl: HTMLElement | null = null;
 let rightDockTabsEl: HTMLElement | null = null;
 let pluginDockPanelsEl: HTMLElement | null = null;
 let workspaceTrustBannerEl: HTMLElement | null = null;
@@ -4187,15 +4189,27 @@ function buildDockToggles(): HTMLElement {
   return group;
 }
 
+/** A dock tab carries its label and the same reserved status-dot slot as the header toggles. */
+function dockTab(label: string): { button: HTMLButtonElement; dot: HTMLElement } {
+  const button = el('button', 'right-dock-tab') as HTMLButtonElement;
+  const dot = el('span', 'browser-dot');
+  button.append(el('span', undefined, label), dot);
+  return { button, dot };
+}
+
 /** The right dock: a tab strip over the embedded browser pane and the (pure DOM) artifact pane. */
 function buildRightDock(): HTMLElement {
   const dock = el('div', 'right-dock');
   rightDockEl = dock;
   const tabs = el('div', 'right-dock-tabs');
   rightDockTabsEl = tabs;
-  browserTabEl = el('button', 'right-dock-tab', 'Browser') as HTMLButtonElement;
-  browserTabEl.onclick = () => setRightDock(surface.dock === 'browser' ? 'none' : 'browser');
-  artifactsTabEl = el('button', 'right-dock-tab', 'Artifacts') as HTMLButtonElement;
+  const browserTab = dockTab('Browser');
+  browserTabEl = browserTab.button;
+  browserTabDotEl = browserTab.dot;
+  browserTabEl.onclick = () => void toggleBrowser();
+  const artifactsTab = dockTab('Artifacts');
+  artifactsTabEl = artifactsTab.button;
+  artifactsTabDotEl = artifactsTab.dot;
   artifactsTabEl.onclick = () => toggleArtifactsDock();
   tabs.append(browserTabEl, artifactsTabEl);
   pluginDockPanelsEl = el('div', 'right-dock-plugin-panels');
@@ -4295,10 +4309,26 @@ function pluginDockPanel(pluginId: string, title: string, blocks: Array<{ type: 
 }
 
 function renderDockTabs(): void {
-  browserTabEl?.classList.toggle('active', surface.dock === 'browser');
-  artifactsTabEl?.classList.toggle('active', surface.dock === 'artifacts');
+  const browserOpen = surface.dock === 'browser';
+  const running = Boolean(state.browserStatus?.running);
+  browserTabEl?.classList.toggle('active', browserOpen);
+  if (browserTabEl) {
+    browserTabEl.title = !running
+      ? 'Embedded browser — start it; the agent drives the same tabs'
+      : browserOpen
+        ? 'Collapse the browser pane — the browser keeps running'
+        : 'Expand the browser pane — the browser keeps running';
+  }
+  browserTabDotEl?.classList.toggle('on', running);
+  const artifactsOpen = surface.dock === 'artifacts';
+  artifactsTabEl?.classList.toggle('active', artifactsOpen);
+  if (artifactsTabEl) {
+    artifactsTabEl.title = artifactsOpen
+      ? 'Collapse the artifacts pane'
+      : 'Local artifacts — generated images/videos and workspace output';
+  }
+  artifactsTabDotEl?.classList.toggle('on', surface.artifactUnread && !artifactsOpen);
   for (const node of pluginDockNodes) node.button.classList.toggle('active', surface.dock === node.key);
-  artifactsTabEl?.classList.toggle('unread', surface.artifactUnread && surface.dock !== 'artifacts');
 }
 
 function toggleArtifactsDock(): void {
@@ -4315,23 +4345,19 @@ function toggleArtifactsDock(): void {
 
 function renderArtifactsToggle(): void {
   if (!artifactsToggleEl) return;
-  const open = surface.dock === 'artifacts';
-  artifactsToggleEl.title = open
-    ? 'Collapse the artifacts pane'
-    : 'Local artifacts — generated images/videos and workspace output';
-  renderDockToggle(artifactsToggleEl, 'Artifacts', !open && surface.artifactUnread, open);
+  artifactsToggleEl.title = 'Local artifacts — generated images/videos and workspace output';
+  renderDockToggle(artifactsToggleEl, 'Artifacts', surface.artifactUnread && surface.dock !== 'artifacts');
 }
 
 /**
- * Both header toggles share one anatomy — label, status dot, chevron — so only the state differs:
- * the dot is lit while the surface is live/unread (the slot stays reserved when it is not), and the
- * chevron always points where the pane moves.
+ * Both header toggles share the dock tabs' anatomy — label, then a status dot slot — so only the
+ * state differs: the dot is lit while the surface is live/unread, and the slot stays reserved
+ * when it is not so the controls never change width.
  */
-function renderDockToggle(button: HTMLButtonElement, label: string, active: boolean, open: boolean): void {
+function renderDockToggle(button: HTMLButtonElement, label: string, active: boolean): void {
   button.replaceChildren(
     el('span', 'browser-toggle-label', label),
     el('span', active ? 'browser-dot on' : 'browser-dot'),
-    icon(open ? 'chevron-right' : 'chevron-left'),
   );
 }
 
@@ -4966,21 +4992,15 @@ function renderBrowserTabs(): void {
 }
 
 /**
- * The single browser button (chat header, rightmost): 'Browser' starts it; the dot marks the running
- * browser and the chevron where the pane moves — collapsing never stops the browser.
+ * The single browser button (chat header, rightmost): 'Browser' starts it and the dot marks the
+ * running browser; collapsing never stops it.
  */
 function renderBrowserToggle(running: boolean): void {
   if (!browserToggleEl) return;
-  const open = running && surface.dock === 'browser';
-  if (!running) {
-    browserToggleEl.title = 'Embedded browser — start it; the agent drives the same tabs';
-    renderDockToggle(browserToggleEl, 'Browser', false, false);
-    return;
-  }
-  browserToggleEl.title = open
-    ? 'Collapse the browser pane — the browser keeps running'
-    : 'Expand the browser pane — the browser keeps running';
-  renderDockToggle(browserToggleEl, 'Browser', true, open);
+  browserToggleEl.title = running
+    ? 'Expand the browser pane — the browser keeps running'
+    : 'Embedded browser — start it; the agent drives the same tabs';
+  renderDockToggle(browserToggleEl, 'Browser', running);
 }
 
 /**
@@ -5062,6 +5082,7 @@ function updateSidebarToggle(): void {
 function applyBrowserStatus(status: BrowserStatus | null): void {
   state.browserStatus = status;
   renderBrowserPanel();
+  renderDockTabs();
 }
 
 async function toggleBrowser(): Promise<void> {

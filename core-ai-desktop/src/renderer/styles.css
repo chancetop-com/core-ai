@@ -735,18 +735,20 @@ select:hover, .btn:hover { border-color: var(--accent); }
 .right-dock { position: relative; display: flex; flex-direction: column; width: 50vw; min-width: 360px; border-left: 1px solid var(--border); min-height: 0; background: var(--bg); }
 .right-dock[hidden] { display: none; }
 .right-dock-tabs { display: flex; align-items: flex-end; gap: 4px; height: 40px; box-sizing: border-box; padding: 0 10px; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
-.right-dock-tab { position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0; background: transparent; color: var(--muted); font-size: 12px; cursor: default; }
-.right-dock-tab:hover { background: var(--bg-elev); color: var(--text); }
+/* Header toggles and dock tabs are the same two controls in two places: one anatomy and one set
+   of metrics, so the pair in the header reads as the dock tabs it becomes once the dock opens. */
+.right-dock-tab, .browser-toggle { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0; background: transparent; color: var(--muted); font-size: 12px; cursor: default; flex: 0 0 auto; }
+.right-dock-tab:hover, .browser-toggle:hover { background: var(--bg-elev); color: var(--text); }
 .right-dock-tab.active { background: var(--bg-elev); border-color: var(--border); border-bottom: 1px solid var(--bg-elev); color: var(--text); margin-bottom: -1px; }
-.right-dock-tab.unread::after { content: ""; position: absolute; top: 4px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--green, #4caf7d); }
 
 .browser-panel { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--bg); }
 .browser-panel[hidden] { display: none; }
-.dock-toggles { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-.browser-toggle { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted); font-size: 12px; cursor: default; flex: 0 0 auto; }
+/* The toggles sit on the header's bottom edge like the dock tabs they replace; the negative
+   bottom margin cancels the header's 9px bottom padding so the tab bottom meets the border. */
+.dock-toggles { display: inline-flex; align-items: flex-end; gap: 4px; margin-left: auto; align-self: flex-end; margin-bottom: -9px; }
 .browser-toggle[hidden] { display: none; }
-.browser-toggle:hover { background: var(--bg-elev); color: var(--text); }
-.browser-toggle .ic { width: 13px; height: 13px; }
+/* While the dock is open its own tab strip carries Browser and Artifacts, so the header copies step aside. */
+.chat:has(.right-dock:not([hidden])) .dock-toggles { display: none; }
 .browser-toolbar { display: flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 40px; background: var(--bg-panel); border-bottom: 1px solid var(--border); }
 .browser-tool { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); cursor: default; flex: 0 0 auto; }
 .browser-tool .ic { width: 14px; height: 14px; }
@@ -757,8 +759,8 @@ select:hover, .btn:hover { border-color: var(--accent); }
 .browser-address:disabled { opacity: 0.5; }
 .browser-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong, #3a4150); flex: 0 0 auto; }
 .browser-dot.on { background: var(--green, #4caf7d); box-shadow: 0 0 6px rgba(76, 175, 125, 0.55); }
-/* header toggles keep the dot slot so Browser and Artifacts never change width with their state */
-.browser-toggle .browser-dot:not(.on) { visibility: hidden; }
+/* toggles and tabs keep the dot slot so Browser and Artifacts never change width with their state */
+.browser-toggle .browser-dot:not(.on), .right-dock-tab .browser-dot:not(.on) { visibility: hidden; }
 .browser-tabs { display: flex; align-items: center; gap: 4px; padding: 6px 10px 0; border-bottom: 1px solid var(--border); overflow-x: auto; background: var(--bg-panel); }
 .browser-tabs[hidden] { display: none; }
 .browser-tab { display: inline-flex; align-items: center; gap: 6px; max-width: 190px; padding: 3px 6px 3px 10px; border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0; color: var(--muted); font-size: 11.5px; cursor: default; flex: 0 0 auto; }
