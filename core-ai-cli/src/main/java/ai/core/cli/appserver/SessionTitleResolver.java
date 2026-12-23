@@ -53,6 +53,7 @@ final class SessionTitleResolver {
 
     /** Title for the schedules page: renamed sidecar first, then the first user message. */
     String sessionTitle(String sessionId) {
+        if (sessionId == null) return null;
         var renamed = titles.title(sessionId);
         if (renamed.isPresent()) return renamed.get();
         var parsed = sessionManager.title(sessionId);

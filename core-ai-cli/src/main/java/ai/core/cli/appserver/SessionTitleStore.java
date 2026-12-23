@@ -42,6 +42,7 @@ public class SessionTitleStore {
     }
 
     public Optional<String> title(String sessionId) {
+        if (sessionId == null) return Optional.empty();
         return Optional.ofNullable(titles.get(sessionId));
     }
 

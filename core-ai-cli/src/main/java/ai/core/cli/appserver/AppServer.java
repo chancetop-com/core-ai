@@ -111,7 +111,8 @@ public class AppServer {
             } else {
                 LOGGER.warn("app-server request failed, method={}", request.method(), e);
                 if (!request.notification()) {
-                    send(JsonRpcCodec.error(request.id(), RpcException.INTERNAL_ERROR, String.valueOf(e.getMessage()), null));
+                    var message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    send(JsonRpcCodec.error(request.id(), RpcException.INTERNAL_ERROR, message, null));
                 }
             }
         }

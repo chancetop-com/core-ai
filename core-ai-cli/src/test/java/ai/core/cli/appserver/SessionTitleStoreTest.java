@@ -41,4 +41,11 @@ class SessionTitleStoreTest {
         store.remove("s1");
         assertTrue(new SessionTitleStore(tempDir).title("s1").isEmpty());
     }
+
+    @Test
+    void nullSessionIdHasNoTitle() {
+        var store = new SessionTitleStore(tempDir);
+        store.set("s1", "name");
+        assertTrue(store.title(null).isEmpty());
+    }
 }

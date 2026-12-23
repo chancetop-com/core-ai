@@ -44,6 +44,11 @@ final class SchedulesApi {
         this.scheduler = scheduler;
     }
 
+    private String sessionTitle(ScheduledTask task, boolean owned) {
+        if (!owned || task.sessionId == null) return null;
+        return registry.sessionTitle(task.sessionId);
+    }
+
     ObjectNode list(ObjectNode params) {
         var scope = Params.optionalText(params, "scope");
         var enabledOnly = params.path("enabledOnly").asBoolean(false);
@@ -53,7 +58,7 @@ final class SchedulesApi {
             var owned = scheduler.owns(task);
             if (!owned && "workspace".equals(scope)) continue;
             if (enabledOnly && !Boolean.TRUE.equals(task.enabled)) continue;
-            array.add(ScheduledTaskViews.task(task, owned, owned ? registry.sessionTitle(task.sessionId) : null));
+            array.add(ScheduledTaskViews.task(task, owned, sessionTitle(task, owned)));
         }
         return node;
     }
@@ -65,13 +70,13 @@ final class SchedulesApi {
         if (task == null) throw taskNotFound(id);
         var owned = scheduler.owns(task);
         var node = Params.object();
-        node.set("task", ScheduledTaskViews.task(task, owned, owned ? registry.sessionTitle(task.sessionId) : null));
+        node.set("task", ScheduledTaskViews.task(task, owned, sessionTitle(task, owned)));
         var runs = node.putArray("runs");
         for (var run : bootstrap.scheduledTaskStore.runs(id, limit)) {
             runs.add(ScheduledTaskViews.run(run));
         }
         if (owned) {
-            node.put("sessionExists", registry.sessionExists(task.sessionId));
+            node.put("sessionExists", task.sessionId != null && registry.sessionExists(task.sessionId));
         }
         return node;
     }
@@ -96,7 +101,7 @@ final class SchedulesApi {
         scheduler.refreshSnapshot();
         var owned = scheduler.owns(updated);
         var node = Params.object();
-        node.set("task", ScheduledTaskViews.task(updated, owned, owned ? registry.sessionTitle(updated.sessionId) : null));
+        node.set("task", ScheduledTaskViews.task(updated, owned, sessionTitle(updated, owned)));
         return node;
     }
 
