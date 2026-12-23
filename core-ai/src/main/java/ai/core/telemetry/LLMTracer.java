@@ -83,7 +83,6 @@ public class LLMTracer extends Tracer {
     /**
      * Trace LLM completion and mark the span as user-cancelled when the caller reports cancellation.
      */
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     public CompletionResponse traceLLMCompletion(String providerName, CompletionRequest request,
                                                   Supplier<CompletionResponse> operation,
                                                   Consumer<SpanContext> spanContextSink,
@@ -93,7 +92,7 @@ public class LLMTracer extends Tracer {
         }
         var span = createLLMSpan(providerName, request, spanContextSink);
         CompletionResponse response;
-        try (var scope = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             response = operation.get();
             if (response == null) {
                 span.setAttribute(CORE_AI_RESPONSE_NULL, Boolean.TRUE);

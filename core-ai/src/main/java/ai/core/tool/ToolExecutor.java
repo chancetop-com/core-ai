@@ -145,11 +145,10 @@ public class ToolExecutor {
         return "Tool arguments are not valid JSON. Fix the arguments and retry this tool call.";
     }
 
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     private ToolCallResult doExecute(ToolCall tool, FunctionCall functionCall, Map<String, Object> args, ExecutionContext context, boolean isolatedTrace) {
         var caller = context.getCaller();
         if (caller != null) {
-            try (var scope = OutboundCallerContext.set(caller)) {
+            try (var _ = OutboundCallerContext.set(caller)) {
                 return doExecuteWithCaller(tool, functionCall, args, context, isolatedTrace);
             }
         }
@@ -261,7 +260,6 @@ public class ToolExecutor {
         }
     }
 
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     private ToolCallResult executeInSandbox(ToolCall tool, FunctionCall functionCall, Map<String, Object> args, ExecutionContext context, Sandbox sandbox) {
         var precheck = SandboxJobToolGuard.preExecuteSandbox(tool, functionCall, args, context);
         if (precheck != null) return precheck;
@@ -273,7 +271,7 @@ public class ToolExecutor {
         var threadRef = new AtomicReference<Thread>();
         var future = CompletableFuture.supplyAsync(() -> {
             threadRef.set(Thread.currentThread());
-            try (var scope = otelContext.makeCurrent()) {
+            try (var _ = otelContext.makeCurrent()) {
                 return callSandbox(tool, functionCall, args, context, sandbox);
             }
         }, AsyncToolTaskExecutor.getInstance().getExecutor());
@@ -321,7 +319,6 @@ public class ToolExecutor {
         }
     }
 
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     private ToolCallResult executeWithTimeout(ToolCall tool, FunctionCall functionCall, ExecutionContext context, boolean isolatedTrace) {
         long timeoutMs = tool.getRequestedTimeoutMs(functionCall.function.arguments);
         long requestedTimeout = timeoutMs;
@@ -338,7 +335,7 @@ public class ToolExecutor {
         var threadRef = new AtomicReference<Thread>();
         var future = CompletableFuture.supplyAsync(() -> {
             threadRef.set(Thread.currentThread());
-            try (var scope = otelContext.makeCurrent()) {
+            try (var _ = otelContext.makeCurrent()) {
                 return executeToolCall(tool, functionCall, context, isolatedTrace);
             }
         }, AsyncToolTaskExecutor.getInstance().getExecutor());

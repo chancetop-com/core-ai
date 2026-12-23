@@ -190,9 +190,8 @@ public class AgentRunService {
         return awaitRun(runId, Math.clamp(wait, 0, MAX_CALL_WAIT_SECONDS));
     }
 
-    @SuppressWarnings("try")
     private LLMCallExecutor.Result directCall(AgentDefinition definition, String input, List<LLMCallRequest.Attachment> attachments) {
-        try (var ignored = TracePayloadPolicy.metadataOnly()) {
+        try (var _ = TracePayloadPolicy.metadataOnly()) {
             return llmCallExecutor.execute(definition, input, attachments);
         }
     }

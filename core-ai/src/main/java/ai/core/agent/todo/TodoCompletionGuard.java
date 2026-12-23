@@ -172,10 +172,9 @@ public final class TodoCompletionGuard implements CompletionGuard {
         return null;
     }
 
-    @SuppressWarnings("try")
     private boolean evaluateAndMaybeNudge(DecisionProvider provider, GuardInvocation inv) {
         var span = startSpan(inv.tracer(), inv.snapshot());
-        try (var ignored = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             var response = invokeDecision(provider, inv);
             if (response == null) {
                 span.setAttribute(ATTR_GUARD_OUTCOME, "ERROR_FALLBACK");

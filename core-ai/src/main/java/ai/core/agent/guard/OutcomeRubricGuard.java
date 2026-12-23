@@ -48,14 +48,13 @@ public final class OutcomeRubricGuard implements CompletionGuard {
     }
 
     @Override
-    @SuppressWarnings("try")
     public GuardVerdict evaluate(CompletionGuardContext context) {
         var state = RunHarnessState.of(context.executionContext());
         if (state == null) state = RunHarnessState.attach(context.executionContext());
         state.grading(config.graderMode(), context.iterationIndex());
         long start = System.nanoTime();
         var span = OutcomeGuardTracer.start(tracer);
-        try (var ignored = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             var grade = grade(context);
             var result = result(context, state, grade);
             state.recordOutcome(result);

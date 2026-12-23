@@ -26,24 +26,22 @@ public final class OutboundCallerContext {
     }
 
     /** Runs the action with the caller scope current on this thread (no-op scope when caller is null). */
-    @SuppressWarnings("try")
     public static void runWith(Caller caller, Runnable action) {
         if (caller == null) {
             action.run();
             return;
         }
-        try (var ignored = set(caller)) {
+        try (var _ = set(caller)) {
             action.run();
         }
     }
 
     /** Runs the supplier with the caller scope current on this thread (no-op scope when caller is null). */
-    @SuppressWarnings("try")
     public static <T> T runWith(Caller caller, java.util.function.Supplier<T> action) {
         if (caller == null) {
             return action.get();
         }
-        try (var ignored = set(caller)) {
+        try (var _ = set(caller)) {
             return action.get();
         }
     }

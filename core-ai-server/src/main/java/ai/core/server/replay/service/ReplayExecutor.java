@@ -97,14 +97,13 @@ public class ReplayExecutor {
         executorService.shutdown();
     }
 
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     private void executeSample(ReplayRun run, int index) {
         var callback = new ReplaySampleCallback();
         activeCallbacks.computeIfAbsent(run.id, key -> new ConcurrentHashMap<>()).put(index, callback);
         var startedAt = ZonedDateTime.now();
         var startedMs = System.currentTimeMillis();
         var span = startSampleSpan(run, index);
-        try (var scope = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             var request = buildRequest(run);
             var response = llmProviders.getProvider().completionStream(request, callback, null, true);
             if (callback.isCancelled() || response == null) {

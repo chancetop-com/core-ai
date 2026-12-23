@@ -32,7 +32,6 @@ public class FlowTracer extends Tracer {
     /**
      * Trace flow execution with context
      */
-    @SuppressWarnings("try")
     public <T> T traceFlowExecution(FlowTraceContext context, Supplier<T> operation) {
         if (!enabled) {
             return operation.get();
@@ -56,7 +55,7 @@ public class FlowTracer extends Tracer {
 
         var span = spanBuilder.startSpan();
 
-        try (var ignored = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             return operation.get();
         } catch (Exception e) {
             span.setStatus(StatusCode.ERROR, e.getMessage());

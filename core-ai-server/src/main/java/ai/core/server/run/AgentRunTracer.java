@@ -103,7 +103,6 @@ public class AgentRunTracer {
         });
     }
 
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     <T> T runWithTrace(AgentRun runEntity, AgentDefinition definition, WorkflowTraceContext traceContext,
                        String spanName, TraceCallable<T> callable) {
         var spanBuilder = telemetryConfig.getOpenTelemetry().getTracer("core-ai-server", "1.0.0")
@@ -126,8 +125,8 @@ public class AgentRunTracer {
         }
         if (runEntity.scheduleId != null) span.setAttribute(CORE_AI_SCHEDULE_ID, runEntity.scheduleId);
         if (runEntity.input != null) span.setAttribute(INPUT_LENGTH, (long) runEntity.input.length());
-        try (var scope = span.makeCurrent();
-             var policy = TracePayloadPolicy.metadataOnly()) {
+        try (var _ = span.makeCurrent();
+             var _ = TracePayloadPolicy.metadataOnly()) {
             return callable.call(span);
         } catch (Exception e) {
             span.setStatus(StatusCode.ERROR, e.getClass().getSimpleName());

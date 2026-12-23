@@ -69,7 +69,6 @@ public abstract class Tracer {
      * Trace an operation with a custom span
      * Subclasses can override to add domain-specific attributes
      */
-    @SuppressWarnings("try")
     protected <T> T trace(String spanName, SpanKind spanKind, Supplier<T> operation) {
         if (!enabled) {
             return operation.get();
@@ -79,7 +78,7 @@ public abstract class Tracer {
             .setSpanKind(spanKind)
             .startSpan();
 
-        try (var ignored = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             return operation.get();
         } catch (Exception e) {
             span.setStatus(StatusCode.ERROR, e.getMessage());

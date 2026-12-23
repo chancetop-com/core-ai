@@ -155,7 +155,6 @@ public class ToolOrchestration {
         return results;
     }
 
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     private CompletableFuture<ToolCallResult> submitTool(Semaphore semaphore, AtomicBoolean errored, String group, FunctionCall tc) {
         var executor = AsyncToolTaskExecutor.getInstance().getExecutor();
         // Capture OTel context on the calling thread so tool spans created in the virtual thread
@@ -168,7 +167,7 @@ public class ToolOrchestration {
                 Thread.currentThread().interrupt();
                 return ToolCallResult.failed("interrupted");
             }
-            try (var scope = otelContext.makeCurrent()) {
+            try (var _ = otelContext.makeCurrent()) {
                 if (errored.get()) {
                     return ToolCallResult.failed("Skipped: previous tool in group '" + group + "' failed");
                 }

@@ -58,7 +58,6 @@ public class AgentTracer extends Tracer {
      * Trace agent execution with context
      * Follows OpenTelemetry semantic conventions for GenAI agent spans
      */
-    @SuppressWarnings("try")
     public <T> T traceAgentExecution(AgentTraceContext context, Supplier<T> operation) {
         return traceAgentExecution(context, operation, null);
     }
@@ -66,7 +65,6 @@ public class AgentTracer extends Tracer {
     /**
      * Trace agent execution and mark the span as user-cancelled when the caller reports cancellation.
      */
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     public <T> T traceAgentExecution(AgentTraceContext context, Supplier<T> operation, BooleanSupplier cancellationSupplier) {
         if (!enabled) {
             return operation.get();
@@ -78,7 +76,7 @@ public class AgentTracer extends Tracer {
             span.setAttribute(INPUT_VALUE, context.getInput());
         }
 
-        try (var scope = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             T result = operation.get();
 
             if (TracePayloadPolicy.includePayloads() && context.getOutput() != null) {
@@ -153,7 +151,6 @@ public class AgentTracer extends Tracer {
      * Trace tool/function call, marking the span as a sub-agent delegation when applicable so the
      * trace UI can tell a "call another agent" tool span apart from a regular tool span.
      */
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     public <T> T traceToolCall(String toolName, String arguments, SpanContext parentSpanContext, boolean isSubAgent, Supplier<T> operation) {
         if (!enabled) {
             return operation.get();
@@ -180,7 +177,7 @@ public class AgentTracer extends Tracer {
             span.setAttribute(INPUT_VALUE, truncateToolInput(arguments));
         }
 
-        try (var scope = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             T result = operation.get();
 
             // Add output as attribute for Langfuse (tool result)

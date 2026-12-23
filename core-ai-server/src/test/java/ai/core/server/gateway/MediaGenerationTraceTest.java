@@ -86,11 +86,10 @@ class MediaGenerationTraceTest {
     }
 
     @Test
-    @SuppressWarnings({"try", "PMD.UnusedLocalVariable"})
     void startsItsOwnTraceWhenEmittedInsideAnActiveAgentSpan() throws Exception {
         var agentSpan = TELEMETRY.getOpenTelemetry().getTracer("test").spanBuilder("Short-Drama-Director").startSpan();
         Span exported;
-        try (var scope = agentSpan.makeCurrent()) {
+        try (var _ = agentSpan.makeCurrent()) {
             exported = exportSpan(job -> job.prompt = "a red fox");
         } finally {
             agentSpan.end();

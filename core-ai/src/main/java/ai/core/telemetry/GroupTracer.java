@@ -39,7 +39,6 @@ public class GroupTracer extends Tracer {
     /**
      * Trace group execution with context
      */
-    @SuppressWarnings("try")
     public <T> T traceGroupExecution(GroupTraceContext context, Supplier<T> operation) {
         if (!enabled) {
             return operation.get();
@@ -71,7 +70,7 @@ public class GroupTracer extends Tracer {
             span.setAttribute(INPUT_VALUE, context.getInput());
         }
 
-        try (var ignored = span.makeCurrent()) {
+        try (var _ = span.makeCurrent()) {
             T result = operation.get();
 
             // Record completion details after execution (context may be updated by operation)
