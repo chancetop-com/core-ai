@@ -49,6 +49,7 @@ ${messages}
       <div class="right-dock" id="dock" hidden>
         <div class="right-dock-tabs"><button class="right-dock-tab active" type="button">Browser</button></div>
         <div class="browser-panel"><div class="browser-toolbar"></div><div class="browser-body"></div></div>
+        <div class="artifact-panel" id="artifact-panel"><div class="artifact-head"></div><div class="artifact-preview"></div></div>
       </div>
     </div>
   </section></main>
@@ -81,8 +82,14 @@ const measure = `(() => {
     width: transcript.clientWidth - padLeft - padRight,
     center: rect.left + padLeft + (transcript.clientWidth - padLeft - padRight) / 2,
   };
+  const composerStyle = getComputedStyle(document.getElementById('composer'));
+  const artifactStrip = getComputedStyle(document.getElementById('artifact-panel'), '::after');
   return {
     viewportWidth: window.innerWidth,
+    composerBackground: composerStyle.backgroundColor,
+    composerBorderTop: composerStyle.borderTopWidth,
+    artifactStripBackground: artifactStrip.backgroundColor,
+    artifactStripBorderTop: artifactStrip.borderTopWidth,
     chatMain: box('#chat-main'),
     dock: box('#dock'),
     dockHidden: document.getElementById('dock').hidden,
@@ -136,6 +143,10 @@ async function main() {
   await sleep(100);
   const wide = await js(measure);
   assert.equal(wide.dockHidden, true, 'right dock starts closed');
+  assert.equal(wide.composerBackground, 'rgba(0, 0, 0, 0)', 'composer floats on the chat background without a bar');
+  assert.equal(wide.composerBorderTop, '0px', 'composer has no top rule separating it from the chat');
+  assert.equal(wide.artifactStripBackground, 'rgba(0, 0, 0, 0)', 'artifact panel bottom strip is transparent');
+  assert.equal(wide.artifactStripBorderTop, '0px', 'artifact panel bottom strip has no rule');
   assert.ok(near(wide.chatMain.width, wide.viewportWidth - 216), `chat pane owns the window minus the sidebar (${wide.chatMain.width}px)`);
   assert.ok(wide.chatMain.width > 944, `window is wide enough for the centered column (${wide.chatMain.width}px)`);
   assertCentered(wide, 900, 'dock closed, wide window');

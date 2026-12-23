@@ -787,8 +787,8 @@ select:hover, .btn:hover { border-color: var(--accent); }
 
 .artifact-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .artifact-panel[hidden] { display: none; }
-/* Closes the artifacts column at the composer card's bottom edge, so both columns end on the same line. */
-.artifact-panel::after { content: ""; flex: 0 0 auto; height: var(--composer-bottom-gap); border-top: 1px solid var(--border); background: var(--bg-panel); }
+/* Keeps the artifacts column ending at the composer card's bottom edge, so both columns end on the same line. */
+.artifact-panel::after { content: ""; flex: 0 0 auto; height: var(--composer-bottom-gap); }
 #app.dock-fullscreen .artifact-panel::after { display: none; }
 .artifact-head { display: flex; align-items: center; gap: 6px; padding: 0 10px; min-height: 40px; border-bottom: 1px solid var(--border); background: var(--bg-panel); }
 .artifact-title { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1378,7 +1378,8 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* ---------- composer ---------- */
 
-.composer { padding: 10px max(14px, calc((100% - var(--chat-column-width)) / 2)) var(--composer-bottom-gap); background: var(--bg-panel); border-top: 1px solid var(--border); transition: padding 180ms ease; }
+/* The composer floats over the chat background: no bar behind it, only the card itself. */
+.composer { padding: 10px max(14px, calc((100% - var(--chat-column-width)) / 2)) var(--composer-bottom-gap); transition: padding 180ms ease; }
 
 .composer-card {
   display: flex;
