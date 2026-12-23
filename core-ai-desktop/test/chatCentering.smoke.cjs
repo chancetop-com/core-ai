@@ -155,17 +155,20 @@ function near(actual, expected, tolerance = 1.5) {
 }
 
 function assertLayout(result, label, composerWidth = 760) {
-  assert.ok(near(result.assistantMsg.width, 900), `${label}: assistant column is 900px (${result.assistantMsg.width}px)`);
+  assert.ok(near(result.column.width, 900), `${label}: reading column is 900px (${result.column.width}px)`);
+  assert.ok(near(result.column.center, result.chatMain.center), `${label}: reading column is centered (${result.column.center} vs ${result.chatMain.center})`);
   assert.ok(near(result.card.width, composerWidth), `${label}: composer card is ${composerWidth}px (${result.card.width}px)`);
-  assert.ok(near(result.assistantMsg.center, result.chatMain.center), `${label}: message column is centered (${result.assistantMsg.center} vs ${result.chatMain.center})`);
   assert.ok(near(result.card.center, result.chatMain.center), `${label}: composer card is centered (${result.card.center} vs ${result.chatMain.center})`);
   assert.ok(near(result.assistantMsg.left, result.column.left), `${label}: assistant sits on the column's left edge (${result.assistantMsg.left} vs ${result.column.left})`);
-  assert.ok(result.card.width < result.assistantMsg.width, `${label}: composer is narrower than the message column (${result.card.width} vs ${result.assistantMsg.width})`);
-  assert.ok(near(result.userMsg.right, result.assistantMsg.right), `${label}: user message hugs the column's right edge`);
+  const expectedAssistant = Math.min(result.column.width - 40, 860);
+  assert.ok(near(result.assistantMsg.width, expectedAssistant), `${label}: assistant bubble is ${expectedAssistant}px (${result.assistantMsg.width}px)`);
+  assert.ok(near(result.userMsg.right, result.column.left + result.column.width), `${label}: user message hugs the column's right edge`);
+  assert.ok(near(result.userBubble.right, result.userMsg.right), `${label}: user bubble ends on the column's right edge`);
+  assert.ok(result.userMsg.right - result.assistantMsg.right >= 39 && result.userMsg.right - result.assistantMsg.right <= 41, `${label}: assistant bubble stops 40px short of the user's right edge (${result.userMsg.right - result.assistantMsg.right}px)`);
   assert.ok(result.userBubble.left > result.assistantBubble.left, `${label}: user bubble is inset from the assistant's left edge`);
   assert.ok(result.userMsg.width <= 621, `${label}: user message is capped at 620px (${result.userMsg.width}px)`);
-  assert.ok(near(result.userBubble.right, result.assistantMsg.right), `${label}: user bubble ends on the column's right edge`);
   assert.ok(result.userBubble.width < result.assistantBubble.width, `${label}: bubbles differ in width by speaker`);
+  assert.ok(near(result.assistantBubble.right, result.assistantMsg.right), `${label}: assistant bubble fills its wrapper's right edge`);
 }
 
 async function main() {
@@ -236,13 +239,14 @@ async function main() {
   assert.ok(near(docked.artifactsTab.width, wide.artifactsToggle.width), `Artifacts tab and toggle are the same width (${docked.artifactsTab.width} vs ${wide.artifactsToggle.width})`);
   assert.ok(near(docked.browserTab.bottom, wide.browserToggle.bottom), `inactive tab and toggle end on the same line (${docked.browserTab.bottom} vs ${wide.browserToggle.bottom})`);
   assert.ok(docked.chatMain.width < 944, `dock narrows the chat pane (${docked.chatMain.width}px)`);
-  assert.ok(near(docked.assistantMsg.width, docked.column.width), `narrow pane keeps the 22px gutters (${docked.assistantMsg.width}px vs column ${docked.column.width}px)`);
-  assert.ok(docked.assistantMsg.width <= docked.chatMain.width - 44, `narrow pane column never exceeds the 22px gutters (${docked.assistantMsg.width}px)`);
+  assert.ok(near(docked.column.width, docked.chatMain.width - 44 - docked.scrollbar), `narrow pane keeps the 22px gutters (${docked.column.width}px, scrollbar ${docked.scrollbar}px)`);
+  assert.ok(near(docked.assistantMsg.width, Math.min(docked.column.width - 40, 860)), `narrow pane assistant bubble keeps the 40px inset (${docked.assistantMsg.width}px)`);
   assert.ok(near(docked.assistantMsg.left, docked.chatMain.left + 22), 'narrow pane column starts at the gutter');
   assert.ok(near(docked.card.width, docked.chatMain.width - 28), `narrow pane composer keeps the 14px gutters (${docked.card.width}px)`);
   assert.ok(near(docked.card.left, docked.chatMain.left + 14), 'narrow pane composer starts at the gutter');
-  assert.ok(docked.userMsg.width <= docked.assistantMsg.width * 0.72 + 1, `narrow pane user bubble stays within 72% (${docked.userMsg.width}px)`);
-  assert.ok(near(docked.userBubble.right, docked.assistantMsg.right), 'narrow pane user bubble still right-aligns');
+  assert.ok(docked.userMsg.width <= docked.column.width * 0.72 + 1, `narrow pane user bubble stays within 72% (${docked.userMsg.width}px)`);
+  assert.ok(near(docked.userBubble.right, docked.column.left + docked.column.width), 'narrow pane user bubble still hugs the column right edge');
+  assert.ok(docked.assistantMsg.right < docked.userMsg.right, 'narrow pane assistant bubble still stops short of the user edge');
 
   await js(`document.getElementById('dock').hidden = true;`);
   await resize(1200, 600);
@@ -255,11 +259,12 @@ async function main() {
   await resize(1000, 600);
   const narrow = await js(measure);
   assert.ok(narrow.chatMain.width < 944, `narrow window chat pane (${narrow.chatMain.width}px)`);
-  assert.ok(near(narrow.assistantMsg.width, narrow.column.width), `narrow window falls back to the transcript gutters (${narrow.assistantMsg.width}px vs column ${narrow.column.width}px)`);
-  assert.ok(narrow.assistantMsg.width <= narrow.chatMain.width - 44, `narrow window column never exceeds the 22px gutters (${narrow.assistantMsg.width}px)`);
+  assert.ok(near(narrow.column.width, narrow.chatMain.width - 44 - narrow.scrollbar), `narrow window falls back to the transcript gutters (${narrow.column.width}px, scrollbar ${narrow.scrollbar}px)`);
+  assert.ok(near(narrow.assistantMsg.width, Math.min(narrow.column.width - 40, 860)), `narrow window assistant bubble keeps the 40px inset (${narrow.assistantMsg.width}px)`);
   assert.ok(near(narrow.assistantMsg.left, narrow.chatMain.left + 22), 'narrow window column starts at the gutter');
   assert.ok(near(narrow.card.width, narrow.chatMain.width - 28), `narrow window composer falls back to its gutters (${narrow.card.width}px)`);
-  assert.ok(narrow.userMsg.width <= narrow.assistantMsg.width * 0.72 + 1, `narrow window user bubble stays within 72% (${narrow.userMsg.width}px)`);
+  assert.ok(narrow.userMsg.width <= narrow.column.width * 0.72 + 1, `narrow window user bubble stays within 72% (${narrow.userMsg.width}px)`);
+  assert.ok(narrow.assistantMsg.right < narrow.userMsg.right, 'narrow window assistant bubble still stops short of the user edge');
 
   await resize(1260, 600);
   await js(`(() => {
@@ -274,7 +279,9 @@ async function main() {
   await sleep(120);
   const scrolled = await js(measure);
   assert.ok(scrolled.scrollbar > 0, `long transcript shows a scrollbar (${scrolled.scrollbar}px)`);
-  assert.ok(scrolled.assistantMsg.width >= 880 && scrolled.assistantMsg.width <= 900, `scrollbar only trims the column (${scrolled.assistantMsg.width}px, chatMain ${scrolled.chatMain.width}, viewport ${scrolled.viewportWidth}, column ${scrolled.column.width})`);
+  assert.ok(scrolled.column.width >= 870 && scrolled.column.width <= 900, `scrollbar only trims the column (${scrolled.column.width}px, chatMain ${scrolled.chatMain.width}, viewport ${scrolled.viewportWidth})`);
+  assert.ok(near(scrolled.assistantMsg.width, Math.min(scrolled.column.width - 40, 860)), `assistant bubble follows the trimmed column (${scrolled.assistantMsg.width}px)`);
+  assert.ok(scrolled.userMsg.right - scrolled.assistantMsg.right >= 39, `assistant bubble still stops short of the user edge while scrolled (${scrolled.userMsg.right - scrolled.assistantMsg.right}px)`);
   assert.ok(near(scrolled.column.center, scrolled.chatMain.center, 6), `scrolled column stays centered (${scrolled.column.center} vs ${scrolled.chatMain.center})`);
   assert.ok(near(scrolled.card.width, 760), 'composer card stays 760px while the transcript scrolls');
 

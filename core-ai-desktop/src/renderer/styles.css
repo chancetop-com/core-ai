@@ -35,6 +35,7 @@
   --chat-column-width: 900px;
   --chat-column-gutter: 22px;
   --chat-user-max-width: 620px;
+  --chat-assistant-max-width: 860px;
   --composer-column-width: 760px;
   --panel-column-width: 820px;
   --panel-gutter: 22px;
@@ -843,7 +844,9 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .msg.user { margin-left: auto; max-width: min(72%, var(--chat-user-max-width)); text-align: right; }
 /* the wrapper's text-align only right-hugs the bubble / label; the message text itself reads left */
 .msg.user .bubble { display: inline-block; max-width: 100%; background: #e4e7eb; color: #171a1f; border: 1px solid transparent; border-radius: 14px 4px 14px 14px; text-align: left; }
-.msg.assistant { margin-right: auto; }
+/* The assistant bubble stops just short of the column's right edge — the side the user's bubble
+   hugs — so the two speakers never share an edge while the reply still reads at full width. */
+.msg.assistant { margin-right: auto; max-width: min(calc(100% - 40px), var(--chat-assistant-max-width)); }
 
 /* Copy action under each message; the label stays quiet until hovered, then confirms with a check. */
 .msg-actions { display: flex; align-items: center; gap: 8px; margin: 2px 0 0 2px; }
