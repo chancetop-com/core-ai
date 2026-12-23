@@ -278,6 +278,10 @@ class HeadlessAgentHarnessIntegrationTest {
         web.cancel(queued.runId);
         waiter.get(1, TimeUnit.SECONDS);
         assertEquals("CANCELLED", web.get(queued.runId).status.name());
+        // cancel() completes the signal: the waiting worker gives the queue slot back on its next poll, not synchronously
+        long released = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (runner.queuedRunCount() > 0 && System.nanoTime() < released) Thread.sleep(1);
+        assertEquals(0, runner.queuedRunCount());
         llm.release.countDown();
         var terminal = web.call("agent", request("first"));
         assertEquals(timedOut.runId, terminal.runId);
