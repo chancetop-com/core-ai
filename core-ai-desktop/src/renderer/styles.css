@@ -34,6 +34,11 @@
   --composer-bottom-gap: 12px;
   --chat-column-width: 900px;
   --chat-column-gutter: 22px;
+  --chat-user-max-width: 620px;
+  --composer-column-width: 760px;
+  --panel-column-width: 820px;
+  --panel-gutter: 22px;
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
 * { box-sizing: border-box; }
@@ -828,14 +833,16 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
    padding shrinks back to the gutter once the right dock narrows the chat pane. */
 .transcript { flex: 1; overflow-y: auto; padding: 18px max(var(--chat-column-gutter), calc((100% - var(--chat-column-width)) / 2)); }
 
-.msg { margin-bottom: 14px; max-width: var(--chat-column-width); }
-.msg .role { color: var(--faint); font-size: 12px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.6px; }
+.msg { margin-bottom: 16px; max-width: var(--chat-column-width); }
+.msg .role { color: var(--faint); font-size: 12px; margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.6px; }
 /* The label stays a quiet annotation: time is normal case, tabular so bubbles do not jitter. */
 .msg .role .msg-time { margin-left: 8px; font-size: 11px; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; opacity: 0.85; }
-.bubble { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; white-space: pre-wrap; word-break: break-word; }
-.msg.user { margin-left: auto; text-align: right; }
+/* Chat bubbles: the assistant sits on the left with its tail at the top-left corner, the user's
+   bubble hugs the right edge with the tail at the top-right — the speaker is readable at a glance. */
+.bubble { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px 14px 14px 14px; padding: 10px 14px; white-space: pre-wrap; word-break: break-word; }
+.msg.user { margin-left: auto; max-width: min(72%, var(--chat-user-max-width)); text-align: right; }
 /* the wrapper's text-align only right-hugs the bubble / label; the message text itself reads left */
-.msg.user .bubble { display: inline-block; max-width: 100%; background: #e4e7eb; color: #171a1f; border: 1px solid transparent; text-align: left; }
+.msg.user .bubble { display: inline-block; max-width: 100%; background: #e4e7eb; color: #171a1f; border: 1px solid transparent; border-radius: 14px 4px 14px 14px; text-align: left; }
 .msg.assistant { margin-right: auto; }
 
 /* Copy action under each message; the label stays quiet until hovered, then confirms with a check. */
@@ -1381,16 +1388,19 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* ---------- composer ---------- */
 
-/* The composer floats over the chat background: no bar behind it, only the card itself. */
-.composer { padding: 10px max(14px, calc((100% - var(--chat-column-width)) / 2)) var(--composer-bottom-gap); transition: padding 180ms ease; }
+/* The composer floats over the chat background: no bar behind it, only a card narrower than the
+   message column, so the conversation and the input read as two distinct layers. */
+.composer { padding: 10px max(14px, calc((100% - var(--composer-column-width)) / 2)) var(--composer-bottom-gap); transition: padding 180ms ease; }
 
 .composer-card {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 16px;
   background: var(--bg-input);
+  box-shadow: var(--shadow-float);
   overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .composer-card:focus-within { border-color: var(--accent); }
@@ -1622,7 +1632,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* While focus is outside the composer, it is one flat single-line bar so the transcript owns the
    height; clicking the bar (or focusing anything inside it) restores the full editing surface. */
-.composer.is-collapsed { padding: 6px max(14px, calc((100% - var(--chat-column-width)) / 2)) var(--composer-bottom-gap); }
+.composer.is-collapsed { padding: 6px max(14px, calc((100% - var(--composer-column-width)) / 2)) var(--composer-bottom-gap); }
 .composer.is-collapsed .composer-card { cursor: text; }
 .composer.is-collapsed .composer-card:hover { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
 .composer.is-collapsed .composer-input-row { align-items: center; padding: 4px 10px; }
@@ -1707,7 +1717,8 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* ---------- panels ---------- */
 
-.panel { flex: 1; overflow-y: auto; padding: 18px 22px; }
+/* Engine-backed pages read as one centered column like the chat, not a left-packed sheet. */
+.panel { flex: 1; overflow-y: auto; padding: 20px max(var(--panel-gutter), calc((100% - var(--panel-column-width)) / 2)); }
 .panel h2 { margin: 0 0 4px; font-size: 16px; }
 .panel .hint { color: var(--faint); font-size: 12.5px; margin-bottom: 14px; }
 
@@ -1868,6 +1879,7 @@ select.rich-card-input[multiple] { padding: 3px; }
     --green: #1a8f5c;
     --amber: #a9690a;
     --red: #cf3f3f;
+    --shadow-float: 0 8px 22px rgba(15, 23, 42, 0.10);
   }
 
   .brand-logo-dark { display: none; }
