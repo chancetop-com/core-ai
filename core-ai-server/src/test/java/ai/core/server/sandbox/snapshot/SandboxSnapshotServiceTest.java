@@ -18,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -132,13 +133,16 @@ class SandboxSnapshotServiceTest {
             long next = invocation.getArgument(2);
             return storedEpoch.compareAndSet(expected, next);
         });
-        var first = CompletableFuture.supplyAsync(() -> service.beginEpoch("s1"));
-        var second = CompletableFuture.supplyAsync(() -> service.beginEpoch("s1"));
-        var firstEpoch = first.get(5, TimeUnit.SECONDS);
-        var secondEpoch = second.get(5, TimeUnit.SECONDS);
+        // the two calls must rendezvous on the latch: the shared ForkJoinPool can run them one after the other
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = CompletableFuture.supplyAsync(() -> service.beginEpoch("s1"), pool);
+            var second = CompletableFuture.supplyAsync(() -> service.beginEpoch("s1"), pool);
+            var firstEpoch = first.get(5, TimeUnit.SECONDS);
+            var secondEpoch = second.get(5, TimeUnit.SECONDS);
 
-        assertNotEquals(firstEpoch, secondEpoch);
-        assertEquals(Set.of(5L, 6L), Set.of(firstEpoch, secondEpoch));
+            assertNotEquals(firstEpoch, secondEpoch);
+            assertEquals(Set.of(5L, 6L), Set.of(firstEpoch, secondEpoch));
+        }
     }
 
     @Test
