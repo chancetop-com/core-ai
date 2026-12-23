@@ -32,6 +32,8 @@
   --red: #f27d7d;
   --mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
   --composer-bottom-gap: 12px;
+  --chat-column-width: 900px;
+  --chat-column-gutter: 22px;
 }
 
 * { box-sizing: border-box; }
@@ -819,9 +821,11 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .tool-artifact-thumb img { max-width: 200px; max-height: 140px; border-radius: 4px; display: block; }
 .tool-artifact-icon { font-size: 16px; }
 
-.transcript { flex: 1; overflow-y: auto; padding: 18px 22px; }
+/* The conversation is one bounded reading column centered in whatever width the chat owns; the
+   padding shrinks back to the gutter once the right dock narrows the chat pane. */
+.transcript { flex: 1; overflow-y: auto; padding: 18px max(var(--chat-column-gutter), calc((100% - var(--chat-column-width)) / 2)); }
 
-.msg { margin-bottom: 14px; max-width: 900px; }
+.msg { margin-bottom: 14px; max-width: var(--chat-column-width); }
 .msg .role { color: var(--faint); font-size: 12px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.6px; }
 /* The label stays a quiet annotation: time is normal case, tabular so bubbles do not jitter. */
 .msg .role .msg-time { margin-left: 8px; font-size: 11px; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; opacity: 0.85; }
@@ -1229,7 +1233,7 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 }
 
 /* Injected task notifications: a compact one-line note in the message column; click to expand the payload. */
-.task-note { max-width: 900px; margin: 4px 0; }
+.task-note { max-width: var(--chat-column-width); margin: 4px 0; }
 .task-note-head {
   display: flex;
   align-items: baseline;
@@ -1255,7 +1259,7 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .task-note-body pre { margin: 0; font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow-y: auto; }
 
 /* Plan card: same column, surface and radius as the assistant messages it sits between. */
-.plan-block { max-width: 900px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-panel); padding: 9px 12px 10px; margin: 0 0 14px; color: var(--muted); }
+.plan-block { max-width: var(--chat-column-width); border: 1px solid var(--border); border-radius: 9px; background: var(--bg-panel); padding: 9px 12px 10px; margin: 0 0 14px; color: var(--muted); }
 .plan-block .plan-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
 .plan-block .plan-title { color: var(--faint); font-size: 11px; letter-spacing: 0.6px; text-transform: uppercase; }
 .plan-block .plan-count { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -1272,7 +1276,7 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 /* ---------- rich cards (the platform card companion field of a custom event) ---------- */
 
 .rich-card {
-  max-width: 900px;
+  max-width: var(--chat-column-width);
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--bg-panel);
@@ -1360,7 +1364,8 @@ select.rich-card-input[multiple] { padding: 3px; }
 /* ---------- approval bar ---------- */
 
 .approval-bar {
-  margin: 0 18px 8px;
+  width: min(var(--chat-column-width), calc(100% - 36px));
+  margin: 0 auto 8px;
   border: 1px solid var(--amber);
   border-radius: 9px;
   background: #241d10;
@@ -1373,7 +1378,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* ---------- composer ---------- */
 
-.composer { padding: 10px 14px var(--composer-bottom-gap); background: var(--bg-panel); border-top: 1px solid var(--border); transition: padding 180ms ease; }
+.composer { padding: 10px max(14px, calc((100% - var(--chat-column-width)) / 2)) var(--composer-bottom-gap); background: var(--bg-panel); border-top: 1px solid var(--border); transition: padding 180ms ease; }
 
 .composer-card {
   display: flex;
@@ -1613,7 +1618,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 /* While focus is outside the composer, it is one flat single-line bar so the transcript owns the
    height; clicking the bar (or focusing anything inside it) restores the full editing surface. */
-.composer.is-collapsed { padding: 6px 14px var(--composer-bottom-gap); }
+.composer.is-collapsed { padding: 6px max(14px, calc((100% - var(--chat-column-width)) / 2)) var(--composer-bottom-gap); }
 .composer.is-collapsed .composer-card { cursor: text; }
 .composer.is-collapsed .composer-card:hover { border-color: color-mix(in srgb, var(--accent) 65%, var(--border-strong)); }
 .composer.is-collapsed .composer-input-row { align-items: center; padding: 4px 10px; }
@@ -2028,7 +2033,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 .turn-tail-action { margin: 0; }
 
 /* --- workspace trust (design-desktop-plugin-system §7.1, §8.3) -------------------------------- */
-.workspace-trust-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 16px 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--yellow, #e0b252) 45%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--yellow, #e0b252) 10%, var(--bg-panel)); }
+.workspace-trust-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: min(var(--chat-column-width), calc(100% - 32px)); margin: 0 auto 8px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--yellow, #e0b252) 45%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--yellow, #e0b252) 10%, var(--bg-panel)); }
 .workspace-trust-banner[hidden] { display: none; }
 .workspace-trust-text { min-width: 0; }
 .workspace-trust-title { font-size: 13px; color: var(--text); margin-bottom: 2px; }
