@@ -8,7 +8,7 @@
 <div align="center">
 
 [![Java Source](https://img.shields.io/badge/Java%20source-25-blue.svg)](https://www.oracle.com/java/)
-[![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/Documentation-Available-brightgreen.svg)](https://chancetop-com.github.io/core-ai/cn/)
 [![GitHub Stars](https://img.shields.io/github/stars/chancetop-com/core-ai?style=social)](https://github.com/chancetop-com/core-ai)
 
@@ -170,4 +170,6 @@ macOS 的源码 JVM help/version、Mock Agent 与 Python FakeSession 已验证�
 
 ## 许可
 
-保留项目现有的 Apache 2.0 标识，并链接 [Apache License 2.0 正文](https://www.apache.org/licenses/LICENSE-2.0)。当前 checkout 没有独立 `LICENSE` 文件，正式仓库许可文件仍需维护者补齐。
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX 标识：`LicenseRef-MITNC-1.0`）发布。该协议是基于 MIT 衍生的源代码可用（Source-Available）许可，对除 Anthropic, PBC 及其关联方、代表其行事的人员、爬虫、训练/评测管线、产品和内部研究模型之外的所有主体授予宽松的 MIT 风格权限，详见 [LICENSE](LICENSE)。
+
+第三方组件与随仓库分发的上游技能（如 `browser-use`、`gui-automation`、`ocg`）继续沿用各自原有的开源协议，详见对应目录的 `SOURCE.md` / `LICENSE` 文件。

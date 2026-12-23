@@ -8,6 +8,7 @@ name = "core-ai-session"
 # reports 0.0.0 and only loses the version in the X-Core-AI-Client header.
 version = "0.0.0"
 description = "Call a core-ai session's agent-configured capabilities — from inside a sandbox, or locally through core-ai-cli"
+license = {text = "LicenseRef-MITNC-1.0"}
 requires-python = ">=3.11"
 dependencies = ["httpx>=0.27"]
 

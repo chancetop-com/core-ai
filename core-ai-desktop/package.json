@@ -4,6 +4,7 @@
   "private": true,
   "description": "core-ai desktop client: local agent sessions in a lightweight GUI",
   "author": "Chancetop",
+  "license": "SEE LICENSE IN ../LICENSE",
   "main": "dist/main.js",
   "coreAi": {
     "pinnedEngine": "2.0.111"

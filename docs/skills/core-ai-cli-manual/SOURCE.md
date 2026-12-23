@@ -8,4 +8,4 @@ skills site or pull it from a core-ai-server skill hub.
 
 ## License
 
-Apache License 2.0 — see the repository README and <https://www.apache.org/licenses/LICENSE-2.0>.
+MIT + NO CLAUDE License (MITNC-1.0, `LicenseRef-MITNC-1.0`) — see the repository [LICENSE](https://github.com/chancetop-com/core-ai/blob/master/LICENSE).

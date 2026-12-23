@@ -40,6 +40,14 @@ subprojects {
             publications {
                 create<MavenPublication>("maven") {
                     from(components["java"])
+                    pom {
+                        licenses {
+                            license {
+                                name.set("MIT + NO CLAUDE License (MITNC-1.0)")
+                                url.set("https://github.com/chancetop-com/core-ai/blob/master/LICENSE")
+                            }
+                        }
+                    }
                 }
             }
 

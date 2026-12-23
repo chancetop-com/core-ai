@@ -8,7 +8,7 @@
 <div align="center">
 
 [![Java Source](https://img.shields.io/badge/Java%20source-25-blue.svg)](https://www.oracle.com/java/)
-[![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](https://www.apache.org/licenses/LICENSE-2.0)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 [![Documentation](https://img.shields.io/badge/Documentation-Available-brightgreen.svg)](https://chancetop-com.github.io/core-ai/en/)
 [![GitHub Stars](https://img.shields.io/github/stars/chancetop-com/core-ai?style=social)](https://github.com/chancetop-com/core-ai)
 
@@ -170,4 +170,6 @@ Submit versions, reproduction steps and sanitized errors through [Issues](https:
 
 ## License
 
-The existing project badge identifies Apache 2.0 and links to the [Apache License 2.0 text](https://www.apache.org/licenses/LICENSE-2.0). This checkout has no standalone `LICENSE` file; maintainers still need to add the repository's license file.
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (`LicenseRef-MITNC-1.0`), a source-available license derived from MIT that grants MIT-style permissions to everyone except Anthropic, PBC and its affiliates, personnel acting on its behalf, crawlers, training/evaluation pipelines, products, and internal research models. See [LICENSE](LICENSE) for the full text.
+
+Third-party components and bundled upstream skills (such as `browser-use`, `gui-automation`, and `ocg`) retain their respective original licenses as documented in their `SOURCE.md` / `LICENSE` files.

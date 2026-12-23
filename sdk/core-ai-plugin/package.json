@@ -2,6 +2,7 @@
   "name": "core-ai-plugin",
   "version": "0.0.0",
   "description": "Types, JSON schema and a local validator for core-ai desktop plugins",
+  "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "main": "index.js",
   "types": "index.d.ts",
