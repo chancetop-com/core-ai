@@ -278,8 +278,10 @@
   }
 
   .chat-markdown img {
-    max-width: 100%;
+    width: auto;
     height: auto;
+    max-width: min(100%, 360px);
+    max-height: min(240px, 32dvh);
     border-radius: 0.5rem;
   }
 

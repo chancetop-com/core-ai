@@ -508,8 +508,8 @@ function CardBlockView({ block, disabled, onAction }: {
       const url = str(block.url);
       if (!url) return null;
       return (
-        <div className="flex flex-col gap-1">
-          <AuthedImage src={url} alt={str(block.alt) ?? 'card image'} className="max-w-full rounded-lg border" />
+        <div className="flex flex-col items-start gap-1">
+          <AuthedImage src={url} alt={str(block.alt) ?? 'card image'} wrapperClassName="relative inline-block max-w-full align-top group/image" />
           {str(block.title) && <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>{str(block.title)}</div>}
         </div>
       );

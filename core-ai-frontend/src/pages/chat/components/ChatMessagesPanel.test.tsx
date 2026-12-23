@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import ChatMessagesPanel, { ChatMessageRow } from './ChatMessagesPanel';
 import type { ChatMessage } from '../types';
@@ -235,5 +235,66 @@ describe('ChatMessagesPanel', () => {
     expect(wrapper?.querySelector('p')?.textContent).toBe('参考代码：');
     expect(wrapper?.querySelector('pre > button')).not.toBeNull();
     expect(screen.getByText('ts snippet')).toBeTruthy();
+  });
+
+  it('renders markdown images in agent and user messages as compact previews without expanding auth/edit to user markdown', () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const { container } = render(
+      <ChatMessagesPanel
+        messages={[
+          {
+            role: 'user',
+            segments: [{ type: 'text', content: '看下这张图：\n\n![用户截图](https://evil.example/api/files/secret/content)' }],
+          },
+          {
+            role: 'agent',
+            segments: [{ type: 'text', content: '分析结果如下：\n\n[![趋势图](https://example.test/chart.png)](https://example.test/report)\n\n文字说明在图片下方。' }],
+          },
+        ]}
+        status="idle"
+        isThinking={false}
+        planTodos={null}
+        sessionArtifacts={[]}
+        agentVariableEntries={[]}
+        variableValues={{}}
+        variablesExpanded={false}
+        variablesPanelRef={createRef<HTMLDivElement>()}
+        messagesContainerRef={createRef<HTMLDivElement>()}
+        bottomRef={createRef<HTMLDivElement>()}
+        showJumpToBottom={false}
+        visibleMessageLimit={40}
+        onMessagesScroll={vi.fn()}
+        onToggleVariables={vi.fn()}
+        onVariableChange={vi.fn()}
+        onShowEarlierMessages={vi.fn()}
+        onScrollToBottom={vi.fn()}
+        onOpenArtifact={vi.fn()}
+        terminalEnabled={false}
+        onOpenSandboxTerminal={vi.fn()}
+        onApproval={vi.fn()}
+        onQuickReply={vi.fn()}
+      />,
+    );
+
+    const agentImg = screen.getByAltText('趋势图');
+    const userImg = screen.getByAltText('用户截图');
+    expect(agentImg.className).toContain('max-w-[min(100%,360px)]');
+    expect(agentImg.className).toContain('max-h-[min(240px,32dvh)]');
+    expect(userImg.className).toContain('max-w-[min(100%,360px)]');
+    expect(userImg.className).toContain('max-h-[min(240px,32dvh)]');
+
+    // User markdown images stay on the unauthenticated preview path (no Bearer fetch, no region edit).
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(screen.getAllByTitle('圈选编辑')).toHaveLength(1);
+
+    // Linked markdown images keep the preview button outside the anchor (no nested interactive elements).
+    expect(container.querySelector('a button')).toBeNull();
+    const externalLink = screen.getByRole('link', { name: /Open link/ });
+    expect(externalLink.getAttribute('href')).toBe('https://example.test/report');
+
+    fireEvent.click(agentImg);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getAllByAltText('趋势图')).toHaveLength(2);
   });
 });

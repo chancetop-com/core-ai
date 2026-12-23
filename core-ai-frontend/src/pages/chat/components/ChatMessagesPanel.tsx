@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import type { PluggableList } from 'unified';
-import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
+import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
 import type { SessionArtifact } from '../../../api/session';
 import type { CardSegment, ChatMessage, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
 import { formatMessageTime, formatMessageTimeFull, getMessageText } from '../utils';
@@ -16,6 +16,7 @@ import KnowledgeProposalCard from './KnowledgeProposalCard';
 import type { ArtifactSpec } from './artifactTypes';
 import ArtifactCard from './ArtifactCard';
 import AuthedImage from './AuthedImage';
+import ChatImagePreview from './ChatImagePreview';
 import CopyButton from './CopyButton';
 import { QuickReplyButtons, RichCardView } from './CustomEventBlocks';
 import PlanUpdateBlock from './PlanUpdateBlock';
@@ -88,8 +89,50 @@ function getMessageArtifacts(msg: ChatMessage, all: { file_id: string; file_name
   return all.filter(a => fileIds.has(a.file_id));
 }
 
+interface HastNodeLike {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNodeLike[];
+}
+
+function linkedImageSrc(node?: HastNodeLike): string | null | false {
+  if (!node?.children?.length) return false;
+  const significant = node.children.filter(c => !(c.type === 'text' && !c.value?.trim()));
+  if (significant.length !== 1) return false;
+  const child = significant[0];
+  if (child.type !== 'element' || child.tagName !== 'img') return false;
+  return typeof child.properties?.src === 'string' ? child.properties.src : null;
+}
+
 const AGENT_REHYPE_PLUGINS: PluggableList = [rehypeRaw, [rehypeSanitize, chatSanitizeSchema]];
 const REMARK_PLUGINS: PluggableList = [remarkGfm];
+const USER_MARKDOWN_COMPONENTS: MarkdownComponents = {
+  a({ href, children, node, ...props }: { href?: string; children?: ReactNode; node?: HastNodeLike } & HTMLAttributes<HTMLAnchorElement>) {
+    const imgSrc = linkedImageSrc(node);
+    if (imgSrc !== false) {
+      const showExternalLink = !!href && href !== imgSrc;
+      return (
+        <span className="inline-flex flex-col items-start gap-1 max-w-full align-top">
+          {children}
+          {showExternalLink && (
+            <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs" {...props}>
+              <ExternalLink size={11} /> Open link
+            </a>
+          )}
+        </span>
+      );
+    }
+    return <a href={href} {...props}>{children}</a>;
+  },
+  img({ src, alt }: { src?: string; alt?: string }) {
+    if (src) {
+      return <ChatImagePreview src={src} alt={alt} />;
+    }
+    return <img src={src} alt={alt} />;
+  },
+};
 const OFFSCREEN_MESSAGE_STYLE: CSSProperties = {
   contentVisibility: 'auto',
   containIntrinsicSize: '1px 160px',
@@ -272,7 +315,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
                   att.type === 'IMAGE' ? (
                     <div key={idx} className="block rounded-lg overflow-hidden border"
                       style={{ borderColor: 'var(--color-border)', maxWidth: '160px' }}>
-                      <AuthedImage src={att.url} alt={att.file_name || `attachment-${idx}`} readOnly={readOnly} className="w-full h-24 object-cover cursor-zoom-in" />
+                      <AuthedImage src={att.url} alt={att.file_name || `attachment-${idx}`} readOnly={readOnly} variant="thumbnail" />
                     </div>
                   ) : readOnly ? (
                     <span key={idx} className="inline-flex items-center gap-1.5 text-xs">
@@ -307,7 +350,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
                   <ReactMarkdown
                     remarkPlugins={REMARK_PLUGINS}
                     rehypePlugins={!readOnly && msg.role === 'agent' && !isStreamingLast ? AGENT_REHYPE_PLUGINS : undefined}
-                    components={msg.role === 'agent' || readOnly ? agentMarkdownComponents : undefined}>
+                    components={msg.role === 'agent' || readOnly ? agentMarkdownComponents : USER_MARKDOWN_COMPONENTS}>
                     {msg.role === 'agent'
                       ? linkifyKnowledgeCitations(generatedVideo ? generatedVideo.content : textSeg.content)
                       : (generatedVideo ? generatedVideo.content : textSeg.content)}
@@ -520,7 +563,7 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
       }
       return <code className={className} {...props}>{children}</code>;
     },
-    a({ href, children, ...props }: { href?: string; children?: ReactNode } & HTMLAttributes<HTMLAnchorElement>) {
+    a({ href, children, node, ...props }: { href?: string; children?: ReactNode; node?: HastNodeLike } & HTMLAttributes<HTMLAnchorElement>) {
       const linkHref = href || '';
       const citation = onOpenKnowledgeCitation ? parseKnowledgeCitationHref(linkHref) : null;
       if (citation && onOpenKnowledgeCitation) {
@@ -539,6 +582,20 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
             <BookOpen size={11} />
             {children}
           </button>
+        );
+      }
+      const imgSrc = linkedImageSrc(node);
+      if (imgSrc !== false) {
+        const showExternalLink = !!linkHref && linkHref !== imgSrc;
+        return (
+          <span className="inline-flex flex-col items-start gap-1 max-w-full align-top">
+            {children}
+            {showExternalLink && (
+              <a href={linkHref} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs" {...props}>
+                <ExternalLink size={11} /> Open link
+              </a>
+            )}
+          </span>
         );
       }
       return (

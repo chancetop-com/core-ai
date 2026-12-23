@@ -152,4 +152,23 @@ describe('RichCardView form block', () => {
     expect(screen.getByText('Enter a valid email')).toBeTruthy();
     expect(screen.getByText('Must be at most 5')).toBeTruthy();
   });
+
+  it('renders image blocks as compact click-to-enlarge previews', () => {
+    const imageCard: RichCard = {
+      schema_version: 1,
+      blocks: [
+        { type: 'image', url: 'https://example.test/preview.png', alt: 'Card chart', title: 'Figure 1' },
+      ],
+    };
+    render(<RichCardView card={imageCard} disabled={false} onAction={vi.fn()} />);
+
+    const img = screen.getByAltText('Card chart');
+    expect(img.className).toContain('max-w-[min(100%,360px)]');
+    expect(img.className).toContain('max-h-[min(240px,32dvh)]');
+    expect(img.className).toContain('cursor-zoom-in');
+    expect(screen.getByText('Figure 1')).toBeTruthy();
+
+    fireEvent.click(img);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
 });

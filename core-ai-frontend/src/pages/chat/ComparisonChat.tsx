@@ -590,7 +590,7 @@ export default function ComparisonChat({ context, agentName, onExit }: Compariso
   const markdownComponents = useMemo(() => ({
     img({ src, alt }: { src?: string; alt?: string }) {
       const isAbsolute = !!src && (/^(https?:|data:|blob:|\/api\/)/.test(src) || src.startsWith('/'));
-      if (isAbsolute) return <AuthedImage src={src!} alt={alt} />;
+      if (isAbsolute) return <AuthedImage src={src!} alt={alt} variant="compact" />;
       return <span className="my-2 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs" style={{ borderColor: 'var(--color-warning)', color: 'var(--color-text-secondary)' }}>image not available</span>;
     },
   }), []);
