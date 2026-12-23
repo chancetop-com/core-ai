@@ -30,6 +30,7 @@ import {
   type OcgTargetView,
 } from './notifications';
 import { createRichCard, parseRichCard } from './richCard';
+import { appendFollowing } from './scrollFollow';
 import { artifactRenderers, composerActions, dockTabs, isPluginDockKey, normalizePlugins, pluginCapabilityLabel, pluginNeedsConsent, pluginSummary, settingsSections, slotActions, type PluginSlotAction } from './pluginView';
 import type { PluginOperationResult, PluginView } from '../shared/pluginManifest';
 import type { WorkspaceTrustState } from '../shared/workspaceTrust';
@@ -1218,7 +1219,9 @@ function ensureReasoningPanel(current: StreamingState): HTMLElement {
 function beginReasoningBlock(current: StreamingState): ReasoningBlock {
   const scroller = ensureReasoningPanel(current);
   const view = reasoningBlockView(current.reasoningBlocks.length + 1);
-  scroller.append(view.section);
+  // The header and divider of a new section are taller than the follow threshold on their own, so
+  // following is judged before the section lands — otherwise #2, #3, … would never scroll into view.
+  appendFollowing(scroller, () => scroller.append(view.section));
   const block: ReasoningBlock = { text: '', rendered: '', renderQueued: false, renderTimer: null, body: view.body, scroller, head: view.head };
   current.reasoningBlocks.push(block);
   return block;
@@ -1246,12 +1249,10 @@ function flushReasoningRender(block: ReasoningBlock): void {
   }
   block.renderQueued = false;
   if (block.rendered.length >= block.text.length) return;
-  // Follow the newest line only while the reader is at the bottom; scrolling up to re-read an
-  // earlier part of a long thought must not be yanked back on every chunk.
-  const follow = block.scroller.scrollHeight - block.scroller.scrollTop - block.scroller.clientHeight < 24;
-  block.body.append(document.createTextNode(block.text.slice(block.rendered.length)));
-  block.rendered = block.text;
-  if (follow) block.scroller.scrollTop = block.scroller.scrollHeight;
+  appendFollowing(block.scroller, () => {
+    block.body.append(document.createTextNode(block.text.slice(block.rendered.length)));
+    block.rendered = block.text;
+  });
 }
 
 /**
@@ -6158,13 +6159,6 @@ function ensureToolPanel(current: StreamingState): HTMLElement {
   return current.toolsPanel;
 }
 
-/** Follow the newest row only while the reader is already at the bottom of the panel. */
-function followPanelScroll(panel: HTMLElement | null): void {
-  if (!panel) return;
-  if (panel.scrollHeight - panel.scrollTop - panel.clientHeight >= 24) return;
-  panel.scrollTop = panel.scrollHeight;
-}
-
 /** "Tool use (n · k nested) · 12m" — roots are the time axis; nested calls ride inside their parent's duration. */
 function updateToolsLabel(view: SessionView): void {
   const current = view.streaming;
@@ -6205,8 +6199,14 @@ function appendToolStart(view: SessionView, event: any): void {
   tool.childrenNode = entry.childrenNode;
   tool.setChildCount = entry.setChildCount;
   if (parent?.childrenNode) {
-    parent.childrenNode.hidden = false;
-    parent.childrenNode.append(entry.node);
+    const childrenNode = parent.childrenNode;
+    const panel = parent.node?.closest('.assist-panel-body') as HTMLElement | null;
+    const append = (): void => {
+      childrenNode.hidden = false;
+      childrenNode.append(entry.node);
+    };
+    if (panel) appendFollowing(panel, append);
+    else append();
     parent.childCount = (parent.childCount ?? 0) + 1;
     parent.setChildCount?.(parent.childCount);
     tool.node.classList.add('tool-entry-child');
@@ -6215,11 +6215,11 @@ function appendToolStart(view: SessionView, event: any): void {
     if (parent.node?.closest('.assist-panel-body') === current.toolsPanel) current.tools.push(tool);
   } else {
     if (parentCallId) tool.node.classList.add('tool-entry-orphan');
-    ensureToolPanel(current).append(entry.node);
+    const panel = ensureToolPanel(current);
+    appendFollowing(panel, () => panel.append(entry.node));
     current.tools.push(tool);
   }
   refreshToolsBusy(entry.node);
-  followPanelScroll(entry.node.closest('.assist-panel-body') as HTMLElement | null);
   updateToolsLabel(view);
   const useKind = toolUseKind(tool.name, event.toolType);
   if (useKind) recordToolUse(current, useKind, toolUseLabel(useKind, tool.name, event.arguments));
@@ -6615,10 +6615,16 @@ function updateToolResult(view: SessionView, event: any): void {
   }
   refreshToolsBusy(tool.node);
   if (tool.resultNode && event.result) {
-    tool.resultNode.textContent = prettyJson(event.result);
-    tool.resultNode.style.display = 'block';
+    const resultNode = tool.resultNode;
+    const result = event.result;
+    const append = (): void => {
+      resultNode.textContent = prettyJson(result);
+      resultNode.style.display = 'block';
+    };
+    const panel = tool.node?.closest('.assist-panel-body') as HTMLElement | null;
+    if (panel) appendFollowing(panel, append);
+    else append();
   }
-  followPanelScroll(tool.node?.closest('.assist-panel-body') as HTMLElement | null);
   updateToolsLabel(view);
   const artifact = view.backend === 'local' ? artifactByCallId.get(event.callId) : undefined;
   if (artifact) appendToolThumbnail(tool, artifact);
