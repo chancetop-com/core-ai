@@ -829,6 +829,7 @@ let composerInput: HTMLTextAreaElement | null = null;
 let composerCollapse: ComposerCollapseController | null = null;
 let composerControlsEl: HTMLElement | null = null;
 let composerAttachEl: HTMLElement | null = null;
+let composerThinkingEl: HTMLElement | null = null;
 let composerMicEl: HTMLButtonElement | null = null;
 let voiceRecorder: VoiceRecorder | null = null;
 let voiceStatus: 'idle' | 'recording' | 'transcribing' = 'idle';
@@ -3122,48 +3123,50 @@ function renderComposerControls(): void {
     composerControlsEl.append(modelPair);
   }
 
-  const thinkingPair = el('span', 'control-pair');
-  thinkingPair.append(el('span', 'composer-label', 'Thinking'));
-  const thinkingSelect = el('select', 'thinking-select') as HTMLSelectElement;
-  const efforts = activeModelEfforts;
-  const levels = efforts.length ? [...efforts] : ['none', 'low', 'high', 'max'];
-  if (state.thinkingLevel !== 'off' && !levels.includes(state.thinkingLevel)) levels.unshift(state.thinkingLevel);
-  levels.push('off');
-  for (const level of levels) {
-    const option = el('option', undefined, level === 'off' ? 'off (provider default)' : level);
-    option.value = level;
-    thinkingSelect.append(option);
+  // Thinking sits in the input row just before the voice button, like a ChatGPT composer: a quiet
+  // ghost select that belongs to the message being written, not to the workspace settings row.
+  if (composerThinkingEl) {
+    const thinkingSelect = el('select', 'thinking-select') as HTMLSelectElement;
+    const efforts = activeModelEfforts;
+    const levels = efforts.length ? [...efforts] : ['none', 'low', 'high', 'max'];
+    if (state.thinkingLevel !== 'off' && !levels.includes(state.thinkingLevel)) levels.unshift(state.thinkingLevel);
+    levels.push('off');
+    for (const level of levels) {
+      const option = el('option', undefined, level);
+      option.value = level;
+      if (level === 'off') option.title = 'off (provider default)';
+      thinkingSelect.append(option);
+    }
+    thinkingSelect.value = state.thinkingLevel;
+    thinkingSelect.disabled = !state.workspace || zeroProviders;
+    thinkingSelect.setAttribute('aria-label', 'Thinking effort');
+    thinkingSelect.title = efforts.length
+      ? 'Thinking effort — levels this model declares; takes effect after the engine reloads'
+      : 'Thinking effort — takes effect after the engine reloads';
+    thinkingSelect.onchange = async () => {
+      const picked = thinkingSelect.value;
+      const normalizedConn = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
+      const applied = await call('thinking/set', {
+        level: picked,
+        sessionId: state.sessionId ?? undefined,
+        connectionId: normalizedConn ?? undefined,
+        provider: legacyProviderForConnection(normalizedConn),
+      });
+      if (!applied) {
+        thinkingSelect.value = state.thinkingLevel;
+        return;
+      }
+      state.thinkingLevel = String(applied.level ?? picked);
+      if (state.status === 'running') {
+        state.pendingEngineRestart = true;
+        toast(`Thinking effort: ${state.thinkingLevel} — applies when this turn ends (engine reload)`);
+        return;
+      }
+      toast(`Thinking effort: ${state.thinkingLevel} — reloading engine…`);
+      await restartWorkspaceEngine();
+    };
+    composerThinkingEl.replaceChildren(icon('lightbulb'), thinkingSelect, icon('chevron-down'));
   }
-  thinkingSelect.value = state.thinkingLevel;
-  thinkingSelect.disabled = !state.workspace || zeroProviders;
-  thinkingSelect.title = efforts.length
-    ? 'Reasoning effort — levels this model declares; takes effect after the engine reloads'
-    : 'Reasoning effort — takes effect after the engine reloads';
-  thinkingSelect.onchange = async () => {
-    const picked = thinkingSelect.value;
-    const normalizedConn = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
-    const applied = await call('thinking/set', {
-      level: picked,
-      sessionId: state.sessionId ?? undefined,
-      connectionId: normalizedConn ?? undefined,
-      provider: legacyProviderForConnection(normalizedConn),
-    });
-    if (!applied) {
-      thinkingSelect.value = state.thinkingLevel;
-      return;
-    }
-    state.thinkingLevel = String(applied.level ?? picked);
-    if (state.status === 'running') {
-      state.pendingEngineRestart = true;
-      toast(`Thinking effort: ${state.thinkingLevel} — applies when this turn ends (engine reload)`);
-      return;
-    }
-    toast(`Thinking effort: ${state.thinkingLevel} — reloading engine…`);
-    await restartWorkspaceEngine();
-  };
-  thinkingPair.prepend(iconMenuButton('lightbulb', thinkingSelect, 'Thinking'));
-  thinkingPair.append(thinkingSelect);
-  composerControlsEl.append(thinkingPair);
 
   composerControlsEl.append(el('span', 'spacer'));
 
@@ -3762,11 +3765,12 @@ function buildComposer(): HTMLElement {
   attach.append(icon('plus'));
   attach.title = 'Attach images or files — a pasted screenshot becomes an image attachment';
   attach.onclick = () => void chooseAttachments();
+  composerThinkingEl = el('span', 'composer-thinking');
   composerMicEl = el('button', 'composer-mic-btn') as HTMLButtonElement;
   composerMicEl.append(icon('mic'));
   composerMicEl.setAttribute('aria-label', 'Voice input');
   composerMicEl.onclick = () => void toggleVoiceInput();
-  inputRow.append(attach, composerInput, composerMicEl);
+  inputRow.append(attach, composerInput, composerThinkingEl, composerMicEl);
   updateComposerMic();
   composerAttachEl = el('div', 'composer-attachments');
   composerAttachEl.hidden = true;

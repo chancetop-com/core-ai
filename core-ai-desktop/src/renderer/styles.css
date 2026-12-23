@@ -1431,18 +1431,21 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer-controls-collapse { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 180ms ease; }
 .composer-controls-clip { min-height: 0; overflow: hidden; }
 
+/* Everything in the controls row shares one line at the default composer width; wrap stays as a
+   last resort for very long plugin titles or narrow windows. */
 .composer-controls {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 5px;
   row-gap: 6px;
   border-top: 1px solid var(--border);
-  padding: 7px 10px;
+  padding: 6px 8px;
 }
 
-.composer-controls .composer-label { color: var(--faint); font-size: 12px; }
-.composer-controls .control-pair { display: inline-flex; align-items: center; gap: 8px; }
+.composer-controls .composer-label { color: var(--faint); font-size: 11.5px; }
+.composer-controls .control-pair { display: inline-flex; align-items: center; gap: 5px; }
+.composer-controls .btn.small { padding: 2px 6px; }
 .composer-controls .composer-icon-btn { display: none; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--faint); cursor: pointer; flex: 0 0 auto; }
 .composer-controls .composer-icon-btn .ic { width: 15px; height: 15px; }
 .composer-controls .composer-icon-btn:hover { background: var(--bg-elev); color: var(--text); }
@@ -1454,10 +1457,10 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer-notify {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
   color: var(--faint);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   user-select: none;
 }
@@ -1475,13 +1478,13 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 .composer-notify-channel {
   flex: 0 0 auto;
-  padding: 2px 6px;
+  padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: transparent;
   color: var(--faint);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -1566,11 +1569,10 @@ select.rich-card-input[multiple] { padding: 3px; }
 .chat:has(.right-dock:not([hidden])) .composer-controls .composer-label { display: none; }
 .chat:has(.right-dock:not([hidden])) .composer-controls .control-pair select { display: none; }
 .chat:has(.right-dock:not([hidden])) .composer-controls .composer-icon-btn { display: inline-flex; }
-.composer-controls select { padding: 3px 8px; font-size: 12.5px; text-overflow: ellipsis; flex: 0 0 auto; }
-.composer-controls .workspace-select { width: 85px; }
-.composer-controls .model-select { max-width: 150px; min-width: 80px; }
-.composer-controls .thinking-select { width: 80px; }
-.composer-controls .policy-select { width: 80px; }
+.composer-controls select { padding: 3px 4px 3px 6px; font-size: 12px; text-overflow: ellipsis; flex: 0 0 auto; }
+.composer-controls .workspace-select { width: 80px; }
+.composer-controls .model-select { max-width: 114px; min-width: 80px; }
+.composer-controls .policy-select { width: 68px; }
 .composer-provider-guide { display: inline-flex; align-items: center; gap: 6px; }
 
 /* ---------- composer attachments ---------- */
@@ -1578,26 +1580,9 @@ select.rich-card-input[multiple] { padding: 3px; }
 /* The + sits at the top-left corner of the input box, before the text. */
 .composer-input-row { display: flex; align-items: flex-start; gap: 8px; padding: 10px 10px 0; transition: padding 180ms ease; }
 
-.composer-attach-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  margin-top: 1px;
-  padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  flex: 0 0 auto;
-}
-
-.composer-attach-btn:hover { background: var(--bg-elev); color: var(--text); border-color: var(--accent); }
-.composer-attach-btn .ic { width: 15px; height: 15px; }
-
-/* Voice input sits at the right edge of the text row; recording turns it into the stop control. */
+/* The + and the voice control are quiet ghost icons — no ring around them; only hover paints a
+   soft tile behind the glyph. */
+.composer-attach-btn,
 .composer-mic-btn {
   display: inline-flex;
   align-items: center;
@@ -1606,21 +1591,58 @@ select.rich-card-input[multiple] { padding: 3px; }
   height: 28px;
   margin-top: 1px;
   padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   flex: 0 0 auto;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
-.composer-mic-btn:hover:not(:disabled) { background: var(--bg-elev); color: var(--text); border-color: var(--accent); }
-.composer-mic-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.composer-attach-btn:hover,
+.composer-mic-btn:hover:not(:disabled) { background: var(--bg-elev); color: var(--text); }
+.composer-attach-btn .ic,
 .composer-mic-btn .ic { width: 15px; height: 15px; }
-.composer-mic-btn.recording { color: #fff; background: var(--red); border-color: var(--red); animation: voice-pulse 1.2s ease-out infinite; }
-.composer-mic-btn.recording:hover { background: var(--red); color: #fff; border-color: var(--red); }
-.composer-mic-btn.busy { color: var(--accent); border-color: var(--accent); }
+
+/* Voice input sits at the right edge of the text row; recording turns it into the stop control. */
+.composer-mic-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.composer-mic-btn.recording { color: #fff; background: var(--red); animation: voice-pulse 1.2s ease-out infinite; }
+.composer-mic-btn.recording:hover { background: var(--red); color: #fff; }
+.composer-mic-btn.busy { color: var(--accent); }
+
+/* Thinking level rides in the input row right before the voice button: a quiet ghost select that
+   only paints a hover tile, so the composer reads like a ChatGPT bar. */
+.composer-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--faint);
+}
+
+.composer-thinking .ic { width: 14px; height: 14px; pointer-events: none; }
+.composer-thinking:has(.thinking-select:hover:not(:disabled)) { color: var(--text); }
+
+.composer-thinking .thinking-select {
+  appearance: none;
+  width: auto;
+  max-width: 84px;
+  padding: 4px 0 4px 3px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.composer-thinking .thinking-select:hover:not(:disabled) { background: var(--bg-elev); color: var(--text); }
+.composer-thinking .thinking-select:focus { outline: none; color: var(--text); }
+.composer-thinking .thinking-select:disabled { opacity: 0.45; cursor: not-allowed; }
 
 @keyframes voice-pulse {
   0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
@@ -1641,7 +1663,9 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer.is-collapsed .composer-input-row { align-items: center; padding: 4px 10px; }
 .composer.is-collapsed .composer-input-row textarea { height: 22px; min-height: 0; padding: 0 4px 0 0; overflow: hidden; }
 .composer.is-collapsed .composer-attach-btn,
+.composer.is-collapsed .composer-thinking,
 .composer.is-collapsed .composer-mic-btn { margin-top: 0; }
+.composer.is-collapsed .composer-thinking .thinking-select { padding-top: 1px; padding-bottom: 1px; }
 .composer.is-collapsed .composer-attachments:not([hidden]) { padding-bottom: 8px; }
 .composer.is-collapsed .composer-controls-collapse { grid-template-rows: 0fr; }
 
