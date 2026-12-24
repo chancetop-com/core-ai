@@ -38,6 +38,12 @@ const html = `<!doctype html>
               <div class="bubble md" id="assistant-bubble"><div class="md-body" id="assistant-text"><p>A reply over the background.</p></div></div>
               <div class="msg-actions" id="assistant-actions"><div class="turn-summary" id="turn-summary">✦ 13s | Waiting · 4s | 120,344 tokens</div><button class="msg-action" id="assistant-action" type="button">Copy</button></div>
             </div>
+            <div class="plan-block" id="plan-block">
+              <div class="plan-head"><span class="plan-title">Plan</span><span class="plan-count">1/2</span></div>
+              <div class="plan-item done"><span class="plan-mark">✓</span><span class="plan-text">First step</span></div>
+              <div class="plan-item active"><span class="plan-mark">▸</span><span class="plan-text">Second step</span></div>
+            </div>
+            <div class="rich-card" id="rich-card"><div class="rich-card-title">Card</div></div>
             <div class="default-hint" id="default-hint"><div class="big">new session</div><div>Created with your first message.</div><div class="mono">C:\\workspace</div></div>
             <div class="task-note scheduled-note" id="task-note"><button class="task-note-head" type="button"><span class="task-note-chevron">▸</span><span class="task-note-title">Scheduled task</span><span class="task-note-label">daily-digest</span></button></div>
             <div class="system-note" id="system-note">note</div>
@@ -184,6 +190,17 @@ const measure = `(() => {
     assistantRole: { display: style('assistant-role').display, background: style('assistant-role').backgroundColor, color: style('assistant-role').color, statusColor: style('assistant-status').color, box: box('assistant-role') },
     userBubble: box('user-bubble'),
     assistantBubble: box('assistant-bubble'),
+    planBlock: {
+      bg: style('plan-block').backgroundColor,
+      radius: [style('plan-block').borderTopLeftRadius, style('plan-block').borderTopRightRadius, style('plan-block').borderBottomRightRadius, style('plan-block').borderBottomLeftRadius],
+      padding: style('plan-block').padding,
+      box: box('plan-block'),
+    },
+    richCard: {
+      bg: style('rich-card').backgroundColor,
+      radius: [style('rich-card').borderTopLeftRadius, style('rich-card').borderTopRightRadius, style('rich-card').borderBottomRightRadius, style('rich-card').borderBottomLeftRadius],
+      box: box('rich-card'),
+    },
     actionBg: style('user-action').backgroundColor,
     actionColor: style('user-action').color,
     summaryBg: style('turn-summary').backgroundColor,
@@ -274,6 +291,14 @@ async function main() {
   assert.equal(initial.htmlClass, '', 'no background class without an image');
   assert.deepEqual(parseColor(initial.assistantBg), { r: 21, g: 26, b: 34, a: 1 }, 'assistant bubble is solid rgb(21, 26, 34) without a background image');
   assert.deepEqual(parseColor(initial.userBg), { r: 228, g: 231, b: 235, a: 1 }, 'user bubble is solid rgb(228, 231, 235) without a background image');
+  assert.deepEqual(parseColor(initial.planBlock.bg), { r: 21, g: 26, b: 34, a: 1 }, 'plan card is solid rgb(21, 26, 34) without a background image');
+  assert.deepEqual(parseColor(initial.richCard.bg), { r: 21, g: 26, b: 34, a: 1 }, 'rich card is solid rgb(21, 26, 34) without a background image');
+  assert.deepEqual(initial.planBlock.radius, ['4px', '14px', '14px', '14px'], 'plan card carries the assistant bubble tail radius');
+  assert.deepEqual(initial.richCard.radius, ['4px', '14px', '14px', '14px'], 'rich card carries the assistant bubble tail radius');
+  assert.equal(initial.planBlock.padding, '10px 14px', 'plan card shares the assistant bubble padding');
+  assert.ok(near(initial.planBlock.box.width, initial.assistantBubble.width), `plan card matches the assistant bubble width (${initial.planBlock.box.width} vs ${initial.assistantBubble.width})`);
+  assert.ok(near(initial.planBlock.box.left, initial.assistantBubble.left), `plan card aligns with the assistant bubble left edge (${initial.planBlock.box.left} vs ${initial.assistantBubble.left})`);
+  assert.ok(near(initial.richCard.box.width, initial.assistantBubble.width), `rich card matches the assistant bubble width (${initial.richCard.box.width} vs ${initial.assistantBubble.width})`);
   assert.equal(initial.userRole.display, 'block', 'role line keeps its plain block look without an image');
   assert.equal(initial.userRole.background, 'rgba(0, 0, 0, 0)', 'no plaque on the role line without an image');
   assert.equal(initial.userRole.color, 'rgb(91, 102, 117)', 'role line keeps its faint tone without an image');
@@ -368,6 +393,11 @@ async function main() {
   assert.equal(configured.settings.previewImage.backgroundSize, 'cover');
   assertRgba(configured.assistantBg, [21, 26, 34], 0.8, 'assistant bubble follows message opacity');
   assertRgba(configured.userBg, [228, 231, 235], 0.8, 'user bubble follows message opacity');
+  assertRgba(configured.planBlock.bg, [21, 26, 34], 0.8, 'plan card follows message opacity like the assistant bubble');
+  assertRgba(configured.richCard.bg, [21, 26, 34], 0.8, 'rich card follows message opacity like the assistant bubble');
+  assert.ok(near(configured.planBlock.box.width, configured.assistantBubble.width), `plan card keeps the assistant bubble width over the image (${configured.planBlock.box.width} vs ${configured.assistantBubble.width})`);
+  assert.ok(near(configured.planBlock.box.left, configured.assistantBubble.left), 'plan card keeps the assistant bubble left edge over the image');
+  assert.ok(near(configured.richCard.box.width, configured.assistantBubble.width), `rich card keeps the assistant bubble width over the image (${configured.richCard.box.width} vs ${configured.assistantBubble.width})`);
   assertRgba(configured.settings.previewBubble.background, [21, 26, 34], 0.8, 'settings preview bubble follows message opacity');
   assert.equal(configured.assistantText, 'rgb(219, 226, 234)', 'assistant text stays fully opaque');
   assert.equal(configured.userText, 'rgb(23, 26, 31)', 'user text stays fully opaque');
@@ -402,6 +432,8 @@ async function main() {
   const lighter = await js(measure);
   assertRgba(lighter.assistantBg, [21, 26, 34], 0.35, 'message opacity slider value drives the assistant bubble');
   assertRgba(lighter.userBg, [228, 231, 235], 0.35, 'message opacity slider value drives the user bubble');
+  assertRgba(lighter.planBlock.bg, [21, 26, 34], 0.35, 'message opacity slider value drives the plan card');
+  assertRgba(lighter.richCard.bg, [21, 26, 34], 0.35, 'message opacity slider value drives the rich card');
   assertRgba(lighter.userRole.background, [21, 26, 34], 0.78, 'meta plaques do not fade with message opacity');
   assertRgba(lighter.summaryBg, [21, 26, 34], 0.78, 'turn summary plaque does not fade with message opacity');
   assert.equal(lighter.assistantText, 'rgb(219, 226, 234)', 'text stays opaque at any message opacity');
@@ -431,6 +463,8 @@ async function main() {
   assert.equal(removed.backdrop.content, 'none', 'removing the image removes the backdrop');
   assert.deepEqual(parseColor(removed.assistantBg), { r: 21, g: 26, b: 34, a: 1 }, 'removing the image restores the solid assistant bubble');
   assert.deepEqual(parseColor(removed.userBg), { r: 228, g: 231, b: 235, a: 1 }, 'removing the image restores the solid user bubble');
+  assert.deepEqual(parseColor(removed.planBlock.bg), { r: 21, g: 26, b: 34, a: 1 }, 'removing the image restores the solid plan card');
+  assert.deepEqual(parseColor(removed.richCard.bg), { r: 21, g: 26, b: 34, a: 1 }, 'removing the image restores the solid rich card');
   assert.equal(removed.userRole.display, 'block', 'removing the image restores the plain role line');
 
   // Expanding the composer must not move or shrink the background plate: the plate lives on

@@ -777,7 +777,9 @@ html.chat-bg-on .chat-main:has(> .chat-header)::after { top: calc(var(--chat-hea
    --chat-msg-opacity so the picture shows through them, while their text stays fully opaque.
    Transcript chrome that has no bubble of its own (role lines, copy actions, turn summaries,
    notices, hints) gets a small plaque in the same surface tone so it stays readable on a busy image. */
-html.chat-bg-on .transcript .bubble {
+html.chat-bg-on .transcript .bubble,
+html.chat-bg-on .transcript .plan-block,
+html.chat-bg-on .transcript .rich-card {
   background: color-mix(in srgb, var(--bg-panel) calc(var(--chat-msg-opacity) * 100%), transparent);
 }
 html.chat-bg-on .transcript .msg.user .bubble {
@@ -1419,7 +1421,7 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .scheduled-note-preview { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--faint); }
 
 /* Plan card: same column, surface and radius as the assistant messages it sits between. */
-.plan-block { max-width: var(--chat-column-width); border: 1px solid var(--border); border-radius: 9px; background: var(--bg-panel); padding: 9px 12px 10px; margin: 0 0 14px; color: var(--muted); }
+.plan-block { max-width: min(calc(100% - 40px), var(--chat-assistant-max-width)); border: 1px solid var(--border); border-radius: 4px 14px 14px 14px; background: var(--bg-panel); padding: 10px 14px; margin: 0 0 14px; color: var(--muted); }
 .plan-block .plan-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 3px; }
 .plan-block .plan-title { color: var(--faint); font-size: 11px; letter-spacing: 0.6px; text-transform: uppercase; }
 .plan-block .plan-count { color: var(--faint); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -1436,11 +1438,11 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 /* ---------- rich cards (the platform card companion field of a custom event) ---------- */
 
 .rich-card {
-  max-width: var(--chat-column-width);
+  max-width: min(calc(100% - 40px), var(--chat-assistant-max-width));
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 4px 14px 14px 14px;
   background: var(--bg-panel);
-  padding: 10px 12px 11px;
+  padding: 10px 14px;
   margin: 0 0 14px;
   display: flex;
   flex-direction: column;
