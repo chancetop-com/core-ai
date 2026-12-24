@@ -20,6 +20,8 @@ export interface ToolUseChipMeta {
 }
 
 export const TOOL_USE_CHIPS: Record<ToolUseKind, ToolUseChipMeta> = {
+  scheduler: { label: 'Scheduler', chipClass: 'scheduler-chip' },
+  watch: { label: 'Watch', chipClass: 'watch-chip' },
   skill: { label: 'Skill use', chipClass: 'skills-chip' },
   subagent: { label: 'Subagent', chipClass: 'subagent-chip' },
   mcp: { label: 'MCP', chipClass: 'mcp-chip' },
@@ -29,7 +31,7 @@ export const TOOL_USE_CHIPS: Record<ToolUseKind, ToolUseChipMeta> = {
 };
 
 /** Chip order in the row: the origins the local engine produces, most specific first. */
-export const TOOL_USE_ORDER: ToolUseKind[] = ['skill', 'subagent', 'mcp', 'api', 'agent', 'web'];
+export const TOOL_USE_ORDER: ToolUseKind[] = ['scheduler', 'watch', 'skill', 'subagent', 'mcp', 'api', 'agent', 'web'];
 
 export function createEl<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string,
                                                                text?: string): HTMLElementTagNameMap[K] {

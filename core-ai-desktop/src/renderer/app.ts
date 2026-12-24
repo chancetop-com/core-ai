@@ -1202,9 +1202,7 @@ function ensureReasoningPanel(current: StreamingState): HTMLElement {
   // collapse footer stays visible outside it.
   const scroller = toggle.body;
   scroller.classList.add('reasoning');
-  const statusChip = chips.querySelector('.turn-status');
-  if (statusChip) statusChip.after(toggle.chip);
-  else chips.prepend(toggle.chip);
+  chips.prepend(toggle.chip);
   panels.append(toggle.panel);
   // Live thoughts are meant to be watched; the turn end folds the panel away.
   toggle.setOpen(true);
@@ -1263,7 +1261,7 @@ function flushReasoningRender(block: ReasoningBlock): void {
  */
 function hasAssistantContent(wrapper: HTMLElement | null, current: StreamingState | null): boolean {
   if (!wrapper) return false;
-  if (wrapper.querySelector('.assist-chips .assist-chip:not(.turn-status)')) return true;
+  if (wrapper.querySelector('.assist-chips .assist-chip')) return true;
   if (wrapper.querySelector('.tool-entry')) return true;
   if (current && (current.text.trim() || current.reasoningBlocks.length > 0)) return true;
   const body = wrapper.querySelector('.md-body');
@@ -6077,10 +6075,11 @@ function ensureStreaming(view: SessionView): StreamingState {
     view.transcript.append(wrapper);
     view.streaming = { view, text: '', renderedText: '', renderTimer: null, bubble, body, reasoningToggle: null, reasoningScroller: null, reasoningBlocks: [], activeReasoning: null, reasoningTotalMs: 0, reasoningTick: null, reasoningLiveStart: null, chips: null, panels: null, toolsPanel: null, toolsToggle: null, tools: [], compressionToggle: null, compressionRows: 0, taskToggle: null, toolUses: null };
     ensureAssistBlock(view.streaming);
-    // A rich card emitted mid-turn seals the bubble it arrived under; the turn clock chip rides along
-    // into this new bubble so "Running · Ns" keeps ticking next to the live output.
+    // A rich card emitted mid-turn seals the bubble it arrived under; the turn status rides along
+    // onto this new message's role line so "Running · Ns" keeps ticking next to the live output.
     const clockChip = view.turnClock?.chip;
-    if (clockChip && !clockChip.isConnected && view.streaming.chips) view.streaming.chips.prepend(clockChip);
+    const role = wrapper.querySelector('.role');
+    if (clockChip && !clockChip.isConnected && role) role.append(clockChip);
     scrollTranscript(view);
   }
   return view.streaming;
@@ -6159,13 +6158,14 @@ function ensureAssistBlock(current: StreamingState): { chips: HTMLElement; panel
   return { chips: current.chips, panels: current.panels };
 }
 
-/** The turn status chip sits first in the row: spins while the whole turn runs, freezes with the total. */
+/** The turn status sits on the assistant role line, next to the timestamp: it describes the whole turn, not a content chip. */
 function ensureTurnStatusChip(current: StreamingState): void {
   const clock = activeTurnClock(current.view);
   if (clock.chip) return;
-  const chip = el('span', 'assist-chip turn-status busy');
+  const chip = el('span', 'turn-status busy');
   clock.chip = chip;
-  current.chips?.prepend(chip);
+  const role = current.bubble.parentElement?.querySelector('.role');
+  if (role) role.append(chip);
   startTurnTick(current.view, clock);
 }
 

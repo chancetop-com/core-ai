@@ -967,7 +967,10 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: bold; }
 
-.assist-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 4px; }
+/* The chip row never wraps: every chip stays on one line and the row scrolls sideways instead. */
+.assist-chips { display: flex; flex-wrap: nowrap; gap: 6px; margin: 2px 0 4px; overflow-x: auto; scrollbar-width: none; }
+.assist-chips::-webkit-scrollbar { display: none; }
+.assist-chips .assist-chip { flex: none; white-space: nowrap; }
 
 .assist-chip {
   border: 1px dashed var(--border);
@@ -983,12 +986,28 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .assist-chip:hover { color: var(--text); }
 .assist-chip.active { border-style: solid; border-color: var(--border-strong); color: var(--text); }
 
-.assist-chip.turn-status { cursor: default; }
-.assist-chip.turn-status:hover { color: var(--muted); }
-.assist-chip.turn-status.done, .assist-chip.turn-status.cancelled { border-style: solid; }
-.assist-chip.turn-status.failed { border-style: solid; color: var(--red); }
+/* The turn status annotates the whole message, so it sits on the assistant role line next to the
+   timestamp instead of competing with the content chips below it. */
+.turn-status { margin-left: 8px; font-size: 11px; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; color: var(--muted); }
+.turn-status::before { content: '·'; margin-right: 6px; opacity: 0.7; }
+.turn-status.done, .turn-status.cancelled { color: var(--faint); }
+.turn-status.failed { color: var(--red); }
 
 @keyframes spin-ring { to { transform: rotate(360deg); } }
+
+.turn-status.busy::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  vertical-align: -0.5px;
+  border: 2px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  opacity: 1;
+  animation: spin-ring 0.9s linear infinite;
+}
 
 .assist-chip.busy::before {
   content: '';

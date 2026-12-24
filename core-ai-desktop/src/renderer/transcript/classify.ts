@@ -1,6 +1,6 @@
 // Pure classification helpers shared by the transcript reducer and its renderer.
 
-export type ToolUseKind = 'skill' | 'subagent' | 'mcp' | 'api' | 'agent' | 'web';
+export type ToolUseKind = 'scheduler' | 'watch' | 'skill' | 'subagent' | 'mcp' | 'api' | 'agent' | 'web';
 
 export interface TaskNotification {
   taskId: string | null;
@@ -57,15 +57,58 @@ function textField(parsed: Record<string, unknown> | null, key: string): string 
 export function toolUseKind(toolName: string, toolType: unknown): ToolUseKind | null {
   if (toolName === 'use_skill') return 'skill';
   if (toolName === 'web_search' || toolName === 'web_fetch') return 'web';
+  if (toolName === 'scheduled_task') return 'scheduler';
+  if (toolName === 'watch_session' || toolName === 'list_session_watches' || toolName === 'cancel_session_watch') return 'watch';
   if (toolType === 'subagent' || toolType === 'mcp' || toolType === 'api' || toolType === 'agent') return toolType;
   return toolName === 'task' ? 'subagent' : null;
 }
 
 export function toolUseLabel(kind: ToolUseKind, toolName: string, argumentsText: unknown): string {
+  if (kind === 'scheduler') return schedulerUseLabel(toolName, argumentsText) ?? toolName;
+  if (kind === 'watch') return watchUseLabel(toolName, argumentsText) ?? toolName;
   if (kind === 'skill') return skillNameFrom(argumentsText) ?? toolName;
   if (kind === 'subagent') return subagentLabelFrom(argumentsText) ?? toolName;
   if (kind === 'web') return webUseLabel(toolName, argumentsText) ?? toolName;
   return toolName;
+}
+
+/** Scheduler rows read as what the call did: create + name and cron, delete + short id, or list. */
+function schedulerUseLabel(toolName: string, argumentsText: unknown): string | null {
+  if (toolName !== 'scheduled_task') return null;
+  const parsed = parseArguments(argumentsText);
+  const action = textField(parsed, 'action');
+  if (!action) return null;
+  if (action === 'create') {
+    const name = textField(parsed, 'name');
+    const cron = textField(parsed, 'cron_expression');
+    const detail = name && cron ? `${name} · ${cron}` : name ?? cron;
+    return detail ? `create · ${detail}` : 'create';
+  }
+  if (action === 'delete') {
+    const id = textField(parsed, 'id');
+    return id ? `delete · ${id.slice(0, 8)}` : 'delete';
+  }
+  return action;
+}
+
+/** Watch rows name the watched session and scope, or which watch was listed / cancelled. */
+function watchUseLabel(toolName: string, argumentsText: unknown): string | null {
+  const parsed = parseArguments(argumentsText);
+  if (toolName === 'watch_session') {
+    const sessionId = textField(parsed, 'session_id');
+    if (!sessionId) return null;
+    const scope = textField(parsed, 'scope');
+    return scope ? `${sessionId} · ${scope}` : sessionId;
+  }
+  if (toolName === 'cancel_session_watch') {
+    const watchId = textField(parsed, 'watch_id');
+    return watchId ? `cancel · ${watchId}` : 'cancel';
+  }
+  if (toolName === 'list_session_watches') {
+    const watchId = textField(parsed, 'watch_id');
+    return watchId ? `list · ${watchId}` : 'list';
+  }
+  return null;
 }
 
 /** What a web call touched: the query for a search, the URL for a fetch. */

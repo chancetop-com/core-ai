@@ -48,3 +48,25 @@ test('ordinary user text is not a scheduled task trigger', () => {
   assert.equal(parseScheduledTaskPrompt(''), null);
   assert.equal(parseScheduledTaskPrompt(undefined), null);
 });
+
+test('scheduled task and watch tools get dedicated chip kinds instead of plain tool use', () => {
+  assert.equal(toolUseKind('scheduled_task', 'builtin'), 'scheduler');
+  assert.equal(toolUseKind('watch_session', 'builtin'), 'watch');
+  assert.equal(toolUseKind('list_session_watches', 'builtin'), 'watch');
+  assert.equal(toolUseKind('cancel_session_watch', 'builtin'), 'watch');
+});
+
+test('scheduler rows summarize create, delete and list actions', () => {
+  assert.equal(toolUseLabel('scheduler', 'scheduled_task', JSON.stringify({ action: 'create', name: 'daily-digest', cron_expression: '0 9 * * *' })),
+    'create · daily-digest · 0 9 * * *');
+  assert.equal(toolUseLabel('scheduler', 'scheduled_task', JSON.stringify({ action: 'delete', id: '5fa151b0-a5ce-4376-884a-c9efd02427e2' })),
+    'delete · 5fa151b0');
+  assert.equal(toolUseLabel('scheduler', 'scheduled_task', JSON.stringify({ action: 'list' })), 'list');
+});
+
+test('watch rows name the watched session and scope, or the list / cancel action', () => {
+  assert.equal(toolUseLabel('watch', 'watch_session', JSON.stringify({ session_id: 'cli-1', scope: 'current_task_run' })),
+    'cli-1 · current_task_run');
+  assert.equal(toolUseLabel('watch', 'cancel_session_watch', JSON.stringify({ watch_id: 'watch-3ad9' })), 'cancel · watch-3ad9');
+  assert.equal(toolUseLabel('watch', 'list_session_watches', JSON.stringify({})), 'list');
+});
