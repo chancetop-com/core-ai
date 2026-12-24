@@ -1,6 +1,7 @@
 // Derived values for the transcript renderer.
 
 import type { InputItem, Item, ReasoningItem, TextItem, Turn, TurnSummary } from './reducer';
+import { formatElapsed } from './time';
 
 export function textItems(turn: Turn): string[] {
   return turn.items
@@ -45,12 +46,6 @@ export function summaryText(summary: TurnSummary | null): string[] {
   if (summary.costUsd) bits.push(formatCost(summary.costUsd));
   if (bits.length) parts.push(`✦ ${bits.join(' | ')}`);
   return parts;
-}
-
-function formatElapsed(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const seconds = ms / 1000;
-  return seconds >= 10 ? `${Math.round(seconds)}s` : `${Math.round(seconds * 10) / 10}s`;
 }
 
 function formatCost(value: number): string {

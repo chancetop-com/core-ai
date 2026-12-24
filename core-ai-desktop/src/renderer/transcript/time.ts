@@ -1,4 +1,5 @@
-// Message bubble timestamps. Kept pure so the label rules are testable without the DOM.
+// Message bubble timestamps and elapsed-time formatting. Kept pure so the rules are testable
+// without the DOM.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -32,4 +33,18 @@ export function messageTimeLabel(ts: number, now: Date = new Date()): MessageTim
     }
   }
   return { label, title: date.toLocaleString() };
+}
+
+/**
+ * Elapsed durations: whole seconds under a minute, then "20m 34s", then "1h 5m" — a long turn
+ * must never read as "1234s". Shared by the live turn clock, the turn summary line and reloaded
+ * transcripts so all three report the same time the same way.
+ */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}h ${minutes % 60}m`;
 }

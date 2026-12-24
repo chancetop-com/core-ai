@@ -84,7 +84,7 @@ import {
   type Turn,
 } from './transcript/reducer';
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
-import { messageTimeLabel } from './transcript/time';
+import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { VoiceRecorder, bytesToBase64 } from './voice';
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -6174,6 +6174,7 @@ function ensureTurnStatusChip(current: StreamingState): void {
  * long panel (thinking, tool output) can be closed without scrolling back up to the chip.
  */
 function formatSeconds(ms: number): string {
+  if (ms >= 60000) return formatElapsed(ms);
   const seconds = ms / 1000;
   return seconds >= 10 ? `${Math.round(seconds)}s` : `${Math.round(seconds * 10) / 10}s`;
 }
@@ -6784,15 +6785,6 @@ function handleStatusEvent(event: any): void {
   if (rowChanged) {
     renderSessionItems();
   }
-}
-
-/** Mirrors the CLI turn summary format: <60s "42s", then "1m 05s". */
-function formatElapsed(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 /** Mirrors the CLI cost format: trailing zeros trimmed ($0.003, $1.25). */
