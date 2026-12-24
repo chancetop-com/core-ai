@@ -1,6 +1,7 @@
 package ai.core.llm.domain;
 
 import ai.core.utils.JsonUtil;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.DeserializationContext;
@@ -11,6 +12,7 @@ import core.framework.api.validate.NotNull;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * @author stephen
@@ -76,6 +78,27 @@ public class Message {
     public String toolCallId;
     @Property(name = "tool_calls")
     public List<FunctionCall> toolCalls;
+    @JsonIgnore
+    private transient String contextTrackingId;
+
+    @JsonIgnore
+    public String ensureContextTrackingId() {
+        if (contextTrackingId == null) {
+            contextTrackingId = UUID.randomUUID().toString();
+        }
+        return contextTrackingId;
+    }
+
+    @JsonIgnore
+    public String contextTrackingId() {
+        return contextTrackingId;
+    }
+
+    public void copyTrackingIdFrom(Message source) {
+        if (source != null) {
+            this.contextTrackingId = source.contextTrackingId;
+        }
+    }
 
     public String getName() {
         return name;

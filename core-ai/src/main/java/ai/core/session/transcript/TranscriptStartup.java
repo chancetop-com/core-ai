@@ -20,14 +20,20 @@ final class TranscriptStartup {
     private final TranscriptMetadata metadata;
     private final List<Message> messages;
     private final List<TranscriptRecord> records;
+    private final Long committedLlmEventSeq;
     private final List<TranscriptRecord> append = new ArrayList<>();
     private long nextSeq;
 
     TranscriptStartup(TranscriptStore store, TranscriptMetadata metadata, List<Message> messages) {
+        this(store, metadata, messages, null);
+    }
+
+    TranscriptStartup(TranscriptStore store, TranscriptMetadata metadata, List<Message> messages, Long committedLlmEventSeq) {
         this.store = store;
         this.metadata = metadata;
         this.messages = messages;
         this.records = store.records();
+        this.committedLlmEventSeq = committedLlmEventSeq;
         this.nextSeq = store.maxSeq() + 1;
     }
 
@@ -46,7 +52,7 @@ final class TranscriptStartup {
         cancelDanglingSteers();
         var last = lastTerminalCount(baseThrough);
         var size = messages.size();
-        if (size < last) {
+        if (size < last && !isCoveredByCommittedLlmLog()) {
             reset(baseThrough, size);
         } else if (size == baseThrough && !fingerprintMatches(baseFingerprint)) {
             writeReset(baseThrough);
@@ -203,11 +209,27 @@ final class TranscriptStartup {
         nextSeq = startSeq + gap.size();
     }
 
-    private TranscriptUsage seed() {
-        var rewinds = TranscriptRewind.of(allRecords());
-        var usage = TranscriptUsage.EMPTY;
-        for (var record : allRecords()) {
+    private boolean isCoveredByCommittedLlmLog() {
+        if (committedLlmEventSeq == null) return false;
+        var all = allRecords();
+        var rewinds = TranscriptRewind.of(all);
+        long maxTerminalSeq = 0;
+        for (var record : all) {
             if (!isTerminal(record) || rewinds.covers(record.turnId)) continue;
+            if (record.seq > maxTerminalSeq) maxTerminalSeq = record.seq;
+        }
+        return maxTerminalSeq > 0 && committedLlmEventSeq >= maxTerminalSeq;
+    }
+
+    private TranscriptUsage seed() {
+        var all = allRecords();
+        var rewinds = TranscriptRewind.of(all);
+        var inherited = TranscriptInherited.inheritedTurnIds(all);
+        var usage = TranscriptUsage.EMPTY;
+        for (var record : all) {
+            if (!isTerminal(record) || rewinds.covers(record.turnId)) continue;
+            if (Boolean.TRUE.equals(record.bool("inherited"))
+                    || record.turnId != null && inherited.contains(record.turnId)) continue;
             usage = usage.add(usage(record));
         }
         return usage;

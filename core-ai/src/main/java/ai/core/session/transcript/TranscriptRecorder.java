@@ -82,7 +82,11 @@ public class TranscriptRecorder implements AgentEventListener {
      * or reset. Returns the usage the host must seed on the node.
      */
     public synchronized TranscriptUsage sessionStart(List<Message> messages) {
-        var result = new TranscriptStartup(store, metadata, messages).start();
+        return sessionStart(messages, null);
+    }
+
+    public synchronized TranscriptUsage sessionStart(List<Message> messages, Long committedLlmEventSeq) {
+        var result = new TranscriptStartup(store, metadata, messages, committedLlmEventSeq).start();
         for (var record : result.append()) {
             store.append(record);
             debug(record);
@@ -190,12 +194,25 @@ public class TranscriptRecorder implements AgentEventListener {
         var turn = lastTurnStart();
         if (turn == null) return null;
         var seq = TranscriptRewind.turnSeq(turn.turnId);
-        var usage = turnUsage(seq);
+        var inherited = TranscriptInherited.inheritedTurnIds(store.records());
+        var usage = inherited.contains(turn.turnId) ? TranscriptUsage.EMPTY : turnUsage(seq);
         var record = writeLocked(TranscriptKinds.REWIND, null);
         record.put("to_seq", seq);
         record.put("message_count", messageCount.getAsLong());
         commitLocked(record);
         return usage;
+    }
+
+    public synchronized Long latestCompletedEventSeq() {
+        var records = store.records();
+        var rewinds = TranscriptRewind.of(records);
+        Long latest = null;
+        for (var record : records) {
+            if (!TranscriptKinds.TURN_COMPLETE.equals(record.kind)) continue;
+            if (Boolean.TRUE.equals(record.bool("cancelled")) || rewinds.covers(record.turnId)) continue;
+            if (latest == null || record.seq > latest) latest = record.seq;
+        }
+        return latest;
     }
 
     public synchronized Long lastTurnStartMessageCount() {

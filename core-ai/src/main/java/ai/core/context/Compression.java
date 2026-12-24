@@ -5,7 +5,6 @@ import ai.core.llm.LLMProvider;
 import ai.core.llm.LearnedContextWindows;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
-import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Usage;
@@ -52,6 +51,7 @@ public class Compression {
     private BiConsumer<String, Usage> llmUsageSink;
     private volatile String lastFailure;
     private final List<CompressionListener> listeners = new ArrayList<>();
+    private final List<CompressionSnapshotListener> snapshotListeners = new ArrayList<>();
 
     public Compression(LLMProvider llmProvider, String agentModel) {
         this(DEFAULT_TRIGGER_THRESHOLD, DEFAULT_KEEP_RECENT_TURNS, DEFAULT_KEEP_TOKENS, llmProvider, agentModel, agentModel);
@@ -98,6 +98,12 @@ public class Compression {
     }
     public void addListener(CompressionListener listener) {
         this.listeners.add(listener);
+    }
+
+    public void addSnapshotListener(CompressionSnapshotListener listener) {
+        if (listener != null) {
+            this.snapshotListeners.add(listener);
+        }
     }
     /**
      * Reports every summarization LLM call to the owning agent so its usage and cost stay complete.
@@ -211,7 +217,7 @@ public class Compression {
         if (toCompress.size() <= overhead) {
             return skip(messages, "too few messages to summarize");
         }
-        return applySummary(messages, systemMsg, preservedUserMsg, toKeep, toCompress, new CompressionScope(contextTokens, sessionId, sandbox, archiveEnabled));
+        return applySummary(messages, systemMsg, preservedUserMsg, toKeep, toCompress, new CompressionScope(force, contextTokens, sessionId, sandbox, archiveEnabled));
     }
     private List<Message> applySummary(List<Message> messages, Message systemMsg, Message preservedUserMsg,
                                        List<Message> toKeep, List<Message> toCompress, CompressionScope scope) {
@@ -224,8 +230,8 @@ public class Compression {
             notifyListeners(report(CompressionReport.Phase.SKIPPED, messages.size(), messages.size(), contextTokens, contextTokens, lastFailure));
             return messages;
         }
-        var result = buildCompressedResult(systemMsg, summary, preservedUserMsg, toKeep);
-        if (result.size() >= messages.size()) {
+        var built = CompressionPartsBuilder.build(systemMsg, summary, preservedUserMsg, toKeep);
+        if (built.all().size() >= messages.size()) {
             lastFailure = "compression would not shrink the conversation";
             LOGGER.debug("Compression did not reduce message count, keeping original");
             notifyListeners(report(CompressionReport.Phase.SKIPPED, messages.size(), messages.size(), contextTokens, contextTokens, lastFailure));
@@ -233,14 +239,16 @@ public class Compression {
         }
         if (scope.archiveEnabled()) {
             var section = CompressionArchive.attach(toCompress, scope.sessionId(), scope.sandbox(), maxToolResultTokens);
-            var archived = section.attached() ? buildCompressedResult(systemMsg, summary + section.text(), preservedUserMsg, toKeep) : null;
-            if (archived != null && CompressionArchive.keepsCompression(archived, result, contextTokens, effectiveTriggerTokens())) {
-                result = archived;
+            var archived = section.attached() ? CompressionPartsBuilder.build(systemMsg, summary + section.text(), preservedUserMsg, toKeep) : null;
+            if (archived != null && CompressionArchive.keepsCompression(archived.all(), built.all(), contextTokens, effectiveTriggerTokens())) {
+                built = archived;
             } else {
                 LOGGER.debug("Archive overhead would not shrink the context, dropping it");
                 section.discard();
             }
         }
+        var result = built.all();
+        notifySnapshotListeners(new CompressionSnapshot(scope.forced(), built.syntheticMessages(), built.keptMessages()));
         notifyListeners(report(CompressionReport.Phase.COMPLETED, messages.size(), result.size(), contextTokens,
             MessageTokenCounterUtil.count(result), null));
         LOGGER.debug("Compression complete: {} -> {} messages", messages.size(), result.size());
@@ -287,24 +295,6 @@ public class Compression {
             }
         }
         return index + 1;
-    }
-    private List<Message> buildCompressedResult(Message systemMsg, String summary, Message preservedUserMsg, List<Message> toKeep) {
-        var toolCallId = COMPRESSION_TOOL_NAME + "_" + System.currentTimeMillis();
-        var compressCall = FunctionCall.of(toolCallId, "function", COMPRESSION_TOOL_NAME, "{}");
-        var toolCallMsg = Message.of(RoleType.ASSISTANT, null, null, null, List.of(compressCall), "");
-        var toolResultMsg = Message.of(RoleType.TOOL, summary, COMPRESSION_TOOL_NAME, toolCallId, null);
-
-        var result = new ArrayList<Message>();
-        if (systemMsg != null) {
-            result.add(systemMsg);
-        }
-        result.add(toolCallMsg);
-        result.add(toolResultMsg);
-        if (preservedUserMsg != null) {
-            result.add(preservedUserMsg);
-        }
-        result.addAll(toKeep);
-        return ToolCallPruning.dropOrphanToolMessages(result);
     }
     public double getTriggerThreshold() {
         return triggerThreshold;
@@ -443,6 +433,17 @@ public class Compression {
             l.onCompression(report);
         }
     }
-    private record CompressionScope(int contextTokens, String sessionId, Sandbox sandbox, boolean archiveEnabled) {
+
+    private void notifySnapshotListeners(CompressionSnapshot snapshot) {
+        for (CompressionSnapshotListener listener : snapshotListeners) {
+            try {
+                listener.onCompressed(snapshot);
+            } catch (RuntimeException e) {
+                LOGGER.warn("Compression snapshot listener failed", e);
+            }
+        }
+    }
+
+    private record CompressionScope(boolean forced, int contextTokens, String sessionId, Sandbox sandbox, boolean archiveEnabled) {
     }
 }

@@ -5,6 +5,7 @@ import ai.core.agent.AttachedContent;
 import ai.core.agent.CancelReason;
 import ai.core.agent.CancellationToken;
 import ai.core.agent.MaxTurnsExceededException;
+import ai.core.agent.PendingUserInputQueue;
 import ai.core.agent.lifecycle.PlanUpdateLifecycle;
 import ai.core.api.server.session.AgentEvent;
 import ai.core.api.server.session.AgentEventListener;
@@ -90,6 +91,8 @@ public class InProcessAgentSession implements AgentSession {
     private volatile String currentTurnId;
     private volatile String currentExecutionId;
     private volatile TaskRunCoordinator.ExecutionKind currentExecutionKind;
+    private volatile List<String> currentBatchInputIds = List.of();
+    private volatile PendingUserInputQueue activeInputQueue;
     private volatile long turnStartedAtMs;
     private final AtomicLong turnWaitingMs = new AtomicLong();
     private final SessionCustomEventEmitter customEventEmitter;
@@ -218,7 +221,10 @@ public class InProcessAgentSession implements AgentSession {
         var turnToken = agent.getCancellationToken().createChild();
         agent.getExecutionContext().setCancellationToken(turnToken);
         var threadUnbind = turnToken.bindThread(executingThread);
-        turnInput.begin();
+        activeInputQueue = turnInput.begin();
+        currentBatchInputIds = batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT
+                ? batch.values().stream().map(SessionCommandQueue.QueuedMessage::turnId).filter(id -> id != null).toList()
+                : List.of();
         var turnId = batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT && !batch.values().isEmpty()
                 ? batch.values().getFirst().turnId()
                 : null;
@@ -303,6 +309,8 @@ public class InProcessAgentSession implements AgentSession {
         threadUnbind.run();
         turnToken.disconnect();
         currentTurnId = null;
+        currentBatchInputIds = List.of();
+        activeInputQueue = null;
         // the last tool result of a turn may be the biggest image the session holds; drop what the
         // retention ceiling does not allow before the footprint is refreshed
         agent.applyRetentionBudget();
@@ -530,6 +538,17 @@ public class InProcessAgentSession implements AgentSession {
      * True while the driver thread is actually executing a turn. A turn whose thread died without
      * terminating cleanly reports false, so callers can expire stale turn state instead of trusting it.
      */
+    public List<String> executedInputIds() {
+        var batchIds = currentBatchInputIds;
+        var queue = activeInputQueue;
+        var steered = queue == null ? List.<String>of() : queue.consumedTurnIds();
+        if (batchIds.isEmpty() && steered.isEmpty()) return List.of();
+        var combined = new ArrayList<String>(batchIds.size() + steered.size());
+        combined.addAll(batchIds);
+        combined.addAll(steered);
+        return List.copyOf(combined);
+    }
+
     public boolean isTurnRunning() {
         return turnDriver.isProcessing();
     }

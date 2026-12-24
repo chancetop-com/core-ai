@@ -16,6 +16,7 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 public final class PendingUserInputQueue {
     private final Deque<PendingUserInput> inputs = new ArrayDeque<>();
+    private final List<String> consumedTurnIds = new ArrayList<>();
     private final ReentrantLock lock = new ReentrantLock();
     private final int maxSize;
     private boolean closed;
@@ -47,7 +48,20 @@ public final class PendingUserInputQueue {
     public List<PendingUserInput> drain() {
         lock.lock();
         try {
-            return drainLocked();
+            var drained = drainLocked();
+            for (var item : drained) {
+                if (item.turnId() != null) consumedTurnIds.add(item.turnId());
+            }
+            return drained;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public List<String> consumedTurnIds() {
+        lock.lock();
+        try {
+            return List.copyOf(consumedTurnIds);
         } finally {
             lock.unlock();
         }

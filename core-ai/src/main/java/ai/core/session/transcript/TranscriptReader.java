@@ -63,12 +63,17 @@ public final class TranscriptReader {
 
     public Usage usage() {
         var groups = eligible(turns());
+        var inherited = TranscriptInherited.inheritedTurnIds(store.records());
         long input = 0;
         long output = 0;
         long cached = 0;
         double cost = 0;
         int completed = 0;
+        int ownTurns = 0;
         for (var group : groups) {
+            var turnId = group.getFirst().turnId;
+            if (turnId != null && inherited.contains(turnId)) continue;
+            ownTurns++;
             for (var record : group) {
                 if (TranscriptKinds.TURN_COMPLETE.equals(record.kind)) {
                     input += number(record, "input_tokens");
@@ -81,7 +86,7 @@ public final class TranscriptReader {
                 }
             }
         }
-        return new Usage(input, output, cached, cost, groups.size(), completed);
+        return new Usage(input, output, cached, cost, ownTurns, completed);
     }
 
     private static long number(TranscriptRecord record, String name) {

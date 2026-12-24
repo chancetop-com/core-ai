@@ -422,6 +422,7 @@ public final class InlineImagePruner {
         copy.name = source.name;
         copy.toolCallId = source.toolCallId;
         copy.toolCalls = source.toolCalls;
+        copy.copyTrackingIdFrom(source);
         return copy;
     }
 
