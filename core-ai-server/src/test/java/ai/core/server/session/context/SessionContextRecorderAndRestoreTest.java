@@ -65,7 +65,7 @@ class SessionContextRecorderAndRestoreTest {
         messageStore = new InMemoryMessageStore();
         viewStore = new InMemoryViewStore();
         chatMessageService = new FakeChatMessageService();
-        contextService = new SessionContextService(turnStore, messageStore, viewStore, null, chatMessageService);
+        contextService = SessionContextService.forTest(turnStore, messageStore, viewStore, null, chatMessageService);
     }
 
     @Test
@@ -316,7 +316,7 @@ class SessionContextRecorderAndRestoreTest {
         runSimpleTurn(sessionId, agent, recorder, 2L, "q1", "a1");
         messageStore.failOnList = true;
 
-        var brokenService = new SessionContextService(turnStore, messageStore, viewStore, null, chatMessageService);
+        var brokenService = SessionContextService.forTest(turnStore, messageStore, viewStore, null, chatMessageService);
         assertTrue(brokenService.hasStructuredContext(sessionId));
         assertThrows(RuntimeException.class, () -> brokenService.restoreHistory(newAgent(), sessionId));
     }

@@ -23,6 +23,18 @@ import java.util.Optional;
 public class SessionContextService {
     private static final Logger LOGGER = LoggerFactory.getLogger(SessionContextService.class);
 
+    static SessionContextService forTest(SessionTurnStore turnStore, SessionLlmMessageStore messageStore,
+                                         SessionContextViewStore viewStore, SessionContextPayloadStore payloadStore,
+                                         ChatMessageService chatMessageService) {
+        var service = new SessionContextService();
+        service.turnStore = turnStore;
+        service.messageStore = messageStore;
+        service.viewStore = viewStore;
+        service.payloadStore = payloadStore;
+        service.chatMessageService = chatMessageService;
+        return service;
+    }
+
     @Inject
     SessionTurnStore turnStore;
     @Inject
@@ -33,19 +45,6 @@ public class SessionContextService {
     SessionContextPayloadStore payloadStore;
     @Inject
     ChatMessageService chatMessageService;
-
-    public SessionContextService() {
-    }
-
-    public SessionContextService(SessionTurnStore turnStore, SessionLlmMessageStore messageStore,
-                                 SessionContextViewStore viewStore, SessionContextPayloadStore payloadStore,
-                                 ChatMessageService chatMessageService) {
-        this.turnStore = turnStore;
-        this.messageStore = messageStore;
-        this.viewStore = viewStore;
-        this.payloadStore = payloadStore;
-        this.chatMessageService = chatMessageService;
-    }
 
     public SessionContextRecorder attach(InProcessAgentSession session, String sessionId) {
         var recorder = new SessionContextRecorder(sessionId, session.agent(),

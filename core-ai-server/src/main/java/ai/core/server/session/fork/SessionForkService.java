@@ -54,6 +54,26 @@ import java.util.UUID;
 public class SessionForkService {
     private static final int MAX_TITLE_LENGTH = 100;
 
+    static SessionForkService withDeps(Deps deps) {
+        var service = new SessionForkService();
+        service.sessionRegistry = deps.sessionRegistry();
+        service.chatSessionStore = deps.chatSessionStore();
+        service.chatMessageStore = deps.chatMessageStore();
+        service.turnStore = deps.turnStore();
+        service.llmMessageStore = deps.llmMessageStore();
+        service.viewStore = deps.viewStore();
+        service.payloadStore = deps.payloadStore();
+        service.mediaStore = deps.mediaStore();
+        service.idempotencyStore = deps.idempotencyStore();
+        service.pgCommandQueue = deps.pgCommandQueue();
+        service.turnStateRegistry = deps.turnStateRegistry();
+        service.agentDefinitionStore = deps.agentDefinitionStore();
+        service.permissionService = deps.permissionService();
+        service.apiUserQuotaService = deps.apiUserQuotaService();
+        service.personalAssistantService = deps.personalAssistantService();
+        return service;
+    }
+
     private static String computeRequestHash(ForkCommand command) {
         var req = command.request();
         var canonical = String.join("\u0000",
@@ -121,27 +141,6 @@ public class SessionForkService {
     ApiUserQuotaService apiUserQuotaService;
     @Inject
     PersonalAssistantService personalAssistantService;
-
-    public SessionForkService() {
-    }
-
-    public SessionForkService(Deps deps) {
-        this.sessionRegistry = deps.sessionRegistry();
-        this.chatSessionStore = deps.chatSessionStore();
-        this.chatMessageStore = deps.chatMessageStore();
-        this.turnStore = deps.turnStore();
-        this.llmMessageStore = deps.llmMessageStore();
-        this.viewStore = deps.viewStore();
-        this.payloadStore = deps.payloadStore();
-        this.mediaStore = deps.mediaStore();
-        this.idempotencyStore = deps.idempotencyStore();
-        this.pgCommandQueue = deps.pgCommandQueue();
-        this.turnStateRegistry = deps.turnStateRegistry();
-        this.agentDefinitionStore = deps.agentDefinitionStore();
-        this.permissionService = deps.permissionService();
-        this.apiUserQuotaService = deps.apiUserQuotaService();
-        this.personalAssistantService = deps.personalAssistantService();
-    }
 
     public ForkSessionResponse fork(ForkCommand command) {
         var req = command.request() != null ? command.request() : new ForkSessionRequest();

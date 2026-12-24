@@ -126,7 +126,7 @@ class SessionForkServiceTest {
         sessionRegistry = new SessionRegistry();
         SessionForkTestDoubles.injectField(sessionRegistry, "chatSessionStore", sessionStore);
 
-        forkService = new SessionForkService(new SessionForkService.Deps(
+        forkService = SessionForkService.withDeps(new SessionForkService.Deps(
                 sessionRegistry, sessionStore, chatMessageStore, turnStore, llmStore, viewStore,
                 payloadStore, mediaStore, new SessionForkTestDoubles.InMemoryIdempotencyStore(), pgQueue,
                 turnStateRegistry, agentDefinitionStore, mock(PermissionService.class),
