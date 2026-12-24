@@ -347,4 +347,41 @@ public class AzureObjectStorageService implements ObjectStorageService {
             throw new RuntimeException("interrupted while deleting blob", e);
         }
     }
+
+    @Override
+    public void copyObject(String sourceContainer, String sourceBlobName, String targetContainer, String targetBlobName) {
+        var sourceSas = sasService.generateReadBlobSas(sourceContainer, sourceBlobName, 10);
+        var targetSas = sasService.generateContainerSas(targetContainer, targetBlobName, 10);
+        try {
+            var request = HttpRequest.newBuilder()
+                    .uri(URI.create(targetSas.uploadUrl()))
+                    .timeout(TRANSFER_TIMEOUT)
+                    .header("x-ms-copy-source", sourceSas.uploadUrl())
+                    .header("x-ms-requires-sync", "true")
+                    .header("x-ms-version", "2020-04-08")
+                    .PUT(HttpRequest.BodyPublishers.noBody())
+                    .build();
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 201 && response.statusCode() != 202) {
+                throw new RuntimeException("copy failed: status=" + response.statusCode()
+                        + ", source=" + sourceContainer + "/" + sourceBlobName
+                        + ", target=" + targetContainer + "/" + targetBlobName
+                        + ", body=" + response.body());
+            }
+            var copyStatus = response.headers().firstValue("x-ms-copy-status").orElse(null);
+            if (!"success".equalsIgnoreCase(copyStatus)) {
+                throw new RuntimeException("copy did not complete synchronously: status=" + response.statusCode()
+                        + ", copyStatus=" + copyStatus
+                        + ", source=" + sourceContainer + "/" + sourceBlobName
+                        + ", target=" + targetContainer + "/" + targetBlobName);
+            }
+            LOGGER.info("copied blob: source={}/{}, target={}/{}", sourceContainer, sourceBlobName, targetContainer, targetBlobName);
+        } catch (IOException e) {
+            throw new RuntimeException("failed to copy blob: source=" + sourceContainer + "/" + sourceBlobName
+                    + ", target=" + targetContainer + "/" + targetBlobName + ", cause=" + describeException(e), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted while copying blob", e);
+        }
+    }
 }

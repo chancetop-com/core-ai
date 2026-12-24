@@ -1,5 +1,11 @@
 package ai.core.server.blob;
 
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 /**
  * Provider-agnostic object storage abstraction for generating pre-signed upload credentials
  * and downloading stored objects.
@@ -29,10 +35,10 @@ public interface ObjectStorageService {
     byte[] downloadObject(String container, String blobName);
 
     /** Server-side streaming upload from a local file (snapshot capture path). */
-    void uploadObject(String container, String blobName, java.nio.file.Path file);
+    void uploadObject(String container, String blobName, Path file);
 
     /** Upload with an explicit content type so direct downloads carry the right Content-Type header. */
-    default void uploadObject(String container, String blobName, java.nio.file.Path file, String contentType) {
+    default void uploadObject(String container, String blobName, Path file, String contentType) {
         uploadObject(container, blobName, file);
     }
 
@@ -40,7 +46,7 @@ public interface ObjectStorageService {
     void uploadObject(String container, String blobName, byte[] data, String contentType);
 
     /** Server-side streaming download to a local file (snapshot restore path). */
-    void downloadObjectToFile(String container, String blobName, java.nio.file.Path target);
+    void downloadObjectToFile(String container, String blobName, Path target);
 
     ObjectMetadata headObject(String container, String blobName);
 
@@ -49,6 +55,38 @@ public interface ObjectStorageService {
 
     /** Delete an object; missing objects (404) are treated as success. */
     void deleteObject(String container, String blobName);
+
+    default void copyObject(String sourceContainer, String sourceBlobName, String targetContainer, String targetBlobName) {
+        Path temp = null;
+        try {
+            temp = Files.createTempFile("object-copy-", ".bin");
+            var contentType = resolveCopyContentType(sourceContainer, sourceBlobName);
+            downloadObjectToFile(sourceContainer, sourceBlobName, temp);
+            uploadObject(targetContainer, targetBlobName, temp, contentType);
+        } catch (IOException e) {
+            throw new RuntimeException("failed to copy object: " + sourceContainer + "/" + sourceBlobName + " -> " + targetContainer + "/" + targetBlobName, e);
+        } finally {
+            deleteTempQuietly(temp);
+        }
+    }
+
+    private String resolveCopyContentType(String container, String blobName) {
+        try {
+            var metadata = headObject(container, blobName);
+            return metadata != null ? metadata.contentType() : null;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private void deleteTempQuietly(Path temp) {
+        if (temp == null) return;
+        try {
+            Files.deleteIfExists(temp);
+        } catch (IOException e) {
+            LoggerFactory.getLogger(ObjectStorageService.class).debug("failed to delete temp copy file: {}", temp, e);
+        }
+    }
 
     record ObjectMetadata(Long sizeBytes, String etag, String contentType, String lastModified) {
     }

@@ -191,4 +191,81 @@ class AzureObjectStorageServiceTest {
         assertEquals(2, blockRequests.get());
         assertEquals(0, commitCalled.get());
     }
+
+    @Test
+    void copyObjectUsesSyncCopyFromSourceUrl() throws Exception {
+        var receivedMethod = new AtomicReference<String>();
+        var receivedCopySource = new AtomicReference<String>();
+        var receivedRequiresSync = new AtomicReference<String>();
+        var receivedVersion = new AtomicReference<String>();
+
+        server.createContext("/media/u1/s2/img.png", exchange -> {
+            receivedMethod.set(exchange.getRequestMethod());
+            receivedCopySource.set(exchange.getRequestHeaders().getFirst("x-ms-copy-source"));
+            receivedRequiresSync.set(exchange.getRequestHeaders().getFirst("x-ms-requires-sync"));
+            receivedVersion.set(exchange.getRequestHeaders().getFirst("x-ms-version"));
+            exchange.getResponseHeaders().add("x-ms-copy-status", "success");
+            exchange.sendResponseHeaders(202, -1);
+            exchange.close();
+        });
+
+        var sas = mock(AzureBlobSasService.class);
+        var sourceUrl = "http://127.0.0.1:" + port + "/media/u1/s1/img.png?sv=2018-11-09&sp=r";
+        var targetUrl = "http://127.0.0.1:" + port + "/media/u1/s2/img.png?sv=2018-11-09&sp=cw";
+        when(sas.generateReadBlobSas("media", "u1/s1/img.png", 10))
+                .thenReturn(new AzureBlobSasService.SasResult(sourceUrl, sourceUrl, "media", "u1/s1/img.png", "2099-01-01T00:00:00Z"));
+        when(sas.generateContainerSas("media", "u1/s2/img.png", 10))
+                .thenReturn(new AzureBlobSasService.SasResult(targetUrl, targetUrl, "media", "u1/s2/img.png", "2099-01-01T00:00:00Z"));
+
+        var service = new AzureObjectStorageService(sas, null);
+        service.copyObject("media", "u1/s1/img.png", "media", "u1/s2/img.png");
+
+        assertEquals("PUT", receivedMethod.get());
+        assertEquals(sourceUrl, receivedCopySource.get());
+        assertEquals("true", receivedRequiresSync.get());
+        assertEquals("2020-04-08", receivedVersion.get());
+    }
+
+    @Test
+    void copyObjectFailsWhenCopyStatusIsNotSuccess() throws Exception {
+        server.createContext("/media/u1/s2/pending.png", exchange -> {
+            exchange.getResponseHeaders().add("x-ms-copy-status", "pending");
+            exchange.sendResponseHeaders(202, -1);
+            exchange.close();
+        });
+
+        var sas = mock(AzureBlobSasService.class);
+        var sourceUrl = "http://127.0.0.1:" + port + "/media/u1/s1/pending.png?sv=2018-11-09&sp=r";
+        var targetUrl = "http://127.0.0.1:" + port + "/media/u1/s2/pending.png?sv=2018-11-09&sp=cw";
+        when(sas.generateReadBlobSas("media", "u1/s1/pending.png", 10))
+                .thenReturn(new AzureBlobSasService.SasResult(sourceUrl, sourceUrl, "media", "u1/s1/pending.png", "2099-01-01T00:00:00Z"));
+        when(sas.generateContainerSas("media", "u1/s2/pending.png", 10))
+                .thenReturn(new AzureBlobSasService.SasResult(targetUrl, targetUrl, "media", "u1/s2/pending.png", "2099-01-01T00:00:00Z"));
+
+        var service = new AzureObjectStorageService(sas, null);
+        var ex = assertThrows(RuntimeException.class,
+                () -> service.copyObject("media", "u1/s1/pending.png", "media", "u1/s2/pending.png"));
+        assertTrue(ex.getMessage().contains("copy did not complete synchronously"));
+    }
+
+    @Test
+    void copyObjectFailsWhenAcceptedResponseLacksCopyStatusHeader() throws Exception {
+        server.createContext("/media/u1/s2/missing-status.png", exchange -> {
+            exchange.sendResponseHeaders(202, -1);
+            exchange.close();
+        });
+
+        var sas = mock(AzureBlobSasService.class);
+        var sourceUrl = "http://127.0.0.1:" + port + "/media/u1/s1/missing-status.png?sv=2018-11-09&sp=r";
+        var targetUrl = "http://127.0.0.1:" + port + "/media/u1/s2/missing-status.png?sv=2018-11-09&sp=cw";
+        when(sas.generateReadBlobSas("media", "u1/s1/missing-status.png", 10))
+                .thenReturn(new AzureBlobSasService.SasResult(sourceUrl, sourceUrl, "media", "u1/s1/missing-status.png", "2099-01-01T00:00:00Z"));
+        when(sas.generateContainerSas("media", "u1/s2/missing-status.png", 10))
+                .thenReturn(new AzureBlobSasService.SasResult(targetUrl, targetUrl, "media", "u1/s2/missing-status.png", "2099-01-01T00:00:00Z"));
+
+        var service = new AzureObjectStorageService(sas, null);
+        var ex = assertThrows(RuntimeException.class,
+                () -> service.copyObject("media", "u1/s1/missing-status.png", "media", "u1/s2/missing-status.png"));
+        assertTrue(ex.getMessage().contains("copy did not complete synchronously"));
+    }
 }

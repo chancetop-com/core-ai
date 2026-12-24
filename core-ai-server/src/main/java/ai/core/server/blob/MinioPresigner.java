@@ -2,14 +2,16 @@ package ai.core.server.blob;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * AWS Signature V4 pre-signed URL generator for S3-compatible storage (MinIO, AWS S3, etc.).
@@ -49,12 +51,25 @@ class MinioPresigner {
         return sb.toString();
     }
 
-    private static String urlEncode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    private static String encodeRfc3986(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8)
+                .replace("+", "%20")
+                .replace("*", "%2A")
+                .replace("%7E", "~");
     }
 
-    private static String encodePath(String path) {
-        return URLEncoder.encode(path, StandardCharsets.UTF_8).replace("+", "%20");
+    static String encodeResourcePath(String bucket, String key) {
+        var segments = key.split("/", -1);
+        var encoded = new StringBuilder(bucket.length() + key.length() + 16);
+        encoded.append('/').append(encodeRfc3986(bucket));
+        for (var segment : segments) {
+            encoded.append('/').append(encodeRfc3986(segment));
+        }
+        return encoded.toString();
+    }
+
+    static String encodeCopySource(String bucket, String key) {
+        return encodeResourcePath(bucket, key);
     }
 
     private static String stripTrailingSlash(String s) {
@@ -65,11 +80,13 @@ class MinioPresigner {
 
     private final String endpoint;
     private final String region;
+    private final String accessKey;
     private final byte[] secretKey;
 
     MinioPresigner(String endpoint, String region, String accessKey, String secretKey) {
         this.endpoint = stripTrailingSlash(endpoint);
         this.region = region != null && !region.isBlank() ? region : "us-east-1";
+        this.accessKey = accessKey != null ? accessKey : "";
         this.secretKey = secretKey.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -85,59 +102,67 @@ class MinioPresigner {
         return presign("DELETE", bucket, key, expirySeconds);
     }
 
+    PreSignedResult presignedCopyUrl(String bucket, String key, String copySource, int expirySeconds) {
+        return presign("PUT", bucket, key, expirySeconds, Map.of("x-amz-copy-source", copySource));
+    }
+
     String url(String bucket, String key) {
-        return endpoint + "/" + bucket + "/" + key;
+        return endpoint + encodeResourcePath(bucket, key);
     }
 
     private PreSignedResult presign(String method, String bucket, String key, int expirySeconds) {
+        return presign(method, bucket, key, expirySeconds, Map.of());
+    }
+
+    private PreSignedResult presign(String method, String bucket, String key, int expirySeconds, Map<String, String> extraSignedHeaders) {
         var now = OffsetDateTime.now(ZoneOffset.UTC);
         var timestamp = TIMESTAMP_FORMAT.format(now);
         var date = DATE_FORMAT.format(now);
         var credential = buildCredential(date);
         var host = extractHost();
+        var resourcePath = encodeResourcePath(bucket, key);
 
-        var queryParams = new LinkedHashMap<String, String>();
+        var sortedHeaders = new TreeMap<String, String>();
+        sortedHeaders.put("host", host);
+        for (var entry : extraSignedHeaders.entrySet()) {
+            sortedHeaders.put(entry.getKey().toLowerCase(Locale.ROOT), entry.getValue().trim());
+        }
+        var signedHeaders = String.join(";", sortedHeaders.keySet());
+
+        var queryParams = new TreeMap<String, String>();
         queryParams.put("X-Amz-Algorithm", ALGORITHM);
         queryParams.put("X-Amz-Credential", credential);
         queryParams.put("X-Amz-Date", timestamp);
         queryParams.put("X-Amz-Expires", String.valueOf(expirySeconds));
-        queryParams.put("X-Amz-SignedHeaders", "host");
+        queryParams.put("X-Amz-SignedHeaders", signedHeaders);
 
-        var canonicalRequest = buildCanonicalRequest(method, bucket, key, queryParams, host);
+        var canonicalRequest = buildCanonicalRequest(method, resourcePath, queryParams, sortedHeaders, signedHeaders);
         var stringToSign = buildStringToSign(timestamp, date, canonicalRequest);
         var signature = hmacSha256(date, stringToSign);
 
         queryParams.put("X-Amz-Signature", signature);
 
-        var presignedUrl = endpoint + "/" + bucket + "/" + encodePath(key) + "?" + buildQuery(queryParams);
-        var rawUrl = endpoint + "/" + bucket + "/" + encodePath(key);
+        var rawUrl = endpoint + resourcePath;
+        var presignedUrl = rawUrl + "?" + buildQuery(queryParams);
 
         return new PreSignedResult(presignedUrl, rawUrl, bucket, key, timestamp);
     }
 
-    private String buildCanonicalRequest(String method, String bucket, String key, Map<String, String> queryParams, String host) {
-        var resourcePath = "/" + bucket + "/" + key;
-        var canonicalQuery = buildCanonicalQuery(queryParams);
-        var canonicalHeaders = "host:" + host + "\n";
-        var signedHeaders = "host";
+    private String buildCanonicalRequest(String method, String resourcePath, Map<String, String> queryParams,
+                                         Map<String, String> sortedHeaders, String signedHeaders) {
+        var canonicalQuery = buildQuery(queryParams);
+        var canonicalHeaders = new StringBuilder(64);
+        for (var entry : sortedHeaders.entrySet()) {
+            canonicalHeaders.append(entry.getKey()).append(':').append(entry.getValue()).append('\n');
+        }
 
         return method + "\n"
                 + resourcePath + "\n"
                 + canonicalQuery + "\n"
-                + canonicalHeaders + "\n"
+                + canonicalHeaders
+                + "\n"
                 + signedHeaders + "\n"
                 + UNSIGNED_PAYLOAD;
-    }
-
-    private String buildCanonicalQuery(Map<String, String> params) {
-        var sb = new StringBuilder();
-        for (var entry : params.entrySet()) {
-            if (!sb.isEmpty()) sb.append('&');
-            sb.append(urlEncode(entry.getKey()))
-                    .append('=')
-                    .append(urlEncode(entry.getValue()));
-        }
-        return sb.toString();
     }
 
     private String buildStringToSign(String timestamp, String date, String canonicalRequest) {
@@ -164,28 +189,32 @@ class MinioPresigner {
     }
 
     private String buildCredential(String date) {
-        return date + "/" + region + "/" + SERVICE + "/" + TERMINATION;
+        return accessKey + "/" + date + "/" + region + "/" + SERVICE + "/" + TERMINATION;
     }
 
     private String extractHost() {
-        var url = endpoint;
-        if (url.startsWith("https://")) url = url.substring(8);
-        else if (url.startsWith("http://")) url = url.substring(7);
-        var portIdx = url.indexOf(':');
-        if (portIdx > 0) return url.substring(0, portIdx);
-        // Strip path if present
-        var slashIdx = url.indexOf('/');
-        if (slashIdx > 0) return url.substring(0, slashIdx);
-        return url;
+        var uri = URI.create(endpoint);
+        var host = uri.getHost();
+        if (host == null) {
+            var stripped = endpoint;
+            if (stripped.startsWith("https://")) stripped = stripped.substring(8);
+            else if (stripped.startsWith("http://")) stripped = stripped.substring(7);
+            var slashIdx = stripped.indexOf('/');
+            return slashIdx > 0 ? stripped.substring(0, slashIdx) : stripped;
+        }
+        int port = uri.getPort();
+        boolean isDefaultPort = port == 80 && "http".equalsIgnoreCase(uri.getScheme())
+                || port == 443 && "https".equalsIgnoreCase(uri.getScheme());
+        return port > 0 && !isDefaultPort ? host + ":" + port : host;
     }
 
     private String buildQuery(Map<String, String> params) {
-        var sb = new StringBuilder();
+        var sb = new StringBuilder(128);
         for (var entry : params.entrySet()) {
             if (!sb.isEmpty()) sb.append('&');
-            sb.append(urlEncode(entry.getKey()))
+            sb.append(encodeRfc3986(entry.getKey()))
                     .append('=')
-                    .append(urlEncode(entry.getValue()));
+                    .append(encodeRfc3986(entry.getValue()));
         }
         return sb.toString();
     }

@@ -42,6 +42,22 @@ public class AzureBlobSasService {
         return containerName;
     }
 
+    private static String encodePathSegment(String segment) {
+        return URLEncoder.encode(segment, StandardCharsets.UTF_8)
+                .replace("+", "%20")
+                .replace("*", "%2A")
+                .replace("%7E", "~");
+    }
+
+    private static String encodeBlobPath(String containerName, String blobName) {
+        var encoded = new StringBuilder(containerName.length() + blobName.length() + 16);
+        encoded.append(encodePathSegment(containerName));
+        for (var segment : blobName.split("/", -1)) {
+            encoded.append('/').append(encodePathSegment(segment));
+        }
+        return encoded.toString();
+    }
+
     /**
      * [start, expiry] for a read SAS at {@code now}, quantized to 10-minute buckets: start is the current bucket
      * boundary minus the usual 5-minute clock-skew allowance, expiry is the next boundary plus {@code expiryMinutes}
@@ -123,7 +139,7 @@ public class AzureBlobSasService {
 
         var sasToken = buildQueryString(params);
 
-        var blobPath = containerName + "/" + blobName;
+        var blobPath = encodeBlobPath(containerName, blobName);
         var uploadUrl = "https://" + accountName + ".blob.core.windows.net/" + blobPath + "?" + sasToken;
         var blobUrl = "https://" + accountName + ".blob.core.windows.net/" + blobPath;
 

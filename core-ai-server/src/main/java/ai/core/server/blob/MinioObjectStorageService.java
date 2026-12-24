@@ -237,4 +237,42 @@ public class MinioObjectStorageService implements ObjectStorageService {
             throw new RuntimeException("interrupted while deleting object", e);
         }
     }
+
+    @Override
+    public void copyObject(String sourceContainer, String sourceBlobName, String targetContainer, String targetBlobName) {
+        var copySource = MinioPresigner.encodeCopySource(sourceContainer, sourceBlobName);
+        var result = presigner.presignedCopyUrl(targetContainer, targetBlobName, copySource, 600);
+        try {
+            var request = HttpRequest.newBuilder()
+                    .uri(URI.create(result.presignedUrl()))
+                    .timeout(TRANSFER_TIMEOUT)
+                    .header("x-amz-copy-source", copySource)
+                    .PUT(HttpRequest.BodyPublishers.noBody())
+                    .build();
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                throw new RuntimeException("copy failed: status=" + response.statusCode()
+                        + ", source=" + sourceContainer + "/" + sourceBlobName
+                        + ", target=" + targetContainer + "/" + targetBlobName
+                        + ", body=" + response.body());
+            }
+            var body = response.body();
+            if (body == null || body.isBlank()) {
+                throw new RuntimeException("copy returned empty response: source=" + sourceContainer + "/" + sourceBlobName
+                        + ", target=" + targetContainer + "/" + targetBlobName);
+            }
+            if (body.contains("<Error") || !body.contains("<CopyObjectResult")) {
+                throw new RuntimeException("copy returned error payload: source=" + sourceContainer + "/" + sourceBlobName
+                        + ", target=" + targetContainer + "/" + targetBlobName
+                        + ", body=" + body);
+            }
+            LOGGER.info("copied object: source={}/{}, target={}/{}", sourceContainer, sourceBlobName, targetContainer, targetBlobName);
+        } catch (IOException e) {
+            throw new RuntimeException("failed to copy object: source=" + sourceContainer + "/" + sourceBlobName
+                    + ", target=" + targetContainer + "/" + targetBlobName, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RuntimeException("interrupted while copying object", e);
+        }
+    }
 }
