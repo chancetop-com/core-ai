@@ -186,6 +186,8 @@ contextBridge.exposeInMainWorld('coreai', {
   },
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke('settings:set', patch),
+  chatBackgroundPick: () => ipcRenderer.invoke('chatBackground:pick'),
+  chatBackgroundClear: () => ipcRenderer.invoke('chatBackground:clear'),
   openPath: (workspace: string, relativePath: string) => ipcRenderer.invoke('shell:openPath', workspace, relativePath),
   revealPath: (workspace: string, relativePath: string) => ipcRenderer.invoke('shell:revealPath', workspace, relativePath),
   copyPath: (workspace: string, relativePath: string) => ipcRenderer.invoke('shell:copyPath', workspace, relativePath),

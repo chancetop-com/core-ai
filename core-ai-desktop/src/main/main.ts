@@ -11,8 +11,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { removeStaged, stageAttachments, stageBuffers, sweepStaging, type StagedAttachment, type StagedBufferInput } from './attachments/AttachmentStager';
 import { artifactBase, registerArtifactProtocol } from './artifacts/ArtifactProtocol';
+import { chooseChatBackgroundFile, registerChatBackgroundProtocol } from './chat/ChatBackground';
+import { removeChatBackground, stageChatBackground } from './chat/chatBackgroundStore';
 import { PluginPageHost, PluginPageError } from './plugins/PluginPageHost';
 import { runPluginTerminal } from './plugins/pluginTerminal';
+import { isChatBackgroundFile, normalizeChatBackgroundOpacity } from '../shared/chatBackground';
 import { PRIVILEGED_SCHEMES } from '../shared/protocolSchemes';
 import {
   type AuthServerEntry,
@@ -106,6 +109,12 @@ interface DesktopSettings {
   launchAtLogin?: boolean;
   /** Download a newer release in the background; installing still asks first (default on). */
   autoUpdate?: boolean;
+  /** Copied chat background image file name under {userData}/chat-background. */
+  chatBackgroundImage?: string;
+  /** Original background image file name, shown in Settings. */
+  chatBackgroundName?: string;
+  /** Chat background image opacity, 0-100 (default 25). */
+  chatBackgroundOpacity?: number;
   /** Bundled engine version whose standalone CLI copies this install has already refreshed. */
   cliSyncedEngineVersion?: string;
 }
@@ -211,6 +220,7 @@ function flushWindowStateSave(): void {
   rememberWindowState();
 }
 function settingsFile(): string { return path.join(app.getPath('userData'), 'settings.json'); }
+function chatBackgroundDir(): string { return path.join(app.getPath('userData'), 'chat-background'); }
 function loadSettings(): DesktopSettings {
   try { return normalizeSettings(JSON.parse(readFileSync(settingsFile(), 'utf8')) as DesktopSettings); }
   catch { return normalizeSettings({ workspaces: [] }); }
@@ -221,6 +231,12 @@ function normalizeSettings(loaded: DesktopSettings): DesktopSettings {
   if (result.browserSkillEnabled === undefined) result.browserSkillEnabled = true;
   if (result.launchAtLogin === undefined) result.launchAtLogin = true;
   if (result.autoUpdate === undefined) result.autoUpdate = true;
+  if (!isChatBackgroundFile(result.chatBackgroundImage)) {
+    delete result.chatBackgroundImage;
+    delete result.chatBackgroundName;
+  }
+  if (typeof result.chatBackgroundName !== 'string') delete result.chatBackgroundName;
+  result.chatBackgroundOpacity = normalizeChatBackgroundOpacity(result.chatBackgroundOpacity);
   result.notifyTarget = normalizeNotifyTarget(result.notifyTarget);
   result.notifySessions = normalizeNotifySessions(result.notifySessions);
   const list = Array.isArray(result.workspaces) ? result.workspaces.filter((entry): entry is string => typeof entry === 'string') : [];
@@ -1061,6 +1077,12 @@ function registerIpc(): void {
     const previousPolicy = settings.approvalPolicy ?? 'ask';
     const previousSdkBroker = settings.sdkBrokerEnabled === true;
     settings = { ...settings, ...patch };
+    if (!isChatBackgroundFile(settings.chatBackgroundImage)) {
+      delete settings.chatBackgroundImage;
+      delete settings.chatBackgroundName;
+    }
+    if (typeof settings.chatBackgroundName !== 'string') delete settings.chatBackgroundName;
+    settings.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings.chatBackgroundOpacity);
     if (patch.notifyTarget !== undefined) settings.notifyTarget = normalizeNotifyTarget(patch.notifyTarget);
     if (patch.notifySessions !== undefined) settings.notifySessions = normalizeNotifySessions(patch.notifySessions);
     if (typeof patch.backgroundScheduling === 'boolean') configureBackgroundScheduling();
@@ -1086,6 +1108,32 @@ function registerIpc(): void {
       await supervisor?.restart(settings.lastWorkspace);
     }
     return settings;
+  });
+  ipcMain.handle('chatBackground:pick', async () => {
+    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const source = await chooseChatBackgroundFile(parent);
+    if (!source) return { ok: true, canceled: true, settings };
+    try {
+      const previous = settings.chatBackgroundImage;
+      const dir = chatBackgroundDir();
+      const staged = stageChatBackground(source, dir);
+      settings.chatBackgroundImage = staged.image;
+      settings.chatBackgroundName = staged.name;
+      settings.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings.chatBackgroundOpacity);
+      saveSettings();
+      if (previous && previous !== staged.image) removeChatBackground(previous, dir);
+      return { ok: true, settings };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error), settings };
+    }
+  });
+  ipcMain.handle('chatBackground:clear', () => {
+    const previous = settings.chatBackgroundImage;
+    delete settings.chatBackgroundImage;
+    delete settings.chatBackgroundName;
+    saveSettings();
+    removeChatBackground(previous, chatBackgroundDir());
+    return { ok: true, settings };
   });
   ipcMain.handle('workspace:choose', async () => {
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
@@ -2277,6 +2325,7 @@ else {
       void ensureOcgDaemon();
     }
     registerIpc();
+    registerChatBackgroundProtocol(chatBackgroundDir());
     registerArtifactProtocol();
     configureBackgroundScheduling();
     void sweepStaging(stagingRoot(), 7 * 24 * 60 * 60 * 1000)

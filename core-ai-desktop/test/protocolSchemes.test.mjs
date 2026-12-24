@@ -9,11 +9,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import schemes from '../dist/test/protocolSchemes.js';
 
-const { PRIVILEGED_SCHEMES, ARTIFACT_SCHEME, PLUGIN_PAGE_SCHEME, PLUGIN_ASSET_SCHEME } = schemes;
+const { PRIVILEGED_SCHEMES, ARTIFACT_SCHEME, CHAT_BACKGROUND_SCHEME, PLUGIN_PAGE_SCHEME, PLUGIN_ASSET_SCHEME } = schemes;
 
 test('every custom scheme carries the privileges its protocol needs', () => {
   const byName = new Map(PRIVILEGED_SCHEMES.map((item) => [item.scheme, item.privileges]));
-  assert.deepEqual([...byName.keys()].sort(), [ARTIFACT_SCHEME, PLUGIN_ASSET_SCHEME, PLUGIN_PAGE_SCHEME].sort());
+  assert.deepEqual([...byName.keys()].sort(), [ARTIFACT_SCHEME, CHAT_BACKGROUND_SCHEME, PLUGIN_ASSET_SCHEME, PLUGIN_PAGE_SCHEME].sort());
   for (const privileges of byName.values()) {
     assert.equal(privileges.standard, true);
     assert.equal(privileges.secure, true);

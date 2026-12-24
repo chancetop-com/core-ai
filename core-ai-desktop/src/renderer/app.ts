@@ -32,6 +32,7 @@ import {
 import { createRichCard, parseRichCard } from './richCard';
 import { appendFollowing } from './scrollFollow';
 import { artifactRenderers, composerActions, dockTabs, isPluginDockKey, normalizePlugins, pluginCapabilityLabel, pluginNeedsConsent, pluginSummary, settingsSections, slotActions, type PluginSlotAction } from './pluginView';
+import { chatBackgroundImageValue, chatBackgroundUrl, normalizeChatBackgroundOpacity } from '../shared/chatBackground';
 import type { PluginOperationResult, PluginView } from '../shared/pluginManifest';
 import type { WorkspaceTrustState } from '../shared/workspaceTrust';
 import {
@@ -520,6 +521,19 @@ interface McpProbeResult {
   elapsedMs?: number;
 }
 
+interface ChatBackgroundPickResult {
+  ok: boolean;
+  canceled?: boolean;
+  error?: string;
+  settings?: any;
+}
+
+interface ChatBackgroundClearResult {
+  ok: boolean;
+  error?: string;
+  settings?: any;
+}
+
 interface CoreAiBridge {
   call(workspace: string, method: string, params: Record<string, unknown>): Promise<Envelope>;
   chooseWorkspace(): Promise<string | null>;
@@ -654,6 +668,8 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   onRemotePush(callback: (payload: unknown) => void): () => void;
   getSettings(): Promise<any>;
   setSettings(patch: Record<string, unknown>): Promise<any>;
+  chatBackgroundPick(): Promise<ChatBackgroundPickResult>;
+  chatBackgroundClear(): Promise<ChatBackgroundClearResult>;
   openPath(workspace: string, relativePath: string): Promise<string | null>;
   revealPath(workspace: string, relativePath: string): Promise<void>;
   copyPath(workspace: string, relativePath: string): Promise<string | null>;
@@ -757,6 +773,9 @@ const state: {
   sidebarCollapsed: boolean;
   sidebarAutoCollapsed: boolean;
   colorScheme: string;
+  chatBackgroundImage: string | null;
+  chatBackgroundName: string | null;
+  chatBackgroundOpacity: number;
   update: UpdateState | null;
   capabilities: string[];
   voiceReady: boolean;
@@ -805,6 +824,9 @@ const state: {
   sidebarCollapsed: false,
   sidebarAutoCollapsed: false,
   colorScheme: 'system',
+  chatBackgroundImage: null,
+  chatBackgroundName: null,
+  chatBackgroundOpacity: 25,
   update: null,
   capabilities: [],
   voiceReady: false,
@@ -1951,6 +1973,48 @@ const COLOR_SCHEMES: Array<[string, string]> = [
 
 function normalizeColorScheme(value: unknown): string {
   return value === 'light' || value === 'dark' ? value : 'system';
+}
+
+function applyChatBackgroundStyles(): void {
+  const root = document.documentElement;
+  root.style.setProperty('--chat-bg-image', chatBackgroundImageValue(state.chatBackgroundImage));
+  root.style.setProperty('--chat-bg-opacity', String(state.chatBackgroundOpacity / 100));
+}
+
+function syncChatBackgroundFromSettings(settings: any): void {
+  state.chatBackgroundImage = typeof settings?.chatBackgroundImage === 'string' ? settings.chatBackgroundImage : null;
+  state.chatBackgroundName = typeof settings?.chatBackgroundName === 'string' ? settings.chatBackgroundName : null;
+  state.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings?.chatBackgroundOpacity);
+  applyChatBackgroundStyles();
+}
+
+async function pickChatBackground(): Promise<boolean> {
+  const result = await window.coreai.chatBackgroundPick().catch((error: unknown): ChatBackgroundPickResult => ({
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+  }));
+  if (!result?.ok) {
+    toast(`Chat background: ${result?.error ?? 'could not choose image'}`, 'error');
+    return false;
+  }
+  if (result.canceled) return false;
+  syncChatBackgroundFromSettings(result.settings);
+  toast('Chat background updated');
+  return true;
+}
+
+async function clearChatBackground(): Promise<boolean> {
+  const result = await window.coreai.chatBackgroundClear().catch((error: unknown): ChatBackgroundClearResult => ({
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+  }));
+  if (!result?.ok) {
+    toast(`Chat background: ${result?.error ?? 'could not remove image'}`, 'error');
+    return false;
+  }
+  syncChatBackgroundFromSettings(result.settings);
+  toast('Chat background removed');
+  return true;
 }
 
 /** The main process pins the palette via nativeTheme; the renderer only records and reflects it. */
@@ -8497,6 +8561,178 @@ async function renderWatchesSection(): Promise<HTMLElement> {
   return section.root;
 }
 
+let chatBackgroundMenu: HTMLElement | null = null;
+let disposeChatBackgroundMenu: (() => void) | null = null;
+
+function closeChatBackgroundMenu(): void {
+  chatBackgroundMenu?.remove();
+  chatBackgroundMenu = null;
+  disposeChatBackgroundMenu?.();
+  disposeChatBackgroundMenu = null;
+}
+
+const CHAT_BACKGROUND_MENU_EXCLUDES = [
+  '.chat-header',
+  '.composer',
+  '.composer-card',
+  '.approval-bar',
+  '.workspace-trust-banner',
+  '.msg',
+  '.task-note',
+  '.plan-block',
+  '.rich-card',
+  '.remote-banner',
+  'button',
+  'input',
+  'textarea',
+  'select',
+  'a',
+  '[contenteditable="true"]',
+].join(', ');
+
+function isChatBackgroundContextTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (!target.closest('.chat-main')) return false;
+  return !target.closest(CHAT_BACKGROUND_MENU_EXCLUDES);
+}
+
+/** Right-click on the chat background: pick or clear the background image without leaving the chat. */
+function openChatBackgroundMenu(x: number, y: number): void {
+  closeChatBackgroundMenu();
+  const menu = el('div', 'chat-bg-menu');
+  menu.setAttribute('role', 'menu');
+
+  const choose = el('button', 'chat-bg-menu-item') as HTMLButtonElement;
+  choose.type = 'button';
+  choose.setAttribute('role', 'menuitem');
+  choose.append(icon('image'), el('span', undefined, state.chatBackgroundImage ? 'Change background image…' : 'Set background image…'));
+  choose.onclick = () => {
+    closeChatBackgroundMenu();
+    void pickChatBackground();
+  };
+  menu.append(choose);
+
+  if (state.chatBackgroundImage) {
+    const remove = el('button', 'chat-bg-menu-item danger') as HTMLButtonElement;
+    remove.type = 'button';
+    remove.setAttribute('role', 'menuitem');
+    remove.append(icon('trash'), el('span', undefined, 'Remove background image'));
+    remove.onclick = () => {
+      closeChatBackgroundMenu();
+      void clearChatBackground();
+    };
+    menu.append(remove);
+  }
+
+  document.body.append(menu);
+  const maxLeft = Math.max(8, window.innerWidth - menu.offsetWidth - 8);
+  const maxTop = Math.max(8, window.innerHeight - menu.offsetHeight - 8);
+  menu.style.left = `${Math.min(Math.max(8, x), maxLeft)}px`;
+  menu.style.top = `${Math.min(Math.max(8, y), maxTop)}px`;
+  chatBackgroundMenu = menu;
+
+  const onDown = (event: MouseEvent) => {
+    if (!menu.contains(event.target as Node)) closeChatBackgroundMenu();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') closeChatBackgroundMenu();
+  };
+  const onDismiss = () => closeChatBackgroundMenu();
+  const timer = window.setTimeout(() => {
+    if (chatBackgroundMenu === menu) document.addEventListener('mousedown', onDown);
+  }, 0);
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('scroll', onDismiss, true);
+  window.addEventListener('resize', onDismiss);
+  window.addEventListener('blur', onDismiss);
+  disposeChatBackgroundMenu = () => {
+    window.clearTimeout(timer);
+    document.removeEventListener('mousedown', onDown);
+    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('scroll', onDismiss, true);
+    window.removeEventListener('resize', onDismiss);
+    window.removeEventListener('blur', onDismiss);
+  };
+}
+
+function renderChatBackgroundSection(): HTMLElement {
+  const root = el('div', 'chat-bg-setting');
+  const preview = el('div', 'chat-bg-preview');
+  const previewImage = el('div', 'chat-bg-preview-image');
+  const previewEmpty = el('span', 'chat-bg-preview-empty', 'No image');
+  preview.append(previewImage, previewEmpty);
+
+  const controls = el('div', 'chat-bg-controls');
+  const fileRow = el('div', 'chat-bg-file');
+  const choose = el('button', 'btn small primary') as HTMLButtonElement;
+  choose.type = 'button';
+  const remove = el('button', 'btn small', 'Remove') as HTMLButtonElement;
+  remove.type = 'button';
+  const name = el('span', 'chat-bg-name');
+  fileRow.append(choose, remove, name);
+
+  const opacityRow = el('label', 'chat-bg-opacity');
+  const opacityLabel = el('span', 'chat-bg-opacity-label', 'Image opacity');
+  const slider = el('input') as HTMLInputElement;
+  slider.type = 'range';
+  slider.min = '0';
+  slider.max = '100';
+  slider.step = '1';
+  slider.setAttribute('aria-label', 'Chat background image opacity');
+  const opacityValue = el('span', 'chat-bg-opacity-value');
+  opacityRow.append(opacityLabel, slider, opacityValue);
+
+  controls.append(fileRow, opacityRow);
+  root.append(preview, controls);
+
+  const sync = (): void => {
+    const url = chatBackgroundUrl(state.chatBackgroundImage);
+    preview.classList.toggle('has-image', Boolean(url));
+    previewImage.style.backgroundImage = url ? `url("${url}")` : 'none';
+    previewImage.style.opacity = String(state.chatBackgroundOpacity / 100);
+    name.textContent = url ? (state.chatBackgroundName || 'Custom image') : 'No image selected';
+    name.title = name.textContent;
+    choose.textContent = url ? 'Change image…' : 'Choose image…';
+    remove.disabled = !url;
+    slider.disabled = !url;
+    slider.value = String(state.chatBackgroundOpacity);
+    opacityValue.textContent = `${state.chatBackgroundOpacity}%`;
+  };
+
+  slider.oninput = () => {
+    state.chatBackgroundOpacity = normalizeChatBackgroundOpacity(Number(slider.value));
+    opacityValue.textContent = `${state.chatBackgroundOpacity}%`;
+    previewImage.style.opacity = String(state.chatBackgroundOpacity / 100);
+    applyChatBackgroundStyles();
+  };
+  slider.onchange = async () => {
+    const value = state.chatBackgroundOpacity;
+    try {
+      const saved = await window.coreai.setSettings({ chatBackgroundOpacity: value });
+      state.chatBackgroundOpacity = normalizeChatBackgroundOpacity(saved?.chatBackgroundOpacity);
+    } catch (error) {
+      toast(`Could not save background opacity: ${cleanIpcError(error)}`, 'error');
+    }
+    applyChatBackgroundStyles();
+    opacityValue.textContent = `${state.chatBackgroundOpacity}%`;
+    slider.value = String(state.chatBackgroundOpacity);
+  };
+
+  choose.onclick = async () => {
+    choose.disabled = true;
+    await pickChatBackground();
+    choose.disabled = false;
+    sync();
+  };
+  remove.onclick = async () => {
+    remove.disabled = true;
+    await clearChatBackground();
+    sync();
+  };
+  sync();
+  return root;
+}
+
 async function renderSettingsPanel(): Promise<HTMLElement> {
   const { root, body } = panel('Settings', state.workspace
     ? 'Engine, built-in skills, approval policy, scheduled tasks and permission rules'
@@ -8571,6 +8807,7 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   body.append(grid);
 
   const currentSettings = await window.coreai.getSettings();
+  syncChatBackgroundFromSettings(currentSettings);
   body.append(el('h2', undefined, 'Desktop'));
   const loginSupported = state.info?.platform === 'win32' || state.info?.platform === 'darwin';
   if (loginSupported) {
@@ -8589,6 +8826,10 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   body.append(el('div', 'hint', `Closing the window keeps core-ai-desktop running in the system tray; use the tray menu to quit.${
     loginSupported && state.info?.packaged === false ? ' Start at login applies to the installed build.' : ''
   }`));
+
+  body.append(el('h2', undefined, 'Chat background'));
+  body.append(el('div', 'hint', 'Show an image behind the conversation. Opacity sets how strongly the image shows through; messages and controls stay opaque.'));
+  body.append(renderChatBackgroundSection());
 
   body.append(el('h2', undefined, 'Scheduled tasks'));
   body.append(el('div', 'hint', 'Wake idle workspaces so local scheduled tasks run while the main window is closed.'));
@@ -11678,6 +11919,7 @@ async function bootstrap(): Promise<void> {
   state.notifySessions = normalizeNotifySessionsMap(settings?.notifySessions);
   state.capabilities = state.workspace ? await window.coreai.engineCapabilities(state.workspace).catch(() => []) : [];
   state.colorScheme = normalizeColorScheme(settings?.colorScheme);
+  syncChatBackgroundFromSettings(settings);
   await loadPlugins();
   window.coreai.onPluginsChanged(() => {
     void loadPlugins().then(() => {
@@ -11712,6 +11954,12 @@ async function bootstrap(): Promise<void> {
       // engine model state keeps the composer and the session capsule on the same connection.
       await refreshModelState();
     })();
+  });
+
+  document.addEventListener('contextmenu', (event) => {
+    if (!isChatBackgroundContextTarget(event.target)) return;
+    event.preventDefault();
+    openChatBackgroundMenu(event.clientX, event.clientY);
   });
 
   window.addEventListener('focus', () => {

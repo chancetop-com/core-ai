@@ -20,6 +20,7 @@ export interface PrivilegedScheme {
 export const ARTIFACT_SCHEME = 'coreai-artifact';
 export const PLUGIN_PAGE_SCHEME = 'coreai-plugin-page';
 export const PLUGIN_ASSET_SCHEME = 'coreai-plugin-asset';
+export const CHAT_BACKGROUND_SCHEME = 'coreai-bg';
 
 /** `corsEnabled` only matters where the host renderer (a `file://` page) fetches the scheme itself. */
 export const PRIVILEGED_SCHEMES: PrivilegedScheme[] = [
@@ -33,6 +34,10 @@ export const PRIVILEGED_SCHEMES: PrivilegedScheme[] = [
   },
   {
     scheme: PLUGIN_ASSET_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
+  },
+  {
+    scheme: CHAT_BACKGROUND_SCHEME,
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true },
   },
 ];
