@@ -12,6 +12,8 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -56,6 +58,41 @@ class ServerBackgroundTaskPersistenceTest {
         var polled = restarted.pollTask("bg-done-1");
         assertTrue(polled.isCompleted());
         assertTrue(polled.getResult().contains("subagent-answer"));
+    }
+
+    @Test
+    void taskNeverReadsAsMissingWhileItSettles() throws Exception {
+        // no store: a reader can only answer from the manager's own running/terminal maps
+        var manager = new BackgroundTaskManager(new SessionCommandQueue(), InMemorySink::new, "sess-3", event -> {
+        });
+        var release = new CountDownLatch(1);
+        manager.submit("bg-settle-1", () -> {
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return "subagent-answer";
+        }, null);
+
+        // a reader spinning across the completion boundary must never be told the task does not exist
+        var missing = new AtomicBoolean(false);
+        var reading = new AtomicBoolean(true);
+        var reader = new Thread(() -> {
+            while (reading.get()) {
+                if (manager.pollTask("bg-settle-1").isFailed()) missing.set(true);
+            }
+        });
+        reader.start();
+        try {
+            release.countDown();
+            assertTrue(manager.awaitTask("bg-settle-1", 5000).isCompleted());
+            assertTrue(manager.pollTask("bg-settle-1").isCompleted());
+        } finally {
+            reading.set(false);
+            reader.join(5000);
+        }
+        assertFalse(missing.get(), "a submitted task must stay visible while its terminal state lands");
     }
 
     @Test
