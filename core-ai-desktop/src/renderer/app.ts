@@ -3533,6 +3533,9 @@ async function createNewSession(firstMessage: string): Promise<string | null> {
     draftView.sessionId = createdId;
     draftView.historyLoaded = true;
     views.set(createdId, draftView);
+    // Attaching or pasting a file on the blank window creates the session before the first
+    // message is sent; the draft hint goes away with the draft, not with the send.
+    dismissBlankHint(draftView);
     view = draftView;
   } else {
     view = ensureSessionView(createdId);
@@ -3753,6 +3756,11 @@ async function applyWorkspaceTrust(trusted: boolean): Promise<void> {
   if (state.nav === 'settings') await renderContent();
   toast(trusted ? 'Workspace trusted — the engine reloaded' : 'Workspace trust revoked — the engine reloaded');
   await resumeOpenSession();
+}
+
+/** The blank-window hint describes an empty draft; it must never outlive the draft. */
+function dismissBlankHint(view: SessionView): void {
+  view.transcript.querySelector('.default-hint')?.remove();
 }
 
 function showBlankHint(): void {
@@ -5975,6 +5983,7 @@ function messageRoleLine(role: 'user' | 'assistant', ts?: number, label?: string
 
 function addMessageBubble(view: SessionView, role: 'user' | 'assistant', text: string,
                           attachments: PendingAttachment[] = [], ts?: number): HTMLElement {
+  dismissBlankHint(view);
   if (role === 'user') {
     const notifications = parseTaskNotifications(text);
     if (notifications) {
@@ -6079,7 +6088,6 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
   if (creatingSession && draftSessionCreation) return;
   const view = ensureSessionView(state.sessionId);
   sendingViews.add(view);
-  if (creatingSession) view.transcript.querySelector('.default-hint')?.remove();
   if (!override) {
     composerInput!.value = '';
     composerAutoGrow?.();
@@ -6113,6 +6121,9 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
     resetStreaming(view);
     stopTurnClock(view);
     userBubble.remove();
+    if (creatingSession && state.sessionId == null && view === activeSessionView() && view.transcript.childElementCount === 0) {
+      showBlankHint();
+    }
     if (override || mountedView !== view || activeSessionView() !== view) return;
     if (composerInput && !composerInput.value.trim() && text.trim()) {
       composerInput.value = text;

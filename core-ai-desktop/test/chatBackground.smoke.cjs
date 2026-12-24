@@ -119,6 +119,7 @@ const measure = `(() => {
   const chatMain = document.getElementById('chat-main');
   const sessionView = document.getElementById('session-view');
   const plate = getComputedStyle(chatMain, '::before');
+  const backdrop = getComputedStyle(chatMain, '::after');
   const mainRect = chatMain.getBoundingClientRect();
   const viewRect = sessionView.getBoundingClientRect();
   const headerRect = document.getElementById('header').getBoundingClientRect();
@@ -130,7 +131,7 @@ const measure = `(() => {
   };
   const rootStyle = getComputedStyle(document.documentElement);
   return {
-    sheet: [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.selectorText === '.chat-main::before'); } catch { return false; } }),
+    sheet: [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => typeof r.selectorText === 'string' && r.selectorText.includes('.chat-main::before') && r.selectorText.includes('.chat-main::after')); } catch { return false; } }),
     htmlClass: document.documentElement.className,
     rootVars: {
       bgImage: rootStyle.getPropertyValue('--chat-bg-image').trim(),
@@ -155,6 +156,22 @@ const measure = `(() => {
       backgroundPosition: plate.backgroundPosition,
       backgroundRepeat: plate.backgroundRepeat,
       opacity: plate.opacity,
+    },
+    backdrop: {
+      content: backdrop.content,
+      position: backdrop.position,
+      top: backdrop.top,
+      left: backdrop.left,
+      width: backdrop.width,
+      height: backdrop.height,
+      zIndex: backdrop.zIndex,
+      pointerEvents: backdrop.pointerEvents,
+      backgroundImage: backdrop.backgroundImage,
+      backgroundSize: backdrop.backgroundSize,
+      backgroundPosition: backdrop.backgroundPosition,
+      backgroundRepeat: backdrop.backgroundRepeat,
+      filter: backdrop.filter,
+      clipPath: backdrop.clipPath,
     },
     headerBg: style('header').backgroundColor,
     cardBg: style('card').backgroundColor,
@@ -247,24 +264,10 @@ async function main() {
   assert.equal(initial.sessionView.bg, 'rgba(0, 0, 0, 0)', 'the conversation frame stays transparent');
   assert.ok(near(initial.sessionView.top, initial.header.bottom), `transcript starts right under the header (${initial.sessionView.top} vs ${initial.header.bottom})`);
   assert.ok(near(initial.sessionView.bottom, initial.composer.top), `transcript ends where the composer begins (${initial.sessionView.bottom} vs ${initial.composer.top})`);
-  assert.equal(initial.plate.content, '""');
-  assert.equal(initial.plate.position, 'absolute');
-  assert.equal(initial.plate.top, '40px', 'plate starts below the 40px header');
-  assert.equal(initial.plate.left, '0px');
-  assert.ok(near(parseFloat(initial.plate.width), initial.chatMain.width), `plate spans the chat pane width (${initial.plate.width} vs ${initial.chatMain.width})`);
-  assert.ok(near(parseFloat(initial.plate.height), initial.chatMain.height - 40), `plate spans from the header bottom to the bottom edge (${initial.plate.height} vs ${initial.chatMain.height - 40})`);
-  assert.ok(near(parseFloat(initial.plate.top) + parseFloat(initial.plate.height), initial.chatMain.top + initial.chatMain.height), 'plate bottom is flush with the chat pane bottom');
-  assert.ok(initial.composer.top > initial.chatMain.top + 40 && initial.composer.bottom <= initial.chatMain.top + initial.chatMain.height + 1, 'the composer sits inside the plate region');
-  assert.ok(near(parseFloat(initial.plate.top) + parseFloat(initial.plate.height), initial.composer.bottom), 'the plate reaches down past the composer to the pane bottom');
-  assert.equal(initial.plate.zIndex, '-1', 'plate paints behind chat content');
-  assert.equal(initial.plate.pointerEvents, 'none', 'plate never steals clicks');
-  assert.equal(initial.plate.backgroundSize, 'contain', 'contain shows the whole image inside the pane below the header');
-  assert.equal(initial.plate.backgroundPosition, '50% 50%');
-  assert.equal(initial.plate.backgroundRepeat, 'no-repeat');
-  assert.equal(initial.plate.backgroundImage, 'none', 'no image configured by default');
+  assert.equal(initial.plate.content, 'none', 'no plate is painted without a background image');
+  assert.equal(initial.backdrop.content, 'none', 'no ambient backdrop is painted without a background image');
   assert.equal(initial.rootVars.bgOpacity, '0.6', 'default image opacity is 60%');
   assert.equal(initial.rootVars.msgOpacity, '0.8', 'default message opacity is 80%');
-  assert.equal(initial.plate.opacity, '0.6', 'plate uses the default image opacity');
   assert.notEqual(initial.headerBg, 'rgba(0, 0, 0, 0)', 'header stays opaque over the image');
   assert.notEqual(initial.cardBg, 'rgba(0, 0, 0, 0)', 'composer card stays opaque');
   assert.notEqual(initial.dockBg, 'rgba(0, 0, 0, 0)', 'right dock keeps its own surface');
@@ -326,8 +329,38 @@ async function main() {
   await sleep(50);
   const configured = await js(measure);
   assert.equal(configured.htmlClass, 'chat-bg-on');
-  assert.equal(configured.plate.backgroundImage, image, 'chat-main::before uses the configured image');
-  assert.equal(configured.plate.opacity, '0.6', 'image opacity variable drives the image plate only');
+  assert.equal(configured.plate.content, '""', 'sharp plate paints once an image is set');
+  assert.equal(configured.plate.position, 'absolute');
+  assert.equal(configured.plate.top, '40px', 'plate starts below the 40px header');
+  assert.equal(configured.plate.left, '0px');
+  assert.ok(near(parseFloat(configured.plate.width), configured.chatMain.width), `plate spans the chat pane width (${configured.plate.width} vs ${configured.chatMain.width})`);
+  assert.ok(near(parseFloat(configured.plate.height), configured.chatMain.height - 40), `plate spans from the header bottom to the bottom edge (${configured.plate.height} vs ${configured.chatMain.height - 40})`);
+  assert.ok(near(parseFloat(configured.plate.top) + parseFloat(configured.plate.height), configured.chatMain.top + configured.chatMain.height), 'plate bottom is flush with the chat pane bottom');
+  assert.ok(configured.composer.top > configured.chatMain.top + 40 && configured.composer.bottom <= configured.chatMain.top + configured.chatMain.height + 1, 'the composer sits inside the plate region');
+  assert.ok(near(parseFloat(configured.plate.top) + parseFloat(configured.plate.height), configured.composer.bottom), 'the plate reaches down past the composer to the pane bottom');
+  assert.equal(configured.plate.zIndex, '-1', 'plate paints behind chat content');
+  assert.equal(configured.plate.pointerEvents, 'none', 'plate never steals clicks');
+  assert.equal(configured.plate.backgroundSize, '100% 100%, contain', 'contain shows the whole image inside the pane below the header');
+  assert.ok(configured.plate.backgroundPosition.split(',').every((v) => v.trim() === '50% 50%'), `both plate layers are centred (${configured.plate.backgroundPosition})`);
+  assert.ok(configured.plate.backgroundRepeat.split(',').every((v) => v.trim() === 'no-repeat'), `both plate layers do not repeat (${configured.plate.backgroundRepeat})`);
+  assert.ok(configured.plate.backgroundImage.startsWith('linear-gradient('), `plate carries the dimming veil (${configured.plate.backgroundImage.slice(0, 80)})`);
+  assert.ok(configured.plate.backgroundImage.includes(image), 'plate uses the configured image');
+  assert.ok(configured.plate.backgroundImage.includes('/ 0.4)'), `veil is pane colour at 1 - 0.6 opacity (${configured.plate.backgroundImage.slice(0, 110)})`);
+  assert.equal(configured.plate.opacity, '1', 'plate is opaque; the veil does the dimming');
+  assert.equal(configured.backdrop.content, '""', 'ambient backdrop paints behind the sharp plate');
+  assert.equal(configured.backdrop.position, 'absolute');
+  assert.equal(configured.backdrop.zIndex, '-2', 'backdrop paints behind the sharp plate');
+  assert.equal(configured.backdrop.pointerEvents, 'none', 'backdrop never steals clicks');
+  assert.equal(configured.backdrop.top, '-40px', 'backdrop box starts 80px above the header bottom (inset -80px, top 40 - 80)');
+  assert.equal(configured.backdrop.left, '-80px', 'backdrop box bleeds 80px left of the pane');
+  assert.ok(near(parseFloat(configured.backdrop.width), configured.chatMain.width + 160), `backdrop box is 80px larger on each side (${configured.backdrop.width} vs ${configured.chatMain.width + 160})`);
+  assert.ok(near(parseFloat(configured.backdrop.height), configured.chatMain.height - 40 + 160), `backdrop box is 80px larger top and bottom (${configured.backdrop.height} vs ${configured.chatMain.height - 40 + 160})`);
+  assert.equal(configured.backdrop.backgroundSize, '100% 100%, cover', 'backdrop scales the image to cover the pane');
+  assert.ok(configured.backdrop.backgroundPosition.split(',').every((v) => v.trim() === '50% 50%'), `backdrop is centred (${configured.backdrop.backgroundPosition})`);
+  assert.ok(configured.backdrop.backgroundRepeat.split(',').every((v) => v.trim() === 'no-repeat'), `backdrop does not repeat (${configured.backdrop.backgroundRepeat})`);
+  assert.equal(configured.backdrop.filter, 'blur(24px)', 'backdrop is blurred so it reads as ambient colour');
+  assert.equal(configured.backdrop.clipPath, 'inset(80px)', 'backdrop is clipped back to the pane rect, no bleed over sidebar or dock');
+  assert.ok(configured.backdrop.backgroundImage.startsWith('linear-gradient(') && configured.backdrop.backgroundImage.includes(image), 'backdrop carries the veil and the same image');
   assert.equal(configured.headerBg, initial.headerBg, 'header surface does not change with the image');
   assert.equal(configured.cardBg, initial.cardBg, 'composer card surface does not change with the image');
   assert.equal(configured.dockBg, initial.dockBg, 'right dock surface does not change with the image');
@@ -379,27 +412,61 @@ async function main() {
   assertRgba(invisible.assistantBg, [21, 26, 34], 0, 'message opacity 0 lets the image show through completely');
   assert.equal(invisible.assistantText, 'rgb(219, 226, 234)', 'message text stays opaque even at 0% bubble opacity');
 
+  await js(`document.documentElement.style.setProperty('--chat-bg-opacity', '0')`);
+  await sleep(30);
+  const noImageOpacity = await js(measure);
+  assert.ok(noImageOpacity.plate.backgroundImage.startsWith('linear-gradient(color(srgb 0.0588235 0.0666667 0.0823529), color(srgb 0.0588235 0.0666667 0.0823529))'), `opacity 0 turns the veil fully opaque — the picture disappears (${noImageOpacity.plate.backgroundImage.slice(0, 120)})`);
+  assert.equal(noImageOpacity.plate.opacity, '1');
+  assert.equal(noImageOpacity.backdrop.filter, 'blur(24px)', 'backdrop stays in place behind the opaque veil');
+
+  await js(`document.documentElement.style.setProperty('--chat-bg-opacity', '1')`);
+  await sleep(30);
+  const fullImageOpacity = await js(measure);
+  assert.ok(fullImageOpacity.plate.backgroundImage.startsWith('linear-gradient(color(srgb 0 0 0 / 0), color(srgb 0 0 0 / 0))'), `opacity 1 leaves no veil (${fullImageOpacity.plate.backgroundImage.slice(0, 80)})`);
+
   await js(`document.documentElement.classList.remove('chat-bg-on')`);
   await sleep(30);
   const removed = await js(measure);
+  assert.equal(removed.plate.content, 'none', 'removing the image removes the plate');
+  assert.equal(removed.backdrop.content, 'none', 'removing the image removes the backdrop');
   assert.deepEqual(parseColor(removed.assistantBg), { r: 21, g: 26, b: 34, a: 1 }, 'removing the image restores the solid assistant bubble');
   assert.deepEqual(parseColor(removed.userBg), { r: 228, g: 231, b: 235, a: 1 }, 'removing the image restores the solid user bubble');
   assert.equal(removed.userRole.display, 'block', 'removing the image restores the plain role line');
 
   // Expanding the composer must not move or shrink the background plate: the plate lives on
   // chat-main and reaches the pane bottom, so the taller composer simply floats over it.
-  await js(`(() => { document.getElementById('composer').style.height = '240px'; document.getElementById('composer').style.flex = 'none'; })()`);
+  await js(`(() => { const root = document.documentElement; root.classList.add('chat-bg-on'); root.style.setProperty('--chat-bg-opacity', '0.6'); document.getElementById('composer').style.height = '240px'; document.getElementById('composer').style.flex = 'none'; })()`);
   await sleep(60);
   const expanded = await js(measure);
-  assert.ok(expanded.composer.top < initial.composer.top - 50, `composer expanded upward (${initial.composer.top} -> ${expanded.composer.top})`);
-  assert.ok(expanded.composer.bottom <= initial.chatMain.top + initial.chatMain.height + 1, 'expanded composer still ends at the pane bottom');
-  assert.equal(expanded.plate.top, initial.plate.top, 'expanding the composer does not move the plate top');
-  assert.equal(expanded.plate.height, initial.plate.height, 'expanding the composer does not change the plate height');
-  assert.equal(expanded.plate.width, initial.plate.width, 'expanding the composer does not change the plate width');
+  assert.ok(expanded.composer.top < configured.composer.top - 50, `composer expanded upward (${configured.composer.top} -> ${expanded.composer.top})`);
+  assert.ok(expanded.composer.bottom <= configured.chatMain.top + configured.chatMain.height + 1, 'expanded composer still ends at the pane bottom');
+  assert.equal(expanded.plate.top, configured.plate.top, 'expanding the composer does not move the plate top');
+  assert.equal(expanded.plate.height, configured.plate.height, 'expanding the composer does not change the plate height');
+  assert.equal(expanded.plate.width, configured.plate.width, 'expanding the composer does not change the plate width');
   assert.ok(near(parseFloat(expanded.plate.top) + parseFloat(expanded.plate.height), expanded.composer.bottom), 'the plate still covers the expanded composer down to the bottom');
   assert.ok(expanded.composer.top > parseFloat(expanded.plate.top), 'expanded composer stays inside the plate region');
   assert.ok(expanded.composer.top < expanded.sessionView.bottom + 1, 'transcript shrank while the composer grew');
-  assert.equal(expanded.plate.backgroundSize, 'contain', 'plate keeps contain while the composer expands');
+  assert.equal(expanded.plate.backgroundSize, '100% 100%, contain', 'plate keeps contain while the composer expands');
+  assert.equal(expanded.backdrop.top, configured.backdrop.top, 'expanding the composer does not move the ambient backdrop');
+  assert.equal(expanded.backdrop.height, configured.backdrop.height, 'expanding the composer does not change the ambient backdrop height');
+
+  // Dock open: the chat pane narrows to roughly half the window and gets taller than the 16:9
+  // picture. The sharp plate must stay contained (whole picture, undistorted) while the blurred
+  // backdrop keeps covering the whole pane, including the bands above and below the picture.
+  await js(`(() => { document.getElementById('composer').style.height = ''; document.getElementById('composer').style.flex = ''; document.getElementById('dock').hidden = false; })()`);
+  await sleep(120);
+  const docked = await js(measure);
+  assert.ok(docked.chatMain.width < configured.chatMain.width * 0.6, `dock narrowed the chat pane (${configured.chatMain.width} -> ${docked.chatMain.width})`);
+  assert.ok(parseFloat(docked.plate.width) < parseFloat(configured.plate.width), 'sharp plate follows the narrowed pane');
+  assert.equal(docked.plate.backgroundSize, '100% 100%, contain', 'sharp plate stays contained in the narrow pane');
+  assert.equal(docked.plate.opacity, '1', 'sharp plate stays opaque (veil dims it)');
+  assert.equal(docked.backdrop.backgroundSize, '100% 100%, cover', 'backdrop keeps covering the narrowed pane');
+  assert.equal(docked.backdrop.filter, 'blur(24px)');
+  assert.ok(near(parseFloat(docked.backdrop.width), docked.chatMain.width + 160), `backdrop box still bleeds 80px per side in the narrow pane (${docked.backdrop.width} vs ${docked.chatMain.width + 160})`);
+  assert.ok(near(parseFloat(docked.backdrop.height), docked.chatMain.height - 40 + 160), `backdrop box still bleeds 80px top and bottom in the narrow pane (${docked.backdrop.height} vs ${docked.chatMain.height - 40 + 160})`);
+  assert.equal(docked.backdrop.clipPath, 'inset(80px)', 'backdrop stays clipped to the pane rect so it never bleeds into the dock');
+  assert.ok(docked.plate.backgroundImage.includes(image) && docked.backdrop.backgroundImage.includes(image), 'both layers keep the image when the dock opens');
+  assert.equal(docked.plate.backgroundImage.includes('/ 0.4)'), true, 'veil still dims the sharp plate to 60%');
 
   win.destroy();
   console.log('chat background smoke passed');

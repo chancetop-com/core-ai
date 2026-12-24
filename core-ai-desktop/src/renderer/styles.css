@@ -42,6 +42,7 @@
   --chat-header-height: 40px;
   --chat-bg-image: none;
   --chat-bg-opacity: 0.6;
+  --chat-bg-veil: color-mix(in srgb, var(--bg) calc((1 - var(--chat-bg-opacity)) * 100%), transparent);
   --chat-msg-opacity: 0.8;
   --chat-meta-bg: color-mix(in srgb, var(--bg-panel) 78%, transparent);
   --bubble-user-bg: #e4e7eb;
@@ -739,21 +740,38 @@ select:hover, .btn:hover { border-color: var(--accent); }
 .chat { display: flex; flex-direction: row; min-width: 0; min-height: 0; flex: 1; }
 .chat-main { position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
 /* The background image covers the chat pane below the header down to the bottom edge, so the
-   composer floats over it and expanding the composer never changes the frame. contain keeps the
-   whole picture visible instead of cropping it to fill the pane. Remote home has no header. */
-.chat-main::before {
+   composer floats over it and expanding the composer never changes the frame. The sharp picture
+   is contained (the whole image stays visible); behind it an enlarged, blurred copy of the same
+   image fills the pane, so a pane that is taller or wider than the picture (dock open, narrow
+   window) never shows flat dark bands. The veil paints the pane colour at 1 - opacity over both
+   layers, giving image * opacity + bg * (1 - opacity) — the blend the opacity property used to
+   do, but opaque, so the sharp layer hides the blurred one instead of blending with it.
+   Remote home has no header. */
+html.chat-bg-on .chat-main::before,
+html.chat-bg-on .chat-main::after {
   content: "";
   position: absolute;
+  pointer-events: none;
+  background-image: linear-gradient(var(--chat-bg-veil), var(--chat-bg-veil)), var(--chat-bg-image);
+  background-position: center;
+  background-repeat: no-repeat;
+}
+html.chat-bg-on .chat-main::before {
   inset: 0;
   z-index: -1;
-  pointer-events: none;
-  background-image: var(--chat-bg-image);
-  background-position: center;
-  background-size: contain;
-  background-repeat: no-repeat;
-  opacity: var(--chat-bg-opacity);
+  background-size: 100% 100%, contain;
 }
-.chat-main:has(> .chat-header)::before { top: var(--chat-header-height); }
+/* Inset 80px so the 24px blur fades out before the clip; inset(80px) trims the result back to the
+   pane rect without needing overflow: hidden on chat-main. */
+html.chat-bg-on .chat-main::after {
+  inset: -80px;
+  z-index: -2;
+  background-size: 100% 100%, cover;
+  filter: blur(24px);
+  clip-path: inset(80px);
+}
+html.chat-bg-on .chat-main:has(> .chat-header)::before { top: var(--chat-header-height); }
+html.chat-bg-on .chat-main:has(> .chat-header)::after { top: calc(var(--chat-header-height) - 80px); }
 
 /* While a background image is set (html.chat-bg-on), message bubbles turn translucent at
    --chat-msg-opacity so the picture shows through them, while their text stays fully opaque.
