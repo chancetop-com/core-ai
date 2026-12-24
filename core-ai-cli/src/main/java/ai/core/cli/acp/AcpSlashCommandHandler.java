@@ -217,7 +217,7 @@ class AcpSlashCommandHandler {
         if (compression == null || msgs.size() <= 4) return "Nothing to compact.";
         int before = msgs.size();
         int beforeTokens = MessageTokenCounterUtil.count(msgs);
-        var compressed = compression.forceCompress(msgs);
+        var compressed = compression.forceCompress(msgs, session.sessionId(), agent.getExecutionContext().getSandbox());
         if (compressed.equals(msgs)) return nothingToCompact(compression);
         msgs.clear();
         msgs.addAll(compressed);

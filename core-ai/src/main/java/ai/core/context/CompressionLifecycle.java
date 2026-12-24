@@ -6,6 +6,8 @@ import ai.core.llm.ContextWindowErrors;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
+import ai.core.sandbox.Sandbox;
+import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
 import ai.core.utils.MessageTokenCounterUtil;
 import org.slf4j.Logger;
@@ -21,6 +23,24 @@ import java.util.concurrent.atomic.AtomicReference;
 public class CompressionLifecycle extends AbstractLifecycle {
     private static final Logger LOGGER = LoggerFactory.getLogger(CompressionLifecycle.class);
     private static final Set<String> PROGRESS_TOOLS = Set.of("write_file", "edit_file", "hash_edit_file");
+    private static final Set<String> ARCHIVE_READ_TOOLS = Set.of("read_file", "hash_read_file", "run_bash_command");
+
+    private static String sessionId(ExecutionContext executionContext) {
+        return executionContext != null ? executionContext.getSessionId() : null;
+    }
+
+    private static Sandbox sandbox(ExecutionContext executionContext) {
+        return executionContext != null ? executionContext.getSandbox() : null;
+    }
+
+    private static boolean canReadArchive(ExecutionContext executionContext) {
+        var registry = executionContext != null ? executionContext.getToolRegistry() : null;
+        if (registry == null) return false;
+        return registry.getToolCalls().stream()
+            .map(ToolCall::getName)
+            .filter(name -> name != null)
+            .anyMatch(ARCHIVE_READ_TOOLS::contains);
+    }
 
     private final Compression compression;
     private final CompressionThrashGuard thrashGuard;
@@ -53,7 +73,7 @@ public class CompressionLifecycle extends AbstractLifecycle {
             return;
         }
 
-        List<Message> compressed = compression.compress(request.messages);
+        List<Message> compressed = compression.compress(request.messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
         if (compressed != request.messages) {
             request.messages.clear();
             request.messages.addAll(compressed);
@@ -78,7 +98,7 @@ public class CompressionLifecycle extends AbstractLifecycle {
         compression.learnContextWindow(request.model, learnedWindow);
 
         int before = request.messages.size();
-        List<Message> compressed = compression.forceCompress(request.messages);
+        List<Message> compressed = compression.forceCompress(request.messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
         if (compressed == request.messages || compressed.size() >= before) {
             LOGGER.warn("context window exceeded but compression could not shrink the conversation, model={}, tokens={}",
                     request.model, observedTokens);

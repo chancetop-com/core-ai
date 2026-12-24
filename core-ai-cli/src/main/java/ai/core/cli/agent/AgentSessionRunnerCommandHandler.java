@@ -195,7 +195,7 @@ class AgentSessionRunnerCommandHandler {
         int beforeCount = messages.size();
         int beforeTokens = MessageTokenCounterUtil.count(messages);
         ui.printStreamingChunk(AnsiTheme.MUTED + "  Compacting...\n" + AnsiTheme.RESET);
-        var compressed = compression.forceCompress(messages);
+        var compressed = compression.forceCompress(messages, sessionId, agent.getExecutionContext().getSandbox());
         if (compressed.equals(messages)) {
             printNothingToCompact(compression);
             return;

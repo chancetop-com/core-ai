@@ -156,7 +156,7 @@ public class EngineSession {
         }
         int beforeCount = messages.size();
         int beforeTokens = MessageTokenCounterUtil.count(messages);
-        var compressed = compression.forceCompress(messages);
+        var compressed = compression.forceCompress(messages, id, agent.getExecutionContext().getSandbox());
         if (compressed.equals(messages)) {
             node.put("compacted", false);
             var failure = compression.getLastFailure();

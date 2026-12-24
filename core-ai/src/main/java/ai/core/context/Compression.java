@@ -142,24 +142,16 @@ public class Compression {
      * by every later compression of the same model.
      */
     public void learnContextWindow(String model, int maxInputTokens) {
-        if (maxInputTokens <= 0) {
-            return;
-        }
-        if (model != null && !model.isBlank()) {
-            LearnedContextWindows.record(model, maxInputTokens);
-        }
-        if (maxInputTokens < maxContextTokens) {
-            LOGGER.warn("lowering the compression window, model={}, previous={}, learned={}", contextModel, maxContextTokens, maxInputTokens);
-            maxContextTokens = maxInputTokens;
-            maxToolResultTokens = calculateMaxToolResultTokens();
-        }
+        if (maxInputTokens <= 0) return;
+        if (model != null && !model.isBlank()) LearnedContextWindows.record(model, maxInputTokens);
+        if (maxInputTokens >= maxContextTokens) return;
+        LOGGER.warn("lowering the compression window, model={}, previous={}, learned={}", contextModel, maxContextTokens, maxInputTokens);
+        maxContextTokens = maxInputTokens;
+        maxToolResultTokens = calculateMaxToolResultTokens();
     }
 
     public boolean shouldCompress(int currentTokens) {
-        if (llmProvider == null) {
-            return false;
-        }
-        return currentTokens >= effectiveTriggerTokens();
+        return llmProvider != null && currentTokens >= effectiveTriggerTokens();
     }
 
     int effectiveTriggerTokens() {
@@ -167,27 +159,29 @@ public class Compression {
     }
 
     public List<Message> compress(List<Message> messages) {
-        if (messages == null || messages.isEmpty() || llmProvider == null) {
-            return messages;
-        }
-
-        int currentTokens = MessageTokenCounterUtil.count(messages);
-        if (!shouldCompress(currentTokens)) {
-            return messages;
-        }
-
-        LOGGER.debug("Compressing messages: currentTokens={}, threshold={}", currentTokens, effectiveTriggerTokens());
-        return doCompress(messages, false);
+        return doCompress(messages, false, null, null, false);
+    }
+    public List<Message> compress(List<Message> messages, String sessionId, Sandbox sandbox) {
+        return compress(messages, sessionId, sandbox, true);
+    }
+    public List<Message> compress(List<Message> messages, String sessionId, Sandbox sandbox, boolean archiveEnabled) {
+        return doCompress(messages, false, sessionId, sandbox, archiveEnabled);
     }
     public List<Message> forceCompress(List<Message> messages) {
-        if (messages == null || messages.isEmpty() || llmProvider == null) {
-            return messages;
-        }
-        return doCompress(messages, true);
+        return doCompress(messages, true, null, null, false);
     }
-    private List<Message> doCompress(List<Message> messages, boolean force) {
-        lastFailure = null;
+    public List<Message> forceCompress(List<Message> messages, String sessionId, Sandbox sandbox) {
+        return forceCompress(messages, sessionId, sandbox, true);
+    }
+    public List<Message> forceCompress(List<Message> messages, String sessionId, Sandbox sandbox, boolean archiveEnabled) {
+        return doCompress(messages, true, sessionId, sandbox, archiveEnabled);
+    }
+    private List<Message> doCompress(List<Message> messages, boolean force, String sessionId, Sandbox sandbox, boolean archiveEnabled) {
+        if (messages == null || messages.isEmpty() || llmProvider == null) return messages;
         int contextTokens = MessageTokenCounterUtil.count(messages);
+        if (!force && !shouldCompress(contextTokens)) return messages;
+        lastFailure = null;
+        if (!force) LOGGER.debug("Compressing messages: currentTokens={}, threshold={}", contextTokens, effectiveTriggerTokens());
         var systemMsg = extractSystemMessage(messages);
         var conversationMsgs = extractConversationMessages(messages);
         if (conversationMsgs.size() <= 2) {
@@ -217,10 +211,11 @@ public class Compression {
         if (toCompress.size() <= overhead) {
             return skip(messages, "too few messages to summarize");
         }
-        return applySummary(messages, systemMsg, preservedUserMsg, toKeep, toCompress, contextTokens);
+        return applySummary(messages, systemMsg, preservedUserMsg, toKeep, toCompress, new CompressionScope(contextTokens, sessionId, sandbox, archiveEnabled));
     }
     private List<Message> applySummary(List<Message> messages, Message systemMsg, Message preservedUserMsg,
-                                       List<Message> toKeep, List<Message> toCompress, int contextTokens) {
+                                       List<Message> toKeep, List<Message> toCompress, CompressionScope scope) {
+        int contextTokens = scope.contextTokens();
         notifyListeners(report(CompressionReport.Phase.STARTED, messages.size(), toCompress.size(), contextTokens, contextTokens, null));
         var summary = summarize(toCompress);
         if (summary.isBlank()) {
@@ -235,6 +230,17 @@ public class Compression {
             LOGGER.debug("Compression did not reduce message count, keeping original");
             notifyListeners(report(CompressionReport.Phase.SKIPPED, messages.size(), messages.size(), contextTokens, contextTokens, lastFailure));
             return messages;
+        }
+        if (scope.archiveEnabled()) {
+            var section = CompressionArchive.attach(toCompress, scope.sessionId(), scope.sandbox(), maxToolResultTokens);
+            var archived = section.attached() ? buildCompressedResult(systemMsg, summary + section.text(), preservedUserMsg, toKeep) : null;
+            int limit = effectiveTriggerTokens() > 0 ? Math.min(contextTokens, effectiveTriggerTokens()) : contextTokens;
+            if (archived != null && MessageTokenCounterUtil.count(archived) < limit) {
+                result = archived;
+            } else {
+                LOGGER.debug("Archive overhead would not shrink the context, dropping it");
+                section.discard();
+            }
         }
         notifyListeners(report(CompressionReport.Phase.COMPLETED, messages.size(), result.size(), contextTokens,
             MessageTokenCounterUtil.count(result), null));
@@ -372,18 +378,14 @@ public class Compression {
         return Math.max(indexByTurns, indexByTokens);
     }
     private String summarize(List<Message> messagesToSummarize) {
-        String content = CompressionSummaryInput.format(
-                CompressionSummaryInput.fit(messagesToSummarize, summaryMaxContextTokens, MAX_SUMMARY_TOKENS));
-        if (content.isBlank()) {
+        var input = CompressionSummaryInput.prepare(messagesToSummarize, summaryMaxContextTokens, MAX_SUMMARY_TOKENS);
+        if (input.isEmpty()) {
             lastFailure = "the summarized segment contained no text";
             return "";
         }
         int targetTokens = Math.min(MAX_SUMMARY_TOKENS, Math.max(MIN_SUMMARY_TOKENS, maxContextTokens / 10));
         int wordLimit = (int) (targetTokens * 0.75);
-        String prompt = Prompts.COMPRESSION_PROMPT
-                .replace("%d", Integer.toString(wordLimit))
-                .replace("%s", content);
-        String summary = callLLM(prompt);
+        String summary = callLLM(CompressionSummaryInput.prompt(input, wordLimit));
         if (summary.isBlank()) return "";
         return Prompts.COMPRESSION_SUMMARY_PREFIX + summary + Prompts.COMPRESSION_SUMMARY_SUFFIX;
     }
@@ -441,5 +443,7 @@ public class Compression {
         for (CompressionListener l : listeners) {
             l.onCompression(report);
         }
+    }
+    private record CompressionScope(int contextTokens, String sessionId, Sandbox sandbox, boolean archiveEnabled) {
     }
 }

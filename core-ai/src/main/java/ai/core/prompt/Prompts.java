@@ -83,6 +83,13 @@ public class Prompts {
             5. Remove redundant back-and-forth and filler content. Use bullet points.
             6. Keep within %d words.
             7. Do not mention this summarization request or that the context was compacted.
+            8. An existing summary of even earlier work may be given below. Revise and merge it with the new
+               conversation instead of starting over: keep facts that are still relevant, update anything the
+               new conversation changes, and drop details that later work superseded. Keep the required
+               "Working state" section current.
+
+            Existing summary of earlier work:
+            %s
 
             Conversation to summarize:
             %s
