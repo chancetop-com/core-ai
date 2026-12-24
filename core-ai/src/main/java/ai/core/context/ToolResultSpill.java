@@ -50,23 +50,25 @@ final class ToolResultSpill {
         String headContent = truncateToTokens(content);
         String tailContent = extractTailTokens(content);
         String directory = directorySection(content, storedPath, maxToolResultTokens);
-        String fileLine = storedPath != null ? "File: " + storedPath + "\n" : "";
 
-        return """
-            [Tool result truncated]
-            Tool: %s
-            %sTotal: %d tokens (exceeds %d token limit)
-
-            %s=== HEAD (first %d tokens) ===
-            %s
-
-            === ... truncated ... ===
-
-            === TAIL (last %d tokens) ===
-            %s
-
-            %s""".formatted(toolName, fileLine, tokenCount, maxToolResultTokens, directory,
-            HEAD_TOKENS, headContent, TAIL_TOKENS, tailContent, readBackHint(storedPath, maxToolResultTokens));
+        return String.format("[Tool result truncated]\n"
+            + "Tool: %s\n"
+            + "%s"
+            + "Total: %d tokens (exceeds %d token limit)\n\n"
+            + "%s"
+            + "=== HEAD (first %d tokens) ===\n"
+            + "%s\n\n"
+            + "=== ... truncated ... ===\n\n"
+            + "=== TAIL (last %d tokens) ===\n"
+            + "%s\n\n"
+            + "%s",
+            toolName,
+            storedPath != null ? String.format("File: %s\n", storedPath) : "",
+            tokenCount, maxToolResultTokens,
+            directory,
+            HEAD_TOKENS, headContent,
+            TAIL_TOKENS, tailContent,
+            readBackHint(storedPath, maxToolResultTokens));
     }
 
     private static String directorySection(String content, String storedPath, int maxToolResultTokens) {
@@ -88,9 +90,10 @@ final class ToolResultSpill {
             return "[WARNING: the dropped middle of this result is gone. Re-run the tool with a narrower"
                 + " query, or ask it to write to a file, when you need that content.]";
         }
-        return """
-            [WARNING: This is a large result. Do NOT read the full file directly as it will be truncated again. Use the DIRECTORY above to pick a line range and read it with file related tools; keep each read-back under about %d tokens.]
-            File path: %s""".formatted(maxToolResultTokens, storedPath);
+        return String.format("[WARNING: This is a large result. Do NOT read the full file directly as it will be"
+            + " truncated again. Use the DIRECTORY above to pick a line range and read it with file related tools;"
+            + " keep each read-back under about %d tokens.]\n"
+            + "File path: %s", maxToolResultTokens, storedPath);
     }
 
     private static String truncateToTokens(String content) {

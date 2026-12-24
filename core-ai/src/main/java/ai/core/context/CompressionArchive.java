@@ -48,14 +48,14 @@ final class CompressionArchive {
         int totalTokens = Tokenizer.tokenCount(archive);
         List<String> earlier = earlierArchivePaths(compressedMessages);
         String earlierList = earlier.isEmpty() ? "(none)\n" : earlier.stream().collect(Collectors.joining("\n", "", "\n"));
-        return """
+        return String.format("""
 
             [Compressed History Archive]
             The full text of the %d compressed messages as they appeared in the context (~%d tokens) is saved at: %s
             Earlier archive files (from prior compactions):
             %sIf a needed detail is missing from the summary above, find its line range in the directory and read it back with read_file(file_path=%s, offset=<start line>, limit=<line count>). Keep each read-back under about %d tokens and never read the whole archive at once.
             Directory (~2k-token spans, 1-based line numbers):
-            %s""".formatted(compressedMessages.size(), totalTokens, storedPath, earlierList, storedPath, readBackTokenLimit, LineDirectory.entries(archive));
+            %s""", compressedMessages.size(), totalTokens, storedPath, earlierList, storedPath, readBackTokenLimit, LineDirectory.entries(archive));
     }
 
     private static List<String> earlierArchivePaths(List<Message> messages) {
