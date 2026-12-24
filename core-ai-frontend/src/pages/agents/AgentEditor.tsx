@@ -1274,13 +1274,22 @@ The system prompt should define how this agent behaves, its capabilities, and it
       <div className={isVersionMode ? 'grid grid-cols-1 gap-6' : 'grid grid-cols-3 gap-6'}>
         {/* Left: config */}
         <div className={isVersionMode ? 'space-y-4' : 'col-span-2 space-y-4'}>
-          <div className="grid grid-cols-2 gap-4">
+          <div className={isVersionMode ? 'grid grid-cols-2 gap-4' : 'grid grid-cols-[1fr_1fr_10rem] gap-4'}>
             <div>
               <label className="block text-sm font-medium mb-1">{isVersionMode ? 'Version name' : 'Name'}</label>
               <input value={agent.name || ''} onChange={e => update('name', e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
                 style={inputStyle} />
             </div>
+            {!isVersionMode && (
+            <div>
+              <label className="block text-sm font-medium mb-1">Display name <span className="text-xs font-normal" style={{ color: 'var(--color-text-secondary)' }}>(optional, shown on cards)</span></label>
+              <input value={agent.display_name || ''} onChange={e => update('display_name', e.target.value)}
+                placeholder="Defaults to the name"
+                className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
+                style={inputStyle} />
+            </div>
+            )}
             {!isVersionMode && (
             <div>
               <label className="block text-sm font-medium mb-1">Type</label>
@@ -1298,11 +1307,6 @@ The system prompt should define how this agent behaves, its capabilities, and it
           <div id="agent-section-overview">
             <label className="block text-sm font-medium mb-1">Description <span className="text-xs font-normal" style={{ color: 'var(--color-text-secondary)' }}>(optional)</span></label>
             <input value={agent.description || ''} onChange={e => update('description', e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
-              style={inputStyle} />
-            <label className="block text-sm font-medium mb-1 mt-4">Display name <span className="text-xs font-normal" style={{ color: 'var(--color-text-secondary)' }}>(optional, shown on cards; leave blank to follow the name)</span></label>
-            <input value={agent.display_name || ''} onChange={e => update('display_name', e.target.value)}
-              placeholder="Defaults to the name"
               className="w-full px-3 py-2 rounded-lg border text-sm outline-none"
               style={inputStyle} />
           </div>
