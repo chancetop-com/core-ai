@@ -700,6 +700,11 @@ export interface AgentDefinition {
   system_default: boolean;
   type: string;
   response_schema: unknown;
+  response_schema_strict?: boolean | null;
+  outcome_guard?: AgentOutcomeGuardConfig | null;
+  budget_config?: AgentBudgetConfig | null;
+  doom_loop_config?: AgentDoomLoopConfig | null;
+  decide_fail_closed?: boolean | null;
   created_by: string;
   status: string;
   definition_revision?: number;
@@ -1004,6 +1009,71 @@ export interface ConvertJavaToSchemaResponse {
   error: string | null;
 }
 
+export interface AgentOutcomeProbeConfig {
+  name: string;
+  type: 'noul' | 'choice' | 'score' | string;
+  instructions?: string | null;
+  criteria?: Record<string, string> | null;
+  levels?: string[] | null;
+  fail_when?: string | null;
+  fail_threshold?: number | null;
+  gray_zone_low?: number | null;
+  remediation_hint?: string | null;
+}
+
+export interface AgentOutcomeGuardConfig {
+  enabled?: boolean | null;
+  rubric?: string | null;
+  rubric_ref?: string | null;
+  probes?: AgentOutcomeProbeConfig[] | null;
+  grader_mode?: string | null;
+  gray_zone_low?: number | null;
+  gray_zone_high?: number | null;
+  llm_grader_model?: string | null;
+  max_iterations?: number | null;
+  on_grader_error?: string | null;
+  escalation_trigger_json_paths?: string[] | null;
+  required_evidence_tools?: string[] | null;
+  tool_evidence_max_chars?: number | null;
+  evidence_include_tools?: string[] | null;
+  evidence_exclude_tools?: string[] | null;
+}
+
+export interface AgentBudgetConfig {
+  max_tokens?: number | null;
+  max_output_tokens?: number | null;
+  max_cost_usd?: number | null;
+  max_time_seconds?: number | null;
+}
+
+export interface AgentDoomLoopConfig {
+  enabled?: boolean | null;
+  window_size?: number | null;
+  threshold?: number | null;
+}
+
+export interface OutcomeEvaluation {
+  status?: 'SATISFIED' | 'NEEDS_REVISION' | 'MAX_ITERATIONS_REACHED' | 'GRADER_ERROR' | string | null;
+  schema_valid?: boolean | null;
+  native_response_format_degraded?: boolean | null;
+  evidence_truncated?: boolean | null;
+  iterations_used?: number | null;
+  grader_mode?: string | null;
+  probe_scores?: Record<string, number> | null;
+  failed_criteria?: string[] | null;
+  grader_degraded?: boolean | null;
+  error_message?: string | null;
+}
+
+export interface StageLatencies {
+  queue_wait_ms?: number | null;
+  mcp_ms?: number | null;
+  decision_ms?: number | null;
+  llm_ms?: number | null;
+  outcome_grade_ms?: number | null;
+  total_ms?: number | null;
+}
+
 export interface AgentRun {
   id: string;
   agent_id: string;
@@ -1018,6 +1088,10 @@ export interface AgentRun {
   trace_id?: string;
   started_at: string;
   completed_at: string;
+  outcome_evaluation?: OutcomeEvaluation | null;
+  stage_latencies_ms?: StageLatencies | null;
+  cost_usd?: number | null;
+  budget_exhausted?: boolean | null;
 }
 
 export interface AgentRunDetail extends AgentRun {

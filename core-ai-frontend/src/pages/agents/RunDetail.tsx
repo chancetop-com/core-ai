@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
-import { ArrowLeft, Bot, User, Wrench, Settings, Zap, Clock, Copy, Check, Link, Database } from 'lucide-react';
+import { ArrowLeft, Bot, User, Wrench, Settings, Zap, Clock, Copy, Check, Link, Database, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../api/auth';
 import { api } from '../../api/client';
 import type { AgentRunDetail, AgentDefinition, ToolRef } from '../../api/client';
@@ -12,6 +12,7 @@ import {
 } from '../../api/evaluation';
 import { hasPermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
+import { OutcomeEvaluationCard, OutcomeGuardBadge } from './OutcomeEvaluationCard';
 
 export default function RunDetail() {
   const { id: runId } = useParams<{ id: string }>();
@@ -56,6 +57,7 @@ export default function RunDetail() {
       case 'user': return <User size={16} style={{ color: '#3b82f6' }} />;
       case 'assistant': return <Bot size={16} style={{ color: '#22c55e' }} />;
       case 'tool': return <Wrench size={16} style={{ color: '#f59e0b' }} />;
+      case 'grader': return <ShieldCheck size={16} style={{ color: '#6366f1' }} />;
       default: return <Bot size={16} style={{ color: 'var(--color-text-secondary)' }} />;
     }
   };
@@ -66,6 +68,7 @@ export default function RunDetail() {
       case 'user': return '#3b82f6';
       case 'assistant': return '#22c55e';
       case 'tool': return '#f59e0b';
+      case 'grader': return '#6366f1';
       default: return 'var(--color-text-secondary)';
     }
   };
@@ -85,6 +88,10 @@ export default function RunDetail() {
           <div className="flex items-center gap-3">
             <h1 className="text-xl font-semibold">Run Detail</h1>
             <StatusBadge status={run.status} />
+            <OutcomeGuardBadge
+              evaluation={run.outcome_evaluation}
+              gradeMs={run.stage_latencies_ms?.outcome_grade_ms}
+            />
             <span className="px-2 py-0.5 rounded text-xs"
               style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
               {run.triggered_by}
@@ -183,11 +190,19 @@ export default function RunDetail() {
                     </div>
                   )}
 
-                  {entry.status && entry.role === 'tool' && (
+                  {entry.status && (entry.role === 'tool' || entry.role === 'grader') && (
                     <span className="inline-block mt-1 text-xs px-2 py-0.5 rounded"
                       style={{
-                        background: entry.status === 'success' ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
-                        color: entry.status === 'success' ? 'var(--color-success)' : 'var(--color-error)',
+                        background: entry.status === 'success' || entry.status === 'SATISFIED' || entry.status === 'COMPLETED'
+                          ? 'rgba(34,197,94,0.1)'
+                          : entry.status === 'NEEDS_REVISION' || entry.status === 'MAX_ITERATIONS_REACHED'
+                            ? 'rgba(245,158,11,0.12)'
+                            : 'rgba(239,68,68,0.1)',
+                        color: entry.status === 'success' || entry.status === 'SATISFIED' || entry.status === 'COMPLETED'
+                          ? 'var(--color-success)'
+                          : entry.status === 'NEEDS_REVISION' || entry.status === 'MAX_ITERATIONS_REACHED'
+                            ? '#f59e0b'
+                            : 'var(--color-error)',
                       }}>
                       {entry.status}
                     </span>
@@ -202,8 +217,15 @@ export default function RunDetail() {
           </div>
         </div>
 
-        {/* Right: Agent Info */}
+        {/* Right: Outcome Guard & Agent Info */}
         <div className="space-y-4">
+          <OutcomeEvaluationCard
+            evaluation={run.outcome_evaluation}
+            latencies={run.stage_latencies_ms}
+            costUsd={run.cost_usd}
+            budgetExhausted={run.budget_exhausted}
+          />
+
           {agent && (
             <div className="rounded-xl border p-4"
               style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>

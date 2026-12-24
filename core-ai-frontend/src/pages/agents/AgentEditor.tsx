@@ -19,6 +19,7 @@ import { findReferenceIssue, qualityMessage, referenceLabel, referenceReason } f
 import { isChatModel } from './modelOptions';
 import { unpublishedFieldLabels } from './unpublishedChanges';
 import { skillRuntimeGaps, skillSuggestedRefs } from './skillRuntimeRequirements';
+import { OutcomeEvaluationCard, OutcomeGuardBadge, OutcomeGuardConfigCard } from './OutcomeEvaluationCard';
 
 const NEW_AGENT_SKELETON: AgentDefinition = {
   id: '', name: '', description: '', display_name: '', system_prompt: '', system_prompt_id: '',
@@ -109,6 +110,11 @@ function agentUpdatePayload(agent: AgentDefinition) {
     input_template: agent.input_template,
     variables: agent.variables || {},
     response_schema: agent.response_schema,
+    response_schema_strict: agent.response_schema_strict,
+    outcome_guard: agent.outcome_guard,
+    budget_config: agent.budget_config,
+    doom_loop_config: agent.doom_loop_config,
+    decide_fail_closed: agent.decide_fail_closed,
     subagent_ids: agent.subagent_ids,
     skill_ids: agent.skill_ids,
     dataset_config: agent.dataset_config,
@@ -229,6 +235,7 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
   // test panel
   const [testInput, setTestInput] = useState('');
   const [testOutput, setTestOutput] = useState('');
+  const [lastTriggeredRun, setLastTriggeredRun] = useState<AgentRunDetail | null>(null);
   const [testing, setTesting] = useState(false);
   const testControllerRef = useRef<AbortController | null>(null);
   const testOutputRef = useRef('');
@@ -924,6 +931,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
     if (!id || !testInput.trim()) return;
     setTesting(true);
     setTestOutput('');
+    setLastTriggeredRun(null);
     try {
       const res = await api.agents.trigger(id, testInput);
       setTestOutput(`Run triggered: ${res.run_id}\nWaiting for result...`);
@@ -934,6 +942,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
         try {
           const detail = await api.agents.getRun(res.run_id);
           if (detail.status === 'COMPLETED' || detail.status === 'FAILED' || detail.status === 'ERROR') {
+            setLastTriggeredRun(detail);
             setTestOutput(detail.output || detail.error || 'No output');
             setTesting(false);
             loadRuns();
@@ -1877,6 +1886,17 @@ The system prompt should define how this agent behaves, its capabilities, and it
             />
           )}
 
+          {/* Outcome Guard & Harness summary (read-only view, preserved on save) */}
+          {agent.type !== 'LLM_CALL' && (
+            <OutcomeGuardConfigCard
+              guard={agent.outcome_guard}
+              budget={agent.budget_config}
+              doomLoop={agent.doom_loop_config}
+              responseSchemaStrict={agent.response_schema_strict}
+              decideFailClosed={agent.decide_fail_closed}
+            />
+          )}
+
           {/* Tools - not shown for LLM_CALL */}
           {agent.type !== 'LLM_CALL' && (
           <div id="agent-section-tools" className="rounded-xl border p-4"
@@ -2603,7 +2623,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
                 )}
               </div>
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                Test Chat runs in a chat session (no timeout). Trigger Run executes as a scheduled-style run (subject to timeout, uses published config).
+                Test Chat runs in a chat session (skips Outcome Guard). Trigger Run executes via the published harness with Outcome Guard / Grader and records probe scores and traces.
               </p>
 
               {/* Test output */}
@@ -2618,6 +2638,16 @@ The system prompt should define how this agent behaves, its capabilities, and it
                     <span className="inline-block w-1.5 h-4 ml-0.5 animate-pulse" style={{ background: 'var(--color-primary)' }} />
                   )}
                 </div>
+              )}
+
+              {lastTriggeredRun && !testing && (
+                <OutcomeEvaluationCard
+                  evaluation={lastTriggeredRun.outcome_evaluation}
+                  latencies={lastTriggeredRun.stage_latencies_ms}
+                  costUsd={lastTriggeredRun.cost_usd}
+                  budgetExhausted={lastTriggeredRun.budget_exhausted}
+                  compact
+                />
               )}
             </div>
           </div>
@@ -2650,6 +2680,7 @@ The system prompt should define how this agent behaves, its capabilities, and it
                         onClick={() => toggleRunDetail(r.id)}>
                         {expandedRunId === r.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                         <StatusBadge status={r.status} />
+                        <OutcomeGuardBadge evaluation={r.outcome_evaluation} gradeMs={r.stage_latencies_ms?.outcome_grade_ms} />
                         <span className="truncate max-w-32" style={{ color: 'var(--color-text-secondary)' }}>
                           {r.input || '-'}
                         </span>
@@ -2701,6 +2732,7 @@ function RunDetailModal({ detail, onClose }: { detail: AgentRunDetail; onClose: 
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-semibold">Run Detail</h2>
             <StatusBadge status={detail.status} />
+            <OutcomeGuardBadge evaluation={detail.outcome_evaluation} gradeMs={detail.stage_latencies_ms?.outcome_grade_ms} />
             <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
               {detail.started_at ? new Date(detail.started_at).toLocaleString() : ''}
             </span>
@@ -2719,6 +2751,12 @@ function RunDetailModal({ detail, onClose }: { detail: AgentRunDetail; onClose: 
 
         {/* Body */}
         <div className="flex-1 overflow-auto p-6 space-y-4">
+          <OutcomeEvaluationCard
+            evaluation={detail.outcome_evaluation}
+            latencies={detail.stage_latencies_ms}
+            costUsd={detail.cost_usd}
+            budgetExhausted={detail.budget_exhausted}
+          />
           {/* I/O */}
           <div className="grid grid-cols-2 gap-4">
             {detail.input && (
@@ -2774,8 +2812,8 @@ function RunDetailModal({ detail, onClose }: { detail: AgentRunDetail; onClose: 
                     <div className="flex items-center gap-2 mb-1">
                       <span className="text-xs font-medium px-1.5 py-0.5 rounded"
                         style={{
-                          background: entry.role === 'user' ? 'rgba(59,130,246,0.1)' : entry.role === 'assistant' ? 'rgba(34,197,94,0.1)' : entry.role === 'tool' ? 'rgba(245,158,11,0.1)' : 'rgba(139,92,246,0.1)',
-                          color: entry.role === 'user' ? '#3b82f6' : entry.role === 'assistant' ? '#22c55e' : entry.role === 'tool' ? '#f59e0b' : '#8b5cf6',
+                          background: entry.role === 'user' ? 'rgba(59,130,246,0.1)' : entry.role === 'assistant' ? 'rgba(34,197,94,0.1)' : entry.role === 'tool' ? 'rgba(245,158,11,0.1)' : entry.role === 'grader' ? 'rgba(99,102,241,0.12)' : 'rgba(139,92,246,0.1)',
+                          color: entry.role === 'user' ? '#3b82f6' : entry.role === 'assistant' ? '#22c55e' : entry.role === 'tool' ? '#f59e0b' : entry.role === 'grader' ? '#6366f1' : '#8b5cf6',
                         }}>
                         {entry.role}
                       </span>
@@ -2958,7 +2996,15 @@ function RunInlineDetail({ run, detail, onViewFull }: {
         </pre>
       )}
       {detail && (
-        <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+        <>
+          <OutcomeEvaluationCard
+            evaluation={detail.outcome_evaluation}
+            latencies={detail.stage_latencies_ms}
+            costUsd={detail.cost_usd}
+            budgetExhausted={detail.budget_exhausted}
+            compact
+          />
+          <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
           <span>Tokens: {(detail.token_usage?.input || 0) + (detail.token_usage?.output || 0)}</span>
           {detail.started_at && detail.completed_at && (
             <span className="ml-3">
@@ -2971,6 +3017,7 @@ function RunInlineDetail({ run, detail, onViewFull }: {
             </span>
           )}
         </div>
+        </>
       )}
       <button onClick={onViewFull}
         className="text-xs px-2 py-1 rounded cursor-pointer"

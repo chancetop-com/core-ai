@@ -6,6 +6,7 @@ import ai.core.telemetry.Tracer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,6 +67,10 @@ public final class OutcomeRubricGuard implements CompletionGuard {
                 feedback = grade.feedbackMessage();
                 if (feedback == null || feedback.isBlank()) feedback = "Revise the answer to satisfy the rubric: " + String.join(", ", result.failedCriteria());
             }
+            state.recordOutcomeEvent(new RunHarnessState.OutcomeGuardTraceEntry(
+                result.iterationsUsed(), result.status(), result.graderMode(), grade.llmFallbackTriggered(),
+                result.schemaValid(), result.evidenceTruncated(), result.probeScores(), result.failedCriteria(),
+                feedback, result.graderDegraded(), result.errorMessage(), elapsed, ZonedDateTime.now()));
             return new GuardVerdict(result.status(), feedback, Map.of());
         } finally {
             span.end();

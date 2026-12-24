@@ -36,6 +36,14 @@ import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.SkillDefinition;
 import ai.core.server.domain.SkillResource;
 import ai.core.server.skill.SkillService;
+import ai.core.telemetry.AgentTracer;
+import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.OpenTelemetrySdk;
+import io.opentelemetry.sdk.trace.ReadWriteSpan;
+import io.opentelemetry.sdk.trace.ReadableSpan;
+import io.opentelemetry.sdk.trace.SdkTracerProvider;
+import io.opentelemetry.sdk.trace.SpanProcessor;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -209,6 +217,66 @@ class AgentHarnessAssemblerTest {
         assertNull(context.getRunBudget());
         assertEquals("answer", agent.run("question", context));
         assertNull(RunHarnessState.of(context).outcomeGuardResult());
+    }
+
+    @Test
+    void assemblerWiresTracerAndTranscriptIncludesGraderEvents() {
+        var definition = definition();
+        definition.publishedConfig.outcomeGuard.graderMode = OutcomeGraderMode.DECISION_WITH_LLM_FALLBACK;
+        var recorder = new SpanRecorder();
+        try (var sdk = OpenTelemetrySdk.builder().setTracerProvider(SdkTracerProvider.builder().addSpanProcessor(recorder).build()).build()) {
+            var tracer = new AgentTracer(sdk, true);
+            var context = ExecutionContext.empty();
+            context.setDecisionProvider(request -> {
+                var answer = new DecisionAnswer("valid", DecisionType.NOUL, 0.35, null, null, null, null, null);
+                return new DecisionResponse(Map.of("valid", answer), "decision", new DecisionUsage(6, 2));
+            });
+            var llm = new ScriptedProvider(OUTPUT, FAIL, OUTPUT, PASS);
+            var builder = Agent.builder().llmProvider(llm).compression(false).tracer(tracer);
+            AgentHarnessAssembler.apply(builder, definition, context, null, tracer);
+            var agent = builder.build();
+            assertEquals(OUTPUT, agent.run("query", context));
+            assertTrue(recorder.spans.stream().anyMatch(s -> "agent.outcome_rubric_guard".equals(s.getName())));
+            var transcript = AgentTranscriptBuilder.fromAgent(agent);
+            var graderEntries = transcript.stream().filter(e -> "grader".equals(e.role)).toList();
+            assertEquals(2, graderEntries.size());
+            assertEquals("NEEDS_REVISION", graderEntries.getFirst().status);
+            assertTrue(graderEntries.getFirst().content.contains("fix value"));
+            assertTrue(graderEntries.getFirst().result.contains("\"probe_scores\""));
+            assertEquals("SATISFIED", graderEntries.getLast().status);
+            var run = new AgentRun();
+            run.status = RunStatus.COMPLETED;
+            AgentHarnessAssembler.populateRunTelemetry(run, agent);
+            var summary = new ai.core.api.server.run.AgentRunView();
+            AgentRunViewMapper.fillSummary(summary, run);
+            assertNotNull(summary.outcomeEvaluation);
+            assertEquals("SATISFIED", summary.outcomeEvaluation.status.name());
+            assertEquals(2, summary.outcomeEvaluation.iterationsUsed);
+            assertNotNull(summary.stageLatenciesMs);
+        }
+    }
+
+    private static final class SpanRecorder implements SpanProcessor {
+        final List<SpanData> spans = new ArrayList<>();
+
+        @Override
+        public void onStart(Context parentContext, ReadWriteSpan span) {
+        }
+
+        @Override
+        public boolean isStartRequired() {
+            return false;
+        }
+
+        @Override
+        public void onEnd(ReadableSpan span) {
+            spans.add(span.toSpanData());
+        }
+
+        @Override
+        public boolean isEndRequired() {
+            return true;
+        }
     }
 
     static final class ScriptedProvider extends LiteLLMProvider {

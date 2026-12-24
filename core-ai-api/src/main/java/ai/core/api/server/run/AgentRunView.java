@@ -49,4 +49,16 @@ public class AgentRunView {
 
     @Property(name = "completed_at")
     public ZonedDateTime completedAt;
+
+    @Property(name = "outcome_evaluation")
+    public OutcomeEvaluationView outcomeEvaluation;
+
+    @Property(name = "stage_latencies_ms")
+    public StageLatenciesView stageLatenciesMs;
+
+    @Property(name = "cost_usd")
+    public Double costUsd;
+
+    @Property(name = "budget_exhausted")
+    public Boolean budgetExhausted;
 }

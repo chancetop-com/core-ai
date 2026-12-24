@@ -210,4 +210,54 @@ describe('RunDetail import to evaluation quick entry', () => {
 
     expect(await screen.findByText('agent run run-123 has blank input')).toBeTruthy();
   });
+
+  it('renders outcome guard evaluation, probe scores, latencies, and grader transcript entry', async () => {
+    vi.spyOn(api.agents, 'getRun').mockResolvedValue(
+      makeRunDetail({
+        outcome_evaluation: {
+          status: 'SATISFIED',
+          schema_valid: true,
+          iterations_used: 2,
+          grader_mode: 'DECISION_WITH_LLM_FALLBACK',
+          probe_scores: {
+            implies_booking_confirmed: 0.04,
+            contains_unsupported_fact: 0.31,
+          },
+          failed_criteria: [],
+        },
+        stage_latencies_ms: {
+          llm_ms: 1850,
+          mcp_ms: 210,
+          decision_ms: 320,
+          outcome_grade_ms: 1450,
+          total_ms: 3600,
+        },
+        cost_usd: 0.0123,
+        transcript: [
+          {
+            ts: '2026-12-22T05:00:04Z',
+            role: 'grader',
+            name: 'outcome_rubric_guard (iter 1)',
+            status: 'NEEDS_REVISION',
+            content: 'Remove unverified massage claim.',
+            args: '',
+            result: '{"status":"NEEDS_REVISION","iteration":1}',
+          },
+        ],
+      }),
+    );
+    vi.spyOn(api.agents, 'get').mockResolvedValue(SAMPLE_AGENT);
+    vi.spyOn(evaluationApi, 'list').mockResolvedValue({ evaluations: [], total: 0 });
+
+    renderRunDetail(AGENT_VIEWER_USER);
+
+    expect(await screen.findByText('Outcome Guard / Grader')).toBeTruthy();
+    expect(screen.getByText('DECISION_WITH_LLM_FALLBACK')).toBeTruthy();
+    expect(screen.getByText('implies_booking_confirmed')).toBeTruthy();
+    expect(screen.getByText('0.040')).toBeTruthy();
+    expect(screen.getByText('contains_unsupported_fact')).toBeTruthy();
+    expect(screen.getAllByText('1.45s').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('outcome_rubric_guard (iter 1)')).toBeTruthy();
+    expect(screen.getByText('Remove unverified massage claim.')).toBeTruthy();
+  });
 });

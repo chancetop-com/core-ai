@@ -176,7 +176,7 @@ public class AgentRunBuilder {
         }
         var builder = createBaseBuilder(definition, registry, context);
         configureAgentBuilder(builder, config, definition, runEntity, context, sandbox);
-        AgentHarnessAssembler.apply(builder, definition, context, skillService);
+        AgentHarnessAssembler.apply(builder, definition, context, skillService, agentTracer);
         var agent = builder.build();
         var evalHistoryJson = EvalConversationHistory.extractHistoryJson(variables);
         if (evalHistoryJson != null) {

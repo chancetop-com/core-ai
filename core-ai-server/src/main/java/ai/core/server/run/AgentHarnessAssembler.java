@@ -19,6 +19,8 @@ import ai.core.agent.guard.OutcomeProbeType;
 import ai.core.agent.guard.OutcomeRubricGuard;
 import ai.core.agent.guard.OutcomeRubricGuardConfig;
 import ai.core.agent.guard.RunHarnessState;
+import ai.core.agent.guard.TieredOutcomeGrader;
+import ai.core.telemetry.Tracer;
 import ai.core.server.agent.AgentExecutableConfigFactory;
 import ai.core.server.agent.AgentHarnessConfigValidator;
 import ai.core.server.domain.AgentBudgetConfig;
@@ -47,6 +49,10 @@ import java.util.function.Supplier;
  */
 public final class AgentHarnessAssembler {
     public static void apply(AgentBuilder builder, AgentDefinition definition, ExecutionContext context, SkillService skills) {
+        apply(builder, definition, context, skills, null);
+    }
+
+    public static void apply(AgentBuilder builder, AgentDefinition definition, ExecutionContext context, SkillService skills, Tracer tracer) {
         if (definition == null) return;
         var config = definition.publishedConfig;
         if (config == null) {
@@ -59,7 +65,8 @@ public final class AgentHarnessAssembler {
         var guard = config.outcomeGuard;
         if (guard != null && Boolean.TRUE.equals(guard.enabled)) {
             var rubric = rubric(guard, definition, skills);
-            builder.completionGuard(new OutcomeRubricGuard(graderConfig(guard, rubric, config.responseSchema)));
+            var guardConfig = graderConfig(guard, rubric, config.responseSchema);
+            builder.completionGuard(new OutcomeRubricGuard(guardConfig, new TieredOutcomeGrader(guardConfig), tracer));
         }
         configureDoomLoop(builder, config.doomLoopConfig);
         configureOptions(builder, context, config.budgetConfig, Boolean.TRUE.equals(config.decideFailClosed));

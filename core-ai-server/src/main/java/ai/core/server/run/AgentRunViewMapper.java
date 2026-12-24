@@ -3,6 +3,7 @@ package ai.core.server.run;
 import ai.core.api.server.agent.OutcomeGraderModeView;
 import ai.core.api.server.run.AgentCallResponse;
 import ai.core.api.server.run.AgentRunDetailView;
+import ai.core.api.server.run.AgentRunView;
 import ai.core.api.server.run.OutcomeEvaluationView;
 import ai.core.api.server.run.OutcomeGuardStatusView;
 import ai.core.api.server.run.StageLatenciesView;
@@ -42,6 +43,13 @@ final class AgentRunViewMapper {
         if (usage == null) return null;
         return Map.of("input", Objects.requireNonNullElse(usage.input, 0L),
             "output", Objects.requireNonNullElse(usage.output, 0L), "cached", Objects.requireNonNullElse(usage.cached, 0L));
+    }
+
+    static void fillSummary(AgentRunView view, AgentRun entity) {
+        view.outcomeEvaluation = evaluation(entity.outcomeEvaluation);
+        view.stageLatenciesMs = latencies(entity.stageLatenciesMs);
+        view.costUsd = entity.costUsd;
+        view.budgetExhausted = entity.budgetExhausted;
     }
 
     static void fillDetails(AgentRunDetailView view, AgentRun entity) {

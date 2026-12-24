@@ -2,14 +2,17 @@ package ai.core.server.run;
 
 import ai.core.agent.Agent;
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.guard.RunHarnessState;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.server.domain.TranscriptEntry;
 import ai.core.server.evaluation.service.EvalMockToolProvider;
+import ai.core.utils.JsonUtil;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 
@@ -27,7 +30,42 @@ public final class AgentTranscriptBuilder {
         for (var message : agent.getMessages()) {
             appendMessage(transcript, message, context);
         }
+        appendGraderEvents(transcript, context);
         return transcript;
+    }
+
+    private static void appendGraderEvents(List<TranscriptEntry> transcript, ExecutionContext context) {
+        var state = RunHarnessState.of(context);
+        if (state == null) return;
+        for (var event : state.outcomeGuardEvents()) {
+            var entry = new TranscriptEntry();
+            entry.timestamp = event.timestamp() != null ? event.timestamp() : ZonedDateTime.now();
+            entry.role = "grader";
+            entry.name = "outcome_rubric_guard (iter " + event.iteration() + ")";
+            entry.status = event.status().name();
+            var details = new LinkedHashMap<String, Object>();
+            details.put("status", event.status().name());
+            details.put("iteration", event.iteration());
+            if (event.graderMode() != null) details.put("grader_mode", event.graderMode().name());
+            details.put("llm_fallback_triggered", event.llmFallbackTriggered());
+            if (event.schemaValid() != null) details.put("schema_valid", event.schemaValid());
+            details.put("evidence_truncated", event.evidenceTruncated());
+            details.put("duration_ms", event.durationMs());
+            if (!event.probeScores().isEmpty()) details.put("probe_scores", event.probeScores());
+            if (!event.failedCriteria().isEmpty()) details.put("failed_criteria", event.failedCriteria());
+            if (event.graderDegraded()) details.put("grader_degraded", Boolean.TRUE);
+            if (event.errorMessage() != null && !event.errorMessage().isBlank()) details.put("error_message", event.errorMessage());
+            entry.result = truncate(JsonUtil.toJson(details));
+            if (event.feedbackMessage() != null && !event.feedbackMessage().isBlank()) {
+                entry.content = truncate(event.feedbackMessage());
+            } else {
+                var mode = event.graderMode() == null ? "DEFAULT" : event.graderMode().name();
+                entry.content = event.status().name() + " (" + mode
+                    + (event.llmFallbackTriggered() ? ", llm_fallback=true" : "")
+                    + ", " + event.durationMs() + "ms)";
+            }
+            transcript.add(entry);
+        }
     }
 
     private static void appendMessage(List<TranscriptEntry> transcript, Message message, ExecutionContext context) {

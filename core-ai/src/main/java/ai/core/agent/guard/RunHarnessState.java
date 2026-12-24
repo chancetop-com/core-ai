@@ -3,6 +3,9 @@ package ai.core.agent.guard;
 import ai.core.agent.ExecutionContext;
 import ai.core.llm.domain.Usage;
 
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -63,6 +66,7 @@ public final class RunHarnessState {
     private volatile boolean decideFailClosed;
     private volatile boolean nativeResponseFormatDegraded;
     private volatile OutcomeGuardResult outcomeGuardResult;
+    private final List<OutcomeGuardTraceEntry> outcomeGuardEvents = Collections.synchronizedList(new ArrayList<>());
 
     private RunHarnessState(ExecutionContext owner, BiConsumer<String, Usage> graderUsage) {
         this.owner = owner;
@@ -116,6 +120,16 @@ public final class RunHarnessState {
         outcomeGuardResult = result;
     }
 
+    void recordOutcomeEvent(OutcomeGuardTraceEntry event) {
+        if (event != null) outcomeGuardEvents.add(event);
+    }
+
+    public List<OutcomeGuardTraceEntry> outcomeGuardEvents() {
+        synchronized (outcomeGuardEvents) {
+            return List.copyOf(outcomeGuardEvents);
+        }
+    }
+
     public void setDecideFailClosed(boolean value) {
         decideFailClosed = value;
     }
@@ -134,5 +148,16 @@ public final class RunHarnessState {
 
     void recordSchemaRetry() {
         schemaRetryCount.incrementAndGet();
+    }
+
+    public record OutcomeGuardTraceEntry(int iteration, GuardStatus status, GraderMode graderMode,
+                                         boolean llmFallbackTriggered, Boolean schemaValid, boolean evidenceTruncated,
+                                         Map<String, Double> probeScores, List<String> failedCriteria,
+                                         String feedbackMessage, boolean graderDegraded, String errorMessage,
+                                         long durationMs, ZonedDateTime timestamp) {
+        public OutcomeGuardTraceEntry {
+            probeScores = probeScores == null ? Map.of() : Map.copyOf(probeScores);
+            failedCriteria = failedCriteria == null ? List.of() : List.copyOf(failedCriteria);
+        }
     }
 }

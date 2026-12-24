@@ -288,7 +288,7 @@ public class SubAgentAssembler {
         if (c.memoryInject != null) builder.systemPromptSection(c.memoryInject);
         if (c.channelInject != null) builder.systemPromptSection(c.channelInject);
         if (c.context != null) c.context.getPromptSections().forEach(builder::systemPromptSection);
-        if (!detachedNoTools) AgentHarnessAssembler.apply(builder, definition, c.context, skillService);
+        if (!detachedNoTools) AgentHarnessAssembler.apply(builder, definition, c.context, skillService, agentTracer);
         return builder.build();
     }
 

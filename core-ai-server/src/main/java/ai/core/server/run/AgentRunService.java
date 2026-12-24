@@ -340,6 +340,7 @@ public class AgentRunService {
         view.startedAt = entity.startedAt;
         view.completedAt = entity.completedAt;
         view.tokenUsage = AgentRunViewMapper.tokenUsage(entity);
+        AgentRunViewMapper.fillSummary(view, entity);
         return view;
     }
 
