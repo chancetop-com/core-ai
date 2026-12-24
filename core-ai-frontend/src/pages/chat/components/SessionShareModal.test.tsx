@@ -4,7 +4,7 @@ import { sessionShareApi } from '../../../api/sessionShares';
 import SessionShareModal from './SessionShareModal';
 
 vi.mock('../../../api/sessionShares', () => ({
-  sessionShareApi: { get: vi.fn(), create: vi.fn(), revoke: vi.fn() },
+  sessionShareApi: { get: vi.fn(), create: vi.fn(), setAllowFork: vi.fn(), revoke: vi.fn() },
 }));
 vi.mock('../../../api/permissions', () => ({ usePermission: () => true }));
 
@@ -16,6 +16,7 @@ const share = {
 beforeEach(() => {
   vi.mocked(sessionShareApi.get).mockResolvedValue({ artifacts: [] });
   vi.mocked(sessionShareApi.create).mockResolvedValue(share);
+  vi.mocked(sessionShareApi.setAllowFork).mockResolvedValue({ ...share, allow_fork: true });
   vi.mocked(sessionShareApi.revoke).mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
 });
@@ -48,5 +49,20 @@ describe('SessionShareModal', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create and copy link' }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Session scope changed.');
     expect(screen.getByRole('button', { name: 'Create and copy link' })).toHaveProperty('disabled', false);
+  });
+
+  it('discloses irreversible fork copies when allow_fork is enabled and supports toggling on active share', async () => {
+    render(<SessionShareModal sessionId="session-1" onClose={vi.fn()} />);
+    const checkbox = await screen.findByRole('checkbox');
+    fireEvent.click(checkbox);
+    expect(screen.getByText(/cannot revoke copies already forked/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Create and copy link' }));
+    await waitFor(() => expect(sessionShareApi.create).toHaveBeenCalledWith('session-1', 7, true));
+
+    vi.mocked(sessionShareApi.get).mockResolvedValueOnce({ share: { ...share, allow_fork: false }, artifacts: [] });
+    const activeModal = render(<SessionShareModal sessionId="session-1" onClose={vi.fn()} />);
+    const activeCheckbox = await activeModal.findAllByRole('checkbox');
+    fireEvent.click(activeCheckbox[activeCheckbox.length - 1]);
+    await waitFor(() => expect(sessionShareApi.setAllowFork).toHaveBeenCalledWith('session-1', 'share-1', true));
   });
 });

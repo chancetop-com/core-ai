@@ -2,14 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ComponentProps } from 'react';
 import type ReactMarkdown from 'react-markdown';
 import { useParams } from 'react-router-dom';
-import { Download, Link2, Loader2, X } from 'lucide-react';
+import { Download, GitBranch, Link2, Loader2, X } from 'lucide-react';
 import type { Span, Trace } from '../../api/client';
 import { downloadSharedFile, publicSessionShareApi, sharedFileUrl } from '../../api/sessionShares';
-import type { SharedSessionArtifact, SharedSessionView } from '../../api/sessionShares';
+import type { ForkSharedSessionResponse, SharedSessionArtifact, SharedSessionView } from '../../api/sessionShares';
 import type { ChatMessage } from '../chat/types';
 import { ChatMessageRow } from '../chat/components/ChatMessagesPanel';
 import AuthedImage from '../chat/components/AuthedImage';
 import TraceInspector from '../traces/TraceInspector';
+import ShareForkModal from './ShareForkModal';
 import { sharedHistoryToChatMessages, sharedImageArtifacts } from './sharedHistory';
 
 const noAction = () => {};
@@ -28,6 +29,8 @@ function SharedSessionContent({ token }: { token: string }) {
   const [error, setError] = useState('');
   const [downloadError, setDownloadError] = useState('');
   const [traceId, setTraceId] = useState<string | null>(null);
+  const [forkModalOpen, setForkModalOpen] = useState(false);
+  const [forkUpToSeq, setForkUpToSeq] = useState<number | undefined>();
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +101,16 @@ function SharedSessionContent({ token }: { token: string }) {
     },
   }), [download, session?.artifacts, token, images]);
 
+  const openForkModal = useCallback((seq?: number) => {
+    setForkUpToSeq(seq);
+    setForkModalOpen(true);
+  }, []);
+
+  const handleForked = useCallback((result: ForkSharedSessionResponse) => {
+    setForkModalOpen(false);
+    window.location.assign(`/chat?sessionId=${encodeURIComponent(result.session_id)}`);
+  }, []);
+
   const loadMore = async () => {
     if (nextOffset === undefined || loadingMore) return;
     setLoadingMore(true);
@@ -117,14 +130,23 @@ function SharedSessionContent({ token }: { token: string }) {
       <meta name="robots" content="noindex, nofollow, noarchive" />
       <meta name="referrer" content="no-referrer" />
       <header className="border-b px-5 py-4" style={{ borderColor: 'var(--color-border)' }}>
-        <div className="max-w-5xl mx-auto">
-          <div className="flex items-center gap-2 text-xs mb-2" style={{ color: 'var(--color-text-secondary)' }}>
-            <Link2 size={14} /> Shared conversation <span className="rounded border px-1.5 py-0.5" style={{ borderColor: 'var(--color-border)' }}>Read only</span>
+        <div className="max-w-5xl mx-auto flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-xs mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+              <Link2 size={14} /> Shared conversation <span className="rounded border px-1.5 py-0.5" style={{ borderColor: 'var(--color-border)' }}>Read only</span>
+            </div>
+            <h1 className="font-semibold text-lg">{session?.title || 'Shared conversation'}</h1>
+            {session && <p className="mt-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              Shared {new Date(session.created_at).toLocaleString()} · {session.message_count} messages · Expires {new Date(session.expires_at).toLocaleString()}
+            </p>}
           </div>
-          <h1 className="font-semibold text-lg">{session?.title || 'Shared conversation'}</h1>
-          {session && <p className="mt-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Shared {new Date(session.created_at).toLocaleString()} · {session.message_count} messages · Expires {new Date(session.expires_at).toLocaleString()}
-          </p>}
+          {session?.allow_fork && (
+            <button type="button" onClick={() => openForkModal(undefined)}
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium cursor-pointer"
+              style={{ background: 'var(--color-primary)', color: 'white' }}>
+              <GitBranch size={14} /> Fork &amp; Continue
+            </button>
+          )}
         </div>
       </header>
       {loading ? <div className="p-10 flex justify-center gap-2"><Loader2 size={18} className="animate-spin" /> Loading conversation…</div> : error ? (
@@ -133,13 +155,24 @@ function SharedSessionContent({ token }: { token: string }) {
         <div className="flex flex-1 min-h-0">
           <section aria-label="Shared messages" className="flex-1 min-w-0 px-4 py-6">
             <div className="max-w-4xl mx-auto space-y-5">
-              {messages.map((message, index) => <ChatMessageRow key={message.seq ?? index}
-                msg={message} msgIndex={index} messagesLength={messages.length}
-                isStreamingLast={false} isThinking={false} planTodos={null} sessionArtifacts={[]}
-                agentMarkdownComponents={markdown} onOpenArtifact={noAction} terminalEnabled={false}
-                onOpenSandboxTerminal={noAction} onApproval={noAction} showFeedback={false}
-                onQuickReply={noAction} interactiveDisabled readOnly onViewTrace={setTraceId}
-              />)}
+              {messages.map((message, index) => <div key={message.seq ?? index}>
+                <ChatMessageRow
+                  msg={message} msgIndex={index} messagesLength={messages.length}
+                  isStreamingLast={false} isThinking={false} planTodos={null} sessionArtifacts={[]}
+                  agentMarkdownComponents={markdown} onOpenArtifact={noAction} terminalEnabled={false}
+                  onOpenSandboxTerminal={noAction} onApproval={noAction} showFeedback={false}
+                  onQuickReply={noAction} interactiveDisabled readOnly onViewTrace={setTraceId}
+                />
+                {session.allow_fork && message.role === 'agent' && message.seq != null && (
+                  <div className="pl-11 mt-1">
+                    <button type="button" onClick={() => openForkModal(message.seq)}
+                      className="inline-flex items-center gap-1 text-[11px] cursor-pointer hover:underline"
+                      style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)' }}>
+                      <GitBranch size={12} /> Fork from here
+                    </button>
+                  </div>
+                )}
+              </div>)}
               {nextOffset !== undefined && <button type="button" onClick={() => void loadMore()} disabled={loadingMore}
                 className="block mx-auto rounded-lg border px-4 py-2 text-sm disabled:opacity-50 cursor-pointer"
                 style={{ borderColor: 'var(--color-border)' }}>{loadingMore ? 'Loading…' : 'Load more messages'}</button>}
@@ -158,6 +191,15 @@ function SharedSessionContent({ token }: { token: string }) {
           </section>
           {traceId && <SharedTracePanel key={traceId} token={token} traceId={traceId} onClose={() => setTraceId(null)} />}
         </div>
+      )}
+      {forkModalOpen && session?.allow_fork && (
+        <ShareForkModal
+          token={token}
+          sourceTitle={session.title}
+          upToMessageSeq={forkUpToSeq}
+          onForked={handleForked}
+          onClose={() => setForkModalOpen(false)}
+        />
       )}
     </main>
   );

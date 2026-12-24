@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { publicSessionShareApi, sessionShareApi, sharedFileUrl } from './sessionShares';
+import { publicSessionShareApi, sessionShareApi, sessionShareForkApi, ShareRequestError, sharedFileUrl } from './sessionShares';
 
 beforeEach(() => {
   const values = new Map<string, string>();
@@ -44,5 +44,33 @@ describe('session sharing requests', () => {
     expect(sharedFileUrl('/api/files/file/content', 'token')).toBeNull();
     expect(sharedFileUrl('/api/public/session-shares/other/files/file/content', 'token')).toBeNull();
     expect(sharedFileUrl('https://example.com/api/public/session-shares/token/files/file/content', 'token')).toBeNull();
+  });
+
+  it('sends cookie-only authenticated share fork requests and preserves server errorCode', async () => {
+    localStorage.setItem('apiKey', 'private-api-key');
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ forkable: true, source_agent_accessible: false })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        errorCode: 'FORK_AGENT_SELECTION_REQUIRED',
+        message: 'Select an agent or pure conversation mode',
+      }), { status: 403 }));
+    vi.stubGlobal('fetch', fetcher);
+
+    const preview = await sessionShareForkApi.preview('share-token');
+    expect(preview.forkable).toBe(true);
+    expect(fetcher.mock.calls[0][0]).toBe('/api/session-shares/share-token/fork-preview');
+    expect(fetcher.mock.calls[0][1].credentials).toBe('same-origin');
+    expect(fetcher.mock.calls[0][1].headers).not.toHaveProperty('Authorization');
+
+    await expect(sessionShareForkApi.fork('share-token', { up_to_message_seq: 2 }, 'idem-k1'))
+      .rejects.toMatchObject({
+        name: 'ShareRequestError',
+        status: 403,
+        errorCode: 'FORK_AGENT_SELECTION_REQUIRED',
+      });
+    expect(ShareRequestError).toBeDefined();
+    expect(fetcher.mock.calls[1][0]).toBe('/api/session-shares/share-token/fork');
+    expect(fetcher.mock.calls[1][1].headers).toHaveProperty('Idempotency-Key', 'idem-k1');
+    expect(fetcher.mock.calls[1][1].headers).not.toHaveProperty('Authorization');
   });
 });

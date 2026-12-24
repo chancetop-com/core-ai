@@ -2244,11 +2244,8 @@ export default function Chat() {
     composerRef.current?.setDraft(allText);
   }, [voiceSegments]);
 
-  const handleConfirmFork = useCallback(async (request: ForkSessionRequest) => {
+  const handleConfirmFork = useCallback(async (request: ForkSessionRequest, idempotencyKey: string) => {
     if (!forkTarget) return;
-    const idempotencyKey = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `fork-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const result = await sessionApi.fork(forkTarget.sessionId, request, idempotencyKey);
     setForkTarget(null);
     setSidebarRefreshKey(k => k + 1);

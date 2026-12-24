@@ -16,6 +16,7 @@ export default function SessionShareModal({ sessionId, title, running = false, o
   const [share, setShare] = useState<SessionShareView | null>(null);
   const [artifacts, setArtifacts] = useState<SharedSessionArtifact[]>([]);
   const [expiry, setExpiry] = useState<1 | 7 | 30>(7);
+  const [allowFork, setAllowFork] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -29,6 +30,7 @@ export default function SessionShareModal({ sessionId, title, running = false, o
     sessionShareApi.get(sessionId).then(response => {
       if (cancelled) return;
       setShare(response.share ?? null);
+      setAllowFork(Boolean(response.share?.allow_fork));
       setArtifacts(response.artifacts ?? []);
     }).catch(reason => {
       if (!cancelled) {
@@ -59,12 +61,28 @@ export default function SessionShareModal({ sessionId, title, running = false, o
     setBusy(true);
     setError('');
     try {
-      const created = await sessionShareApi.create(sessionId, expiry);
+      const created = allowFork
+        ? await sessionShareApi.create(sessionId, expiry, true)
+        : await sessionShareApi.create(sessionId, expiry);
       setShare(created);
+      setAllowFork(Boolean(created.allow_fork));
       if (!created.url) throw new Error('The server did not return a share link. Please reopen sharing settings.');
       await copy(new URL(created.url, window.location.origin).href);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to create a share link.');
+    } finally { setBusy(false); }
+  };
+
+  const toggleActiveAllowFork = async (next: boolean) => {
+    if (!share) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await sessionShareApi.setAllowFork(sessionId, share.id, next);
+      setShare(updated);
+      setAllowFork(Boolean(updated.allow_fork));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to update fork setting.');
     } finally { setBusy(false); }
   };
 
@@ -107,6 +125,18 @@ export default function SessionShareModal({ sessionId, title, running = false, o
               <input aria-label="Share link" value={link} readOnly onFocus={event => event.target.select()}
                 className="mt-1 w-full rounded-lg border px-3 py-2 text-xs" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }} />
             </label>
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <input type="checkbox" checked={Boolean(share.allow_fork)} disabled={busy}
+                onChange={event => void toggleActiveAllowFork(event.target.checked)} className="mt-0.5" />
+              <span>
+                Allow signed-in viewers to fork and continue this conversation
+                {share.allow_fork && (
+                  <span className="block mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                    Revoking this link later cannot revoke copies already forked by others.
+                  </span>
+                )}
+              </span>
+            </label>
             <div className="flex justify-between gap-2">
               <button type="button" disabled={busy} onClick={() => void revoke()} className="text-sm cursor-pointer disabled:opacity-50" style={{ color: 'var(--color-error)' }}>Revoke link</button>
               <button type="button" onClick={() => void copy(link)} disabled={busy} className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm cursor-pointer disabled:opacity-50" style={{ background: 'var(--color-primary)', color: 'white' }}>
@@ -120,6 +150,18 @@ export default function SessionShareModal({ sessionId, title, running = false, o
                 className="rounded-lg border px-3 py-2" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
                 <option value={1}>1 day</option><option value={7}>7 days</option><option value={30}>30 days</option>
               </select>
+            </label>
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <input type="checkbox" checked={allowFork} disabled={busy}
+                onChange={event => setAllowFork(event.target.checked)} className="mt-0.5" />
+              <span>
+                Allow signed-in viewers to fork and continue this conversation
+                {allowFork && (
+                  <span className="block mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                    Revoking this link later cannot revoke copies already forked by others.
+                  </span>
+                )}
+              </span>
             </label>
             {!canViewTrace && <p className="text-xs" role="status">Trace viewing permission is required to create a share.</p>}
             {running && <p className="text-xs" role="status">Wait for the current turn to finish before creating a share.</p>}

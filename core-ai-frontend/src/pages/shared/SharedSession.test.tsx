@@ -113,4 +113,53 @@ describe('public session page', () => {
       seq: 4, traceId: 'trace-4', segments: [{ type: 'text', content: 'Done' }],
     });
   });
+
+  it('shows Fork controls only when allow_fork is true and supports Plan 1 pure-chat fork', async () => {
+    const base = '/api/public/session-shares/public-token';
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === base) return new Response(JSON.stringify({
+        title: 'Forkable Share', message_count: 2, max_message_seq: 2,
+        created_at: '2026-11-13T00:00:00Z', expires_at: '2035-01-01T00:00:00Z',
+        artifacts: [], allow_fork: true,
+      }));
+      if (url === `${base}/messages?offset=0&limit=50`) return new Response(JSON.stringify({
+        messages: [
+          { role: 'user', content: 'Hello', seq: 1 },
+          { role: 'agent', content: 'Hi there', seq: 2 },
+        ],
+      }));
+      if (url === '/api/session-shares/public-token/fork-preview') return new Response(JSON.stringify({
+        forkable: true, source_agent_accessible: false, estimated_tokens: 120,
+      }));
+      if (url === '/api/agents?view=picker') return new Response(JSON.stringify({
+        agents: [{ id: 'my-agent-1', name: 'My Agent' }],
+      }));
+      if (url === '/api/session-shares/public-token/fork') return new Response(JSON.stringify({
+        session_id: 'forked-shared-1', title: 'Fork of Forkable Share', detached_no_tools: true,
+      }), { status: 201 });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    render(<App />);
+    const forkTrigger = await screen.findByRole('button', { name: /Fork & Continue/ });
+    expect(screen.getByRole('button', { name: /Fork from here/ })).toBeTruthy();
+
+    fireEvent.click(forkTrigger);
+    expect(await screen.findByText(/You do not have access to the original agent/)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /Pure conversation/ })).toHaveProperty('checked', true);
+
+    const dialog = screen.getByRole('dialog', { name: 'Fork shared conversation' });
+    const submitBtn = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.includes('Fork & Continue'))!;
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith(
+      '/api/session-shares/public-token/fork',
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'same-origin',
+        body: JSON.stringify({ detach_agent: true }),
+      }),
+    ));
+  });
 });

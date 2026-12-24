@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { GitBranch, Loader2, X } from 'lucide-react';
 import type { ForkSessionRequest } from '../../../api/session';
 
@@ -12,7 +12,7 @@ interface Props {
   currentAgentId?: string;
   upToMessageSeq?: number;
   agents: ForkAgentOption[];
-  onConfirm: (request: ForkSessionRequest) => Promise<void>;
+  onConfirm: (request: ForkSessionRequest, idempotencyKey: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -34,6 +34,7 @@ export default function ForkSessionModal({
   const [title, setTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const lastSubmissionRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -49,7 +50,14 @@ export default function ForkSessionModal({
       if (title.trim()) payload.title = title.trim();
       if (mode === 'detach') payload.detach_agent = true;
       if (mode === 'switch') payload.target_agent_id = targetAgentId;
-      await onConfirm(payload);
+      const fingerprint = JSON.stringify(payload);
+      if (!lastSubmissionRef.current || lastSubmissionRef.current.fingerprint !== fingerprint) {
+        const key = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `fork-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        lastSubmissionRef.current = { fingerprint, key };
+      }
+      await onConfirm(payload, lastSubmissionRef.current.key);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fork conversation');
       setSubmitting(false);
