@@ -29,7 +29,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
 /**
@@ -85,9 +87,9 @@ public final class LocalSessionForker {
         }
         var anchorTurn = resolveAnchorTurn(eligibleTurns, upToTurnSeq);
         var cutoffEventSeq = resolveCutoffEventSeq(snapshot, eligibleTurns, anchorTurn);
-        var copiedEventMaxSeq = copyInheritedTranscript(sessionsDir, sourceSessionId, targetSessionId, cutoffEventSeq);
+        var copiedEventSeqs = copyInheritedTranscript(sessionsDir, sourceSessionId, targetSessionId, cutoffEventSeq, null);
 
-        cloneLlmLogEntries(sessionsDir, targetSessionId, snapshot, eligibleTurns, anchorTurn, copiedEventMaxSeq);
+        cloneLlmLogEntries(sessionsDir, targetSessionId, snapshot, eligibleTurns, anchorTurn, copiedEventSeqs);
         var childSnapshot = SessionSnapshotReader.readLlmLog(sessionsDir, targetSessionId);
         var projected = SessionContextProjector.project(
                 childSnapshot.turns(), childSnapshot.messages(), childSnapshot.views(),
@@ -117,7 +119,8 @@ public final class LocalSessionForker {
             takeTurns = upToTurnSeq.intValue();
         }
         var selectedGroups = groups.subList(0, takeTurns);
-        var copiedEventMaxSeq = copyInheritedTranscript(sessionsDir, sourceSessionId, targetSessionId, null);
+        var copiedEventSeqs = copyInheritedTranscript(sessionsDir, sourceSessionId, targetSessionId, null, takeTurns);
+        var copiedEventMaxSeq = copiedEventSeqs.isEmpty() ? null : copiedEventSeqs.lastKey();
         var selectedMessages = new ArrayList<Message>();
         try (var targetStore = LlmContextLogStore.open(sessionsDir, targetSessionId)) {
             for (int i = 0; i < selectedGroups.size(); i++) {
@@ -165,14 +168,15 @@ public final class LocalSessionForker {
     private static void cloneLlmLogEntries(Path sessionsDir, String targetSessionId,
                                            SessionSnapshotReader.LlmLogSnapshot snapshot,
                                            List<SessionContextTurn> eligibleTurns,
-                                           SessionContextTurn anchorTurn, Long copiedEventMaxSeq) {
+                                           SessionContextTurn anchorTurn, NavigableMap<Long, Long> copiedEventSeqs) {
         var selectedTurns = eligibleTurns.stream()
                 .filter(t -> t.turnSeq() <= anchorTurn.turnSeq())
                 .toList();
         var messagesByTurn = groupMessagesByTurn(snapshot.messages(), anchorTurn.lastLlmSeq());
         var oldToNewTurnId = HashMap.<String, String>newHashMap(selectedTurns.size());
         var oldToNewMsgId = HashMap.<String, String>newHashMap(snapshot.messages().size());
-        var newLastSeqByOldTurn = HashMap.<String, Long>newHashMap(selectedTurns.size());
+        var oldSeqToNewSeq = new TreeMap<Long, Long>();
+        var copiedMaxEventSeq = copiedEventSeqs.isEmpty() ? null : copiedEventSeqs.lastKey();
 
         try (var targetStore = LlmContextLogStore.open(sessionsDir, targetSessionId)) {
             for (int i = 0; i < selectedTurns.size(); i++) {
@@ -187,30 +191,40 @@ public final class LocalSessionForker {
                     if (materialized == null) continue;
                     var appended = targetStore.appendMessage(newTurnId, materialized, true);
                     oldToNewMsgId.put(srcMsg.id(), appended.id());
+                    oldSeqToNewSeq.put(srcMsg.seq(), appended.seq());
                     if (firstSeq == null) firstSeq = appended.seq();
                     lastSeq = appended.seq();
                 }
                 if (firstSeq == null || lastSeq == null) continue;
-                var eventSeq = i == selectedTurns.size() - 1 ? copiedEventMaxSeq : null;
+                var srcEventSeq = snapshot.eventSeqOfTurn(srcTurn.turnId());
+                var eventSeq = resolveClonedEventSeq(srcEventSeq, copiedEventSeqs,
+                        i == selectedTurns.size() - 1 ? copiedMaxEventSeq : null);
                 targetStore.appendTurnCommit(newTurnId, firstSeq, lastSeq, eventSeq, srcTurn.legacyBaseline());
                 oldToNewTurnId.put(srcTurn.turnId(), newTurnId);
-                newLastSeqByOldTurn.put(srcTurn.turnId(), lastSeq);
             }
-            cloneActiveViews(targetStore, snapshot, anchorTurn, oldToNewTurnId, oldToNewMsgId, newLastSeqByOldTurn);
+            cloneActiveViews(targetStore, snapshot, anchorTurn, oldToNewTurnId, oldToNewMsgId, oldSeqToNewSeq);
         }
+    }
+
+    private static Long resolveClonedEventSeq(Long srcEventSeq, NavigableMap<Long, Long> copiedEventSeqs, Long fallback) {
+        if (srcEventSeq != null && !copiedEventSeqs.isEmpty()) {
+            var floor = copiedEventSeqs.floorEntry(srcEventSeq);
+            if (floor != null) return floor.getValue();
+        }
+        return fallback;
     }
 
     private static void cloneActiveViews(LlmContextLogStore targetStore, SessionSnapshotReader.LlmLogSnapshot snapshot,
                                          SessionContextTurn anchorTurn, Map<String, String> oldToNewTurnId,
-                                         Map<String, String> oldToNewMsgId, Map<String, Long> newLastSeqByOldTurn) {
+                                         Map<String, String> oldToNewMsgId, NavigableMap<Long, Long> oldSeqToNewSeq) {
         var views = snapshot.views().stream()
                 .filter(v -> v != null && !v.invalidatedByRewind() && v.afterLlmSeq() <= anchorTurn.lastLlmSeq())
                 .sorted(Comparator.comparingLong(SessionContextView::viewSeq))
                 .toList();
         for (var view : views) {
             var newTurnId = oldToNewTurnId.get(view.afterTurnId());
-            var newAfterSeq = newLastSeqByOldTurn.get(view.afterTurnId());
-            if (newTurnId == null || newAfterSeq == null) continue;
+            var mappedAfter = oldSeqToNewSeq.floorEntry(view.afterLlmSeq());
+            if (newTurnId == null || mappedAfter == null) continue;
             var synthetic = MessageSerializer.fromJsonList(view.syntheticMessagesJson()).stream()
                     .filter(m -> m != null && m.role != RoleType.SYSTEM)
                     .toList();
@@ -219,33 +233,48 @@ public final class LocalSessionForker {
                 var mapped = oldToNewMsgId.get(oldId);
                 if (mapped != null) keptIds.add(mapped);
             }
-            targetStore.appendCompressionView(newTurnId, newAfterSeq, view.viewType(), synthetic, keptIds);
+            targetStore.appendCompressionView(newTurnId, mappedAfter.getValue(), view.viewType(), synthetic, keptIds);
         }
     }
 
-    private static Long copyInheritedTranscript(Path sessionsDir, String sourceSessionId,
-                                                String targetSessionId, Long cutoffEventSeq) {
+    private static NavigableMap<Long, Long> copyInheritedTranscript(Path sessionsDir, String sourceSessionId,
+                                                                    String targetSessionId, Long cutoffEventSeq,
+                                                                    Integer maxCompletedTurns) {
+        var copiedMap = new TreeMap<Long, Long>();
         var sourceRecords = SessionSnapshotReader.readTranscriptRecords(sessionsDir, sourceSessionId);
-        if (sourceRecords.isEmpty()) return null;
+        if (sourceRecords.isEmpty()) return copiedMap;
+        var effectiveCutoff = cutoffEventSeq != null ? cutoffEventSeq
+                : resolveCutoffByTurnCount(sourceRecords, maxCompletedTurns);
         var filtered = new ArrayList<TranscriptRecord>();
         var copiedSeqs = new HashSet<Long>();
         for (var record : sourceRecords) {
-            if (cutoffEventSeq != null && record.seq > cutoffEventSeq) continue;
+            if (effectiveCutoff != null && record.seq > effectiveCutoff) continue;
             var copy = TranscriptRecord.fromMap(record.toMap());
             if (copy.turnId != null) copy.put("inherited", Boolean.TRUE);
             filtered.add(copy);
             copiedSeqs.add(copy.seq);
+            copiedMap.put(copy.seq, copy.seq);
         }
-        if (filtered.isEmpty()) return null;
+        if (filtered.isEmpty()) return copiedMap;
         copyTranscriptBlobs(sessionsDir, sourceSessionId, targetSessionId, copiedSeqs);
         try (var targetStore = TranscriptStore.open(sessionsDir, targetSessionId)) {
-            long maxSeq = 0;
             for (var record : filtered) {
                 targetStore.append(record);
-                if (record.seq > maxSeq) maxSeq = record.seq;
             }
-            return maxSeq > 0 ? maxSeq : null;
         }
+        return copiedMap;
+    }
+
+    private static Long resolveCutoffByTurnCount(List<TranscriptRecord> records, Integer maxCompletedTurns) {
+        if (maxCompletedTurns == null) return null;
+        int completed = 0;
+        for (var record : records) {
+            if (TranscriptKinds.TURN_COMPLETE.equals(record.kind) && !Boolean.TRUE.equals(record.bool("cancelled"))) {
+                completed++;
+                if (completed >= maxCompletedTurns) return record.seq;
+            }
+        }
+        return null;
     }
 
     private static void copyTranscriptBlobs(Path sessionsDir, String sourceSessionId,
@@ -293,9 +322,10 @@ public final class LocalSessionForker {
         if (message == null) return null;
         if (entry.blobRef() != null && !entry.blobRef().isBlank()) {
             var resolved = snapshot.readBlob(entry.blobRef());
-            if (resolved != null) {
-                message.content = new ArrayList<>(MessageSerializer.decodeExternalizedContent(resolved));
+            if (resolved == null) {
+                throw new IllegalStateException("failed to read externalized local payload blob: " + entry.blobRef());
             }
+            message.content = new ArrayList<>(MessageSerializer.decodeExternalizedContent(resolved));
         }
         return message;
     }

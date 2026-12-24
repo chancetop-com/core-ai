@@ -153,4 +153,30 @@ class LocalSessionForkerTest {
         assertEquals("legacy a1", ok.domain().messages.get(1).getJoinedTextContent());
         assertFalse(ok.domain().history.isEmpty());
     }
+
+    @Test
+    void preservesPostCompressionReplyWhenAutoCompactionOccursMidTurn() {
+        var sourceId = "cli-midturn-src";
+        try (var store = LlmContextLogStore.open(dir, sourceId)) {
+            var u1 = store.appendMessage("t1", Message.of(RoleType.USER, "q1"), false);
+            var a1 = store.appendMessage("t1", Message.of(RoleType.ASSISTANT, "a1"), false);
+            store.appendTurnCommit("t1", u1.seq(), a1.seq(), 2L, false);
+
+            var u2 = store.appendMessage("t2", Message.of(RoleType.USER, "q2"), false);
+            store.appendCompressionView("t2", u2.seq(), SessionContextView.TYPE_AUTO_COMPRESSION,
+                    List.of(Message.of(RoleType.USER, "compressed summary before model")), List.of(u2.id()));
+            var a2 = store.appendMessage("t2", Message.of(RoleType.ASSISTANT, "mid-turn final answer"), false);
+            store.appendTurnCommit("t2", u2.seq(), a2.seq(), 4L, false);
+        }
+
+        LocalSessionForker.fork(dir, sourceId, "cli-midturn-child");
+        var childSnap = SessionSnapshotReader.readLlmLog(dir, "cli-midturn-child");
+        var projected = SessionContextProjector.project(
+                childSnap.turns(), childSnap.messages(), childSnap.views(), childSnap::readBlob,
+                ContextProjectionOptions.forResume());
+        assertEquals(3, projected.size());
+        assertEquals("compressed summary before model", projected.get(0).getJoinedTextContent());
+        assertEquals("q2", projected.get(1).getJoinedTextContent());
+        assertEquals("mid-turn final answer", projected.get(2).getJoinedTextContent());
+    }
 }
