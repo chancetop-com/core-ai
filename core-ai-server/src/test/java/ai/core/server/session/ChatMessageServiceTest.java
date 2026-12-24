@@ -12,12 +12,16 @@ import ai.core.server.domain.ChatSession;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -208,6 +212,40 @@ class ChatMessageServiceTest {
         var events = captor.getValue().events;
         assertNotNull(events, "an events-only buffer must not be treated as empty");
         assertEquals("state_update", events.getFirst().name);
+    }
+
+    @Test
+    void turnConsumesOnlyExecutedInputSeqsAndKeepsQueuedInputForNextTurn() {
+        var service = service();
+        long seqA = service.writeUserMessageForInput("s-1", "first", "input-a");
+        long seqB = service.writeUserMessageForInput("s-1", "queued second", "input-b");
+
+        var currentInputs = new AtomicReference<>(List.of("input-a"));
+        var listener = service.listener("s-1", currentInputs::get);
+        listener.onTurnComplete(TurnCompleteEvent.of("s-1", "reply a"));
+        var turnA = service.consumeLastPersistedTurn("s-1");
+        assertEquals(List.of(seqA), turnA.userSeqs());
+        assertNotNull(turnA.agentSeq());
+
+        currentInputs.set(List.of("input-b"));
+        listener.onTurnComplete(TurnCompleteEvent.of("s-1", "reply b"));
+        var turnB = service.consumeLastPersistedTurn("s-1");
+        assertEquals(List.of(seqB), turnB.userSeqs());
+        assertNotNull(turnB.agentSeq());
+    }
+
+    @Test
+    void registryStatsFailureDoesNotClearPersistedAgentSeq() {
+        var service = service();
+        doThrow(new IllegalStateException("stats update failed")).when(service.sessionRegistry).recordAgentMessage("s-1");
+        long userSeq = service.writeUserMessageForInput("s-1", "hello", "input-1");
+
+        var listener = service.listener("s-1", () -> List.of("input-1"));
+        listener.onTurnComplete(TurnCompleteEvent.of("s-1", "answer"));
+
+        var turn = service.consumeLastPersistedTurn("s-1");
+        assertEquals(List.of(userSeq), turn.userSeqs());
+        assertEquals(2L, turn.agentSeq());
     }
 
     private ChatMessageService service() {

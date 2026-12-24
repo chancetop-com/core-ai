@@ -43,6 +43,7 @@ public class SessionReadService {
         } catch (RuntimeException e) {
             return null;
         }
+        if (ChatSession.isInternalDerived(session)) return null;
         var read = new SessionRead();
         read.title = session.title;
         read.agentId = session.agentId;

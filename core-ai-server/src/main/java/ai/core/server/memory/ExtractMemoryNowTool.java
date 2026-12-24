@@ -1,6 +1,7 @@
 package ai.core.server.memory;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.server.domain.ChatSession;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameter;
 import ai.core.tool.ToolCallParameters;
@@ -67,6 +68,9 @@ public final class ExtractMemoryNowTool extends ToolCall {
 
     @Override
     public ToolCallResult execute(String arguments, ExecutionContext context) {
+        if (context != null && Boolean.TRUE.equals(context.getCustomVariables().get(ChatSession.CTX_INTERNAL_DERIVED))) {
+            return ToolCallResult.failed("memory extraction is disabled for internal derived sessions");
+        }
         var args = parseArguments(arguments);
         var focus = getStringValue(args, "focus");
         if (focus == null || focus.isBlank()) {

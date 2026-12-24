@@ -4,6 +4,8 @@ import ai.core.api.server.agent.GenerateAgentDraftResponse;
 import ai.core.api.server.session.ApproveToolCallRequest;
 import ai.core.api.server.session.CreateSessionRequest;
 import ai.core.api.server.session.CreateSessionResponse;
+import ai.core.api.server.session.ForkSessionRequest;
+import ai.core.api.server.session.ForkSessionResponse;
 import ai.core.api.server.session.LoadSkillsRequest;
 import ai.core.api.server.session.LoadSkillsResponse;
 import ai.core.api.server.session.LoadSubAgentsRequest;
@@ -32,6 +34,11 @@ public interface AgentSessionWebService {
     @Path("/api/sessions")
     @ResponseStatus(HTTPStatus.CREATED)
     CreateSessionResponse create(CreateSessionRequest request);
+
+    @POST
+    @Path("/api/sessions/:sessionId/fork")
+    @ResponseStatus(HTTPStatus.CREATED)
+    ForkSessionResponse fork(@PathParam("sessionId") String sessionId, ForkSessionRequest request);
 
     @POST
     @Path("/api/sessions/:sessionId/messages")

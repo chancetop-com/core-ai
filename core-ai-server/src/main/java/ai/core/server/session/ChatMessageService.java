@@ -24,11 +24,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -46,7 +49,31 @@ public class ChatMessageService {
 
     private final ConcurrentMap<String, AtomicLong> seqBySession = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, TurnBuffer> bufferBySession = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Queue<Long>> pendingUserSeqsBySession = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, ConcurrentMap<String, Long>> userSeqByInputId = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, PersistedTurn> lastPersistedTurnBySession = new ConcurrentHashMap<>();
     public void writeUserMessage(String sessionId, String content) {
+        var seq = persistUserMessageRow(sessionId, content);
+        pendingUserSeqsBySession.computeIfAbsent(sessionId, k -> new ConcurrentLinkedQueue<>()).add(seq);
+    }
+
+    public long writeUserMessageForInput(String sessionId, String content, String inputId) {
+        var seq = persistUserMessageRow(sessionId, content);
+        if (inputId != null) {
+            userSeqByInputId.computeIfAbsent(sessionId, k -> new ConcurrentHashMap<>()).put(inputId, seq);
+        } else {
+            pendingUserSeqsBySession.computeIfAbsent(sessionId, k -> new ConcurrentLinkedQueue<>()).add(seq);
+        }
+        return seq;
+    }
+
+    public void discardUserInputSeq(String sessionId, String inputId) {
+        if (inputId == null) return;
+        var map = userSeqByInputId.get(sessionId);
+        if (map != null) map.remove(inputId);
+    }
+
+    private long persistUserMessageRow(String sessionId, String content) {
         var seq = nextSeq(sessionId);
         var msg = new ChatMessage();
         msg.id = UUID.randomUUID().toString();
@@ -57,8 +84,12 @@ public class ChatMessageService {
         msg.traceId = ActionLogContext.id();
         msg.createdAt = ZonedDateTime.now();
         insertWithRetry(msg, sessionId);
-
         sessionRegistry.recordUserMessage(sessionId, content);
+        return msg.seq;
+    }
+
+    public PersistedTurn consumeLastPersistedTurn(String sessionId) {
+        return lastPersistedTurnBySession.remove(sessionId);
     }
 
     public List<ChatMessage> history(String sessionId) {
@@ -180,7 +211,11 @@ public class ChatMessageService {
     }
 
     public AgentEventListener listener(String sessionId) {
-        return new PersistenceListener(sessionId);
+        return new PersistenceListener(sessionId, null);
+    }
+
+    public AgentEventListener listener(String sessionId, Supplier<List<String>> executedInputIdsSupplier) {
+        return new PersistenceListener(sessionId, executedInputIdsSupplier);
     }
 
     /**
@@ -193,12 +228,15 @@ public class ChatMessageService {
         var buf = bufferBySession.remove(sessionId);
         if (buf == null || buf.isEmpty()) return;
         LOGGER.warn("persisting buffered turn content left behind by an interrupted turn, sessionId={}", sessionId);
-        persistAgentMessage(sessionId, null, buf);
+        persistAgentMessage(sessionId, null, buf, null);
     }
 
     public void onSessionClosed(String sessionId) {
         seqBySession.remove(sessionId);
         bufferBySession.remove(sessionId);
+        pendingUserSeqsBySession.remove(sessionId);
+        userSeqByInputId.remove(sessionId);
+        lastPersistedTurnBySession.remove(sessionId);
     }
 
     public void addLoadedTools(String sessionId, List<ToolRef> toolRefs) {
@@ -240,7 +278,9 @@ public class ChatMessageService {
         return bufferBySession.computeIfAbsent(sessionId, k -> new TurnBuffer());
     }
 
-    private void persistAgentMessage(String sessionId, String output, TurnBuffer buf) {
+    private void persistAgentMessage(String sessionId, String output, TurnBuffer buf, List<String> executedInputIds) {
+        var userSeqs = resolveTurnUserSeqs(sessionId, executedInputIds);
+        final long persistedSeq;
         try {
             var msg = new ChatMessage();
             msg.id = UUID.randomUUID().toString();
@@ -257,17 +297,48 @@ public class ChatMessageService {
             msg.traceId = ActionLogContext.id();
             msg.createdAt = ZonedDateTime.now();
             insertWithRetry(msg, sessionId);
+            persistedSeq = msg.seq;
+            lastPersistedTurnBySession.put(sessionId, new PersistedTurn(userSeqs, persistedSeq));
+        } catch (Exception e) {
+            lastPersistedTurnBySession.put(sessionId, new PersistedTurn(userSeqs, null));
+            LOGGER.warn("failed to persist agent message, sessionId={}", sessionId, e);
+            return;
+        }
+        try {
             sessionRegistry.recordAgentMessage(sessionId);
         } catch (Exception e) {
-            LOGGER.warn("failed to persist agent message, sessionId={}", sessionId, e);
+            LOGGER.warn("failed to update session message count after persisting agent message, sessionId={}, seq={}",
+                    sessionId, persistedSeq, e);
         }
+    }
+
+    private List<Long> resolveTurnUserSeqs(String sessionId, List<String> executedInputIds) {
+        if (executedInputIds != null) {
+            var bound = userSeqByInputId.get(sessionId);
+            if (bound == null) return List.of();
+            var resolved = new ArrayList<Long>(executedInputIds.size());
+            for (var inputId : executedInputIds) {
+                var seq = bound.remove(inputId);
+                if (seq != null) resolved.add(seq);
+            }
+            return List.copyOf(resolved);
+        }
+        var queue = pendingUserSeqsBySession.get(sessionId);
+        if (queue == null) return List.of();
+        var resolved = new ArrayList<Long>();
+        for (var seq = queue.poll(); seq != null; seq = queue.poll()) {
+            resolved.add(seq);
+        }
+        return List.copyOf(resolved);
     }
 
     private class PersistenceListener implements AgentEventListener {
         private final String sessionId;
+        private final Supplier<List<String>> executedInputIdsSupplier;
 
-        PersistenceListener(String sessionId) {
+        PersistenceListener(String sessionId, Supplier<List<String>> executedInputIdsSupplier) {
             this.sessionId = sessionId;
+            this.executedInputIdsSupplier = executedInputIdsSupplier;
         }
 
         @Override
@@ -344,14 +415,20 @@ public class ChatMessageService {
 
         @Override
         public void onTurnComplete(TurnCompleteEvent event) {
-            persistAgentMessage(sessionId, event.output, bufferBySession.remove(sessionId));
+            var inputIds = executedInputIdsSupplier != null ? executedInputIdsSupplier.get() : null;
+            persistAgentMessage(sessionId, event.output, bufferBySession.remove(sessionId), inputIds);
         }
 
         /** A failed turn still leaves its trace in the history — otherwise a reload shows the user's question answered by silence. */
         @Override
         public void onError(ErrorEvent event) {
-            persistAgentMessage(sessionId, "Error: " + (event.message == null ? "turn failed" : event.message), bufferBySession.remove(sessionId));
+            var inputIds = executedInputIdsSupplier != null ? executedInputIdsSupplier.get() : null;
+            persistAgentMessage(sessionId, "Error: " + (event.message == null ? "turn failed" : event.message),
+                    bufferBySession.remove(sessionId), inputIds);
         }
+    }
+
+    public record PersistedTurn(List<Long> userSeqs, Long agentSeq) {
     }
 
     private static final class TurnBuffer {

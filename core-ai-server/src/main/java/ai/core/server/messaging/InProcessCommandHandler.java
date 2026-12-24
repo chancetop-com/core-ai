@@ -19,6 +19,7 @@ import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.tool.LoadedToolRefNames;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.util.IdLists;
+import ai.core.session.InProcessAgentSession;
 import ai.core.utils.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 
 /**
@@ -193,15 +195,17 @@ public class InProcessCommandHandler {
         var stagedPaths = attachments.stageInto(command.sessionId(), command.userId(), payload);
         var agentMessage = attachments.appendSandboxPaths(message, stagedPaths);
         agentMessage = attachments.appendVideoDownloadHints(agentMessage, payload);
-        chatMessageService.writeUserMessage(command.sessionId(), attachments.appendVideoHints(agentMessage, attachedContents));
+        var inputId = UUID.randomUUID().toString();
+        chatMessageService.writeUserMessageForInput(command.sessionId(), attachments.appendVideoHints(agentMessage, attachedContents), inputId);
         var channelId = (String) payload.get("channelId");
         var noticeRecipient = (String) payload.get("noticeRecipient");
         if (channelId != null && noticeRecipient != null) {
-            // this message answers whatever was pending on that channel, and the model gets what is left
             sessionNoticePrompt.answeredAndRefresh(session, command.userId(), channelId, noticeRecipient);
         }
         LOGGER.info("handleSendMessage: sending message to agent");
-        session.sendMessage(agentMessage, variables, attachedContents);
+        if (session.sendTrackedMessage(agentMessage, variables, attachedContents, inputId) == InProcessAgentSession.SendDisposition.REJECTED) {
+            chatMessageService.discardUserInputSeq(command.sessionId(), inputId);
+        }
         LOGGER.info("handleSendMessage: message sent to agent");
 
         // Renew session ownership after a successful command (session is active)

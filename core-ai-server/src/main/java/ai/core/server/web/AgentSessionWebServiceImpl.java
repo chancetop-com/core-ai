@@ -6,6 +6,8 @@ import ai.core.api.server.session.ApproveToolCallRequest;
 import ai.core.api.server.session.CreateSessionRequest;
 import ai.core.api.server.session.CreateSessionResponse;
 import ai.core.api.server.session.DatasetConfigEntry;
+import ai.core.api.server.session.ForkSessionRequest;
+import ai.core.api.server.session.ForkSessionResponse;
 import ai.core.api.server.session.IdName;
 import ai.core.api.server.session.LoadSkillsRequest;
 import ai.core.api.server.session.LoadSkillsResponse;
@@ -33,6 +35,7 @@ import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.domain.ToolSourceType;
 import ai.core.server.messaging.CommandPublisher;
+import ai.core.server.messaging.PgCommandQueue;
 import ai.core.server.messaging.RpcClient;
 import ai.core.server.messaging.SessionCommand;
 import ai.core.server.messaging.SessionOwnershipRegistry;
@@ -42,6 +45,7 @@ import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.session.SessionState;
+import ai.core.server.session.fork.SessionForkService;
 import ai.core.server.skill.SkillSdkAssignmentPlanService;
 import ai.core.server.skill.SkillService;
 import ai.core.server.tool.LoadedToolRefNames;
@@ -78,40 +82,48 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         return view;
     }
 
-    @Inject
-    WebContext webContext;
-    @Inject
-    AgentSessionManager sessionManager;
-    @Inject
-    AgentDefinitionService agentDefinitionService;
-    @Inject
-    AgentDraftGenerator agentDraftGenerator;
-    @Inject
-    ToolRegistryService toolRegistryService;
-    @Inject
-    SkillService skillService;
-    @Inject
-    SkillSdkAssignmentPlanService sdkAssignmentPlanService;
-    @Inject
-    ChatMessageService chatMessageService;
-    @Inject
-    SessionChannelService sessionChannelService;
-    @Inject
-    CommandPublisher commandPublisher;
-    @Inject
-    SessionOwnershipRegistry ownershipRegistry;
-    @Inject
-    TurnStateRegistry turnStateRegistry;
-    @Inject
-    RpcClient rpcClient;
-    @Inject
-    SessionCreateHelper createHelper;
-    @Inject
-    PermissionService permissionService;
-    @Inject
-    ApiUserQuotaService apiUserQuotaService;
-    @Inject
-    PersonalAssistantService personalAssistantService;
+    private static List<ToolRef> toToolRefs(List<ToolRefView> views) {
+        if (views == null) return null;
+        return views.stream().map(v -> {
+            var ref = new ToolRef();
+            ref.id = v.id;
+            ref.type = v.type != null ? ToolSourceType.valueOf(v.type) : null;
+            ref.source = v.source;
+            if (ref.type == null) ref.inferTypeFromId();
+            return ref;
+        }).toList();
+    }
+
+    private static List<IdName> toIdNames(List<String> ids, List<String> names) {
+        var result = new ArrayList<IdName>(ids.size());
+        for (int i = 0; i < ids.size() && i < names.size(); i++) {
+            var v = new IdName();
+            v.id = ids.get(i);
+            v.name = names.get(i);
+            result.add(v);
+        }
+        return result;
+    }
+
+    @Inject WebContext webContext;
+    @Inject AgentSessionManager sessionManager;
+    @Inject AgentDefinitionService agentDefinitionService;
+    @Inject AgentDraftGenerator agentDraftGenerator;
+    @Inject ToolRegistryService toolRegistryService;
+    @Inject SkillService skillService;
+    @Inject SkillSdkAssignmentPlanService sdkAssignmentPlanService;
+    @Inject ChatMessageService chatMessageService;
+    @Inject SessionChannelService sessionChannelService;
+    @Inject CommandPublisher commandPublisher;
+    @Inject PgCommandQueue pgCommandQueue;
+    @Inject SessionForkService sessionForkService;
+    @Inject SessionOwnershipRegistry ownershipRegistry;
+    @Inject TurnStateRegistry turnStateRegistry;
+    @Inject RpcClient rpcClient;
+    @Inject SessionCreateHelper createHelper;
+    @Inject PermissionService permissionService;
+    @Inject ApiUserQuotaService apiUserQuotaService;
+    @Inject PersonalAssistantService personalAssistantService;
 
     @Override
     public CreateSessionResponse create(CreateSessionRequest request) {
@@ -164,6 +176,18 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
             if (sessionId != null) sessionManager.abortSessionCreation(sessionId);
             throw e;
         }
+    }
+
+    @Override
+    public ForkSessionResponse fork(String sessionId, ForkSessionRequest request) {
+        var userId = AuthContext.userId(webContext);
+        var keyId = AuthContext.keyId(webContext);
+        ActionLogContext.put("user_id", userId);
+        ActionLogContext.put("session_id", sessionId);
+        var idempotencyKey = webContext.request().header("Idempotency-Key").orElse(null);
+        var defaultSource = keyId != null ? "api" : "chat";
+        return sessionForkService.fork(new SessionForkService.ForkCommand(
+                sessionId, userId, keyId, defaultSource, idempotencyKey, request, keyId == null));
     }
 
     @Override
@@ -220,6 +244,9 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
             }).toList();
         }
         response.knowledgeConfig = SessionKnowledgeHelper.toViews(meta.knowledgeConfig);
+        response.forkedFromSessionId = meta.forkedFromSessionId;
+        response.forkedFromMessageSeq = meta.forkedFromMessageSeq;
+        response.detachedNoTools = Boolean.TRUE.equals(meta.detachedNoTools);
         return response;
     }
 
@@ -257,7 +284,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
             if (required) throw new NotFoundException("session not found, sessionId=" + sessionId);
             return null;
         }
-        if (meta.deletedAt != null) {
+        if (meta.deletedAt != null || AuthContext.keyId(webContext) == null && ChatSession.isInternalDerived(meta)) {
             throw new NotFoundException("session not found, sessionId=" + sessionId);
         }
         if (meta.userId != null && !meta.userId.equals(userId)) {
@@ -271,6 +298,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         var userId = AuthContext.userId(webContext);
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
+        if (pgCommandQueue != null) pgCommandQueue.cancelPendingForSession(sessionId);
         var command = SessionCommand.cancelTurn(sessionId, userId);
         commandPublisher.publish(command);
     }
@@ -303,15 +331,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
             response.loadedTools = loadedTools;
             return response;
         } else {
-            var toolRefs = request.tools != null ? request.tools.stream()
-                    .map(v -> {
-                        var ref = new ToolRef();
-                        ref.id = v.id;
-                        ref.type = v.type != null ? ToolSourceType.valueOf(v.type) : null;
-                        ref.source = v.source;
-                        if (ref.type == null) ref.inferTypeFromId();
-                        return ref;
-                    }).toList() : null;
+            var toolRefs = toToolRefs(request.tools);
             var payload = JsonUtil.toJson(Map.of("tools", toolRefs != null ? toolRefs : List.of()));
             var command = SessionCommand.loadTools(sessionId, userId, payload, rpcClient.newRequestId());
             return rpcClient.call(command, LoadToolsResponse.class, PodLocalExecutor.LONG_TIMEOUT);
@@ -320,16 +340,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
 
     private List<IdName> loadToolsForLocalOwner(String sessionId, LoadToolsRequest request, String callerUserId) {
         if (request.tools == null || request.tools.isEmpty()) return List.of();
-        var toolRefs = request.tools.stream()
-                .map(v -> {
-                    var ref = new ToolRef();
-                    ref.id = v.id;
-                    ref.type = v.type != null ? ToolSourceType.valueOf(v.type) : null;
-                    ref.source = v.source;
-                    if (ref.type == null) ref.inferTypeFromId();
-                    return ref;
-                }).toList();
-        var loadedRefs = sessionManager.loadToolRefs(sessionId, toolRefs, callerUserId);
+        var loadedRefs = sessionManager.loadToolRefs(sessionId, toToolRefs(request.tools), callerUserId);
         return LoadedToolRefNames.toIdNames(loadedRefs, toolRegistryService);
     }
 
@@ -348,16 +359,8 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
             }
         }
         if (isLocalOwner(sessionId)) {
-            var names = sessionManager.loadSkills(sessionId, cleanSkillIds, userId);
-            var loadedSkills = new ArrayList<IdName>(cleanSkillIds.size());
-            for (int i = 0; i < cleanSkillIds.size() && i < names.size(); i++) {
-                var v = new IdName();
-                v.id = cleanSkillIds.get(i);
-                v.name = names.get(i);
-                loadedSkills.add(v);
-            }
             var response = new LoadSkillsResponse();
-            response.loadedSkills = loadedSkills;
+            response.loadedSkills = toIdNames(cleanSkillIds, sessionManager.loadSkills(sessionId, cleanSkillIds, userId));
             return response;
         } else {
             var payload = JsonUtil.toJson(Map.of("skillIds", cleanSkillIds));
@@ -375,9 +378,8 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
 
         var cleanSkillIds = IdLists.clean(request.skillIds);
         if (isLocalOwner(sessionId)) {
-            var remainingSkills = sessionManager.unloadSkills(sessionId, cleanSkillIds, userId);
             var response = new UnloadSkillsResponse();
-            response.remainingSkills = remainingSkills;
+            response.remainingSkills = sessionManager.unloadSkills(sessionId, cleanSkillIds, userId);
             return response;
         } else {
             var payload = JsonUtil.toJson(Map.of("skillIds", cleanSkillIds));
@@ -395,19 +397,10 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
 
         var cleanAgentIds = IdLists.clean(request.agentIds);
         if (isLocalOwner(sessionId)) {
-            var definitions = cleanAgentIds.stream()
-                    .map(agentDefinitionService::getEntity)
-                    .toList();
-            var names = sessionManager.loadSubAgents(sessionId, definitions, userId);
-            var loadedSubAgents = new ArrayList<IdName>(definitions.size());
-            for (int i = 0; i < definitions.size() && i < names.size(); i++) {
-                var v = new IdName();
-                v.id = definitions.get(i).id;
-                v.name = names.get(i);
-                loadedSubAgents.add(v);
-            }
+            var definitions = cleanAgentIds.stream().map(agentDefinitionService::getEntity).toList();
+            var ids = definitions.stream().map(d -> d.id).toList();
             var response = new LoadSubAgentsResponse();
-            response.loadedSubAgents = loadedSubAgents;
+            response.loadedSubAgents = toIdNames(ids, sessionManager.loadSubAgents(sessionId, definitions, userId));
             return response;
         } else {
             var payload = JsonUtil.toJson(Map.of("agentIds", cleanAgentIds));
@@ -423,14 +416,13 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         var command = SessionCommand.closeSession(sessionId, userId);
         commandPublisher.publish(command);
     }
-    /**
-     * Comparison sessions run a frozen tool set: loading extra tools/skills/sub-agents at runtime would
-     * go around the confirmed whitelist, so the attach endpoints are refused for them.
-     */
     private void requireNotComparisonSession(String sessionId) {
         var meta = chatMessageService.getSessionMeta(sessionId);
         if (meta != null && meta.comparisonId != null) {
             throw new BadRequestException("comparison sessions do not support runtime tool or skill loading");
+        }
+        if (ChatSession.isDetachedNoTools(meta)) {
+            throw new BadRequestException("detached chat sessions do not support runtime tool, skill, or sub-agent loading");
         }
     }
     private SessionState resolveSessionState(String sessionId) {
@@ -438,12 +430,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         if (httpSession == null) return null;
         return SessionState.fromJson(httpSession.get(SESSION_STATE_KEY + ":" + sessionId).orElse(null));
     }
-
-    /**
-     * Check if this Pod owns the session. If not, the caller should fall through
-     * to the RPC path which forwards the request to the owning Pod.
-     */
     private boolean isLocalOwner(String sessionId) {
-        return ownershipRegistry == null || ownershipRegistry.isOwner(sessionId);  // null = CLI / no-Redis mode
+        return ownershipRegistry == null || ownershipRegistry.isOwner(sessionId);
     }
 }

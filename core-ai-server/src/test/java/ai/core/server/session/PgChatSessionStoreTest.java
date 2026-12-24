@@ -51,6 +51,10 @@ class PgChatSessionStoreTest {
                     + "id text PRIMARY KEY, user_id text NOT NULL, agent_id text, source text, comparison_id text, "
                     + "comparison_pair_id text, comparison_variant text, title text, message_count bigint, "
                     + "created_at timestamptz NOT NULL, last_message_at timestamptz, notify_on_complete boolean, "
+                    + "workspace_id text, workspace_generation bigint, forked_from_session_id text, "
+                    + "forked_from_turn_id text, forked_from_message_seq bigint, fork_source text, "
+                    + "forked_from_share_id text, forked_at timestamptz, detached_no_tools boolean NOT NULL DEFAULT false, "
+                    + "internal_access_scope text, inherited_knowledge_base_ids jsonb, "
                     + "deleted_at timestamptz, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())");
         } catch (Exception e) {
             throw new IllegalStateException("failed to initialize chat session test schema", e);

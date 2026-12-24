@@ -8,6 +8,7 @@ import ai.core.server.util.IdLists;
 import ai.core.server.workspace.WorkspacePolicy;
 import ai.core.server.workspace.WorkspaceSessionBinder;
 import core.framework.inject.Inject;
+import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
 
@@ -64,6 +65,25 @@ public class SessionRegistry {
             throw new ForbiddenException("session is unavailable");
         }
         return session;
+    }
+
+    public ChatSession requireUserVisible(String sessionId, String callerUserId) {
+        var session = requireAccessible(sessionId, callerUserId);
+        if (ChatSession.isInternalDerived(session)) {
+            throw new NotFoundException("session not found, sessionId=" + sessionId);
+        }
+        return session;
+    }
+
+    public void requireMutableTools(String sessionId) {
+        var session = chatSessionStore.get(sessionId).orElse(null);
+        if (session == null) return;
+        if (session.comparisonId != null) {
+            throw new BadRequestException("comparison sessions do not support runtime tool or skill loading");
+        }
+        if (ChatSession.isDetachedNoTools(session)) {
+            throw new BadRequestException("detached chat sessions do not support runtime tool, skill, or sub-agent loading");
+        }
     }
 
     public ChatSession get(String sessionId) {
@@ -129,14 +149,14 @@ public class SessionRegistry {
     public boolean softDelete(String userId, String sessionId) {
         var session = chatSessionStore.get(sessionId).orElse(null);
         if (session == null) return false;
-        if (userId != null && !userId.equals(session.userId)) return false;
+        if (userId != null && (!userId.equals(session.userId) || ChatSession.isInternalDerived(session))) return false;
         return chatSessionStore.softDelete(sessionId, ZonedDateTime.now());
     }
 
     public boolean updateTitle(String userId, String sessionId, String title) {
         var session = chatSessionStore.get(sessionId).orElse(null);
         if (session == null || session.deletedAt != null) return false;
-        if (userId != null && !userId.equals(session.userId)) return false;
+        if (userId != null && (!userId.equals(session.userId) || ChatSession.isInternalDerived(session))) return false;
         var cleaned = normalizeText(title);
         if (cleaned.isEmpty()) return false;
         if (cleaned.length() > MANUAL_TITLE_MAX_LENGTH) cleaned = cleaned.substring(0, MANUAL_TITLE_MAX_LENGTH);
@@ -161,7 +181,7 @@ public class SessionRegistry {
         var deletedIds = new ArrayList<String>();
         for (var sessionId : sessionIds) {
             var session = chatSessionStore.get(sessionId).orElse(null);
-            if (session == null || userId != null && !userId.equals(session.userId)) continue;
+            if (session == null || userId != null && (!userId.equals(session.userId) || ChatSession.isInternalDerived(session))) continue;
             if (chatSessionStore.softDelete(sessionId, deletedAt)) deletedIds.add(sessionId);
         }
         return deletedIds;

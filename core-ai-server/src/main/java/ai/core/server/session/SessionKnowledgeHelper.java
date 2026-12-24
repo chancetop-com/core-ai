@@ -171,17 +171,39 @@ public final class SessionKnowledgeHelper {
         }
     }
 
+    public static List<String> collectAllKnowledgeBaseIds(ChatSession meta) {
+        if (meta == null) return List.of();
+        var ids = new LinkedHashSet<String>();
+        if (meta.knowledgeConfig != null) {
+            for (var entry : meta.knowledgeConfig) {
+                if (entry != null && entry.knowledgeBaseId != null && !entry.knowledgeBaseId.isBlank()) {
+                    ids.add(entry.knowledgeBaseId.strip());
+                }
+            }
+        }
+        if (meta.inheritedKnowledgeBaseIds != null) {
+            for (var id : meta.inheritedKnowledgeBaseIds) {
+                if (id != null && !id.isBlank()) ids.add(id.strip());
+            }
+        }
+        return ids.isEmpty() ? List.of() : new ArrayList<>(ids);
+    }
+
+    public static boolean hasAnyKnowledge(ChatSession meta) {
+        return !collectAllKnowledgeBaseIds(meta).isEmpty();
+    }
+
     public static void requireSessionNotSealed(String userId, ChatSession meta) {
-        if (meta == null || meta.knowledgeConfig == null || meta.knowledgeConfig.isEmpty()) return;
+        var kbIds = collectAllKnowledgeBaseIds(meta);
+        if (kbIds.isEmpty()) return;
         var current = services;
         if (current == null || current.baseService() == null) {
             throw new ForbiddenException("this session is sealed because knowledge spaces are unavailable; start a new chat");
         }
-        for (var entry : meta.knowledgeConfig) {
-            if (entry == null || entry.knowledgeBaseId == null || entry.knowledgeBaseId.isBlank()) continue;
+        for (var kbId : kbIds) {
             KnowledgeBaseService.Access access;
             try {
-                access = current.baseService().get(userId, entry.knowledgeBaseId.strip(), KnowledgeRole.VIEWER, KnowledgeChannel.AGENT);
+                access = current.baseService().get(userId, kbId, KnowledgeRole.VIEWER, KnowledgeChannel.AGENT);
             } catch (BadRequestException | ForbiddenException | NotFoundException e) {
                 throw sealedException(e);
             }
@@ -198,7 +220,7 @@ public final class SessionKnowledgeHelper {
     }
 
     public static void requireNoKnowledgeOnSession(ChatSession meta) {
-        if (meta != null && meta.knowledgeConfig != null && !meta.knowledgeConfig.isEmpty()) {
+        if (hasAnyKnowledge(meta)) {
             throw new ForbiddenException("sessions with mounted knowledge spaces are only supported in interactive chat");
         }
     }

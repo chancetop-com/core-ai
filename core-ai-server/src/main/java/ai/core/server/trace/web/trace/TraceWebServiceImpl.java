@@ -113,7 +113,9 @@ public class TraceWebServiceImpl implements TraceWebService {
         filter.offset = Math.max(request.offset == null ? 0 : request.offset, 0);
         // lower bound matters: non-positive limit means "no limit" at the store layer and would bypass the cap
         filter.limit = Math.clamp(request.limit == null ? 20 : request.limit, 1, 200);
-        var traces = traceService.list(filter);
+        var traces = traceService.list(filter).stream()
+                .filter(trace -> !traceAccessControl.isInternalDerivedSession(trace.sessionId))
+                .toList();
         var response = new ListTracesResponse();
         response.traces = toTraceViews(traces);
         response.total = countTotal(filter);
@@ -182,6 +184,9 @@ public class TraceWebServiceImpl implements TraceWebService {
     @Override
     public SessionSummaryView sessionSummary(String sessionId) {
         var scope = callerScope();
+        if (traceAccessControl.isInternalDerivedSession(sessionId)) {
+            throw new NotFoundException("session summary not found");
+        }
         var summary = traceService.sessionSummary(sessionId, scope.visibility().scopedUserIdsOrNull());
         if (summary == null) throw new NotFoundException("session summary not found");
         var view = new SessionSummaryView();

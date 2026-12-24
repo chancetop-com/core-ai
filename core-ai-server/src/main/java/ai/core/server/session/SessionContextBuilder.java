@@ -7,6 +7,7 @@ import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.artifact.ChatArtifactSetup;
 import ai.core.server.artifact.PublicUrlConfiguration;
 import ai.core.server.artifact.ServerImageOutputSink;
+import ai.core.server.domain.ChatSession;
 import ai.core.server.file.FileDownloadUrlResolver;
 import ai.core.server.file.FileService;
 import ai.core.server.gateway.ContextualMediaProvider;
@@ -88,39 +89,52 @@ public final class SessionContextBuilder {
      *                                   (the session creates a BackgroundTaskManager only when set)
      */
     public ExecutionContext build(String sessionId, String userId, SubagentOutputSinkFactory subagentOutputSinkFactory) {
-        // pending tool results are registered against this session; the server drives and notifies them
-        var builder = ExecutionContext.builder().sessionId(sessionId).userId(userId)
-                .asyncTaskManager(asyncTaskManager)
-                .backgroundTaskStore(backgroundTaskStore)
-                .waitCapability(WaitCapability.ENABLED)
-                .customVariable(InternalUrlResolver.CONTEXT_KEY, new FileDownloadUrlResolver(fileService, publicUrlConfiguration.value()))
-                .customVariable(GenerateImageTool.IMAGE_OUTPUT_SINK_CONTEXT_KEY,
-                        new ServerImageOutputSink(userId, fileService,
-                                artifactSetup.createChatSessionSink(sessionId), publicUrlConfiguration))
-                .customVariable(GetVideoStatusTool.VIDEO_OUTPUT_SINK_CONTEXT_KEY,
-                        new ServerImageOutputSink(userId, fileService,
-                                artifactSetup.createChatSessionSink(sessionId), publicUrlConfiguration))
-                .customVariables(mediaModelVariables());
-        if (subagentOutputSinkFactory != null) builder.subagentOutputSinkFactory(subagentOutputSinkFactory);
+        return build(sessionId, userId, subagentOutputSinkFactory, false);
+    }
+
+    private ExecutionContext build(String sessionId, String userId, SubagentOutputSinkFactory subagentOutputSinkFactory,
+                                   boolean detachedNoTools) {
+        var builder = ExecutionContext.builder().sessionId(sessionId).userId(userId);
+        if (!detachedNoTools) {
+            builder.asyncTaskManager(asyncTaskManager)
+                    .backgroundTaskStore(backgroundTaskStore)
+                    .waitCapability(WaitCapability.ENABLED)
+                    .customVariable(InternalUrlResolver.CONTEXT_KEY, new FileDownloadUrlResolver(fileService, publicUrlConfiguration.value()))
+                    .customVariable(GenerateImageTool.IMAGE_OUTPUT_SINK_CONTEXT_KEY,
+                            new ServerImageOutputSink(userId, fileService,
+                                    artifactSetup.createChatSessionSink(sessionId), publicUrlConfiguration))
+                    .customVariable(GetVideoStatusTool.VIDEO_OUTPUT_SINK_CONTEXT_KEY,
+                            new ServerImageOutputSink(userId, fileService,
+                                    artifactSetup.createChatSessionSink(sessionId), publicUrlConfiguration))
+                    .customVariables(mediaModelVariables());
+            if (subagentOutputSinkFactory != null) builder.subagentOutputSinkFactory(subagentOutputSinkFactory);
+        }
         var context = builder.build();
+        if (detachedNoTools) {
+            context.getCustomVariables().put(ChatSession.CTX_DETACHED_NO_TOOLS, Boolean.TRUE);
+        }
         if (mediaStore != null) {
             context.getCustomVariables().put(SessionMediaStore.CONTEXT_KEY, mediaStore);
             context.getCustomVariables().put(SessionMediaStore.KEY_CONTEXT_KEY,
                     new SessionMediaKey(sessionId, userId));
         }
-        // quota metering fires per LLM call (main turns, sub-agents and tool-internal calls all
-        // share this context), so token usage is accounted against the session user synchronously
         context.setTokenCostCallback(usage -> quotaService.recordUsage(userId, usage.getPromptTokens(), usage.getCompletionTokens()));
-        context.setDecisionProvider(decisionProvider);
-        if (mediaProvider instanceof GatewayMediaProvider gatewayMediaProvider) {
-            var contextualProvider = new ContextualMediaProvider(gatewayMediaProvider, new MediaJobOwner(userId, sessionId, null));
-            context.setImageMediaProvider(contextualProvider);
-            context.setVideoMediaProvider(contextualProvider);
-        } else if (mediaProvider != null) {
-            context.setImageMediaProvider(mediaProvider);
-            context.setVideoMediaProvider(mediaProvider);
+        if (!detachedNoTools) {
+            context.setDecisionProvider(decisionProvider);
+            if (mediaProvider instanceof GatewayMediaProvider gatewayMediaProvider) {
+                var contextualProvider = new ContextualMediaProvider(gatewayMediaProvider, new MediaJobOwner(userId, sessionId, null));
+                context.setImageMediaProvider(contextualProvider);
+                context.setVideoMediaProvider(contextualProvider);
+            } else if (mediaProvider != null) {
+                context.setImageMediaProvider(mediaProvider);
+                context.setVideoMediaProvider(mediaProvider);
+            }
         }
         return context;
+    }
+
+    public ExecutionContext buildDetached(String sessionId, String userId) {
+        return build(sessionId, userId, null, true);
     }
 
     private Map<String, Object> mediaModelVariables() {

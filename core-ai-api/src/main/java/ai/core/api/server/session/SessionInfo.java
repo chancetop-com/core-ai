@@ -36,4 +36,13 @@ public class SessionInfo {
     /** durable workspace this session is bound to; null when the session runs in an ephemeral sandbox */
     @Property(name = "workspace_id")
     public String workspaceId;
+
+    @Property(name = "forked_from_session_id")
+    public String forkedFromSessionId;
+
+    @Property(name = "forked_from_message_seq")
+    public Long forkedFromMessageSeq;
+
+    @Property(name = "detached_no_tools")
+    public Boolean detachedNoTools;
 }

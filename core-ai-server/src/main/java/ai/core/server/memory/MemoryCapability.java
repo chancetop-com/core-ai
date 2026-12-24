@@ -2,6 +2,7 @@ package ai.core.server.memory;
 
 import ai.core.agent.ExecutionContext;
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.ChatSession;
 import ai.core.server.session.SessionReadService;
 import ai.core.server.session.SessionSearchService;
 import ai.core.tool.ToolCall;
@@ -43,7 +44,9 @@ public final class MemoryCapability {
             }
             registry.registerProvider(ListToolProvider.of("memory-read", readTools));
         }
-        if (AgentMemoryService.rememberEnabled(definition)) {
+        boolean internalDerived = context != null
+                && Boolean.TRUE.equals(context.getCustomVariables().get(ChatSession.CTX_INTERNAL_DERIVED));
+        if (!internalDerived && AgentMemoryService.rememberEnabled(definition)) {
             registry.registerProvider(ListToolProvider.of("memory-write",
                     List.of(new ExtractMemoryNowTool(definition.id, agentMemoryService))));
             MemoryWritePrompt.attach(context, definition);

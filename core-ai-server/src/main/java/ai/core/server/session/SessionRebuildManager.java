@@ -14,13 +14,13 @@ import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
 import ai.core.server.file.FileService;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
-import ai.core.server.agent.UserIdentityPrompt;
 import ai.core.server.comparison.ComparisonVariantDefinitionFactory;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.DatasetPermission;
 import ai.core.server.domain.ToolRef;
+import ai.core.server.knowledge.tool.KnowledgeToolScope;
 import ai.core.server.messaging.EventPublisher;
 import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.messaging.TurnStateRegistry;
@@ -29,15 +29,13 @@ import ai.core.server.memory.MemoryCapability;
 import ai.core.server.memory.experiment.AgentMemoryExperimentService;
 import ai.core.server.sandbox.SandboxLifecycle;
 import ai.core.server.sandbox.SandboxService;
-import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxConfig;
 import ai.core.server.settings.SystemSettingsService;
+import ai.core.server.session.context.SessionContextService;
 import ai.core.server.systemprompt.SystemPromptService;
-import ai.core.server.tool.CallerContexts;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.user.UserStore;
 import ai.core.server.util.IdLists;
-import ai.core.server.web.sse.SseEventBridge;
 import ai.core.session.InMemoryToolPermissionStore;
 import ai.core.session.InProcessAgentSession;
 import ai.core.tool.registry.ToolRegistry;
@@ -85,8 +83,10 @@ public class SessionRebuildManager {
     private final ai.core.server.comparison.AgentComparisonStore comparisonStore;
     private final SessionRestoreHelper restoreHelper;
     private final SessionContextBuilder contextBuilder;
+    private final SessionRebuildSandboxHelper sandboxHelper;
     private final TurnStateRegistry turnStateRegistry;
     private final SessionCompletionNotifier sessionCompletionNotifier;
+    private SessionContextService sessionContextService;
     private SessionDatasetHelper datasetHelper;
     public SessionRebuildManager(Deps deps) {
         this.chatMessageService = deps.chatMessageService;
@@ -115,11 +115,17 @@ public class SessionRebuildManager {
         this.contextBuilder = new SessionContextBuilder(artifactSetup, fileService, publicUrlConfiguration,
                 systemSettingsService, deps.mediaProvider, deps.quotaService).withDecisionProvider(deps.decisionProvider)
                 .withMediaStore(deps.mediaStore).withAsyncTaskManager(deps.asyncTaskManager);
+        this.sandboxHelper = new SessionRebuildSandboxHelper(contextBuilder, sandboxService, userStore, agentDefinitionStore);
         this.restoreHelper = new SessionRestoreHelper(chatMessageService, toolRegistryService, skillManager,
                 subAgentManager, agentDefinitionStore);
     }
     public void setBackgroundTaskStore(ai.core.session.BackgroundTaskStore store) {
         contextBuilder.withBackgroundTaskStore(store);
+    }
+
+    public void setSessionContextService(SessionContextService sessionContextService) {
+        this.sessionContextService = sessionContextService;
+        this.restoreHelper.setSessionContextService(sessionContextService);
     }
     private SessionDatasetHelper datasetHelper() {
         if (datasetHelper == null) datasetHelper = new SessionDatasetHelper(datasetService, datasetRecordService);
@@ -133,28 +139,19 @@ public class SessionRebuildManager {
         state.agentSnapshotSecurityVersion = SessionState.CURRENT_AGENT_SNAPSHOT_SECURITY_VERSION;
         state.sessionId = sessionId;
         state.userId = meta.userId;
+        state.detachedNoTools = ChatSession.isDetachedNoTools(meta);
+        state.internalAccessScope = meta.internalAccessScope;
+        if (state.detachedNoTools) {
+            state.fromAgent = false;
+            return state;
+        }
         if (meta.agentId == null) {
             state.fromAgent = false;
             populateDynamicLoads(state, meta);
             return state;
         }
-        if (meta.comparisonId != null) {
-            var variantDefinition = comparisonVariantDefinition(meta);
-            if (variantDefinition != null) {
-                // a comparison session keeps running its frozen variant: the live agent may have been
-                // edited or republished mid-test and variant B is by design not the live config at all
-                state.fromAgent = true;
-                state.agentConfig = SessionAgentSnapshotSecurity.buildSnapshot(variantDefinition);
-                state.subAgentIds = IdLists.clean(variantDefinition.publishedConfig != null
-                        ? variantDefinition.publishedConfig.subAgentIds : variantDefinition.subAgentIds);
-                state.subAgentDispatchIds = IdLists.cleanSubset(variantDefinition.publishedConfig != null
-                        ? variantDefinition.publishedConfig.subAgentDispatchIds : variantDefinition.subAgentDispatchIds,
-                        state.subAgentIds);
-                populateDynamicLoads(state, meta);
-                return state;
-            }
-            logger.warn("comparison variant unavailable, rebuilding from the live agent definition, sessionId={}, comparisonId={}",
-                    meta.id, meta.comparisonId);
+        if (meta.comparisonId != null && populateComparisonState(state, meta)) {
+            return state;
         }
         var definition = agentDefinitionStore.get(meta.agentId).orElse(null);
         if (definition == null) {
@@ -175,11 +172,24 @@ public class SessionRebuildManager {
         return state;
     }
 
-    /**
-     * Builds the executable definition of a comparison session's frozen variant; null (with the caller
-     * logging a warning) when the comparison record is gone, so the session still rebuilds from the live
-     * agent instead of going dark.
-     */
+    private boolean populateComparisonState(SessionState state, ChatSession meta) {
+        var variantDefinition = comparisonVariantDefinition(meta);
+        if (variantDefinition == null) {
+            logger.warn("comparison variant unavailable, rebuilding from the live agent definition, sessionId={}, comparisonId={}",
+                    meta.id, meta.comparisonId);
+            return false;
+        }
+        state.fromAgent = true;
+        state.agentConfig = SessionAgentSnapshotSecurity.buildSnapshot(variantDefinition);
+        state.subAgentIds = IdLists.clean(variantDefinition.publishedConfig != null
+                ? variantDefinition.publishedConfig.subAgentIds : variantDefinition.subAgentIds);
+        state.subAgentDispatchIds = IdLists.cleanSubset(variantDefinition.publishedConfig != null
+                ? variantDefinition.publishedConfig.subAgentDispatchIds : variantDefinition.subAgentDispatchIds,
+                state.subAgentIds);
+        populateDynamicLoads(state, meta);
+        return true;
+    }
+
     private AgentDefinition comparisonVariantDefinition(ChatSession meta) {
         if (comparisonStore == null) return null;
         var comparison = comparisonStore.get(meta.comparisonId).orElse(null);
@@ -217,10 +227,16 @@ public class SessionRebuildManager {
         return rebuildSession(sessionId, state, null);
     }
     public InProcessAgentSession rebuildSession(String sessionId, SessionState state, String callerUserId) {
-        if (state.fromAgent && state.agentConfig == null) return null;
+        var meta = chatMessageService.getSessionMeta(sessionId);
+        if (ChatSession.isDetachedNoTools(meta)) state.detachedNoTools = true;
+        if (meta != null && meta.internalAccessScope != null) state.internalAccessScope = meta.internalAccessScope;
+        if (!state.detachedNoTools && state.fromAgent && state.agentConfig == null) return null;
         var effectiveUserId = callerUserId != null && !callerUserId.isBlank() ? callerUserId : state.userId;
-        SessionKnowledgeHelper.requireSessionNotSealed(effectiveUserId, chatMessageService.getSessionMeta(sessionId));
+        SessionKnowledgeHelper.requireSessionNotSealed(effectiveUserId, meta);
         try {
+            if (state.detachedNoTools) {
+                return rebuildDetached(sessionId, state.config, effectiveUserId, state);
+            }
             if (state.fromAgent && state.agentConfig != null && SessionAgentSnapshotSecurity.isTrusted(state)) {
                 var trustedUserId = SessionAgentSnapshotSecurity.trustedUserId(state, callerUserId);
                 var allowReattach = SessionAgentSnapshotSecurity.isSandboxBindingTrusted(state);
@@ -233,6 +249,7 @@ public class SessionRebuildManager {
                 sandboxService.invalidateSandboxBinding(sessionId);
                 var safeState = SessionAgentSnapshotSecurity.rederiveLegacyState(sessionId, identity,
                         agentDefinitionStore, skillManager);
+                safeState.internalAccessScope = state.internalAccessScope;
                 return rebuildFromSnapshot(sessionId, safeState.agentConfig, safeState.userId, safeState, false);
             }
             return rebuildFromConfig(sessionId, state.config, state.userId, state);
@@ -273,15 +290,24 @@ public class SessionRebuildManager {
         var sandboxConfig = snapshot.sandboxConfig != null
                 ? sandboxService.getEffectiveConfig(snapshot.sandboxConfig) : null;
         var params = new RebuildParams(sessionId, config, snapshot.tools, userId, snapshot.agentName, state,
-                snapshot.agentId, datasetConfig, snapshot.variables, sandboxConfig, allowSandboxReattach);
+                snapshot.agentId, datasetConfig, snapshot.variables, sandboxConfig, allowSandboxReattach, false);
         return doRebuild(params);
     }
     private InProcessAgentSession rebuildFromConfig(String sessionId, SessionConfig config, String userId, SessionState state) {
         return doRebuild(new RebuildParams(sessionId, config, null, userId, null, state,
-                "default", null, null, null, true));
+                "default", null, null, null, true, false));
     }
-    // the rebuilt session loses the whole memory capability unless the tools, the remember instructions and
-    // the injected memories are attached again
+    private InProcessAgentSession rebuildDetached(String sessionId, SessionConfig config, String userId, SessionState state) {
+        var detachedConfig = new SessionConfig();
+        if (config != null) {
+            detachedConfig.model = config.model;
+            detachedConfig.temperature = config.temperature;
+            detachedConfig.reasoningEffort = config.reasoningEffort;
+            detachedConfig.maxTurns = config.maxTurns;
+        }
+        return doRebuild(new RebuildParams(sessionId, detachedConfig, null, userId, null, state,
+                null, null, null, null, false, true));
+    }
     private PromptInject attachMemory(ToolRegistry toolRegistry, ExecutionContext context, String agentId) {
         if (!hasText(agentId)) return null;
         if (context != null) {
@@ -289,49 +315,6 @@ public class SessionRebuildManager {
         }
         var injectionResult = memoryExperimentService.prepareInjection(agentId);
         return injectionResult.injected ? injectionResult.promptInject : null;
-    }
-    private SandboxSetup setupSandboxContext(String sessionId, String userId, SandboxConfig sandboxConfig,
-                                             String agentName, boolean allowSandboxReattach, String agentId) {
-        var context = userId != null ? contextBuilder.build(sessionId, userId, SandboxSubagentOutputSinkFactory.of(sandboxService, sessionId)) : null;
-        if (context != null) {
-            var user = userStore.get(userId).orElse(null);
-            context.setCaller(CallerContexts.fromUser(user));
-            UserIdentityPrompt.attach(context, agentId, agentDefinitionStore, user);
-        }
-        var sandboxOn = context != null && sandboxService.isSandboxEnabled(sandboxConfig);
-        var sessionRef = new InProcessAgentSession[1];
-        if (context != null) {
-            var sandbox = createOrReattachSandbox(sessionId, userId, sandboxConfig, agentName, sessionRef,
-                    allowSandboxReattach);
-            if (sandbox != null) context.sandbox(sandbox);
-        }
-        return new SandboxSetup(context, sessionRef, sandboxOn);
-    }
-    private Sandbox createOrReattachSandbox(String sessionId, String userId, SandboxConfig sandboxConfig, String agentName,
-                                            InProcessAgentSession[] sessionRef,
-                                            boolean allowSandboxReattach) {
-        var sandbox = allowSandboxReattach
-                ? reattachExistingSandbox(sessionId, userId, sandboxConfig, agentName, sessionRef) : null;
-        if (sandbox == null) {
-            sandbox = sandboxService.createSessionSandbox(sandboxConfig, sessionId, userId, agentName,
-                    event -> {
-                        if (sessionRef[0] != null) sessionRef[0].dispatchEvent(event);
-                    });
-        }
-        return sandbox;
-    }
-    private Sandbox reattachExistingSandbox(String sessionId, String userId, SandboxConfig sandboxConfig, String agentName,
-                                            InProcessAgentSession[] sessionRef) {
-        var existingSandboxId = sandboxService.getSandboxId(sessionId);
-        if (existingSandboxId == null) return null;
-        var sandbox = sandboxService.reattachOrCreateSandbox(existingSandboxId, sandboxConfig, sessionId, userId, agentName,
-                event -> {
-                    if (sessionRef[0] != null) sessionRef[0].dispatchEvent(event);
-                });
-        if (sandbox != null) {
-            logger.info("reattached to existing sandbox during rebuild, sessionId={}, sandboxId={}", sessionId, existingSandboxId);
-        }
-        return sandbox;
     }
     private Map<String, Object> injectConfigVars(Map<String, Object> extraVars, Map<String, String> configVars) {
         if (configVars == null || configVars.isEmpty()) return extraVars;
@@ -343,54 +326,50 @@ public class SessionRebuildManager {
     }
     private InProcessAgentSession doRebuild(RebuildParams params) {
         var start = System.currentTimeMillis();
-        var agentId = params.state != null && params.state.fromAgent && params.state.agentConfig != null ? params.state.agentConfig.agentId : null;
+        var agentId = !params.detachedNoTools && params.state != null && params.state.fromAgent && params.state.agentConfig != null
+                ? params.state.agentConfig.agentId : null;
         var effectiveConfig = params.config != null ? params.config : new SessionConfig();
-        var sandbox = setupSandboxContext(params.sessionId, params.userId, params.sandboxConfig,
-                params.agentName, params.allowSandboxReattach, agentId);
-        // a rebuilt chat session must not hold the request while a cold sandbox-hosted MCP downloads its
-        // package; the provider retries each materialize until the server is registered
-        var toolRegistry = params.toolRefs != null && !params.toolRefs.isEmpty()
+        var sandbox = sandboxHelper.setup(params, agentId);
+        var toolRegistry = !params.detachedNoTools && params.toolRefs != null && !params.toolRefs.isEmpty()
                 ? toolRegistryService.resolveToToolRegistryForChatSession(params.toolRefs, params.sessionId, params.userId)
                 : ToolRegistryFactory.createEmpty();
-        datasetHelper().addDatasetToolsToRegistry(toolRegistry, params.datasetConfig,
-                hasText(agentId) ? agentId : "default", params.sessionId);
-        var knowledgeScope = SessionKnowledgeHelper.attachTools(toolRegistry, effectiveConfig, params.userId, params.sessionId, agentId);
-        var memoryInject = attachMemory(toolRegistry, sandbox.context, agentId);
+        KnowledgeToolScope knowledgeScope = null;
+        PromptInject memoryInject = null;
         Map<String, Object> extraVars = null;
-        if (params.datasetConfig != null && !params.datasetConfig.isEmpty()) {
-            effectiveConfig.systemPrompt = datasetHelper().appendDatasetInstructions(effectiveConfig.systemPrompt, params.datasetConfig);
-            extraVars = datasetHelper().buildDatasetSystemVars(params.datasetConfig);
+        if (!params.detachedNoTools) {
+            datasetHelper().addDatasetToolsToRegistry(toolRegistry, params.datasetConfig,
+                    hasText(agentId) ? agentId : "default", params.sessionId);
+            knowledgeScope = SessionKnowledgeHelper.attachTools(toolRegistry, effectiveConfig, params.userId, params.sessionId, agentId);
+            memoryInject = attachMemory(toolRegistry, sandbox.context(), agentId);
+            if (params.datasetConfig != null && !params.datasetConfig.isEmpty()) {
+                effectiveConfig.systemPrompt = datasetHelper().appendDatasetInstructions(effectiveConfig.systemPrompt, params.datasetConfig);
+                extraVars = datasetHelper().buildDatasetSystemVars(params.datasetConfig);
+            }
+            extraVars = injectConfigVars(extraVars, params.configVars);
         }
-        extraVars = injectConfigVars(extraVars, params.configVars);
         logRebuildStart(params);
         var agent = subAgentManager.buildAgent(new SessionSubAgentManager.BuildAgentParams(
-                effectiveConfig, toolRegistry,
-                sandbox.context, params.agentName, extraVars, agentId,
-                sandbox.sandboxOn ? List.of(new SandboxLifecycle(fileService, artifactSetup.createChatSessionSink(params.sessionId), publicUrlConfiguration, sandboxService.attachmentRepository())) : null,
+                effectiveConfig, toolRegistry, sandbox.context(), params.agentName, extraVars, agentId,
+                sandbox.sandboxOn() ? List.of(new SandboxLifecycle(fileService, artifactSetup.createChatSessionSink(params.sessionId), publicUrlConfiguration, sandboxService.attachmentRepository())) : null,
                 memoryInject, SessionSubAgentManager.channelInject(effectiveConfig)));
-        agent.addLifecycle(new SessionMcpReadinessLifecycle(sandboxService, params.sessionId, eventPublisher));
-        SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
+        if (!params.detachedNoTools) {
+            agent.addLifecycle(new SessionMcpReadinessLifecycle(sandboxService, params.sessionId, eventPublisher));
+            SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
+        }
         var session = new InProcessAgentSession(params.sessionId, agent, true, new InMemoryToolPermissionStore());
-        sandbox.sessionRef[0] = session;
+        sandbox.sessionRef()[0] = session;
         session.setOnIdle(() -> renewSessionOwnership(params.sessionId));
-        // Turn-state first: the key exists before RUNNING reaches other pods, and the heartbeat drops
-        // it once the turn and any deferred background work stop (no terminal event required).
-        if (turnStateRegistry != null) {
-            session.onEvent(turnStateRegistry.listener(params.sessionId, params.userId,
-                    () -> session.isTurnRunning() || session.hasDeferredWork(), session::hasDeferredWork));
-        }
-        session.onEvent(chatMessageService.listener(params.sessionId));
-        if (sessionCompletionNotifier != null) {
-            session.onEvent(sessionCompletionNotifier.listener(params.sessionId));
-        }
-        if (eventPublisher != null) {
-            session.onEvent(new SseEventBridge(params.sessionId, eventPublisher));
-        }
-        restoreHelper.restoreAgentHistory(agent, params.sessionId);
+        var contextRecorder = SessionEventListenerWiring.attach(session, params.sessionId, params.userId,
+                new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService,
+                        sessionCompletionNotifier, eventPublisher, sessionContextService));
+        var restored = restoreHelper.restoreAgentHistory(agent, params.sessionId);
+        if (contextRecorder != null && restored.isPresent()) contextRecorder.seedRestoredMessages(restored.get());
         session.footprint.refresh();
-        skillManager.restoreDefinitionSkills(session, params.state != null && params.state.agentConfig != null
-                ? params.state.agentConfig.skillIds : null);
-        restoreHelper.restoreDynamicallyLoaded(params.state, params.sessionId, session, params.userId);
+        if (!params.detachedNoTools) {
+            skillManager.restoreDefinitionSkills(session, params.state != null && params.state.agentConfig != null
+                    ? params.state.agentConfig.skillIds : null);
+            restoreHelper.restoreDynamicallyLoaded(params.state, params.sessionId, session, params.userId);
+        }
         logger.info("doRebuild done, sessionId={}, elapsedMs={}", params.sessionId, System.currentTimeMillis() - start);
         return session;
     }
@@ -427,10 +406,7 @@ public class SessionRebuildManager {
     record RebuildParams(String sessionId, SessionConfig config, List<ToolRef> toolRefs, String userId,
                          String agentName, SessionState state, String datasetAgentId,
                          List<AgentDatasetConfig> datasetConfig, Map<String, String> configVars,
-                         SandboxConfig sandboxConfig, boolean allowSandboxReattach) {
-    }
-    private record SandboxSetup(ExecutionContext context, InProcessAgentSession[] sessionRef, boolean sandboxOn) {
-    }
+                         SandboxConfig sandboxConfig, boolean allowSandboxReattach, boolean detachedNoTools) { }
     public record Deps(ChatMessageService chatMessageService, AgentDefinitionStore agentDefinitionStore,
                         SessionSkillManager skillManager, SessionSubAgentManager subAgentManager,
                         SandboxService sandboxService, ChatArtifactSetup artifactSetup,

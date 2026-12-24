@@ -41,4 +41,7 @@ public class ConversationCapabilitiesResponse {
 
     @Property(name = "max_history_messages")
     public Integer maxHistoryMessages;
+
+    @Property(name = "session_fork")
+    public Boolean sessionFork;
 }

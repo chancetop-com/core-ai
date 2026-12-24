@@ -234,18 +234,18 @@ public class ServerA2AService {
         var userText = request.extractUserText();
         LOGGER.info("creating server A2A task, agentId={}, taskId={}, contextId={}", agentId, resolvedTaskId, session.id());
         var delivered = messageAttachments.deliver(session.id(), userId, request.message, userText);
-        recordUserTurn(session.id(), delivered.text());
-        session.sendMessage(delivered.text(), null, delivered.contents());
+        var inputId = UUID.randomUUID().toString();
+        recordUserTurn(session.id(), delivered.text(), inputId);
+        var disposition = session.sendTrackedMessage(delivered.text(), null, delivered.contents(), inputId);
+        if (disposition == InProcessAgentSession.SendDisposition.REJECTED) {
+            chatMessageService.discardUserInputSeq(session.id(), inputId);
+        }
         return state;
     }
 
-    /**
-     * A2A sessions are real conversations: without this the history of a hub/A2A run shows an agent answer
-     * with no question (and no title) in the Chat page. Approval replies are not user turns and are left out.
-     */
-    private void recordUserTurn(String sessionId, String userText) {
+    private void recordUserTurn(String sessionId, String userText, String inputId) {
         if (userText == null || userText.isBlank()) return;
-        chatMessageService.writeUserMessage(sessionId, userText);
+        chatMessageService.writeUserMessageForInput(sessionId, userText, inputId);
     }
 
     private InProcessAgentSession session(String contextId, String agentId, String userId, String source) {

@@ -8,6 +8,8 @@ import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.domain.ChatMessage;
+import ai.core.server.domain.ChatSession;
+import ai.core.server.session.ChatSessionStore;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.trace.SpanStore;
 import ai.core.server.trace.TraceQuery;
@@ -67,6 +69,8 @@ public class AgentMemoryConsolidationJob implements Job {
     TraceStore traceStore;
     @Inject
     ai.core.server.session.ChatMessageStore chatMessageStore;
+    @Inject
+    ChatSessionStore chatSessionStore;
     @Inject
     SpanStore spanStore;
     @Inject
@@ -128,12 +132,20 @@ public class AgentMemoryConsolidationJob implements Job {
         var traces = traceStore.list(query);
         var ids = new HashSet<String>();
         for (var trace : traces) {
+            if (isInternalDerivedTrace(trace)) continue;
             if (trace.agentId != null && !trace.agentId.isBlank()
                     && !PersonalAssistantService.isForkableTemplate(trace.agentId)) {
                 ids.add(trace.agentId);
             }
         }
         return ids;
+    }
+
+    private boolean isInternalDerivedTrace(Trace trace) {
+        if (chatSessionStore == null || trace == null || trace.sessionId == null || trace.sessionId.isBlank()) {
+            return false;
+        }
+        return chatSessionStore.get(trace.sessionId).map(ChatSession::isInternalDerived).orElse(Boolean.FALSE);
     }
 
     private void processAgentAsync(String agentId, AtomicInteger processed, AtomicInteger failed) {
@@ -168,7 +180,9 @@ public class AgentMemoryConsolidationJob implements Job {
         query.startTo = cutoff;
         query.ascending = true;
         query.limit = MAX_TRACES_PER_AGENT;
-        var traces = traceStore.list(query);
+        var traces = traceStore.list(query).stream()
+                .filter(trace -> !isInternalDerivedTrace(trace))
+                .toList();
         if (traces.size() < MIN_TRACES_FOR_EXTRACTION) {
             LOGGER.debug("agent={} has {} new traces, skipping (min={})", agentId, traces.size(), MIN_TRACES_FOR_EXTRACTION);
             return;

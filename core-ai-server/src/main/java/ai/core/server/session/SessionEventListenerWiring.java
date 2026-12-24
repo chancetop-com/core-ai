@@ -2,6 +2,8 @@ package ai.core.server.session;
 
 import ai.core.server.messaging.EventPublisher;
 import ai.core.server.messaging.TurnStateRegistry;
+import ai.core.server.session.context.SessionContextRecorder;
+import ai.core.server.session.context.SessionContextService;
 import ai.core.server.web.sse.SseEventBridge;
 import ai.core.session.InProcessAgentSession;
 
@@ -14,27 +16,33 @@ import ai.core.session.InProcessAgentSession;
  * @author stephen
  */
 public final class SessionEventListenerWiring {
-    public static void attach(InProcessAgentSession session, String sessionId, String userId, Deps deps) {
-        // Turn-state listener goes first so the Redis turn key is written before the
-        // RUNNING event is published to other pods. The liveness probe lets the registry's
-        // heartbeat drop the key once the turn stops executing, even if no terminal event arrived.
+    public static SessionContextRecorder attach(InProcessAgentSession session, String sessionId, String userId, Deps deps) {
         if (deps.turnStateRegistry() != null) {
             session.onEvent(deps.turnStateRegistry().listener(sessionId, userId,
                     () -> session.isTurnRunning() || session.hasDeferredWork(), session::hasDeferredWork));
         }
-        session.onEvent(deps.chatMessageService().listener(sessionId));
-        // Long-running turns may be walked away from: notify the owner on their own channel when one ends.
+        session.onEvent(deps.chatMessageService().listener(sessionId, session::executedInputIds));
+        var recorder = deps.sessionContextService() != null
+                ? deps.sessionContextService().attach(session, sessionId)
+                : null;
         if (deps.sessionCompletionNotifier() != null) {
             session.onEvent(deps.sessionCompletionNotifier().listener(sessionId));
         }
-        session.onEvent(new SseEventBridge(sessionId, deps.eventPublisher()));
+        if (deps.eventPublisher() != null) {
+            session.onEvent(new SseEventBridge(sessionId, deps.eventPublisher()));
+        }
+        return recorder;
     }
 
     private SessionEventListenerWiring() {
     }
 
-    /** Bundled collaborators: the method already takes the session, its id and its owner. */
     public record Deps(TurnStateRegistry turnStateRegistry, ChatMessageService chatMessageService,
-                       SessionCompletionNotifier sessionCompletionNotifier, EventPublisher eventPublisher) {
+                       SessionCompletionNotifier sessionCompletionNotifier, EventPublisher eventPublisher,
+                       SessionContextService sessionContextService) {
+        public Deps(TurnStateRegistry turnStateRegistry, ChatMessageService chatMessageService,
+                    SessionCompletionNotifier sessionCompletionNotifier, EventPublisher eventPublisher) {
+            this(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher, null);
+        }
     }
 }

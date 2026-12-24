@@ -13,6 +13,7 @@ import ai.core.telemetry.AgentTracer;
 import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
 import ai.core.server.event.DetachedAgentInvocationService;
 import ai.core.server.event.DispatchSubAgentToolCall;
@@ -269,6 +270,8 @@ public class SubAgentAssembler {
 
     private Agent buildAgent(BuildAgentConfig c, AgentDefinition definition) {
         var llmProvider = llmProviders.getProvider();
+        boolean detachedNoTools = c.context != null
+                && Boolean.TRUE.equals(c.context.getCustomVariables().get(ChatSession.CTX_DETACHED_NO_TOOLS));
         var builder = Agent.builder()
                 .name(normalizedAgentName(c.agentName))
                 .llmProvider(llmProvider)
@@ -276,49 +279,34 @@ public class SubAgentAssembler {
                 .temperature(c.config != null && c.config.temperature != null ? c.config.temperature : 0.8)
                 .tracer(agentTracer);
         if (!Strings.isBlank(c.agentId)) builder.id(c.agentId);
-        // mirrors AgentRunBuilder.resolveModel: a blank configured model must not leak into the LLM
-        // request (it would fall back to the static provider default), so resolve the gateway default
-        var model = c.config != null && c.config.model != null && !c.config.model.isBlank()
-                ? c.config.model : resolveDefaultModel();
-        if (c.config != null) {
-            if (c.config.systemPrompt != null) {
-                builder.systemPrompt(c.config.systemPrompt);
-            } else {
-                builder.systemPrompt("You are a helpful AI assistant.");
-            }
-            if (model != null) builder.model(model);
-            configureMultiModalModel(builder, c.config, llmProvider);
-            if (Boolean.TRUE.equals(c.config.preferCaptionPath)) builder.preferCaptionPath(true);
-            if (c.config.reasoningEffort != null) builder.reasoningEffort(ReasoningEffort.fromString(c.config.reasoningEffort));
-            if (c.config.maxTurns != null) builder.maxTurn(c.config.maxTurns);
-        } else {
-            builder.systemPrompt("You are a helpful AI assistant.");
-            if (model != null) builder.model(model);
-            var mmModel = resolveMultiModalModel(null, llmProvider);
-            if (mmModel != null) builder.multiModalModel(mmModel);
-        }
+        configureModelAndPrompt(builder, c.config, llmProvider, detachedNoTools);
         if (c.context != null) builder.executionContext(c.context);
         var provider = persistenceProviders.getDefaultPersistenceProvider();
         if (provider != null) builder.persistenceProvider(provider);
-        if (c.extraSystemVars != null) {
-            c.extraSystemVars.forEach(builder::extraSystemVariable);
-        }
-        if (c.extraLifecycles != null && !c.extraLifecycles.isEmpty()) {
-            builder.agentLifecycle(c.extraLifecycles);
-        }
-        if (c.memoryInject != null) {
-            builder.systemPromptSection(c.memoryInject);
-        }
-        if (c.channelInject != null) {
-            builder.systemPromptSection(c.channelInject);
-        }
-        // execution context sections (caller identity, and any per-request context added later) come last,
-        // so every session path that owns a context gets them without an extra build parameter
-        if (c.context != null) {
-            c.context.getPromptSections().forEach(builder::systemPromptSection);
-        }
-        AgentHarnessAssembler.apply(builder, definition, c.context, skillService);
+        if (c.extraSystemVars != null) c.extraSystemVars.forEach(builder::extraSystemVariable);
+        if (c.extraLifecycles != null && !c.extraLifecycles.isEmpty()) builder.agentLifecycle(c.extraLifecycles);
+        if (c.memoryInject != null) builder.systemPromptSection(c.memoryInject);
+        if (c.channelInject != null) builder.systemPromptSection(c.channelInject);
+        if (c.context != null) c.context.getPromptSections().forEach(builder::systemPromptSection);
+        if (!detachedNoTools) AgentHarnessAssembler.apply(builder, definition, c.context, skillService);
         return builder.build();
+    }
+
+    private void configureModelAndPrompt(AgentBuilder builder, SessionConfig config, LLMProvider llmProvider,
+                                         boolean detachedNoTools) {
+        var model = config != null && config.model != null && !config.model.isBlank()
+                ? config.model : resolveDefaultModel();
+        builder.systemPrompt(config != null && config.systemPrompt != null
+                ? config.systemPrompt : "You are a helpful AI assistant.");
+        if (model != null) builder.model(model);
+        if (!detachedNoTools) {
+            configureMultiModalModel(builder, config, llmProvider);
+            if (config != null && Boolean.TRUE.equals(config.preferCaptionPath)) builder.preferCaptionPath(true);
+        }
+        if (config != null && config.reasoningEffort != null) {
+            builder.reasoningEffort(ReasoningEffort.fromString(config.reasoningEffort));
+        }
+        if (config != null && config.maxTurns != null) builder.maxTurn(config.maxTurns);
     }
 
     // mirrors AgentRunBuilder.resolveModel: the settings page model wins over the gateway default,

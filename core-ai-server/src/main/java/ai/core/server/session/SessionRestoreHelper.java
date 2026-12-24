@@ -1,18 +1,20 @@
 package ai.core.server.session;
 
-import ai.core.server.agent.AgentDefinitionStore;
-
 import ai.core.agent.Agent;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.session.context.SessionContextService;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.util.IdLists;
 import ai.core.session.InProcessAgentSession;
+import ai.core.session.context.SessionContextProjector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Rehydrates a rebuilt session from the persisted session state: the display history handed back to the agent
@@ -28,6 +30,7 @@ class SessionRestoreHelper {
     private final SessionSkillManager skillManager;
     private final SessionSubAgentManager subAgentManager;
     private final AgentDefinitionStore agentDefinitionStore;
+    private SessionContextService sessionContextService;
 
     SessionRestoreHelper(ChatMessageService chatMessageService, ToolRegistryService toolRegistryService,
                          SessionSkillManager skillManager, SessionSubAgentManager subAgentManager,
@@ -37,6 +40,10 @@ class SessionRestoreHelper {
         this.skillManager = skillManager;
         this.subAgentManager = subAgentManager;
         this.agentDefinitionStore = agentDefinitionStore;
+    }
+
+    void setSessionContextService(SessionContextService sessionContextService) {
+        this.sessionContextService = sessionContextService;
     }
 
     void restoreDynamicallyLoaded(SessionState state, String sessionId, InProcessAgentSession session,
@@ -91,10 +98,18 @@ class SessionRestoreHelper {
         }
     }
 
-    void restoreAgentHistory(Agent agent, String sessionId) {
+    Optional<List<SessionContextProjector.ProjectedMessage>> restoreAgentHistory(Agent agent, String sessionId) {
+        if (sessionContextService != null && sessionContextService.hasStructuredContext(sessionId)) {
+            try {
+                return sessionContextService.restoreHistory(agent, sessionId);
+            } catch (RuntimeException e) {
+                LOGGER.error("failed to restore structured session context, aborting rebuild, sessionId={}", sessionId, e);
+                throw e;
+            }
+        }
         try {
             var records = chatMessageService.history(sessionId);
-            if (records.isEmpty()) return;
+            if (records.isEmpty()) return Optional.empty();
             List<Message> restored = new ArrayList<>(records.size());
             for (var record : records) {
                 if (record.content == null || record.content.isBlank()) continue;
@@ -108,5 +123,6 @@ class SessionRestoreHelper {
         } catch (Exception e) {
             LOGGER.warn("failed to restore agent history, sessionId={}", sessionId, e);
         }
+        return Optional.empty();
     }
 }

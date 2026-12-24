@@ -50,6 +50,33 @@ public class PgChatSessionRow {
     @Column(name = "workspace_generation")
     public Long workspaceGeneration;
 
+    @Column(name = "forked_from_session_id")
+    public String forkedFromSessionId;
+
+    @Column(name = "forked_from_turn_id")
+    public String forkedFromTurnId;
+
+    @Column(name = "forked_from_message_seq")
+    public Long forkedFromMessageSeq;
+
+    @Column(name = "fork_source")
+    public String forkSource;
+
+    @Column(name = "forked_from_share_id")
+    public String forkedFromShareId;
+
+    @Column(name = "forked_at")
+    public ZonedDateTime forkedAt;
+
+    @Column(name = "detached_no_tools")
+    public Boolean detachedNoTools;
+
+    @Column(name = "internal_access_scope")
+    public String internalAccessScope;
+
+    @Column(name = "inherited_knowledge_base_ids")
+    public String inheritedKnowledgeBaseIds;
+
     @Column(name = "deleted_at")
     public ZonedDateTime deletedAt;
 

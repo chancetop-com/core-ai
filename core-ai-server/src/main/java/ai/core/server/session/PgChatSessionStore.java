@@ -23,7 +23,10 @@ public class PgChatSessionStore implements ChatSessionStore {
     private static final String TABLE = "app.chat_sessions";
     private static final String SELECT = "SELECT id, user_id, agent_id, source, comparison_id, comparison_pair_id, "
             + "comparison_variant, title, message_count, created_at, last_message_at, notify_on_complete, "
-            + "workspace_id, workspace_generation, deleted_at, data::text AS data FROM " + TABLE;
+            + "workspace_id, workspace_generation, forked_from_session_id, forked_from_turn_id, "
+            + "forked_from_message_seq, fork_source, forked_from_share_id, forked_at, detached_no_tools, "
+            + "internal_access_scope, inherited_knowledge_base_ids::text AS inherited_knowledge_base_ids, "
+            + "deleted_at, data::text AS data FROM " + TABLE;
 
     private static ChatSession toSession(PgChatSessionRow row) {
         return JsonUtil.fromJson(ChatSession.class, row.data);
@@ -39,33 +42,57 @@ public class PgChatSessionStore implements ChatSessionStore {
 
     @Override
     public boolean insertIfAbsent(ChatSession session) {
+        var inheritedKbJson = session.inheritedKnowledgeBaseIds == null || session.inheritedKnowledgeBaseIds.isEmpty()
+                ? null : JsonUtil.toJson(session.inheritedKnowledgeBaseIds);
         return database.execute("INSERT INTO " + TABLE + " (id, user_id, agent_id, source, comparison_id, "
                         + "comparison_pair_id, comparison_variant, title, message_count, created_at, last_message_at, "
-                        + "notify_on_complete, workspace_id, workspace_generation, deleted_at, data, updated_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, now()) ON CONFLICT (id) DO NOTHING",
+                        + "notify_on_complete, workspace_id, workspace_generation, forked_from_session_id, "
+                        + "forked_from_turn_id, forked_from_message_seq, fork_source, forked_from_share_id, "
+                        + "forked_at, detached_no_tools, internal_access_scope, inherited_knowledge_base_ids, "
+                        + "deleted_at, data, updated_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, now()) "
+                        + "ON CONFLICT (id) DO NOTHING",
                 session.id, session.userId, session.agentId, session.source, session.comparisonId,
                 session.comparisonPairId, session.comparisonVariant, session.title, session.messageCount,
                 session.createdAt, session.lastMessageAt, session.notifyOnComplete, session.workspaceId,
-                session.workspaceGeneration, session.deletedAt, JsonUtil.toJson(session)) > 0;
+                session.workspaceGeneration, session.forkedFromSessionId, session.forkedFromTurnId,
+                session.forkedFromMessageSeq, session.forkSource, session.forkedFromShareId, session.forkedAt,
+                Boolean.TRUE.equals(session.detachedNoTools), session.internalAccessScope, inheritedKbJson,
+                session.deletedAt, JsonUtil.toJson(session)) > 0;
     }
 
     @Override
     public void upsert(ChatSession session) {
+        var inheritedKbJson = session.inheritedKnowledgeBaseIds == null || session.inheritedKnowledgeBaseIds.isEmpty()
+                ? null : JsonUtil.toJson(session.inheritedKnowledgeBaseIds);
         database.execute("INSERT INTO " + TABLE + " (id, user_id, agent_id, source, comparison_id, "
                         + "comparison_pair_id, comparison_variant, title, message_count, created_at, last_message_at, "
-                        + "notify_on_complete, workspace_id, workspace_generation, deleted_at, data, updated_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, now()) "
+                        + "notify_on_complete, workspace_id, workspace_generation, forked_from_session_id, "
+                        + "forked_from_turn_id, forked_from_message_seq, fork_source, forked_from_share_id, "
+                        + "forked_at, detached_no_tools, internal_access_scope, inherited_knowledge_base_ids, "
+                        + "deleted_at, data, updated_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::jsonb, now()) "
                         + "ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, agent_id = EXCLUDED.agent_id, "
                         + "source = EXCLUDED.source, comparison_id = EXCLUDED.comparison_id, "
                         + "comparison_pair_id = EXCLUDED.comparison_pair_id, comparison_variant = EXCLUDED.comparison_variant, "
                         + "title = EXCLUDED.title, message_count = EXCLUDED.message_count, created_at = EXCLUDED.created_at, "
                         + "last_message_at = EXCLUDED.last_message_at, notify_on_complete = EXCLUDED.notify_on_complete, "
                         + "workspace_id = EXCLUDED.workspace_id, workspace_generation = EXCLUDED.workspace_generation, "
+                        + "forked_from_session_id = EXCLUDED.forked_from_session_id, "
+                        + "forked_from_turn_id = EXCLUDED.forked_from_turn_id, "
+                        + "forked_from_message_seq = EXCLUDED.forked_from_message_seq, "
+                        + "fork_source = EXCLUDED.fork_source, forked_from_share_id = EXCLUDED.forked_from_share_id, "
+                        + "forked_at = EXCLUDED.forked_at, detached_no_tools = EXCLUDED.detached_no_tools, "
+                        + "internal_access_scope = EXCLUDED.internal_access_scope, "
+                        + "inherited_knowledge_base_ids = EXCLUDED.inherited_knowledge_base_ids, "
                         + "deleted_at = EXCLUDED.deleted_at, data = EXCLUDED.data, updated_at = now()",
                 session.id, session.userId, session.agentId, session.source, session.comparisonId,
                 session.comparisonPairId, session.comparisonVariant, session.title, session.messageCount,
                 session.createdAt, session.lastMessageAt, session.notifyOnComplete, session.workspaceId,
-                session.workspaceGeneration, session.deletedAt, JsonUtil.toJson(session));
+                session.workspaceGeneration, session.forkedFromSessionId, session.forkedFromTurnId,
+                session.forkedFromMessageSeq, session.forkSource, session.forkedFromShareId, session.forkedAt,
+                Boolean.TRUE.equals(session.detachedNoTools), session.internalAccessScope, inheritedKbJson,
+                session.deletedAt, JsonUtil.toJson(session));
     }
 
     @Override
@@ -105,6 +132,7 @@ public class PgChatSessionStore implements ChatSessionStore {
         addTimeConditions(request, where, params);
         addArtifactConditions(request, where, params);
         if (!request.includeDeleted) where.add("deleted_at IS NULL");
+        if (!request.includeInternalDerived) where.add("internal_access_scope IS NULL");
         if (request.excludeComparisonVariantB) {
             where.add("comparison_variant IS DISTINCT FROM ?");
             params.add("b");

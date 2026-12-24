@@ -26,6 +26,7 @@ import ai.core.server.sandboxhub.SandboxHubService;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionRegistry;
+import ai.core.server.session.fork.SessionForkService;
 import ai.core.server.sse.SseEndpointRegistry;
 import ai.core.server.sse.SseRouteGate;
 import ai.core.server.tool.ToolRegistryService;
@@ -67,6 +68,7 @@ class MessagingRuntimeModule extends Module {
         // same database can race for the turn); false restores distribution through the shared unowned queue
         var claimLocally = "true".equalsIgnoreCase(property("sys.session.claimLocally").orElse("true"));
         var pgQueue = bind(PgCommandQueue.class);
+        bind(SessionForkService.class);
         var commandPublisher = bind(new CommandPublisher(ownershipRegistry, sandboxService, commandHandler, claimLocally, pgQueue));
         db().view(PgCommandRow.class);
         var pgConsumer = new PgCommandConsumer(pgQueue, commandHandler, ownershipRegistry);

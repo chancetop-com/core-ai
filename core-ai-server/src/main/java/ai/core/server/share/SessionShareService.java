@@ -18,6 +18,7 @@ import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.session.ChatMessageQuery;
 import ai.core.server.session.ChatMessageStore;
 import ai.core.server.session.ChatSessionStore;
+import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.trace.domain.Trace;
 import ai.core.server.trace.service.TraceAccessControl;
 import ai.core.server.trace.service.TraceService;
@@ -98,7 +99,7 @@ public class SessionShareService {
         int days = request == null || request.expiresInDays == null ? 7 : request.expiresInDays;
         if (!EXPIRY_DAYS.contains(days)) throw new BadRequestException("expiry must be 1, 7 or 30 days");
         var session = requireOwned(sessionId, userId);
-        if (session.knowledgeConfig != null && !session.knowledgeConfig.isEmpty()) {
+        if (SessionKnowledgeHelper.hasAnyKnowledge(session)) {
             throw new ForbiddenException("sessions with mounted knowledge spaces cannot be shared");
         }
         requireOwnerPermission(userId, false);
@@ -167,7 +168,8 @@ public class SessionShareService {
         if (!active(share)) throw unavailable();
         var session = sessionStore.get(share.sessionId).orElseThrow(SessionShareService::unavailable);
         if (session.deletedAt != null || !Objects.equals(session.userId, share.ownerUserId)
-            || session.knowledgeConfig != null && !session.knowledgeConfig.isEmpty()) {
+            || ChatSession.isInternalDerived(session)
+            || SessionKnowledgeHelper.hasAnyKnowledge(session)) {
             throw unavailable();
         }
         requireOwnerPermission(share.ownerUserId, true);
@@ -213,7 +215,8 @@ public class SessionShareService {
 
     private ChatSession requireOwned(String sessionId, String userId) {
         var session = sessionStore.get(sessionId).orElseThrow(SessionShareService::unavailable);
-        if (session.deletedAt != null || userId == null || !userId.equals(session.userId)) throw unavailable();
+        if (userId == null || session.deletedAt != null
+            || !userId.equals(session.userId) || ChatSession.isInternalDerived(session)) throw unavailable();
         return session;
     }
 

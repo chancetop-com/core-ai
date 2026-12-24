@@ -7,6 +7,20 @@ import java.util.List;
  * @author Xander
  */
 public class ChatSession {
+    public static final String FORK_SOURCE_SELF_SERVER = "SELF_SERVER";
+    public static final String FORK_SOURCE_SHARE_LINK = "SHARE_LINK";
+    public static final String SCOPE_INTERNAL_DERIVED = "INTERNAL_DERIVED";
+    public static final String CTX_INTERNAL_DERIVED = "session.internal_derived";
+    public static final String CTX_DETACHED_NO_TOOLS = "session.detached_no_tools";
+
+    public static boolean isInternalDerived(ChatSession session) {
+        return session != null && SCOPE_INTERNAL_DERIVED.equals(session.internalAccessScope);
+    }
+
+    public static boolean isDetachedNoTools(ChatSession session) {
+        return session != null && Boolean.TRUE.equals(session.detachedNoTools);
+    }
+
     // same value as in-memory session id
     public String id;
 
@@ -63,6 +77,24 @@ public class ChatSession {
     public String workspaceId;
 
     public Long workspaceGeneration;
+
+    public String forkedFromSessionId;
+
+    public String forkedFromTurnId;
+
+    public Long forkedFromMessageSeq;
+
+    public String forkSource;
+
+    public String forkedFromShareId;
+
+    public ZonedDateTime forkedAt;
+
+    public Boolean detachedNoTools;
+
+    public String internalAccessScope;
+
+    public List<String> inheritedKnowledgeBaseIds;
 
     public ZonedDateTime deletedAt;
 }

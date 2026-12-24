@@ -31,6 +31,10 @@ public interface ConversationWebService {
     @Path("/api/conversations/v1/sessions")
     ConversationCreateSessionResponse create(ConversationCreateSessionRequest request);
 
+    @POST
+    @Path("/api/conversations/v1/sessions/:sessionId/fork")
+    ConversationForkSessionResponse fork(@PathParam("sessionId") String sessionId, ConversationForkSessionRequest request);
+
     @GET
     @Path("/api/conversations/v1/sessions/:sessionId")
     ConversationSnapshotResponse snapshot(@PathParam("sessionId") String sessionId);

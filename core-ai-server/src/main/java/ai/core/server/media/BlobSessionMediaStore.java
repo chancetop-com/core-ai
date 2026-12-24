@@ -16,8 +16,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -200,6 +204,71 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         return true;
     }
 
+    public PreparedMediaCopy prepareCopyForFork(String sourceSessionId, String targetSessionId, String userId,
+                                                Set<String> mediaIds) {
+        if (mediaIds == null || mediaIds.isEmpty()) {
+            return new PreparedMediaCopy(Map.of(), List.of());
+        }
+        var storage = storageResolver != null ? storageResolver.resolve() : null;
+        var targetContainer = storageResolver != null ? storageResolver.multimodalContainer() : null;
+        if (storage == null || targetContainer == null) {
+            return new PreparedMediaCopy(Map.of(), List.of());
+        }
+        var idMap = new LinkedHashMap<String, String>();
+        var preparedRefs = new ArrayList<SessionAttachmentRef>();
+        try {
+            for (var oldMediaId : mediaIds) {
+                var sourceRef = repository.findOwned(oldMediaId, sourceSessionId, userId);
+                if (sourceRef == null || !SessionAttachmentRef.KIND_MEDIA.equals(sourceRef.kind) || expired(sourceRef)) {
+                    continue;
+                }
+                var newMediaId = "media_" + UUID.randomUUID();
+                var newBlobName = BLOB_PREFIX + targetSessionId + "/" + UUID.randomUUID() + "." + extension(sourceRef.contentType);
+                storage.copyObject(sourceRef.container, sourceRef.blobName, targetContainer, newBlobName);
+                var metadata = head(storage, targetContainer, newBlobName);
+                var copied = new SessionAttachmentRef();
+                copied.id = newMediaId;
+                copied.sessionId = targetSessionId;
+                copied.userId = userId;
+                copied.container = targetContainer;
+                copied.blobName = newBlobName;
+                copied.fileName = sourceRef.fileName;
+                copied.kind = SessionAttachmentRef.KIND_MEDIA;
+                copied.contentType = sourceRef.contentType;
+                copied.sourceSizeBytes = metadata != null && metadata.sizeBytes() != null
+                        ? metadata.sizeBytes() : sourceRef.sourceSizeBytes;
+                copied.sourceETag = metadata != null ? metadata.etag() : sourceRef.sourceETag;
+                copied.createdAt = ZonedDateTime.now();
+                idMap.put(oldMediaId, newMediaId);
+                preparedRefs.add(copied);
+            }
+            return new PreparedMediaCopy(Map.copyOf(idMap), List.copyOf(preparedRefs));
+        } catch (RuntimeException e) {
+            cleanupCopiedBlobs(preparedRefs);
+            throw e;
+        }
+    }
+
+    public void insertPreparedRefs(List<SessionAttachmentRef> refs) {
+        if (refs == null || refs.isEmpty()) return;
+        for (var ref : refs) {
+            repository.insert(ref);
+        }
+    }
+
+    public void cleanupCopiedBlobs(List<SessionAttachmentRef> refs) {
+        if (refs == null || refs.isEmpty()) return;
+        var storage = storageResolver != null ? storageResolver.resolve() : null;
+        if (storage == null) return;
+        for (var ref : refs) {
+            try {
+                storage.deleteObject(ref.container, ref.blobName);
+            } catch (RuntimeException e) {
+                LOGGER.warn("failed to clean up copied fork media blob, id={}, error={}", ref.id, e.getMessage());
+            }
+        }
+    }
+
     private void deleteObject(SessionAttachmentRef reference) {
         try {
             var storage = requireStorage();
@@ -237,4 +306,6 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         if (storage == null) throw new IllegalStateException("object storage is not configured");
         return storage;
     }
+
+    public record PreparedMediaCopy(Map<String, String> mediaIdMap, List<SessionAttachmentRef> preparedRefs) { }
 }

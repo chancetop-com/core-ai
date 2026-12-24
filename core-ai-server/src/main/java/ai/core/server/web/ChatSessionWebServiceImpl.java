@@ -73,11 +73,7 @@ public class ChatSessionWebServiceImpl implements ChatSessionWebService {
 
     @Override
     public ChatSessionSummaryView get(String sessionId) {
-        var userId = userId();
-        var session = chatMessageService.getSessionMeta(sessionId);
-        if (session == null || session.deletedAt != null) throw new NotFoundException("session not found");
-        if (session.userId != null && !userId.equals(session.userId)) throw new ForbiddenException("forbidden");
-        return toSummary(session);
+        return toSummary(requireVisibleOwnedSession(sessionId, userId()));
     }
 
     @Override
@@ -118,9 +114,7 @@ public class ChatSessionWebServiceImpl implements ChatSessionWebService {
         }
         var response = new UpdateChatSessionResponse();
         if (request.notifyOnComplete != null) {
-            var session = chatMessageService.getSessionMeta(sessionId);
-            if (session == null || session.deletedAt != null) throw new NotFoundException("session not found");
-            if (session.userId != null && !userId.equals(session.userId)) throw new ForbiddenException("forbidden");
+            var session = requireVisibleOwnedSession(sessionId, userId);
             chatMessageService.updateSessionNotify(userId, sessionId, request.notifyOnComplete);
             var owner = session.userId != null ? userStore.get(session.userId).orElse(null) : null;
             response.notifyTargetConfigured = SessionCompletionNotifier.hasTarget(owner);
@@ -132,9 +126,7 @@ public class ChatSessionWebServiceImpl implements ChatSessionWebService {
     @Override
     public SubmitSessionFeedbackResponse submitFeedback(String sessionId, SubmitSessionFeedbackRequest request) {
         var userId = userId();
-        var session = chatMessageService.getSessionMeta(sessionId);
-        if (session == null || session.deletedAt != null) throw new NotFoundException("session not found");
-        if (session.userId != null && !userId.equals(session.userId)) throw new ForbiddenException("forbidden");
+        var session = requireVisibleOwnedSession(sessionId, userId);
 
         var feedback = new SessionFeedback();
         feedback.id = UUID.randomUUID().toString();
@@ -200,7 +192,19 @@ public class ChatSessionWebServiceImpl implements ChatSessionWebService {
         view.createdAt = s.createdAt != null ? s.createdAt.toInstant().toString() : null;
         view.lastMessageAt = s.lastMessageAt != null ? s.lastMessageAt.toInstant().toString() : null;
         view.notifyOnComplete = Boolean.TRUE.equals(s.notifyOnComplete);
+        view.forkedFromSessionId = s.forkedFromSessionId;
+        view.forkedFromMessageSeq = s.forkedFromMessageSeq;
+        view.detachedNoTools = Boolean.TRUE.equals(s.detachedNoTools);
         return view;
+    }
+
+    private ChatSession requireVisibleOwnedSession(String sessionId, String userId) {
+        var session = chatMessageService.getSessionMeta(sessionId);
+        if (session == null || session.deletedAt != null || ChatSession.isInternalDerived(session)) {
+            throw new NotFoundException("session not found");
+        }
+        if (session.userId != null && !userId.equals(session.userId)) throw new ForbiddenException("forbidden");
+        return session;
     }
 
     private String userId() {

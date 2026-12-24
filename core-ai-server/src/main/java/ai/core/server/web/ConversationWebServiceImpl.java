@@ -9,6 +9,8 @@ import ai.core.api.server.conversation.ConversationCancelResponse;
 import ai.core.api.server.conversation.ConversationCapabilitiesResponse;
 import ai.core.api.server.conversation.ConversationCreateSessionRequest;
 import ai.core.api.server.conversation.ConversationCreateSessionResponse;
+import ai.core.api.server.conversation.ConversationForkSessionRequest;
+import ai.core.api.server.conversation.ConversationForkSessionResponse;
 import ai.core.api.server.conversation.ConversationHistoryRequest;
 import ai.core.api.server.conversation.ConversationHistoryResponse;
 import ai.core.api.server.conversation.ConversationRenameRequest;
@@ -32,6 +34,7 @@ import ai.core.server.conversation.ConversationRequestKeys;
 import ai.core.server.conversation.ConversationRequestStore;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.messaging.CommandPublisher;
+import ai.core.server.messaging.PgCommandQueue;
 import ai.core.server.messaging.SessionCommand;
 import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.messaging.TurnStatusResolver;
@@ -40,6 +43,7 @@ import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionRegistry;
 import ai.core.server.session.SessionState;
+import ai.core.server.session.fork.SessionForkService;
 import ai.core.server.settings.DesktopConversationPolicy;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.user.UserStore;
@@ -83,8 +87,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     }
 
     private static int clamp(Integer value, int fallback, int max) {
-        if (value == null || value <= 0) return fallback;
-        return Math.min(value, max);
+        return value == null || value <= 0 ? fallback : Math.min(value, max);
     }
 
     /**
@@ -93,36 +96,23 @@ public class ConversationWebServiceImpl implements ConversationWebService {
      */
     public String allowedAgents = "";
 
-    @Inject
-    WebContext webContext;
-    @Inject
-    ChatMessageService chatMessageService;
-    @Inject
-    SessionRegistry sessionRegistry;
-    @Inject
-    SessionCreateHelper createHelper;
-    @Inject
-    AgentHubService agentHubService;
-    @Inject
-    AgentDefinitionService agentDefinitionService;
-    @Inject
-    PersonalAssistantService personalAssistantService;
-    @Inject
-    PermissionService permissionService;
-    @Inject
-    CommandPublisher commandPublisher;
-    @Inject
-    TurnStateRegistry turnStateRegistry;
-    @Inject
-    SessionChannelService sessionChannelService;
-    @Inject
-    ConversationRequestStore requestStore;
-    @Inject
-    UserStore userStore;
-    @Inject
-    SystemSettingsService systemSettingsService;
-    @Inject
-    ObjectStorageServiceResolver objectStorageResolver;
+    @Inject WebContext webContext;
+    @Inject ChatMessageService chatMessageService;
+    @Inject SessionRegistry sessionRegistry;
+    @Inject SessionCreateHelper createHelper;
+    @Inject AgentHubService agentHubService;
+    @Inject AgentDefinitionService agentDefinitionService;
+    @Inject PersonalAssistantService personalAssistantService;
+    @Inject PermissionService permissionService;
+    @Inject CommandPublisher commandPublisher;
+    @Inject PgCommandQueue pgCommandQueue;
+    @Inject SessionForkService sessionForkService;
+    @Inject TurnStateRegistry turnStateRegistry;
+    @Inject SessionChannelService sessionChannelService;
+    @Inject ConversationRequestStore requestStore;
+    @Inject UserStore userStore;
+    @Inject SystemSettingsService systemSettingsService;
+    @Inject ObjectStorageServiceResolver objectStorageResolver;
 
     @Override
     public ConversationCapabilitiesResponse capabilities() {
@@ -143,6 +133,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
         response.eventStream = "sse:PUT /api/sessions/events";
         response.maxAgents = MAX_AGENT_LIMIT;
         response.maxHistoryMessages = MAX_HISTORY_LIMIT;
+        response.sessionFork = Boolean.TRUE;
         return response;
     }
 
@@ -220,9 +211,16 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     }
 
     @Override
+    public ConversationForkSessionResponse fork(String sessionId, ConversationForkSessionRequest request) {
+        var deps = new ConversationForkHelper.Deps(sessionRegistry, personalAssistantService, requestStore,
+                sessionForkService, this::isAllowed, this::resolveAgentName);
+        return ConversationForkHelper.fork(deps, userId(), sessionId, request);
+    }
+
+    @Override
     public ConversationSnapshotResponse snapshot(String sessionId) {
         var userId = userId();
-        var session = sessionRegistry.requireAccessible(sessionId, userId);
+        var session = sessionRegistry.requireUserVisible(sessionId, userId);
         var response = new ConversationSnapshotResponse();
         response.sessionId = session.id;
         response.agentId = session.agentId;
@@ -240,7 +238,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Override
     public ConversationHistoryResponse history(String sessionId, ConversationHistoryRequest request) {
         var userId = userId();
-        sessionRegistry.requireAccessible(sessionId, userId);
+        sessionRegistry.requireUserVisible(sessionId, userId);
         var beforeSeq = request != null ? request.beforeSeq : null;
         var limit = clamp(request != null ? request.limit : null, DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT);
         var rows = chatMessageService.historyPage(sessionId, beforeSeq, limit + 1);
@@ -258,7 +256,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Override
     public ConversationSendResponse send(String sessionId, ConversationSendRequest request) {
         var userId = userId();
-        sessionRegistry.requireAccessible(sessionId, userId);
+        sessionRegistry.requireUserVisible(sessionId, userId);
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
 
@@ -313,7 +311,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Override
     public BlobUploadCredentialView attachmentCredential(String sessionId, ConversationAttachmentCredentialRequest request) {
         var userId = userId();
-        sessionRegistry.requireAccessible(sessionId, userId);
+        sessionRegistry.requireUserVisible(sessionId, userId);
         return ConversationAttachmentUploads.credential(objectStorageResolver, sessionId,
                 request != null ? request.contentType : null, request != null ? request.category : null);
     }
@@ -321,12 +319,13 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Override
     public ConversationCancelResponse cancel(String sessionId, ConversationCancelRequest request) {
         var userId = userId();
-        sessionRegistry.requireAccessible(sessionId, userId);
+        sessionRegistry.requireUserVisible(sessionId, userId);
+        int cancelledPending = pgCommandQueue != null ? pgCommandQueue.cancelPendingForSession(sessionId) : 0;
         var liveness = turnStateRegistry.liveness(sessionId);
         var response = new ConversationCancelResponse();
         response.sessionId = sessionId;
-        response.cancelled = liveness != TurnStateRegistry.TurnLiveness.NOT_RUNNING;
-        if (Boolean.TRUE.equals(response.cancelled)) {
+        response.cancelled = cancelledPending > 0 || liveness != TurnStateRegistry.TurnLiveness.NOT_RUNNING;
+        if (liveness != TurnStateRegistry.TurnLiveness.NOT_RUNNING) {
             commandPublisher.publish(SessionCommand.cancelTurn(sessionId, userId));
         }
         return response;
@@ -335,7 +334,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Override
     public ConversationRenameResponse rename(String sessionId, ConversationRenameRequest request) {
         var userId = userId();
-        sessionRegistry.requireAccessible(sessionId, userId);
+        sessionRegistry.requireUserVisible(sessionId, userId);
         if (!chatMessageService.updateSessionTitle(userId, sessionId, request.title)) {
             throw new BadRequestException("title is invalid");
         }
@@ -411,9 +410,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
         var mode = systemSettingsService.desktopDirectConversationMode();
         if (DesktopConversationPolicy.MODE_OFF.equals(mode)) return false;
         if (DesktopConversationPolicy.MODE_ALL.equals(mode)) return true;
-        if (DesktopConversationPolicy.MODE_SELECTED.equals(mode)) {
-            return !systemSettingsService.desktopDirectConversationAgents().isEmpty();
-        }
+        if (DesktopConversationPolicy.MODE_SELECTED.equals(mode)) return !systemSettingsService.desktopDirectConversationAgents().isEmpty();
         return allowedAgents != null && !allowedAgents.isBlank();
     }
 
@@ -421,9 +418,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
         if (allowedAgents == null || allowedAgents.isBlank()) return false;
         var value = allowedAgents.trim();
         if ("*".equals(value)) return true;
-        for (var id : value.split(",")) {
-            if (id.trim().equals(agentId)) return true;
-        }
+        for (var id : value.split(",")) if (id.trim().equals(agentId)) return true;
         return false;
     }
 

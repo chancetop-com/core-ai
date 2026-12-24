@@ -7,6 +7,7 @@ import ai.core.api.server.session.sse.SseBaseEvent;
 import ai.core.api.server.user.UserNotificationWebService;
 import ai.core.server.agent.SubAgentAssembler;
 import ai.core.server.asynctask.AsyncToolTaskService;
+import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.SandboxTerminalRuntimeResolver;
 import ai.core.server.sandbox.terminal.SandboxTerminalService;
@@ -27,6 +28,8 @@ import ai.core.server.session.SessionNoticePrompt;
 import ai.core.server.session.SessionReadService;
 import ai.core.server.session.SessionRegistry;
 import ai.core.server.session.SessionSearchService;
+import ai.core.server.session.context.SessionContextPayloadStore;
+import ai.core.server.session.context.SessionContextService;
 import ai.core.server.web.ChatSessionWebServiceImpl;
 import ai.core.server.web.SessionCreateHelper;
 import ai.core.server.web.UserNotificationWebServiceImpl;
@@ -97,6 +100,8 @@ public class SessionModule extends Module {
         bind(SessionCompletionNotifier.class);
         bind(NotificationSettingsService.class);
         bindSessionMedia();
+        bind(new SessionContextPayloadStore(bean(ObjectStorageServiceResolver.class)));
+        bind(SessionContextService.class);
         agentSessionManager = bind(AgentSessionManager.class);
         // finished async tool calls are delivered over the command bus; MessagingRuntimeModule wires
         // the dispatcher once CommandPublisher exists (it loads after this module)
@@ -113,7 +118,7 @@ public class SessionModule extends Module {
      */
     private void bindSessionMedia() {
         bind(new ai.core.server.media.BlobSessionMediaStore(
-                bean(ai.core.server.blob.ObjectStorageServiceResolver.class),
+                bean(ObjectStorageServiceResolver.class),
                 bean(ai.core.server.domain.SessionAttachmentRefRepository.class)));
         bind(ai.core.server.media.SessionMediaMaintenanceJob.class);
         schedule().fixedRate("session-media-maintenance", bean(ai.core.server.media.SessionMediaMaintenanceJob.class),

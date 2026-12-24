@@ -17,6 +17,7 @@ import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.settings.SystemSettingsService;
 import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
+import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.DatasetType;
 import ai.core.server.domain.SchemaField;
 import ai.core.server.domain.SchemaFieldType;
@@ -377,7 +378,11 @@ public class SelfHarnessDispatcher {
         return switch (name) {
             case "get_session_history" -> {
                 var params = (Map<String, Object>) JSON.fromJSON(Map.class, args);
-                yield chatMessageService.history((String) params.get("session_id"));
+                var sessionId = (String) params.get("session_id");
+                if (ChatSession.isInternalDerived(chatMessageService.getSessionMeta(sessionId))) {
+                    yield List.of();
+                }
+                yield chatMessageService.history(sessionId);
             }
             case "list_traces" -> {
                 var params = (Map<String, Object>) JSON.fromJSON(Map.class, args);
@@ -389,7 +394,9 @@ public class SelfHarnessDispatcher {
                 if (params.get("limit") != null) filter.limit = ((Number) params.get("limit")).intValue();
                 if (params.get("offset") != null) filter.offset = ((Number) params.get("offset")).intValue();
                 visibility.applyTo(filter, null);
-                var traces = traceService.list(filter);
+                var traces = traceService.list(filter).stream()
+                        .filter(trace -> !traceAccessControl.isInternalDerivedSession(trace.sessionId))
+                        .toList();
                 var total = traceService.count(filter);
                 yield Map.of("traces", traces, "total", total);
             }
@@ -404,7 +411,9 @@ public class SelfHarnessDispatcher {
             }
             case "get_session_trace_summary" -> {
                 var params = (Map<String, Object>) JSON.fromJSON(Map.class, args);
-                yield traceService.sessionSummary((String) params.get("session_id"), visibility.scopedUserIdsOrNull());
+                var sessionId = (String) params.get("session_id");
+                if (traceAccessControl.isInternalDerivedSession(sessionId)) yield null;
+                yield traceService.sessionSummary(sessionId, visibility.scopedUserIdsOrNull());
             }
             default -> throw new IllegalArgumentException("Unknown session/trace operation: " + name);
         };

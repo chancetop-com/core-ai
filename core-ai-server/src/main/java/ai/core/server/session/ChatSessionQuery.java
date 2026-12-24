@@ -30,6 +30,7 @@ public class ChatSessionQuery {
     public ZonedDateTime to;
 
     public boolean includeDeleted;
+    public boolean includeInternalDerived;
     public boolean excludeComparisonVariantB;
 
     public String sortField = "last_message_at";

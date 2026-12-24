@@ -28,6 +28,8 @@ public class SessionState {
     /** Optional entry source for a new session (desktop, chat); absent means the legacy default. */
     public String source;
     public boolean fromAgent;
+    public boolean detachedNoTools;
+    public String internalAccessScope;
     /**
      * Marks agent snapshots that were created after caller-aware dependency validation.
      * Deliberately nullable so persisted legacy JSON remains distinguishable from trusted state.

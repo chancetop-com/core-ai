@@ -31,6 +31,7 @@ import ai.core.server.skill.telemetry.SkillTelemetryService;
 import ai.core.server.skillhub.SkillCatalogService;
 import ai.core.server.skillhub.SkillHubAccessPolicy;
 import ai.core.server.settings.SystemSettingsService;
+import ai.core.server.session.context.SessionContextService;
 import ai.core.server.systemprompt.SystemPromptService;
 import ai.core.server.tool.CallerContexts;
 import ai.core.server.tool.ToolRegistryService;
@@ -84,7 +85,6 @@ public class AgentSessionManager {
     @Inject DatasetRecordService datasetRecordService;
     @Inject FileService fileService;
     @Inject PublicUrlConfiguration publicUrlConfiguration;
-
     @Inject EventPublisher eventPublisher;
     @Inject SessionOwnershipRegistry ownershipRegistry;
     @Inject TurnStateRegistry turnStateRegistry;
@@ -102,6 +102,7 @@ public class AgentSessionManager {
     @Inject SessionReadService sessionReadService;
     @Inject SessionCompletionNotifier sessionCompletionNotifier;
     @Inject ai.core.server.media.BlobSessionMediaStore sessionMediaStore;
+    @Inject SessionContextService sessionContextService;
 
     private SessionSkillManager skillManager;
     private SessionSubAgentManager subAgentManager;
@@ -130,6 +131,7 @@ public class AgentSessionManager {
                     artifactSetup, toolRegistryService, systemPromptService, datasetService, datasetRecordService, fileService, publicUrlConfiguration, eventPublisher,
                     ownershipRegistry, systemSettingsService, userStore, memoryExperimentService, agentMemoryService, sessionSearchService, sessionAgentHelper.mediaProvider, sessionAgentHelper.decisionProvider, apiUserQuotaService, turnStateRegistry, asyncTaskManager(), sessionCompletionNotifier, sessionReadService, sessionAgentHelper.agentComparisonStore, sessionMediaStore));
             rebuildManager.setBackgroundTaskStore(backgroundTaskStore());
+            rebuildManager.setSessionContextService(sessionContextService);
         }
         return rebuildManager;
     }
@@ -139,7 +141,6 @@ public class AgentSessionManager {
     private ai.core.session.BackgroundTaskStore backgroundTaskStore() {
         return asyncToolTaskService == null ? null : asyncToolTaskService.backgroundTaskStore();
     }
-
     private SessionDatasetHelper datasetHelper() {
         if (datasetHelper == null) datasetHelper = new SessionDatasetHelper(datasetService, datasetRecordService);
         return datasetHelper;
@@ -171,7 +172,7 @@ public class AgentSessionManager {
         SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         var session = new InProcessAgentSession(sessionId, agent, true, new InMemoryToolPermissionStore());
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
-        SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher));
+        SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher, sessionContextService));
         claimForStartup(sessionId, userId);
         var registration = new SessionRegistry.SessionRegistration(sessionId, userId, null, source, null, apiKeyId, sessionDatasetConfig, sessionKnowledgeConfig.isEmpty() ? null : sessionKnowledgeConfig);
         var sandbox = SessionStartupSteps.registerAndRun(registration, sessionRegistry, () -> abortStartup(sessionId, userId),
@@ -212,7 +213,7 @@ public class AgentSessionManager {
         var session = new InProcessAgentSession(sessionId, buildResult.agent, true, new InMemoryToolPermissionStore());
         buildResult.sessionRef[0] = session;
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
-        SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher));
+        SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher, sessionContextService));
         exposeSession(session, sessionId);
         var executableConfig = executableDefinition.publishedConfig;
         var loadedSkillIds = executableConfig != null ? executableConfig.skillIds : executableDefinition.skillIds;
@@ -255,7 +256,6 @@ public class AgentSessionManager {
         SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         return new AgentBuildResult(agent, sessionRef);
     }
-
     private void claimForStartup(String sessionId, String userId) {
         try {
             touchActivity(sessionId);
@@ -272,7 +272,6 @@ public class AgentSessionManager {
         var previous = sessions.put(sessionId, session);
         if (previous == null) runtimeStats.onCreated(sessionId);
     }
-
     private void abortStartup(String sessionId, String userId) {
         if (userSessionBudget != null) userSessionBudget.release(userId);
         abortSessionCreation(sessionId);
@@ -311,22 +310,9 @@ public class AgentSessionManager {
         if (effectiveState == null) {
             throw new NotFoundException("session not found, sessionId=" + sessionId);
         }
-        var built = sessions.computeIfAbsent(sessionId, id -> {
-            logger.info("session not found locally, attempting to rebuild, sessionId={}", id);
-            var rebuilt = rebuildManager().rebuildSession(id, effectiveState, callerUserId);
-            if (rebuilt != null) {
-                // Take over the driver heartbeat so a long turn on a rebuilt session also stays fresh.
-                rebuilt.setOnIdle(() -> onSessionHeartbeat(id, rebuilt));
-                if (!sessionAgentHelper.claimOrConfirmOwnership(id)) {
-                    logger.warn("failed to claim rebuilt session ownership, sessionId={}", id);
-                    rebuilt.close();
-                    return null;
-                }
-                runtimeStats.onCreated(id);
-                logger.info("session rebuilt successfully, sessionId={}", id);
-            }
-            return rebuilt;
-        });
+        var built = sessions.computeIfAbsent(sessionId, id -> SessionRebuildClaimer.rebuildAndClaim(id, effectiveState,
+                callerUserId, new SessionRebuildClaimer.Deps(userSessionBudget, rebuildManager(), sessionAgentHelper,
+                        runtimeStats, this::onSessionHeartbeat)));
         if (built == null) {
             throw new NotFoundException("session not found, sessionId=" + sessionId);
         }
@@ -347,15 +333,12 @@ public class AgentSessionManager {
             throw new ForbiddenException("session is unavailable");
         }
     }
-    /** Agent a session was created from — used to continue a conversation without the caller passing the agent id. */
     public String sessionAgentId(String sessionId) {
         return sessionRegistry.requireAgentId(sessionId);
     }
-    /** Sessions held in memory on this pod — each one owns its turn driver and sandbox. */
     public int activeSessionCount() {
         return sessions.size();
     }
-
     public void touchSession(String sessionId) {
         if (ownershipRegistry != null) ownershipRegistry.claimOrRenew(sessionId);
     }
@@ -418,6 +401,7 @@ public class AgentSessionManager {
     }
     public List<ToolRef> loadToolRefs(String sessionId, List<ToolRef> toolRefs, String callerUserId) {
         requireSessionCaller(sessionId, callerUserId);
+        sessionRegistry.requireMutableTools(sessionId);
         var session = getSession(sessionId);
         var tools = toolRegistryService.resolveToolRefs(toolRefs, sessionId, callerUserId);
         if (tools.isEmpty()) throw new NotFoundException("no tools found for refs: " + toolRefs);
@@ -427,14 +411,17 @@ public class AgentSessionManager {
     }
     public List<String> unloadSkills(String sessionId, List<String> skillIds, String callerUserId) {
         requireSessionCaller(sessionId, callerUserId);
+        sessionRegistry.requireMutableTools(sessionId);
         return skillManager().unloadSkills(sessionId, skillIds, callerUserId);
     }
     public List<String> loadSkills(String sessionId, List<String> skillIds, String callerUserId) {
         requireSessionCaller(sessionId, callerUserId);
+        sessionRegistry.requireMutableTools(sessionId);
         return skillManager().loadSkills(getSession(sessionId), skillIds, callerUserId);
     }
     public List<String> loadSubAgents(String sessionId, List<AgentDefinition> definitions, String callerUserId) {
         requireSessionCaller(sessionId, callerUserId);
+        sessionRegistry.requireMutableTools(sessionId);
         return subAgentManager().loadSubAgents(getSession(sessionId), definitions, callerUserId);
     }
     void requireSessionCaller(String sessionId, String callerUserId) {
