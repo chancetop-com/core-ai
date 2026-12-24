@@ -13,7 +13,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
-import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Stream;
 
 /**
@@ -30,7 +30,7 @@ final class SessionSpillStore {
 
     static String store(String fileNamePrefix, String content, String sessionId, Sandbox sandbox) {
         String fileName = sanitizeFileName(fileNamePrefix) + "_" + Instant.now().toEpochMilli() + "_"
-            + UUID.randomUUID().toString().substring(0, 8) + ".txt";
+            + randomSuffix() + ".txt";
         if (sandbox != null) {
             return uploadToSandbox(sandbox, content, fileName, sessionId);
         }
@@ -141,6 +141,10 @@ final class SessionSpillStore {
         } catch (IOException e) {
             LOGGER.debug("Failed to delete {}", path, e);
         }
+    }
+
+    private static String randomSuffix() {
+        return String.format("%08x", ThreadLocalRandom.current().nextInt());
     }
 
     private static String sanitizeFileName(String name) {

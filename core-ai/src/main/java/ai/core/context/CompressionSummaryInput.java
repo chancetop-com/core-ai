@@ -37,7 +37,7 @@ final class CompressionSummaryInput {
     static String prompt(Prepared prepared, int wordLimit) {
         String previousSummary = prepared.previousSummary().isBlank() ? "(none)" : prepared.previousSummary();
         String conversation = prepared.conversation().isBlank() ? "(no new messages)" : prepared.conversation();
-        return String.format(Prompts.COMPRESSION_PROMPT, wordLimit, previousSummary, conversation);
+        return Prompts.COMPRESSION_PROMPT.formatted(wordLimit, previousSummary, conversation);
     }
 
     static List<Message> fit(List<Message> messages, int maxContextTokens, int maxSummaryTokens, int reservedTokens) {
