@@ -5422,6 +5422,21 @@ function attachPluginMessageActions(wrapper: HTMLElement): void {
   }
 }
 
+/** The turn summary shares the message's action row (left of Copy) instead of taking a line of its own. */
+function turnSummaryElement(text: string): HTMLElement {
+  return el('div', 'turn-summary', text);
+}
+
+function appendTurnSummary(wrapper: HTMLElement, text: string): void {
+  let actions = wrapper.querySelector('.msg-actions') as HTMLElement | null;
+  if (!actions) {
+    actions = el('div', 'msg-actions');
+    wrapper.append(actions);
+    attachPluginMessageActions(wrapper);
+  }
+  actions.prepend(turnSummaryElement(text));
+}
+
 function turnTailActions(): HTMLElement | null {
   const tail = el('div', 'turn-tail');
   for (const action of slotActions(state.plugins, 'conversation.turn.tail')) {
@@ -5561,8 +5576,10 @@ function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   const customs = turn.items.filter((item): item is CustomItem => item.kind === 'custom');
   const hasAssistant = text.length || reasoning.length || toolItems.length || taskItems.length
     || compressions.length || turn.memoryRuns.length;
+  let assistantWrapper: HTMLElement | null = null;
   if (hasAssistant) {
     const wrapper = addMessageBubble(view, 'assistant', text.join('\n\n'), [], turn.startedAt);
+    assistantWrapper = wrapper;
     const bubble = wrapper.querySelector('.bubble') as HTMLElement | null;
     if (bubble) {
       addAssistantChips(bubble, {
@@ -5584,7 +5601,10 @@ function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   for (const custom of customs) renderTranscriptCustom(view, custom);
   for (const notice of notices) renderTranscriptNotice(view, notice);
   const summary = summaryText(turn.summary);
-  if (summary.length) view.transcript.append(el('div', 'turn-summary', summary.join(' · ')));
+  if (summary.length) {
+    if (assistantWrapper) appendTurnSummary(assistantWrapper, summary.join(' · '));
+    else view.transcript.append(turnSummaryElement(summary.join(' · ')));
+  }
   const turnTail = view.backend === 'local' ? turnTailActions() : null;
   if (turnTail) view.transcript.append(turnTail);
   if (turn.partial !== 'none') {
@@ -6979,8 +6999,8 @@ function applySessionEvent(view: SessionView, event: any): void {
       if (event.cost_usd) bits.push(formatCostUsd(Number(event.cost_usd)));
       if (bits.length) parts.push(`✦ ${bits.join(' | ')}`);
       if (parts.length) {
-        const summary = el('div', 'turn-summary', parts.join(' · '));
-        (keptWrapper ?? view.transcript).append(summary);
+        if (keptWrapper) appendTurnSummary(keptWrapper, parts.join(' · '));
+        else view.transcript.append(turnSummaryElement(parts.join(' · ')));
         scrollTranscript(view);
       }
       if (view.backend === 'local') {

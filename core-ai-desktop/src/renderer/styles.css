@@ -39,6 +39,7 @@
   --composer-column-width: 760px;
   --panel-column-width: 820px;
   --panel-gutter: 22px;
+  --chat-header-height: 40px;
   --chat-bg-image: none;
   --chat-bg-opacity: 0.6;
   --chat-msg-opacity: 0.8;
@@ -693,7 +694,7 @@ select:hover, .btn:hover { border-color: var(--accent); }
   padding: 9px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
-  height: 40px;
+  height: var(--chat-header-height);
 }
 
 .chat-header .chat-title { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -736,7 +737,23 @@ select:hover, .btn:hover { border-color: var(--accent); }
 .header-badge-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .chat { display: flex; flex-direction: row; min-width: 0; min-height: 0; flex: 1; }
-.chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+.chat-main { position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+/* The background image covers the chat pane below the header down to the bottom edge, so the
+   composer floats over it and expanding the composer never changes the frame. contain keeps the
+   whole picture visible instead of cropping it to fill the pane. Remote home has no header. */
+.chat-main::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--chat-bg-image);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  opacity: var(--chat-bg-opacity);
+}
+.chat-main:has(> .chat-header)::before { top: var(--chat-header-height); }
 
 /* While a background image is set (html.chat-bg-on), message bubbles turn translucent at
    --chat-msg-opacity so the picture shows through them, while their text stays fully opaque.
@@ -749,13 +766,17 @@ html.chat-bg-on .transcript .msg.user .bubble {
   background: color-mix(in srgb, var(--bubble-user-bg) calc(var(--chat-msg-opacity) * 100%), transparent);
 }
 html.chat-bg-on .transcript .msg .role {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  width: fit-content;
   padding: 1px 9px 2px;
   border-radius: 999px;
   background: var(--chat-meta-bg);
   color: var(--muted);
 }
+/* The user bubble is inline-block, so an inline-level role pill would share its line; the block
+   flex pill with auto left margin stays above the bubble and hugs the right edge. */
+html.chat-bg-on .transcript .msg.user .role { margin-left: auto; }
 html.chat-bg-on .transcript .msg .role .msg-time { opacity: 1; }
 html.chat-bg-on .transcript .turn-status.done,
 html.chat-bg-on .transcript .turn-status.cancelled { color: var(--muted); }
@@ -817,22 +838,7 @@ html.chat-bg-on .remote-empty {
 
 /* One session window at a time; working sessions keep their DOM (and scroll position) off-screen. */
 .session-stack { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-/* The background image belongs to the conversation frame (between the header/banner above and the
-   composer below) — one session window's own box in both local and remote chats. contain keeps
-   the whole picture visible inside that frame instead of cropping it to fill the pane. */
-.session-view { position: relative; isolation: isolate; display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.session-view::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image: var(--chat-bg-image);
-  background-position: center;
-  background-size: contain;
-  background-repeat: no-repeat;
-  opacity: var(--chat-bg-opacity);
-}
+.session-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
 /* ---------- right dock (embedded browser / artifacts) ---------- */
 
@@ -943,9 +949,11 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
    hugs — so the two speakers never share an edge while the reply still reads at full width. */
 .msg.assistant { margin-right: auto; max-width: min(calc(100% - 40px), var(--chat-assistant-max-width)); }
 
-/* Copy action under each message; the label stays quiet until hovered, then confirms with a check. */
-.msg-actions { display: flex; align-items: center; gap: 8px; margin: 2px 0 0 2px; }
+/* Copy action under each message; the label stays quiet until hovered, then confirms with a check.
+   The turn summary shares this row (left of the actions) instead of taking a line of its own. */
+.msg-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 2px 0 0 2px; }
 .msg.user .msg-actions { justify-content: flex-end; margin: 2px 2px 0 0; }
+.msg-actions .turn-summary { margin: 0; }
 /* Long user input previews five lines; `clamped` also gives the overflow measurement its cut-off. */
 .msg-text { line-height: 1.55; }
 .msg-text.clamped { max-height: calc(5 * 1.55em); overflow: hidden; }

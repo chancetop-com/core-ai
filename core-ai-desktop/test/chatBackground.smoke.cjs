@@ -36,8 +36,7 @@ const html = `<!doctype html>
             <div class="msg assistant" id="assistant-msg">
               <div class="role" id="assistant-role">ASSISTANT<span class="msg-time">14:01</span><span class="turn-status busy" id="assistant-status">Running · 13s</span></div>
               <div class="bubble md" id="assistant-bubble"><div class="md-body" id="assistant-text"><p>A reply over the background.</p></div></div>
-              <div class="msg-actions"><button class="msg-action" id="assistant-action" type="button">Copy</button></div>
-              <div class="turn-summary" id="turn-summary">✦ 13s | Waiting · 4s | 120,344 tokens</div>
+              <div class="msg-actions" id="assistant-actions"><div class="turn-summary" id="turn-summary">✦ 13s | Waiting · 4s | 120,344 tokens</div><button class="msg-action" id="assistant-action" type="button">Copy</button></div>
             </div>
             <div class="default-hint" id="default-hint"><div class="big">new session</div><div>Created with your first message.</div><div class="mono">C:\\workspace</div></div>
             <div class="task-note scheduled-note" id="task-note"><button class="task-note-head" type="button"><span class="task-note-chevron">▸</span><span class="task-note-title">Scheduled task</span><span class="task-note-label">daily-digest</span></button></div>
@@ -119,29 +118,29 @@ function assertRgba(value, expected, alpha, label) {
 const measure = `(() => {
   const chatMain = document.getElementById('chat-main');
   const sessionView = document.getElementById('session-view');
-  const plate = getComputedStyle(sessionView, '::before');
-  const rect = sessionView.getBoundingClientRect();
+  const plate = getComputedStyle(chatMain, '::before');
   const mainRect = chatMain.getBoundingClientRect();
+  const viewRect = sessionView.getBoundingClientRect();
   const headerRect = document.getElementById('header').getBoundingClientRect();
   const composerRect = document.getElementById('composer').getBoundingClientRect();
   const style = (id) => getComputedStyle(document.getElementById(id));
   const box = (id) => {
     const r = document.getElementById(id).getBoundingClientRect();
-    return { left: r.left, top: r.top, width: r.width, height: r.height };
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
   };
   const rootStyle = getComputedStyle(document.documentElement);
   return {
-    sheet: [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.selectorText === '.session-view::before'); } catch { return false; } }),
+    sheet: [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.selectorText === '.chat-main::before'); } catch { return false; } }),
     htmlClass: document.documentElement.className,
     rootVars: {
       bgImage: rootStyle.getPropertyValue('--chat-bg-image').trim(),
       bgOpacity: rootStyle.getPropertyValue('--chat-bg-opacity').trim(),
       msgOpacity: rootStyle.getPropertyValue('--chat-msg-opacity').trim(),
     },
-    chatMain: { left: mainRect.left, top: mainRect.top, width: mainRect.width, height: mainRect.height, position: getComputedStyle(chatMain).position, bg: getComputedStyle(chatMain).backgroundColor },
-    header: { top: headerRect.top, bottom: headerRect.bottom },
-    composer: { top: composerRect.top, bottom: composerRect.bottom },
-    sessionView: { left: rect.left, top: rect.top, width: rect.width, height: rect.height, position: getComputedStyle(sessionView).position, isolation: getComputedStyle(sessionView).isolation, bg: getComputedStyle(sessionView).backgroundColor },
+    chatMain: { left: mainRect.left, top: mainRect.top, width: mainRect.width, height: mainRect.height, position: getComputedStyle(chatMain).position, isolation: getComputedStyle(chatMain).isolation, bg: getComputedStyle(chatMain).backgroundColor },
+    header: { top: headerRect.top, bottom: headerRect.bottom, height: headerRect.height },
+    composer: { top: composerRect.top, bottom: composerRect.bottom, height: composerRect.height },
+    sessionView: { left: viewRect.left, top: viewRect.top, bottom: viewRect.bottom, width: viewRect.width, height: viewRect.height, position: getComputedStyle(sessionView).position, bg: getComputedStyle(sessionView).backgroundColor, beforeContent: getComputedStyle(sessionView, '::before').content },
     plate: {
       content: plate.content,
       position: plate.position,
@@ -164,12 +163,24 @@ const measure = `(() => {
     userBg: style('user-bubble').backgroundColor,
     assistantText: style('assistant-text').color,
     userText: style('user-text').color,
-    userRole: { display: style('user-role').display, background: style('user-role').backgroundColor, color: style('user-role').color, box: box('user-role') },
-    assistantRole: { display: style('assistant-role').display, background: style('assistant-role').backgroundColor, color: style('assistant-role').color, statusColor: style('assistant-status').color },
+    userRole: { display: style('user-role').display, background: style('user-role').backgroundColor, color: style('user-role').color, box: box('user-role'), marginLeft: style('user-role').marginLeft },
+    assistantRole: { display: style('assistant-role').display, background: style('assistant-role').backgroundColor, color: style('assistant-role').color, statusColor: style('assistant-status').color, box: box('assistant-role') },
+    userBubble: box('user-bubble'),
+    assistantBubble: box('assistant-bubble'),
     actionBg: style('user-action').backgroundColor,
     actionColor: style('user-action').color,
     summaryBg: style('turn-summary').backgroundColor,
     summaryColor: style('turn-summary').color,
+    summary: {
+      box: box('turn-summary'),
+      parentClass: document.getElementById('turn-summary').parentElement.className,
+      parentId: document.getElementById('turn-summary').parentElement.id,
+      margin: style('turn-summary').margin,
+      fontSize: style('turn-summary').fontSize,
+      standalone: document.getElementById('turn-summary').parentElement.id !== 'assistant-actions',
+    },
+    assistantAction: { box: box('assistant-action'), bg: style('assistant-action').backgroundColor, color: style('assistant-action').color },
+    transcriptChildren: [...document.getElementById('transcript').children].map((el) => el.className),
     hintBg: style('default-hint').backgroundColor,
     taskBg: style('task-note').backgroundColor,
     systemBg: style('system-note').backgroundColor,
@@ -228,25 +239,26 @@ async function main() {
 
   const initial = await js(measure);
   assert.equal(initial.sheet, true, 'stylesheet rules are readable');
-  assert.equal(initial.sessionView.position, 'relative', 'the conversation frame anchors the background plate');
-  assert.equal(initial.sessionView.isolation, 'isolate', 'the conversation frame forms its own stacking context');
-  assert.equal(initial.sessionView.bg, 'rgba(0, 0, 0, 0)', 'the conversation frame itself stays transparent');
-  assert.ok(initial.sessionView.top >= initial.header.bottom - 1, `conversation frame starts below the header (${initial.sessionView.top} vs ${initial.header.bottom})`);
-  assert.ok(initial.sessionView.top - initial.header.bottom <= 1, 'conversation frame meets the header edge — the plate never sits behind it');
-  assert.ok(initial.sessionView.top > initial.chatMain.top, 'conversation frame excludes the header band of chat-main');
-  assert.ok(Math.abs((initial.sessionView.top + initial.sessionView.height) - initial.composer.top) <= 1, `conversation frame ends where the composer begins (${initial.sessionView.top + initial.sessionView.height} vs ${initial.composer.top})`);
-  assert.ok(initial.composer.top > initial.chatMain.top, 'composer sits below the plate frame');
-  assert.ok(initial.composer.bottom <= initial.chatMain.top + initial.chatMain.height + 1, 'composer belongs to chat-main below the conversation frame');
-  assert.ok(initial.sessionView.height < initial.chatMain.height, `plate is smaller than the whole chat pane (${initial.sessionView.height} vs ${initial.chatMain.height})`);
+  assert.equal(initial.chatMain.position, 'relative', 'chat-main anchors the background plate');
+  assert.equal(initial.chatMain.isolation, 'isolate', 'chat-main forms its own stacking context');
+  assert.equal(initial.chatMain.bg, 'rgba(0, 0, 0, 0)', 'chat-main itself stays transparent');
+  assert.equal(initial.sessionView.beforeContent, 'none', 'the conversation frame no longer carries a plate of its own');
+  assert.equal(initial.sessionView.position, 'static', 'session-view is a plain flex column again');
+  assert.equal(initial.sessionView.bg, 'rgba(0, 0, 0, 0)', 'the conversation frame stays transparent');
+  assert.ok(near(initial.sessionView.top, initial.header.bottom), `transcript starts right under the header (${initial.sessionView.top} vs ${initial.header.bottom})`);
+  assert.ok(near(initial.sessionView.bottom, initial.composer.top), `transcript ends where the composer begins (${initial.sessionView.bottom} vs ${initial.composer.top})`);
   assert.equal(initial.plate.content, '""');
   assert.equal(initial.plate.position, 'absolute');
-  assert.equal(initial.plate.top, '0px');
+  assert.equal(initial.plate.top, '40px', 'plate starts below the 40px header');
   assert.equal(initial.plate.left, '0px');
-  assert.ok(Math.abs(parseFloat(initial.plate.width) - initial.sessionView.width) <= 1, `plate spans the conversation frame width (${initial.plate.width} vs ${initial.sessionView.width})`);
-  assert.ok(Math.abs(parseFloat(initial.plate.height) - initial.sessionView.height) <= 1, `plate spans the conversation frame height (${initial.plate.height} vs ${initial.sessionView.height})`);
+  assert.ok(near(parseFloat(initial.plate.width), initial.chatMain.width), `plate spans the chat pane width (${initial.plate.width} vs ${initial.chatMain.width})`);
+  assert.ok(near(parseFloat(initial.plate.height), initial.chatMain.height - 40), `plate spans from the header bottom to the bottom edge (${initial.plate.height} vs ${initial.chatMain.height - 40})`);
+  assert.ok(near(parseFloat(initial.plate.top) + parseFloat(initial.plate.height), initial.chatMain.top + initial.chatMain.height), 'plate bottom is flush with the chat pane bottom');
+  assert.ok(initial.composer.top > initial.chatMain.top + 40 && initial.composer.bottom <= initial.chatMain.top + initial.chatMain.height + 1, 'the composer sits inside the plate region');
+  assert.ok(near(parseFloat(initial.plate.top) + parseFloat(initial.plate.height), initial.composer.bottom), 'the plate reaches down past the composer to the pane bottom');
   assert.equal(initial.plate.zIndex, '-1', 'plate paints behind chat content');
   assert.equal(initial.plate.pointerEvents, 'none', 'plate never steals clicks');
-  assert.equal(initial.plate.backgroundSize, 'contain', 'contain shows the whole image inside the conversation frame');
+  assert.equal(initial.plate.backgroundSize, 'contain', 'contain shows the whole image inside the pane below the header');
   assert.equal(initial.plate.backgroundPosition, '50% 50%');
   assert.equal(initial.plate.backgroundRepeat, 'no-repeat');
   assert.equal(initial.plate.backgroundImage, 'none', 'no image configured by default');
@@ -262,6 +274,13 @@ async function main() {
   assert.equal(initial.userRole.display, 'block', 'role line keeps its plain block look without an image');
   assert.equal(initial.userRole.background, 'rgba(0, 0, 0, 0)', 'no plaque on the role line without an image');
   assert.equal(initial.userRole.color, 'rgb(91, 102, 117)', 'role line keeps its faint tone without an image');
+  assert.equal(initial.summary.parentClass, 'msg-actions', 'turn summary lives in the message action row');
+  assert.equal(initial.summary.parentId, 'assistant-actions', 'turn summary shares the Copy row');
+  assert.equal(initial.summary.margin, '0px', 'in-row summary drops its standalone top margin');
+  assert.ok(near(initial.summary.box.top + initial.summary.box.height / 2, initial.assistantAction.box.top + initial.assistantAction.box.height / 2, 2), 'turn summary and Copy sit on one line');
+  assert.ok(initial.summary.box.left < initial.assistantAction.box.left, 'turn summary sits to the left of Copy');
+  assert.ok(initial.summary.box.right <= initial.assistantAction.box.left + 0.5, 'turn summary and Copy do not overlap');
+  assert.ok(!initial.transcriptChildren.some((cls) => cls.includes('turn-summary')), 'no separate turn-summary line in the transcript');
   assert.equal(initial.actionBg, 'rgba(0, 0, 0, 0)', 'copy action has no plaque without an image');
   assert.equal(initial.summaryBg, 'rgba(0, 0, 0, 0)', 'turn summary has no plaque without an image');
   assert.equal(initial.hintBg, 'rgba(0, 0, 0, 0)', 'default hint has no plaque without an image');
@@ -307,7 +326,7 @@ async function main() {
   await sleep(50);
   const configured = await js(measure);
   assert.equal(configured.htmlClass, 'chat-bg-on');
-  assert.equal(configured.plate.backgroundImage, image, 'session-view::before uses the configured image');
+  assert.equal(configured.plate.backgroundImage, image, 'chat-main::before uses the configured image');
   assert.equal(configured.plate.opacity, '0.6', 'image opacity variable drives the image plate only');
   assert.equal(configured.headerBg, initial.headerBg, 'header surface does not change with the image');
   assert.equal(configured.cardBg, initial.cardBg, 'composer card surface does not change with the image');
@@ -319,12 +338,21 @@ async function main() {
   assertRgba(configured.settings.previewBubble.background, [21, 26, 34], 0.8, 'settings preview bubble follows message opacity');
   assert.equal(configured.assistantText, 'rgb(219, 226, 234)', 'assistant text stays fully opaque');
   assert.equal(configured.userText, 'rgb(23, 26, 31)', 'user text stays fully opaque');
-  assert.equal(configured.userRole.display, 'inline-flex', 'role line becomes a pill over the image');
+  assert.equal(configured.userRole.display, 'flex', 'role line becomes a block-level pill over the image');
+  assert.ok(parseFloat(configured.userRole.marginLeft) > 0, `user role pill is pushed to the right edge (margin-left ${configured.userRole.marginLeft})`);
   assertRgba(configured.userRole.background, [21, 26, 34], 0.78, 'role line plaque uses the surface tone');
   assert.equal(configured.userRole.color, 'rgb(138, 148, 163)', 'role line brightens to the muted tone over the image');
-  assert.equal(configured.assistantRole.display, 'inline-flex', 'assistant role line becomes a pill too');
+  assert.ok(configured.userRole.box.bottom <= configured.userBubble.top + 0.5, `user role pill stays on its own line above the bubble (${configured.userRole.box.bottom} vs ${configured.userBubble.top})`);
+  assert.ok(near(configured.userRole.box.right, configured.userBubble.right), `user role pill aligns with the bubble right edge (${configured.userRole.box.right} vs ${configured.userBubble.right})`);
+  assert.ok(configured.userRole.box.width < 160, `user role pill hugs its content instead of spanning the row (${configured.userRole.box.width}px)`);
+  assert.equal(configured.assistantRole.display, 'flex', 'assistant role line becomes a block-level pill too');
   assertRgba(configured.assistantRole.background, [21, 26, 34], 0.78, 'assistant role plaque');
   assert.equal(configured.assistantRole.statusColor, 'rgb(138, 148, 163)', 'running status stays readable over the image');
+  assert.ok(configured.assistantRole.box.bottom <= configured.assistantBubble.top + 0.5, `assistant role pill stays on its own line above the bubble (${configured.assistantRole.box.bottom} vs ${configured.assistantBubble.top})`);
+  assert.ok(near(configured.assistantRole.box.left, configured.assistantBubble.left), 'assistant role pill starts at the bubble left edge');
+  assert.ok(configured.assistantRole.box.right < configured.assistantBubble.right, 'assistant role pill is only as wide as its content');
+  assert.equal(configured.summary.parentClass, 'msg-actions', 'summary stays in the action row with the image on');
+  assert.ok(near(configured.summary.box.top + configured.summary.box.height / 2, configured.assistantAction.box.top + configured.assistantAction.box.height / 2, 2), 'plaque summary and plaque Copy stay on one line');
   assertRgba(configured.actionBg, [21, 26, 34], 0.78, 'copy action gets a plaque');
   assert.equal(configured.actionColor, 'rgb(138, 148, 163)', 'copy action stays muted on its plaque');
   assertRgba(configured.summaryBg, [21, 26, 34], 0.78, 'turn summary gets a plaque');
@@ -357,6 +385,21 @@ async function main() {
   assert.deepEqual(parseColor(removed.assistantBg), { r: 21, g: 26, b: 34, a: 1 }, 'removing the image restores the solid assistant bubble');
   assert.deepEqual(parseColor(removed.userBg), { r: 228, g: 231, b: 235, a: 1 }, 'removing the image restores the solid user bubble');
   assert.equal(removed.userRole.display, 'block', 'removing the image restores the plain role line');
+
+  // Expanding the composer must not move or shrink the background plate: the plate lives on
+  // chat-main and reaches the pane bottom, so the taller composer simply floats over it.
+  await js(`(() => { document.getElementById('composer').style.height = '240px'; document.getElementById('composer').style.flex = 'none'; })()`);
+  await sleep(60);
+  const expanded = await js(measure);
+  assert.ok(expanded.composer.top < initial.composer.top - 50, `composer expanded upward (${initial.composer.top} -> ${expanded.composer.top})`);
+  assert.ok(expanded.composer.bottom <= initial.chatMain.top + initial.chatMain.height + 1, 'expanded composer still ends at the pane bottom');
+  assert.equal(expanded.plate.top, initial.plate.top, 'expanding the composer does not move the plate top');
+  assert.equal(expanded.plate.height, initial.plate.height, 'expanding the composer does not change the plate height');
+  assert.equal(expanded.plate.width, initial.plate.width, 'expanding the composer does not change the plate width');
+  assert.ok(near(parseFloat(expanded.plate.top) + parseFloat(expanded.plate.height), expanded.composer.bottom), 'the plate still covers the expanded composer down to the bottom');
+  assert.ok(expanded.composer.top > parseFloat(expanded.plate.top), 'expanded composer stays inside the plate region');
+  assert.ok(expanded.composer.top < expanded.sessionView.bottom + 1, 'transcript shrank while the composer grew');
+  assert.equal(expanded.plate.backgroundSize, 'contain', 'plate keeps contain while the composer expands');
 
   win.destroy();
   console.log('chat background smoke passed');
