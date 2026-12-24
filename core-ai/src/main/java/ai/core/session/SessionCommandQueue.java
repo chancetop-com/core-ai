@@ -14,7 +14,6 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
-import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -46,11 +45,6 @@ public class SessionCommandQueue {
      */
     void setTaskNotificationFilter(BiPredicate<String, Long> filter) {
         this.taskNotificationFilter = filter;
-    }
-
-    /** Compatibility for hosts that only know task ids; a generation-less notification is matched by id. */
-    void setConsumedTaskFilter(Predicate<String> filter) {
-        this.taskNotificationFilter = (taskId, generation) -> filter.test(taskId);
     }
 
     void setNotificationDroppedListener(BiConsumer<String, Long> listener) {

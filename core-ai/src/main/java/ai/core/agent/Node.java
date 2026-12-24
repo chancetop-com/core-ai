@@ -1,11 +1,9 @@
 package ai.core.agent;
 
-import ai.core.agent.formatter.Formatter;
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.agent.listener.MessageUpdatedEventListener;
 import ai.core.llm.LLMModelContextRegistry;
 import ai.core.llm.streaming.StreamingCallback;
-import ai.core.document.Tokenizer;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Usage;
@@ -50,7 +48,6 @@ public abstract class Node<T extends Node<T>> {
     private Integer round;
     private Integer maxRound;
     private Node<?> parent;
-    private Node<?> next;
     private Boolean streaming;
     private StreamingCallback streamingCallback;
     private Tracer tracer;
@@ -178,10 +175,6 @@ public abstract class Node<T extends Node<T>> {
         return this.longQueryHandler;
     }
 
-    public Node<?> getNext() {
-        return next;
-    }
-
     public void setRawOutput(String output) {
         this.rawOutput = output;
     }
@@ -209,10 +202,6 @@ public abstract class Node<T extends Node<T>> {
         this.setRawOutput(null);
         this.setRound(0);
         this.nodeStatus = NodeStatus.INITED;
-    }
-
-    public void setNext(Node<?> node) {
-        this.next = node;
     }
 
     public boolean hasPersistenceProvider() {
@@ -302,8 +291,6 @@ public abstract class Node<T extends Node<T>> {
 
     abstract String execute(String query, Map<String, Object> variables);
 
-    abstract void setChildrenParentNode();
-
     void setName(String name) {
         if (name == null || !compiledPattern.matcher(name).matches()) {
             throw new IllegalArgumentException("Invalid name: " + name + ", it must match the pattern: " + NAME_REGEX_PATTERN);
@@ -366,8 +353,6 @@ public abstract class Node<T extends Node<T>> {
         this.longQueryHandler = longQueryHandler;
     }
 
-    void setFormatter(Formatter formatter) {
-    }
     void setPersistence(Persistence<T> persistence) {
         this.persistence = persistence;
     }
@@ -446,24 +431,8 @@ public abstract class Node<T extends Node<T>> {
         this.parent = parent;
     }
 
-    void addTermination(Termination termination) {
-        if (termination == null) return;
-        this.terminations.add(termination);
-    }
-
     void setId(String id) {
         this.id = id;
-    }
-
-    boolean currentTokenUsageOutOfMax(String query, Integer max) {
-        return Tokenizer.tokenCount(query) + getCurrentTokenUsage().getTotalTokens() > max * 0.8;
-    }
-
-    String handleToShortQuery(String currentQuery, String question) {
-        if (longQueryHandler == null) return "The result text is too long for LLM, please re-planning to ensure the task can proceed.";
-        var rst = longQueryHandler.handler(question, currentQuery);
-        addTokenCost(rst.usage());
-        return rst.shorterQuery();
     }
 
     void addTerminations(List<Termination> terminations) {

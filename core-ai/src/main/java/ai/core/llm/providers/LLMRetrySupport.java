@@ -5,7 +5,6 @@ import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.streaming.StreamingCallback;
 import core.framework.http.HTTPClientException;
 import core.framework.util.Strings;
-import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -179,13 +178,13 @@ final class LLMRetrySupport {
 
         @Override
         public void onChunk(String chunk) {
-            if (StringUtils.isNotEmpty(chunk)) outputEmitted = true;
+            if (chunk != null && !chunk.isEmpty()) outputEmitted = true;
             delegate.onChunk(chunk);
         }
 
         @Override
         public void onReasoningChunk(String chunk) {
-            if (StringUtils.isNotEmpty(chunk)) outputEmitted = true;
+            if (chunk != null && !chunk.isEmpty()) outputEmitted = true;
             delegate.onReasoningChunk(chunk);
         }
 
@@ -209,13 +208,13 @@ final class LLMRetrySupport {
 
         @Override
         public void onRawData(String sseData) {
-            if (rawDataVisible && StringUtils.isNotEmpty(sseData)) outputEmitted = true;
+            if (rawDataVisible && sseData != null && !sseData.isEmpty()) outputEmitted = true;
             delegate.onRawData(sseData);
         }
 
         @Override
         public void onOutput(String source, String callId, String chunk) {
-            if (StringUtils.isNotEmpty(chunk)) outputEmitted = true;
+            if (chunk != null && !chunk.isEmpty()) outputEmitted = true;
             delegate.onOutput(source, callId, chunk);
         }
 

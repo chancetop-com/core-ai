@@ -98,8 +98,7 @@ project(":core-ai") {
         implementation("io.undertow:undertow-core:${Versions.UNDERTOW_CORE_VERSION}")
         // previously resolved transitively via milvus-sdk-java; declared explicitly now that vector stores are split out
         implementation("com.squareup.okhttp3:okhttp:${Versions.OKHTTP_VERSION}")
-        implementation("org.apache.commons:commons-lang3:3.12.0")
-        implementation("org.jetbrains:annotations:13.0")
+        compileOnly("org.jetbrains:annotations:13.0")
         // OpenTelemetry for tracing
         implementation("io.opentelemetry:opentelemetry-api:${Versions.OPENTELEMETRY_VERSION}")
         implementation("io.opentelemetry:opentelemetry-sdk:${Versions.OPENTELEMETRY_VERSION}")
@@ -227,7 +226,6 @@ project(":core-ai-server") {
         compileOnly("com.squareup.okhttp3:okhttp:${Versions.OKHTTP_VERSION}")
         compileOnly("com.knuddels:jtokkit:${Versions.JTOKKIT_VERSION}")
         testCompileOnly("com.google.auth:google-auth-library-oauth2-http:${Versions.GOOGLE_AUTH_VERSION}")
-        testImplementation("org.apache.commons:commons-lang3:3.12.0")
         // Redis client for distributed messaging
         implementation("redis.clients:jedis:${Versions.JEDIS_VERSION}")
         // Kafka client for Admin hot-toggleable async invocation transport

@@ -28,11 +28,6 @@ public class UserInputAgent extends Node<UserInputAgent> {
         return query;
     }
 
-    @Override
-    void setChildrenParentNode() {
-
-    }
-
     public static class Builder extends NodeBuilder<Builder, UserInputAgent> {
         @Override
         protected Builder self() {

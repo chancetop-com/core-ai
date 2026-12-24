@@ -30,11 +30,6 @@ public class VisionAgent extends Node<VisionAgent> {
         return output;
     }
 
-    @Override
-    void setChildrenParentNode() {
-
-    }
-
     public static class Builder extends NodeBuilder<Builder, VisionAgent> {
         String prompt;
         LLMProvider llmProvider;

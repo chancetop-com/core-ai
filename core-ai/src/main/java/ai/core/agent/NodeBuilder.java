@@ -1,6 +1,5 @@
 package ai.core.agent;
 
-import ai.core.agent.formatter.Formatter;
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.agent.listener.MessageUpdatedEventListener;
 import ai.core.llm.streaming.StreamingCallback;
@@ -23,7 +22,6 @@ import java.util.UUID;
 public abstract class NodeBuilder<B extends NodeBuilder<B, T>, T extends Node<T>> {
     String name;
     String description;
-    Formatter formatter;
     List<Termination> terminations;
     NodeType nodeType;
     MessageUpdatedEventListener<T> messageUpdatedEventListener;
@@ -54,11 +52,6 @@ public abstract class NodeBuilder<B extends NodeBuilder<B, T>, T extends Node<T>
 
     public B nodeType(NodeType nodeType) {
         this.nodeType = nodeType;
-        return self();
-    }
-
-    public B formatter(Formatter formatter) {
-        this.formatter = formatter;
         return self();
     }
 
@@ -128,16 +121,12 @@ public abstract class NodeBuilder<B extends NodeBuilder<B, T>, T extends Node<T>
 
         // Auto-inject tracer from global registry if not explicitly set
         if (this.tracer == null && TracerRegistry.isTracingEnabled()) {
-            this.tracer = switch (nodeType) {
-                case GROUP -> TracerRegistry.getGroupTracer();
-                default -> TracerRegistry.getAgentTracer();
-            };
+            this.tracer = TracerRegistry.getAgentTracer();
         }
 
         node.setId(this.id == null ? UUID.randomUUID().toString() : this.id);
         node.setName(this.name);
         node.setDescription(this.description);
-        node.setFormatter(this.formatter);
         node.setNodeType(this.nodeType);
         node.addTerminations(this.terminations);
         node.setMaxRound(this.maxRound);

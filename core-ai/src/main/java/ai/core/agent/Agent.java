@@ -249,10 +249,6 @@ public class Agent extends Node<Agent> {
         }
     }
 
-    @Override
-    void setChildrenParentNode() {
-    }
-
     Message buildSystemMessage(Map<String, Object> variables) {
         if (getParentNode() != null && isUseGroupContext()) {
             this.putSystemVariable(getParentNode().getSystemVariables());
@@ -339,10 +335,6 @@ public class Agent extends Node<Agent> {
 
     public List<SubAgentToolCall> getSubAgents() {
         return subAgents;
-    }
-
-    void setSubAgents(List<SubAgentToolCall> subAgents) {
-        this.subAgents = subAgents;
     }
 
     public boolean hasSubAgents() {

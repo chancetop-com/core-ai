@@ -20,7 +20,6 @@ import java.util.function.Supplier;
 
 /**
  * Tracer for LLM-specific operations
- * Adds LLM domain attributes to traces using LLMTraceContext
  * Follows OpenTelemetry Semantic Conventions for GenAI
  *
  * @author stephen

@@ -101,12 +101,6 @@ public class InMemoryEventSubscriptionRuntime {
         }
     }
 
-    int subscriptionCount() {
-        synchronized (monitor) {
-            return subscriptionsById.size() + subscriptionsByIdempotency.size();
-        }
-    }
-
     private void saveSubscription(EventSubscription updated) {
         subscriptionsById.put(updated.subscriptionId(), updated);
         if (updated.idempotencyKey() != null) {

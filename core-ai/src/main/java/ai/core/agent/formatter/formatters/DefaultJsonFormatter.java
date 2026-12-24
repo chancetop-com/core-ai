@@ -3,7 +3,6 @@ package ai.core.agent.formatter.formatters;
 import ai.core.agent.formatter.Formatter;
 import core.framework.internal.json.JSONMapper;
 import core.framework.json.JSON;
-import org.apache.commons.lang3.StringUtils;
 
 import java.util.Map;
 
@@ -30,7 +29,7 @@ public class DefaultJsonFormatter implements Formatter {
         }
         var completion = rst;
         // Remove leading and trailing whitespace
-        completion = StringUtils.strip(completion, " \n\r\t");
+        completion = stripWhitespace(completion);
 
         var splits = completion.split("```");
         // Check for and remove triple backticks and "json" identifier
@@ -51,6 +50,18 @@ public class DefaultJsonFormatter implements Formatter {
         }
 
         return completion;
+    }
+
+    private String stripWhitespace(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && isStripChar(text.charAt(start))) start++;
+        while (end > start && isStripChar(text.charAt(end - 1))) end--;
+        return text.substring(start, end);
+    }
+
+    private boolean isStripChar(char c) {
+        return c == ' ' || c == '\n' || c == '\r' || c == '\t';
     }
 
     private String dirtyJsonFormatter(String completion) {

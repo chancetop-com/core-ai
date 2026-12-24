@@ -5,6 +5,5 @@ package ai.core.agent;
  */
 public enum NodeType {
     AGENT,
-    GROUP,
     USER_INPUT
 }

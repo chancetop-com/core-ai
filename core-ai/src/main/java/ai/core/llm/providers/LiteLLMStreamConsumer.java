@@ -5,10 +5,8 @@ import ai.core.llm.streaming.StreamingCallback;
 import com.fasterxml.jackson.core.io.JsonEOFException;
 import core.framework.http.HTTPClient;
 import core.framework.http.HTTPRequest;
-import org.apache.commons.lang3.StringUtils;
 
 import java.io.UncheckedIOException;
-import java.util.Objects;
 
 /**
  * Consumes one chat/completions SSE stream into a completion response: chunks are parsed, forwarded
@@ -95,10 +93,11 @@ final class LiteLLMStreamConsumer {
 
     private void forwardDelta(CompletionResponse chunk, StreamingCallback callback) {
         var delta = chunk.choices.getFirst().delta;
-        if (Objects.nonNull(delta) && StringUtils.isNotEmpty(delta.reasoningContent)) {
+        if (delta == null) return;
+        if (delta.reasoningContent != null && !delta.reasoningContent.isEmpty()) {
             callback.onReasoningChunk(delta.reasoningContent);
         }
-        if (Objects.nonNull(delta) && StringUtils.isNotEmpty(delta.content)) {
+        if (delta.content != null && !delta.content.isEmpty()) {
             callback.onChunk(delta.content);
         }
     }

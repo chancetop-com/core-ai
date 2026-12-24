@@ -17,12 +17,7 @@
         <Bug pattern="MS_EXPOSE_REP,EI_EXPOSE_STATIC_REP2" />
     </Match>
 
-    <!-- Intentional: reflection needed to access internal OkHttpClient/Process fields -->
-    <Match>
-        <Class name="ai.core.mcp.client.McpHTTPClientAdvanced" />
-        <Bug pattern="RFI_SET_ACCESSIBLE" />
-    </Match>
-
+    <!-- Intentional: reflection needed to access internal Process field -->
     <Match>
         <Class name="ai.core.mcp.client.McpClientService" />
         <Bug pattern="RFI_SET_ACCESSIBLE" />

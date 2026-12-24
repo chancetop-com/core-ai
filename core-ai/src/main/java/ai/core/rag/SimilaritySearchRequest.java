@@ -1,7 +1,6 @@
 package ai.core.rag;
 
 import ai.core.document.Embedding;
-import ai.core.rag.filter.Expression;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,8 +27,6 @@ public class SimilaritySearchRequest {
     @Deprecated
     public List<String> extraFields;       // legacy: merged into outputFields
     @Deprecated
-    public Expression expression;          // empty-shell DSL, to be decided in P2
-    @Deprecated
     public Integer trunkSize = 1000;       // collection creation parameter, moved to CollectionSpec
     @Deprecated
     public Integer dimension = 1536;       // collection creation parameter, moved to CollectionSpec
@@ -54,8 +51,6 @@ public class SimilaritySearchRequest {
 
         private String queryField = "query";
         private List<String> extraFields;
-        @Deprecated
-        private Expression expression;
         private Integer trunkSize = 1000;
         private Integer dimension = 1536;
 
@@ -112,12 +107,6 @@ public class SimilaritySearchRequest {
         }
 
         @Deprecated
-        public Builder expression(Expression expression) {
-            this.expression = expression;
-            return this;
-        }
-
-        @Deprecated
         public Builder trunkSize(Integer trunkSize) {
             this.trunkSize = trunkSize;
             return this;
@@ -141,7 +130,6 @@ public class SimilaritySearchRequest {
             request.includeVector = Boolean.TRUE.equals(this.includeVector);
             request.queryField = this.queryField;
             request.extraFields = this.extraFields;
-            request.expression = this.expression;
             request.trunkSize = this.trunkSize;
             request.dimension = this.dimension;
             return request;

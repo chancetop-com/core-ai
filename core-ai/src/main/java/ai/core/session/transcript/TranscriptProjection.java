@@ -3,7 +3,6 @@ package ai.core.session.transcript;
 import ai.core.context.Compression;
 import ai.core.llm.domain.Content;
 import ai.core.llm.domain.Message;
-import ai.core.llm.domain.RoleType;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -87,10 +86,6 @@ public final class TranscriptProjection {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    static boolean isToolResultFor(Message message, String toolName) {
-        return message.role == RoleType.TOOL && toolName != null && toolName.equals(message.name);
     }
 
     private TranscriptProjection() {
