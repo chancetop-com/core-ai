@@ -49,6 +49,14 @@ public class CommandDispatcher {
 
     public void dispatch(String trimmed, BlockingQueue<String> queue) {
         var lower = trimmed.toLowerCase(Locale.ROOT);
+        if ("/fork".equals(lower) || lower.startsWith("/fork ")) {
+            var forkedId = sessionHandler.handleFork(trimmed);
+            if (forkedId != null) {
+                switchSessionId.set(forkedId);
+                queue.offer(POISON_PILL);
+            }
+            return;
+        }
         if (dispatchSessionCommand(lower, queue)) return;
         if (dispatchConfigCommand(trimmed, lower)) return;
         if (dispatchAgentCommand(lower)) return;

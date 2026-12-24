@@ -51,6 +51,7 @@ public class AppServerEngine implements EngineApi {
     private final EngineBootstrap bootstrap;
     private final EngineSessionRegistry registry;
     private final SessionRunApi runApi;
+    private final SessionForkApi forkApi;
     private final HostRequestBridge hostRequests;
     private final EngineScheduler scheduler;
     private final LocalSdkBroker sdkBroker;
@@ -75,6 +76,7 @@ public class AppServerEngine implements EngineApi {
         this.hostRequests = new HostRequestBridge(() -> sink);
         this.registry = new EngineSessionRegistry(bootstrap, () -> sink, hostRequests);
         this.runApi = new SessionRunApi(bootstrap, registry);
+        this.forkApi = new SessionForkApi(bootstrap, registry, runApi);
         this.sdkBroker = startSdkBroker(registry);
         this.scheduler = new EngineScheduler(bootstrap, registry, () -> sink);
         this.registry.setScheduler(scheduler);
@@ -131,6 +133,7 @@ public class AppServerEngine implements EngineApi {
         capabilities.add("usage_summary");
         capabilities.add("task_run_lifecycle_v1");
         capabilities.add("desktop_host_requests_v1");
+        capabilities.add("session_fork");
         if (bootstrap.desktopMcp) capabilities.add("mcp_management_v1");
         node.put("workspace", bootstrap.workspace.toString());
         node.set("trustState", trustNode());
@@ -195,6 +198,7 @@ public class AppServerEngine implements EngineApi {
     private Map<String, Function<ObjectNode, JsonNode>> buildHandlers() {
         var handlers = new HashMap<String, Function<ObjectNode, JsonNode>>(Map.ofEntries(
                 Map.entry("session/list", registry::list), Map.entry("session/create", registry::create),
+                Map.entry("session/fork", forkApi::fork),
                 Map.entry("session/resume", registry::resume), Map.entry("session/history", registry::history),
                 Map.entry("session/records", registry::records), Map.entry("session/recordPayload", registry::recordPayload),
                 Map.entry("session/send", runApi::send), Map.entry("session/save", registry::save),

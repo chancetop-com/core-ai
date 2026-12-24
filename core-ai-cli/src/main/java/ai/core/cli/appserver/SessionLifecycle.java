@@ -2,6 +2,7 @@ package ai.core.cli.appserver;
 
 import ai.core.session.SessionLock;
 import ai.core.session.TurnPersistence;
+import ai.core.session.transcript.LlmContextLogStore;
 import ai.core.session.transcript.TranscriptStore;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
@@ -102,6 +103,7 @@ final class SessionLifecycle {
                     bootstrap.sessionPersistence.delete(List.of(id));
                 }
                 TranscriptStore.delete(bootstrap.sessionsDir, id);
+                LlmContextLogStore.delete(bootstrap.sessionsDir, id);
                 LifecycleJournal.delete(bootstrap.sessionsDir, id);
                 Housekeeping.deleteDir(stagingDir(id));
             } finally {

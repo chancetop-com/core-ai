@@ -5,6 +5,7 @@ import ai.core.llm.domain.RoleType;
 import ai.core.session.InProcessAgentSession;
 import ai.core.session.SessionLock;
 import ai.core.session.TurnPersistence;
+import ai.core.session.transcript.LlmContextLogRecorder;
 import ai.core.session.transcript.TranscriptReader;
 import ai.core.session.transcript.TranscriptRecorder;
 import ai.core.utils.JsonUtil;
@@ -31,6 +32,7 @@ public class EngineSession {
     private final SessionLock lock;
     private final TranscriptRecorder recorder;
     private final TranscriptReader transcript;
+    private LlmContextLogRecorder llmContextLogRecorder;
     private SessionLifecycleSource lifecycle;
     private volatile long lastActivityMillis = System.currentTimeMillis();
 
@@ -46,6 +48,10 @@ public class EngineSession {
 
     void setLifecycle(SessionLifecycleSource lifecycle) {
         this.lifecycle = lifecycle;
+    }
+
+    void setLlmContextLogRecorder(LlmContextLogRecorder llmContextLogRecorder) {
+        this.llmContextLogRecorder = llmContextLogRecorder;
     }
 
     void touch() {
@@ -108,6 +114,7 @@ public class EngineSession {
             session.close();
         } finally {
             if (lifecycle != null) lifecycle.close();
+            if (llmContextLogRecorder != null) llmContextLogRecorder.close();
             TurnPersistence.clear(id);
             if (lock != null) lock.close();
         }
@@ -193,7 +200,9 @@ public class EngineSession {
         for (var message : removedMessages) {
             agent.removeHistory(message);
         }
+        var removedCopy = llmContextLogRecorder != null ? List.copyOf(removedMessages) : null;
         removedMessages.clear();
+        if (removedCopy != null) llmContextLogRecorder.rewindRemovedMessages(removedCopy);
         boolean persisted = TurnPersistence.save(agent, id, LOGGER, "undo");
         rewindTranscript(index);
         node.put("removed", removed);

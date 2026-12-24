@@ -89,6 +89,9 @@ public class Main implements Callable<Integer> {
             description = "Resume a session: pass a session id to resume it, omit the id to pick from recent sessions")
     String resumeSessionId;
 
+    @Option(names = "--fork", description = "Fork the resumed or continued session into a new session")
+    boolean forkSession;
+
     @Option(names = "--workspace", description = "Set the working directory for the agent session")
     Path workspace;
 
@@ -166,7 +169,7 @@ public class Main implements Callable<Integer> {
         var options = new CliAppOptions(configFile, model, prompt, skipPermissions, continueSession, resumeSessionId, workspace,
                 timeLimitSeconds, timeBudgetSeconds, timeBudgetReserveSeconds, deadlineValue, tokenBudget, outputTokenBudget,
                 costBudgetUsd, budgetReserveTokens, budgetReserveCostUsd, budgetReservePercent,
-                budgetEstimateSafetyFactor, startedAt, startedAtNanos);
+                budgetEstimateSafetyFactor, startedAt, startedAtNanos, forkSession);
         if (acpAgent) {
             new CliApp(options).startAcpAgent();
             return 0;
@@ -178,6 +181,10 @@ public class Main implements Callable<Integer> {
         if (continueSession && resumeSessionId != null) {
             throw new CommandLine.ParameterException(new CommandLine(this),
                     "--continue and --resume cannot be used together");
+        }
+        if (forkSession && !continueSession && resumeSessionId == null) {
+            throw new CommandLine.ParameterException(new CommandLine(this),
+                    "--fork requires --resume <session-id> or --continue");
         }
     }
 

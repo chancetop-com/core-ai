@@ -12,6 +12,7 @@ import ai.core.session.SessionLoads;
 import ai.core.session.SessionLock;
 import ai.core.cli.upgrade.VersionUtil;
 import ai.core.session.ToolPermissionStore;
+import ai.core.session.transcript.LlmContextLogRecorder;
 import ai.core.session.transcript.TranscriptMetadata;
 import ai.core.session.transcript.TranscriptRecorder;
 import ai.core.session.transcript.TranscriptStore;
@@ -370,26 +371,23 @@ public class EngineSessionRegistry {
             agent::getModel, null);
         var recorder = new TranscriptRecorder(store, metadata, () -> agent.getMessages().size(),
             record -> SessionNotifications.notifyRecord(notification, sessionId, record));
-        var seed = recorder.sessionStart(agent.getMessages());
+        var committedEventSeq = load ? LlmContextLogRecorder.committedTranscriptEventSeq(bootstrap.sessionsDir, sessionId) : null;
+        var seed = recorder.sessionStart(agent.getMessages(), committedEventSeq);
         agent.seedTokenUsage(seed.toUsage(), seed.costUsd());
         var inProcess = new InProcessAgentSession(sessionId, agent, "full".equals(approvalPolicy), permissionStore(),
             false, recorder);
         inProcess.onEvent(new EventBridge(sessionId, notification));
         inProcess.onEvent(recorder);
         DesktopSessionTools.install(bootstrap.workspace, agent, this);
-        var localSdkBrokerEnabled = Boolean.parseBoolean(
-                bootstrap.props.property("agent.sdk.broker.enabled")
+        var localSdkBrokerEnabled = Boolean.parseBoolean(bootstrap.props.property("agent.sdk.broker.enabled")
                         .orElse(System.getenv().getOrDefault("CORE_AI_SDK_BROKER", "false")));
-        if (sdkBroker != null && (localSdkBrokerEnabled
-                || !agent.getExecutionContext().getSkillCapabilities().isEmpty())) {
+        if (sdkBroker != null && (localSdkBrokerEnabled || !agent.getExecutionContext().getSkillCapabilities().isEmpty())) {
             var brokerUrl = sdkBroker.bind(sessionId);
-            agent.getExecutionContext().setProcessEnvironment(Map.of(
-                    "CORE_AI_HUB", brokerUrl,
-                    "CORE_AI_SESSION_ID", sessionId));
+            agent.getExecutionContext().setProcessEnvironment(Map.of("CORE_AI_HUB", brokerUrl, "CORE_AI_SESSION_ID", sessionId));
         }
-        var lifecycle = new SessionLifecycleSource(sessionId, inProcess, bootstrap.sessionsDir, sinkSupplier);
         var engineSession = new EngineSession(sessionId, agent, inProcess, lock, recorder);
-        engineSession.setLifecycle(lifecycle);
+        engineSession.setLlmContextLogRecorder(LlmContextLogRecorder.attach(bootstrap.sessionsDir, sessionId, inProcess, recorder, load));
+        engineSession.setLifecycle(new SessionLifecycleSource(sessionId, inProcess, bootstrap.sessionsDir, sinkSupplier));
         return engineSession;
     }
 
@@ -435,6 +433,12 @@ public class EngineSessionRegistry {
 
     String sessionTitle(String sessionId) {
         return titleResolver.sessionTitle(sessionId);
+    }
+
+    void setTitle(String sessionId, String title) {
+        if (title == null || title.isBlank()) return;
+        titles.set(sessionId, title.strip());
+        titleResolver.invalidate(sessionId);
     }
 
     private boolean sessionFileExists(String id) {

@@ -1,6 +1,7 @@
 package ai.core.cli.appserver;
 
 import ai.core.session.SessionLock;
+import ai.core.session.transcript.LlmContextLogStore;
 import ai.core.session.transcript.TranscriptStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,6 +43,7 @@ final class SessionRetention {
                 if (id == null) continue;
                 if (bootstrap.sessionPersistence.exists(id) || SessionLock.isHeld(bootstrap.sessionsDir, id)) continue;
                 TranscriptStore.delete(bootstrap.sessionsDir, id);
+                LlmContextLogStore.delete(bootstrap.sessionsDir, id);
             }
         } catch (IOException e) {
             LOGGER.warn("failed to clean transcript sidecars: {}", e.getMessage());
@@ -50,6 +52,9 @@ final class SessionRetention {
 
     private static String transcriptId(String name) {
         if (name.endsWith(".events.jsonl")) return name.substring(0, name.length() - ".events.jsonl".length());
+        if (name.endsWith(LlmContextLogStore.FILE_SUFFIX)) {
+            return name.substring(0, name.length() - LlmContextLogStore.FILE_SUFFIX.length());
+        }
         if (name.endsWith(".blobs")) return name.substring(0, name.length() - ".blobs".length());
         return null;
     }

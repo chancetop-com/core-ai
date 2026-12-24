@@ -3,7 +3,11 @@ package ai.core.cli.acp;
 import ai.core.agent.Agent;
 import ai.core.api.server.session.AgentEvent;
 import ai.core.api.server.session.ApprovalDecision;
+import ai.core.api.server.session.ErrorEvent;
+import ai.core.api.server.session.SessionStatus;
+import ai.core.api.server.session.StatusChangeEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
+import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.bootstrap.AgentBootstrap;
 import ai.core.bootstrap.BootstrapResult;
 import ai.core.bootstrap.PropertiesFileSource;
@@ -36,6 +40,7 @@ import ai.core.session.SessionLock;
 import ai.core.session.TurnPersistence;
 import ai.core.session.PermissionGate;
 import ai.core.session.ServerPermissionLifecycle;
+import ai.core.session.transcript.LlmContextLogRecorder;
 import com.agentclientprotocol.sdk.agent.AcpAgent;
 import com.agentclientprotocol.sdk.agent.AcpSyncAgent;
 import com.agentclientprotocol.sdk.agent.SyncPromptContext;
@@ -157,6 +162,7 @@ public class AcpAgentRunner {
             if (ctx.memoryEnabled) {
                 SessionCloseExtractor.onSessionClose(acpSession.agent(), workspace, ctx.memoryEnabled, ctx.dailyLogsEnabled, null);
             }
+            if (acpSession.llmRecorder() != null) acpSession.llmRecorder().close();
             acpSession.lock().close();
         });
         ScriptHookLifecycle.fireSessionStopHooks(workspace);
@@ -201,61 +207,27 @@ public class AcpAgentRunner {
                 : workspace;
         String sessionId = CliAppHelper.defaultSessionId("acp-");
         LOGGER.info("ACP newSession: id={}, cwd={}", sessionId, effectiveWorkspace);
-
-        CliLogger.initialize(workspace, sessionId);
-
-        var sessionLock = acquire(sessionId);
-        var sessionPersistence = new FileSessionPersistence(sessionsDir.toString());
-        var imageMediaProvider = CliAppHelper.sessionMediaProvider(ctx.imageMediaProvider, sessionId);
-        var videoMediaProvider = CliAppHelper.sessionMediaProvider(ctx.videoMediaProvider, sessionId);
-        var agentConfig = new CliAgent.Config(
-                ctx.result.llmProviders, modelOverride, ctx.maxTurn, sessionPersistence,
-                effectiveWorkspace,
-                question -> "(user input not available in ACP mode)",
-                ctx.memoryEnabled, ctx.dailyLogsEnabled, ctx.coding, false, sessionId, ctx.remoteAgents, ctx.remoteServers,
-                    Map.of(), false, ctx.mediaProvider, imageMediaProvider, videoMediaProvider,
-                    ctx.defaultImageModel, ctx.defaultVideoModel, ctx.defaultImageEditModel, null,
-                    ctx.compressionConfig(), "cli", HelperConfigStore.defaultStore().list(), ctx.mediaCatalog, null,
-                    ctx.disabledTools, subagentModelResolver);
-
-        Agent coreAgent;
-        try {
-            coreAgent = CliAgent.of(agentConfig);
-            if (coreAgent.hasPersistenceProvider()) {
-                AcpSessionLoader.restore(coreAgent, sessionPersistence, sessionId);
-            }
-        } catch (RuntimeException e) {
-            sessionLock.close();
-            throw e;
-        }
-        var currentContext = new AtomicReference<SyncPromptContext>();
-        var permissionGate = new PermissionGate();
-        coreAgent.addLifecycle(new ServerPermissionLifecycle(
-                sessionId,
-                acpPermissionDispatcher(currentContext, permissionGate),
-                permissionGate,
-                autoApproveAll,
-                CliAppHelper.whiteToolsPermissionStore(workspace),
-                toolName -> "builtin"));
-        sessions.put(sessionId, new AcpSession(coreAgent, sessionId, currentContext, sessionPersistence, sessionLock));
+        sessions.put(sessionId, createAcpSession(sessionId, effectiveWorkspace, ctx, false));
         return new AcpSchema.NewSessionResponse(sessionId, null, null);
     }
 
     private AcpSchema.LoadSessionResponse handleLoadSession(AcpSchema.LoadSessionRequest req, AgentContext ctx) {
         var sessionId = req.sessionId();
         LOGGER.info("ACP loadSession: id={}", sessionId);
-
-        var existing = sessions.get(sessionId);
-        if (existing != null) {
+        if (sessions.get(sessionId) != null) {
             return new AcpSchema.LoadSessionResponse(null, null);
         }
-
         Path effectiveWorkspace = req.cwd() != null && !req.cwd().isBlank()
                 ? Path.of(req.cwd())
                 : workspace;
+        var acpSession = createAcpSession(sessionId, effectiveWorkspace, ctx, true);
+        sessions.put(sessionId, acpSession);
+        LOGGER.info("ACP session loaded: id={}, messages={}", sessionId, acpSession.agent().getMessages().size());
+        return new AcpSchema.LoadSessionResponse(null, null);
+    }
 
+    private AcpSession createAcpSession(String sessionId, Path effectiveWorkspace, AgentContext ctx, boolean loadExisting) {
         CliLogger.initialize(workspace, sessionId);
-
         var sessionLock = acquire(sessionId);
         var sessionPersistence = new FileSessionPersistence(sessionsDir.toString());
         var imageMediaProvider = CliAppHelper.sessionMediaProvider(ctx.imageMediaProvider, sessionId);
@@ -270,13 +242,14 @@ public class AcpAgentRunner {
                     ctx.compressionConfig(), "cli", HelperConfigStore.defaultStore().list(), ctx.mediaCatalog, null,
                     ctx.disabledTools, subagentModelResolver);
 
-
         Agent coreAgent;
+        LlmContextLogRecorder llmRecorder;
         try {
             coreAgent = CliAgent.of(agentConfig);
             if (coreAgent.hasPersistenceProvider()) {
                 AcpSessionLoader.restore(coreAgent, sessionPersistence, sessionId);
             }
+            llmRecorder = LlmContextLogRecorder.attachToAgent(sessionsDir, sessionId, coreAgent, null, loadExisting);
         } catch (RuntimeException e) {
             sessionLock.close();
             throw e;
@@ -290,9 +263,7 @@ public class AcpAgentRunner {
                 autoApproveAll,
                 CliAppHelper.whiteToolsPermissionStore(workspace),
                 toolName -> "builtin"));
-        sessions.put(sessionId, new AcpSession(coreAgent, sessionId, currentContext, sessionPersistence, sessionLock));
-        LOGGER.info("ACP session loaded: id={}, messages={}", sessionId, coreAgent.getMessages().size());
-        return new AcpSchema.LoadSessionResponse(null, null);
+        return new AcpSession(coreAgent, sessionId, currentContext, sessionPersistence, sessionLock, llmRecorder);
     }
 
     private AcpSchema.PromptResponse handlePrompt(AcpSchema.PromptRequest req, SyncPromptContext promptCtx,
@@ -327,26 +298,39 @@ public class AcpAgentRunner {
         acpSession.agent().setStreamingCallback(new AcpStreamingCallback(promptCtx, req.sessionId(), outputRef, thoughtRef));
         acpSession.currentContext().set(promptCtx);
 
-        // Reset cancellation flag so a cancelled session can continue with a new prompt.
-        // Consistent with how InProcessAgentSession.sendMessage() handles cancellation.
         acpSession.agent().resetCancellation();
+        return executePromptTurn(acpSession, req.sessionId(), promptText, promptCtx, thoughtRef);
+    }
 
+    private AcpSchema.PromptResponse executePromptTurn(AcpSession acpSession, String sessionId, String promptText,
+                                                       SyncPromptContext promptCtx,
+                                                       AtomicReference<StringBuilder> thoughtRef) {
         var token = acpSession.agent().getExecutionContext().getCancellationToken();
         var threadUnbind = token != null ? token.bindThread(Thread.currentThread()) : null;
+        var llmRecorder = acpSession.llmRecorder();
+        if (llmRecorder != null) {
+            llmRecorder.onStatusChange(StatusChangeEvent.of(sessionId, SessionStatus.RUNNING));
+        }
         try {
             String resultText = acpSession.agent().run(promptText);
             if (thoughtRef.get() != null && !thoughtRef.get().isEmpty()) {
-                promptCtx.sendUpdate(req.sessionId(),
+                promptCtx.sendUpdate(sessionId,
                         new AcpSchema.AgentThoughtChunk("agent_thought_chunk",
                                 new AcpSchema.TextContent(thoughtRef.get().toString())));
                 thoughtRef.set(null);
             }
-            LOGGER.debug("ACP prompt completed: session={}, resultLength={}",
-                    req.sessionId(), resultText.length());
+            LOGGER.debug("ACP prompt completed: session={}, resultLength={}", sessionId, resultText.length());
+            if (llmRecorder != null) {
+                var completeEvent = acpSession.agent().isCancelled()
+                        ? TurnCompleteEvent.cancelled(sessionId, resultText)
+                        : TurnCompleteEvent.of(sessionId, resultText);
+                llmRecorder.onTurnComplete(completeEvent);
+            }
             persistSession(acpSession);
             return AcpSchema.PromptResponse.endTurn();
         } catch (Exception e) {
             LOGGER.error("ACP prompt execution failed", e);
+            if (llmRecorder != null) llmRecorder.onError(ErrorEvent.of(sessionId, e.getMessage(), null));
             promptCtx.sendMessage("Error: " + e.getMessage());
             persistSession(acpSession);
             return AcpSchema.PromptResponse.endTurn();

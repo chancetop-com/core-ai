@@ -3,6 +3,7 @@ package ai.core.cli.appserver;
 import ai.core.cli.utils.PathUtils;
 import ai.core.session.SessionFileNames;
 import ai.core.session.SessionLock;
+import ai.core.session.transcript.SessionSnapshotReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -110,7 +111,9 @@ public final class Housekeeping {
     private static boolean sessionExistsAnywhere(Path sessionsBase, String id) {
         try (var workspaces = Files.list(sessionsBase)) {
             return workspaces.filter(Files::isDirectory).anyMatch(dir ->
-                    Files.exists(dir.resolve(id + ".data")) || SessionLock.isHeld(dir, id));
+                    Files.exists(dir.resolve(id + ".data"))
+                            || SessionSnapshotReader.hasRecoverableLlmLog(dir, id)
+                            || SessionLock.isHeld(dir, id));
         } catch (IOException e) {
             return true; // do not delete when the index cannot be checked
         }

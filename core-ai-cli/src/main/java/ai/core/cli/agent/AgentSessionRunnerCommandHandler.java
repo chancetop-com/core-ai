@@ -1,6 +1,8 @@
 package ai.core.cli.agent;
 
 import ai.core.agent.Agent;
+import ai.core.cli.CliAppHelper;
+import ai.core.cli.appserver.SessionTitleStore;
 import ai.core.cli.ui.AnsiTheme;
 import ai.core.cli.ui.TerminalUI;
 import ai.core.cli.ui.TextUtil;
@@ -11,6 +13,8 @@ import ai.core.llm.domain.ReasoningEffort;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.SessionManager;
 import ai.core.session.TurnPersistence;
+import ai.core.session.transcript.LlmContextLogRecorder;
+import ai.core.session.transcript.LocalSessionForker;
 import ai.core.session.transcript.TranscriptReader;
 import ai.core.session.transcript.TranscriptRecorder;
 import org.slf4j.Logger;
@@ -39,6 +43,8 @@ class AgentSessionRunnerCommandHandler {
     private final SessionManager sessionManager;
     private final ModelPicker modelPicker;
     private final TranscriptRecorder recorder;
+    private final LlmContextLogRecorder llmContextLogRecorder;
+    private final Path sessionsDir;
 
     AgentSessionRunnerCommandHandler(TerminalUI ui, Agent agent, String sessionId,
                                       SessionManager sessionManager, Handlers handlers) {
@@ -48,6 +54,31 @@ class AgentSessionRunnerCommandHandler {
         this.sessionManager = sessionManager;
         this.modelPicker = handlers.modelPicker();
         this.recorder = handlers.recorder();
+        this.llmContextLogRecorder = handlers.llmContextLogRecorder();
+        this.sessionsDir = handlers.sessionsDir();
+    }
+
+    String handleFork(String trimmed) {
+        if (sessionsDir == null) {
+            ui.printStreamingChunk(AnsiTheme.WARNING + "  Session directory unavailable for fork.\n" + AnsiTheme.RESET);
+            return null;
+        }
+        TurnPersistence.save(agent, sessionId, LOGGER, "fork");
+        var parts = trimmed.split("\\s+", 2);
+        var customTitle = parts.length > 1 && !parts[1].isBlank() ? parts[1].strip() : null;
+        var childId = CliAppHelper.defaultSessionId("cli-");
+        try {
+            var result = LocalSessionForker.fork(sessionsDir, sessionId, childId);
+            if (customTitle != null) {
+                new SessionTitleStore(sessionsDir).set(childId, customTitle);
+            }
+            ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Forked session → "
+                    + childId + AnsiTheme.MUTED + " (" + result.messageCount() + " messages)" + AnsiTheme.RESET + "\n\n");
+            return childId;
+        } catch (RuntimeException e) {
+            ui.printStreamingChunk(AnsiTheme.ERROR + "  Fork failed: " + e.getMessage() + AnsiTheme.RESET + "\n");
+            return null;
+        }
     }
 
     void handleSave() {
@@ -232,7 +263,9 @@ class AgentSessionRunnerCommandHandler {
         for (var message : removedMessages) {
             agent.removeHistory(message);
         }
+        var removedCopy = llmContextLogRecorder != null ? List.copyOf(removedMessages) : null;
         removedMessages.clear();
+        if (removedCopy != null) llmContextLogRecorder.rewindRemovedMessages(removedCopy);
         boolean persisted = TurnPersistence.save(agent, sessionId, LOGGER, "undo");
         rewindTranscript(idx);
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Undone " + removed
@@ -301,6 +334,10 @@ class AgentSessionRunnerCommandHandler {
         return agent;
     }
 
-    record Handlers(ModelPicker modelPicker, TranscriptRecorder recorder) {
+    record Handlers(ModelPicker modelPicker, TranscriptRecorder recorder,
+                    LlmContextLogRecorder llmContextLogRecorder, Path sessionsDir) {
+        Handlers(ModelPicker modelPicker, TranscriptRecorder recorder) {
+            this(modelPicker, recorder, null, null);
+        }
     }
 }

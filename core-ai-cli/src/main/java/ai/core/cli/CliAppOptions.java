@@ -21,5 +21,6 @@ public record CliAppOptions(Path configFile, String modelOverride, String prompt
                             Double reservePercent,
                             Double estimateSafetyFactor,
                             Instant startedAt,
-                            long startedAtNanos) {
+                            long startedAtNanos,
+                            boolean forkSession) {
 }

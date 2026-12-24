@@ -10,6 +10,8 @@ import ai.core.cli.agent.AgentSessionRunner;
 import ai.core.cli.agent.CliAgent;
 import ai.core.cli.agent.CliSubagentModelResolver;
 import ai.core.cli.agent.CliToolPolicy;
+import ai.core.cli.appserver.Housekeeping;
+import ai.core.cli.appserver.WorkspaceDirs;
 import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.auth.AuthManager;
 import ai.core.cli.auth.RuntimeAuthConfig;
@@ -33,6 +35,7 @@ import ai.core.cli.utils.PathUtils;
 import ai.core.session.FileSessionPersistence;
 import ai.core.session.SessionLoadState;
 import ai.core.session.SessionManager;
+import ai.core.session.transcript.LocalSessionForker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,6 +65,7 @@ public class CliApp {
     private final String prompt;
     private final boolean autoApproveAll;
     private final boolean continueSession;
+    private final boolean forkSession;
     /** null = no resume request, empty = interactive picker, otherwise the exact session id */
     private final String resumeSessionId;
     private final Path workspace;
@@ -74,6 +78,7 @@ public class CliApp {
         this.prompt = options.prompt();
         this.autoApproveAll = options.autoApproveAll();
         this.continueSession = options.continueSession();
+        this.forkSession = options.forkSession();
         this.resumeSessionId = options.resumeSessionId();
         this.workspace = options.workspace() != null ? options.workspace().toAbsolutePath() : Paths.get("").toAbsolutePath();
         this.timeLimitSeconds = options.timeLimitSeconds();
@@ -135,8 +140,8 @@ public class CliApp {
         props.property("agent.memory.timezone").map(ZoneId::of).ifPresent(MemoryTriggerService::setTimezone);
         var remoteAgents = A2ARemoteAgentConfigLoader.load(props);
         var remoteServers = A2ARemoteAgentConfigLoader.loadServers(props);
-        var sessionsDir = ai.core.cli.appserver.WorkspaceDirs.ensure(workspace);
-        ai.core.cli.appserver.Housekeeping.run(sessionsDir);
+        var sessionsDir = WorkspaceDirs.ensure(workspace);
+        Housekeeping.run(sessionsDir);
         var sessionPersistence = new FileSessionPersistence(sessionsDir.toString());
         var sessionManager = new SessionManager(sessionPersistence);
         var permissionStore = CliAppHelper.whiteToolsPermissionStore(workspace);
@@ -240,6 +245,9 @@ public class CliApp {
         String currentSessionId;
         try {
             currentSessionId = resolveSessionId(bc, ui);
+            if (forkSession) {
+                currentSessionId = forkResolvedSession(ui, currentSessionId);
+            }
         } catch (SessionResumeException e) {
             CliAppHelper.closeShutdownResources(bc.result());
             throw e;
@@ -254,6 +262,21 @@ public class CliApp {
                 bc.coding(), bc.todoV2Enabled(), bc.remoteAgents(), bc.remoteServers(), bc.subAgentConfigs(), promptExtraction, timeLimitSeconds, bc.a2aAutoDiscover(),
                 bc.mediaProvider(), bc.imageMediaProvider(), bc.videoMediaProvider(), bc.defaultImageModel(), bc.defaultVideoModel(),
                 bc.defaultImageEditModel(), bc.helpers(), bc.mediaCatalog(), runBudget, bc.disabledTools());
+    }
+
+    private String forkResolvedSession(TerminalUI ui, String sourceId) {
+        if (sourceId == null) {
+            throw new SessionResumeException("No previous session found to fork.");
+        }
+        var childId = CliAppHelper.defaultSessionId("cli-");
+        try {
+            var sessionsDir = WorkspaceDirs.ensure(workspace);
+            LocalSessionForker.fork(sessionsDir, sourceId, childId);
+            ui.printStreamingChunk(AnsiTheme.MUTED + "Forked session " + sourceId + " → " + childId + AnsiTheme.RESET + "\n");
+            return childId;
+        } catch (RuntimeException e) {
+            throw new SessionResumeException("Failed to fork session " + sourceId + ": " + e.getMessage(), e);
+        }
     }
 
     private void runSessionLoop(TerminalUI ui, SessionContext ctx) {

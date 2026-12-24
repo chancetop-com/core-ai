@@ -206,7 +206,9 @@ class AcpSlashCommandHandler {
         for (var message : removedMessages) {
             agent.removeHistory(message);
         }
+        var removedCopy = session.llmRecorder() != null ? List.copyOf(removedMessages) : null;
         removedMessages.clear();
+        if (removedCopy != null) session.llmRecorder().rewindRemovedMessages(removedCopy);
         boolean persisted = TurnPersistence.save(agent, session.sessionId(), LOGGER, "undo");
         return "Undone " + removed + " message(s)." + (persisted ? "" : " The session could not be saved.");
     }

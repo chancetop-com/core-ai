@@ -6,7 +6,11 @@ import ai.core.session.transcript.TranscriptStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.List;
 
@@ -42,6 +46,35 @@ class UsageApiTest {
                 Instant.now().minusSeconds(86_400 * 7), 200);
         assertThat(node.path("totals").path("sessions").asInt()).isZero();
         assertThat(node.path("totals").path("completedTurns").asInt()).isZero();
+    }
+
+    @Test
+    void readOnlySummaryDoesNotTruncatePartialTailAndSkipsInheritedTurns() throws IOException {
+        try (var store = TranscriptStore.open(dir, "s-live")) {
+            store.append(record(1, "turn_start", "t-inherited").put("inherited", Boolean.TRUE));
+            store.append(record(2, "turn_complete", "t-inherited")
+                    .put("inherited", Boolean.TRUE)
+                    .put("input_tokens", 999)
+                    .put("output_tokens", 500)
+                    .put("cost_usd", 1.25));
+            store.append(record(3, "turn_start", "t-own"));
+            store.append(record(4, "turn_complete", "t-own")
+                    .put("input_tokens", 40)
+                    .put("output_tokens", 20)
+                    .put("cost_usd", 0.02));
+        }
+        var file = dir.resolve("s-live.events.jsonl");
+        Files.writeString(file, "{\"seq\":5,\"kind\":\"turn_start\",\"partial", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+        long sizeBefore = Files.size(file);
+
+        var node = UsageApi.summarize(dir,
+                List.of(new SessionPersistence.SessionInfo("s-live", Instant.now())), null, 200);
+
+        assertThat(Files.size(file)).isEqualTo(sizeBefore);
+        var totals = node.path("totals");
+        assertThat(totals.path("inputTokens").asLong()).isEqualTo(40);
+        assertThat(totals.path("outputTokens").asLong()).isEqualTo(20);
+        assertThat(totals.path("completedTurns").asInt()).isEqualTo(1);
     }
 
     private void writeSession(String sessionId, int turns, long inputPerTurn) {

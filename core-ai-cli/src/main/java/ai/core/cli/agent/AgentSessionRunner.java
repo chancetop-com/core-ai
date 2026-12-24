@@ -26,6 +26,7 @@ import ai.core.session.SessionManager;
 import ai.core.session.SessionPersistence;
 import ai.core.session.ToolPermissionStore;
 import ai.core.session.TurnPersistence;
+import ai.core.session.transcript.LlmContextLogRecorder;
 import ai.core.session.transcript.TranscriptMetadata;
 import ai.core.session.transcript.TranscriptRecorder;
 import ai.core.session.transcript.TranscriptStore;
@@ -81,6 +82,7 @@ public class AgentSessionRunner {
     private final Path workspace;
     private final Path sessionsDir;
     private TranscriptRecorder recorder;
+    private LlmContextLogRecorder llmRecorder;
     private final AtomicReference<String> switchSessionId = new AtomicReference<>();
     private final SessionUpgradeHandler upgradeHandler;
     private final ModelPicker modelPicker;
@@ -136,6 +138,7 @@ public class AgentSessionRunner {
         var session = new InProcessAgentSession(sessionId, agent, autoApproveAll, permissionStore, false, recorder);
         var listener = new CliEventListener(ui, session, agent);
         session.onEvent(recorder);
+        llmRecorder = LlmContextLogRecorder.attach(sessionsDir, sessionId, session, recorder, true);
         session.onEvent(listener);
         setupCompressionListener(listener);
         commands = new ReplCommandHandler(ui, workspace);
@@ -153,6 +156,7 @@ public class AgentSessionRunner {
         ui.printStreamingChunk("\n  " + AnsiTheme.MUTED + "Organizing memories..." + AnsiTheme.RESET + "\n");
         SessionCloseExtractor.onSessionClose(agent, workspace, memoryEnabled, dailyLogsEnabled, switchSessionId);
         session.close();
+        if (llmRecorder != null) llmRecorder.close();
         ScriptHookLifecycle.fireSessionStopHooks(workspace);
         return switchSessionId.get();
     }
@@ -170,6 +174,7 @@ public class AgentSessionRunner {
         var session = new InProcessAgentSession(sessionId, agent, autoApproveAll, permissionStore, false, recorder);
         var listener = new CliEventListener(ui, session, agent);
         session.onEvent(recorder);
+        llmRecorder = LlmContextLogRecorder.attach(sessionsDir, sessionId, session, recorder, true);
         session.onEvent(listener);
         setupCompressionListener(listener);
         printBanner();
@@ -199,6 +204,7 @@ public class AgentSessionRunner {
         listener.getPanel().stopSpinnerIfActive();
         saveSessionIfPersistable();
         session.close();
+        if (llmRecorder != null) llmRecorder.close();
         ScriptHookLifecycle.fireSessionStopHooks(workspace);
     }
 
@@ -219,7 +225,8 @@ public class AgentSessionRunner {
             agent::getModel, this::thinkingLevel);
         var transcript = new TranscriptRecorder(store, metadata, () -> agent.getMessages().size(), record -> {
         });
-        var seed = transcript.sessionStart(agent.getMessages());
+        var committedEventSeq = LlmContextLogRecorder.committedTranscriptEventSeq(sessionsDir, sessionId);
+        var seed = transcript.sessionStart(agent.getMessages(), committedEventSeq);
         agent.seedTokenUsage(seed.toUsage(), seed.costUsd());
         return transcript;
     }
@@ -358,7 +365,7 @@ public class AgentSessionRunner {
     private void readInputLoop(BlockingQueue<String> queue, Semaphore readyForInput) {
         var sessionHandler = new AgentSessionRunnerCommandHandler(
                 ui, agent, sessionId, sessionManager,
-                new AgentSessionRunnerCommandHandler.Handlers(modelPicker, recorder));
+                new AgentSessionRunnerCommandHandler.Handlers(modelPicker, recorder, llmRecorder, sessionsDir));
         var dispatcher = new CommandDispatcher(
                 ui, modelPicker, switchSessionId,
                 new HandlerContext(commands, memoryCommand, memoryEnabled), sessionHandler,

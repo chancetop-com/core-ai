@@ -1,8 +1,8 @@
 package ai.core.cli.appserver;
 
 import ai.core.session.SessionPersistence;
+import ai.core.session.transcript.SessionSnapshotReader;
 import ai.core.session.transcript.TranscriptReader;
-import ai.core.session.transcript.TranscriptStore;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
@@ -38,8 +38,8 @@ public final class UsageApi {
     }
 
     private static TranscriptReader.Usage usageOf(Path sessionsDir, String sessionId) {
-        try (var store = TranscriptStore.open(sessionsDir, sessionId)) {
-            return new TranscriptReader(store).usage();
+        try {
+            return SessionSnapshotReader.readUsage(sessionsDir, sessionId);
         } catch (RuntimeException e) {
             return null;
         }
