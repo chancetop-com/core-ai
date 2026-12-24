@@ -59,6 +59,7 @@ export interface RemoteForkOptions {
   detachAgent?: boolean;
   title?: string;
   prompt?: string;
+  clientRequestId?: string;
 }
 
 export interface RemoteForkResult {
@@ -423,7 +424,7 @@ export class RemoteConversationClient {
   }
 
   async fork(serverUrl: string, sessionId: string, options: RemoteForkOptions = {}): Promise<RemoteForkResult> {
-    const payload: Record<string, unknown> = { client_request_id: randomUUID() };
+    const payload: Record<string, unknown> = { client_request_id: options.clientRequestId || randomUUID() };
     if (options.upToMessageSeq != null) payload.up_to_message_seq = options.upToMessageSeq;
     if (options.targetAgentId) payload.target_agent_id = options.targetAgentId;
     if (options.detachAgent) payload.detach_agent = true;
