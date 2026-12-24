@@ -32,7 +32,7 @@ import {
 import { createRichCard, parseRichCard } from './richCard';
 import { appendFollowing } from './scrollFollow';
 import { artifactRenderers, composerActions, dockTabs, isPluginDockKey, normalizePlugins, pluginCapabilityLabel, pluginNeedsConsent, pluginSummary, settingsSections, slotActions, type PluginSlotAction } from './pluginView';
-import { chatBackgroundImageValue, chatBackgroundUrl, normalizeChatBackgroundOpacity } from '../shared/chatBackground';
+import { chatBackgroundImageValue, chatBackgroundUrl, DEFAULT_CHAT_BACKGROUND_OPACITY, DEFAULT_CHAT_MESSAGE_OPACITY, normalizeChatBackgroundOpacity, normalizeChatMessageOpacity } from '../shared/chatBackground';
 import type { PluginOperationResult, PluginView } from '../shared/pluginManifest';
 import type { WorkspaceTrustState } from '../shared/workspaceTrust';
 import {
@@ -776,6 +776,7 @@ const state: {
   chatBackgroundImage: string | null;
   chatBackgroundName: string | null;
   chatBackgroundOpacity: number;
+  chatMessageOpacity: number;
   update: UpdateState | null;
   capabilities: string[];
   voiceReady: boolean;
@@ -826,7 +827,8 @@ const state: {
   colorScheme: 'system',
   chatBackgroundImage: null,
   chatBackgroundName: null,
-  chatBackgroundOpacity: 25,
+  chatBackgroundOpacity: DEFAULT_CHAT_BACKGROUND_OPACITY,
+  chatMessageOpacity: DEFAULT_CHAT_MESSAGE_OPACITY,
   update: null,
   capabilities: [],
   voiceReady: false,
@@ -1979,12 +1981,15 @@ function applyChatBackgroundStyles(): void {
   const root = document.documentElement;
   root.style.setProperty('--chat-bg-image', chatBackgroundImageValue(state.chatBackgroundImage));
   root.style.setProperty('--chat-bg-opacity', String(state.chatBackgroundOpacity / 100));
+  root.style.setProperty('--chat-msg-opacity', String(state.chatMessageOpacity / 100));
+  root.classList.toggle('chat-bg-on', chatBackgroundUrl(state.chatBackgroundImage) !== null);
 }
 
 function syncChatBackgroundFromSettings(settings: any): void {
   state.chatBackgroundImage = typeof settings?.chatBackgroundImage === 'string' ? settings.chatBackgroundImage : null;
   state.chatBackgroundName = typeof settings?.chatBackgroundName === 'string' ? settings.chatBackgroundName : null;
   state.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings?.chatBackgroundOpacity);
+  state.chatMessageOpacity = normalizeChatMessageOpacity(settings?.chatMessageOpacity);
   applyChatBackgroundStyles();
 }
 
@@ -8655,12 +8660,44 @@ function openChatBackgroundMenu(x: number, y: number): void {
   };
 }
 
+interface ChatOpacityControl {
+  row: HTMLElement;
+  slider: HTMLInputElement;
+  value: HTMLElement;
+  sync: (disabled: boolean, opacity: number) => void;
+}
+
+function chatOpacityControl(label: string, ariaLabel: string, onChange: (opacity: number) => void): ChatOpacityControl {
+  const row = el('label', 'chat-bg-opacity');
+  const title = el('span', 'chat-bg-opacity-label', label);
+  const slider = el('input') as HTMLInputElement;
+  slider.type = 'range';
+  slider.min = '0';
+  slider.max = '100';
+  slider.step = '1';
+  slider.setAttribute('aria-label', ariaLabel);
+  const value = el('span', 'chat-bg-opacity-value');
+  row.append(title, slider, value);
+  slider.oninput = () => onChange(Number(slider.value));
+  return {
+    row,
+    slider,
+    value,
+    sync: (disabled: boolean, opacity: number) => {
+      slider.disabled = disabled;
+      slider.value = String(opacity);
+      value.textContent = `${opacity}%`;
+    },
+  };
+}
+
 function renderChatBackgroundSection(): HTMLElement {
   const root = el('div', 'chat-bg-setting');
   const preview = el('div', 'chat-bg-preview');
   const previewImage = el('div', 'chat-bg-preview-image');
+  const previewBubble = el('div', 'chat-bg-preview-bubble', 'Aa');
   const previewEmpty = el('span', 'chat-bg-preview-empty', 'No image');
-  preview.append(previewImage, previewEmpty);
+  preview.append(previewImage, previewBubble, previewEmpty);
 
   const controls = el('div', 'chat-bg-controls');
   const fileRow = el('div', 'chat-bg-file');
@@ -8671,41 +8708,20 @@ function renderChatBackgroundSection(): HTMLElement {
   const name = el('span', 'chat-bg-name');
   fileRow.append(choose, remove, name);
 
-  const opacityRow = el('label', 'chat-bg-opacity');
-  const opacityLabel = el('span', 'chat-bg-opacity-label', 'Image opacity');
-  const slider = el('input') as HTMLInputElement;
-  slider.type = 'range';
-  slider.min = '0';
-  slider.max = '100';
-  slider.step = '1';
-  slider.setAttribute('aria-label', 'Chat background image opacity');
-  const opacityValue = el('span', 'chat-bg-opacity-value');
-  opacityRow.append(opacityLabel, slider, opacityValue);
+  let hasImage = false;
+  const syncSlider = (control: ChatOpacityControl, opacity: number): void => control.sync(!hasImage, opacity);
 
-  controls.append(fileRow, opacityRow);
-  root.append(preview, controls);
-
-  const sync = (): void => {
-    const url = chatBackgroundUrl(state.chatBackgroundImage);
-    preview.classList.toggle('has-image', Boolean(url));
-    previewImage.style.backgroundImage = url ? `url("${url}")` : 'none';
-    previewImage.style.opacity = String(state.chatBackgroundOpacity / 100);
-    name.textContent = url ? (state.chatBackgroundName || 'Custom image') : 'No image selected';
-    name.title = name.textContent;
-    choose.textContent = url ? 'Change image…' : 'Choose image…';
-    remove.disabled = !url;
-    slider.disabled = !url;
-    slider.value = String(state.chatBackgroundOpacity);
-    opacityValue.textContent = `${state.chatBackgroundOpacity}%`;
-  };
-
-  slider.oninput = () => {
-    state.chatBackgroundOpacity = normalizeChatBackgroundOpacity(Number(slider.value));
-    opacityValue.textContent = `${state.chatBackgroundOpacity}%`;
-    previewImage.style.opacity = String(state.chatBackgroundOpacity / 100);
+  const imageOpacity = chatOpacityControl('Image opacity', 'Chat background image opacity', (raw) => {
+    state.chatBackgroundOpacity = normalizeChatBackgroundOpacity(raw);
     applyChatBackgroundStyles();
-  };
-  slider.onchange = async () => {
+    sync();
+  });
+  const messageOpacity = chatOpacityControl('Message opacity', 'Chat message opacity', (raw) => {
+    state.chatMessageOpacity = normalizeChatMessageOpacity(raw);
+    applyChatBackgroundStyles();
+    sync();
+  });
+  imageOpacity.slider.onchange = async () => {
     const value = state.chatBackgroundOpacity;
     try {
       const saved = await window.coreai.setSettings({ chatBackgroundOpacity: value });
@@ -8714,8 +8730,35 @@ function renderChatBackgroundSection(): HTMLElement {
       toast(`Could not save background opacity: ${cleanIpcError(error)}`, 'error');
     }
     applyChatBackgroundStyles();
-    opacityValue.textContent = `${state.chatBackgroundOpacity}%`;
-    slider.value = String(state.chatBackgroundOpacity);
+    sync();
+  };
+  messageOpacity.slider.onchange = async () => {
+    const value = state.chatMessageOpacity;
+    try {
+      const saved = await window.coreai.setSettings({ chatMessageOpacity: value });
+      state.chatMessageOpacity = normalizeChatMessageOpacity(saved?.chatMessageOpacity);
+    } catch (error) {
+      toast(`Could not save message opacity: ${cleanIpcError(error)}`, 'error');
+    }
+    applyChatBackgroundStyles();
+    sync();
+  };
+
+  controls.append(fileRow, imageOpacity.row, messageOpacity.row);
+  root.append(preview, controls);
+
+  const sync = (): void => {
+    const url = chatBackgroundUrl(state.chatBackgroundImage);
+    hasImage = Boolean(url);
+    preview.classList.toggle('has-image', hasImage);
+    previewImage.style.backgroundImage = url ? `url("${url}")` : 'none';
+    previewImage.style.opacity = String(state.chatBackgroundOpacity / 100);
+    name.textContent = url ? (state.chatBackgroundName || 'Custom image') : 'No image selected';
+    name.title = name.textContent;
+    choose.textContent = url ? 'Change image…' : 'Choose image…';
+    remove.disabled = !hasImage;
+    syncSlider(imageOpacity, state.chatBackgroundOpacity);
+    syncSlider(messageOpacity, state.chatMessageOpacity);
   };
 
   choose.onclick = async () => {
@@ -8828,7 +8871,7 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   }`));
 
   body.append(el('h2', undefined, 'Chat background'));
-  body.append(el('div', 'hint', 'Show an image behind the conversation. Opacity sets how strongly the image shows through; messages and controls stay opaque.'));
+  body.append(el('div', 'hint', 'Show an image behind the conversation. Image opacity sets how strongly the image shows; message opacity lets it show through message bubbles.'));
   body.append(renderChatBackgroundSection());
 
   body.append(el('h2', undefined, 'Scheduled tasks'));

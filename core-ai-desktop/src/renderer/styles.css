@@ -40,7 +40,10 @@
   --panel-column-width: 820px;
   --panel-gutter: 22px;
   --chat-bg-image: none;
-  --chat-bg-opacity: 0.25;
+  --chat-bg-opacity: 0.6;
+  --chat-msg-opacity: 0.8;
+  --chat-meta-bg: color-mix(in srgb, var(--bg-panel) 78%, transparent);
+  --bubble-user-bg: #e4e7eb;
   --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 
@@ -733,8 +736,92 @@ select:hover, .btn:hover { border-color: var(--accent); }
 .header-badge-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .chat { display: flex; flex-direction: row; min-width: 0; min-height: 0; flex: 1; }
-.chat-main { position: relative; isolation: isolate; display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
-.chat-main::before {
+.chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; }
+
+/* While a background image is set (html.chat-bg-on), message bubbles turn translucent at
+   --chat-msg-opacity so the picture shows through them, while their text stays fully opaque.
+   Transcript chrome that has no bubble of its own (role lines, copy actions, turn summaries,
+   notices, hints) gets a small plaque in the same surface tone so it stays readable on a busy image. */
+html.chat-bg-on .transcript .bubble {
+  background: color-mix(in srgb, var(--bg-panel) calc(var(--chat-msg-opacity) * 100%), transparent);
+}
+html.chat-bg-on .transcript .msg.user .bubble {
+  background: color-mix(in srgb, var(--bubble-user-bg) calc(var(--chat-msg-opacity) * 100%), transparent);
+}
+html.chat-bg-on .transcript .msg .role {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px 2px;
+  border-radius: 999px;
+  background: var(--chat-meta-bg);
+  color: var(--muted);
+}
+html.chat-bg-on .transcript .msg .role .msg-time { opacity: 1; }
+html.chat-bg-on .transcript .turn-status.done,
+html.chat-bg-on .transcript .turn-status.cancelled { color: var(--muted); }
+html.chat-bg-on .transcript .msg-action {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chat-meta-bg);
+  line-height: 1.3;
+}
+html.chat-bg-on .transcript .turn-summary {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: var(--chat-meta-bg);
+  color: var(--muted);
+}
+html.chat-bg-on .transcript .default-hint {
+  width: fit-content;
+  padding: 16px 22px;
+  border-radius: 12px;
+  background: var(--chat-meta-bg);
+}
+html.chat-bg-on .transcript .default-hint .mono { color: var(--muted); }
+html.chat-bg-on .transcript .task-note {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 10px;
+  border-radius: 9px;
+  background: var(--chat-meta-bg);
+}
+html.chat-bg-on .transcript .task-note-head,
+html.chat-bg-on .transcript .task-note-title,
+html.chat-bg-on .transcript .task-note-chevron,
+html.chat-bg-on .transcript .task-note-label { color: var(--muted); }
+html.chat-bg-on .transcript .system-note {
+  width: fit-content;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: var(--chat-meta-bg);
+  color: var(--muted);
+}
+html.chat-bg-on .transcript .notice {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--chat-meta-bg);
+}
+html.chat-bg-on .transcript .load-earlier {
+  background: var(--chat-meta-bg);
+  border-color: var(--border-strong);
+}
+html.chat-bg-on .remote-empty {
+  width: fit-content;
+  padding: 20px 24px;
+  border-radius: 14px;
+  background: var(--chat-meta-bg);
+}
+
+/* One session window at a time; working sessions keep their DOM (and scroll position) off-screen. */
+.session-stack { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* The background image belongs to the conversation frame (between the header/banner above and the
+   composer below) — one session window's own box in both local and remote chats. contain keeps
+   the whole picture visible inside that frame instead of cropping it to fill the pane. */
+.session-view { position: relative; isolation: isolate; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.session-view::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -742,14 +829,10 @@ select:hover, .btn:hover { border-color: var(--accent); }
   pointer-events: none;
   background-image: var(--chat-bg-image);
   background-position: center;
-  background-size: cover;
+  background-size: contain;
   background-repeat: no-repeat;
   opacity: var(--chat-bg-opacity);
 }
-
-/* One session window at a time; working sessions keep their DOM (and scroll position) off-screen. */
-.session-stack { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.session-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
 /* ---------- right dock (embedded browser / artifacts) ---------- */
 
@@ -855,7 +938,7 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .bubble { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 4px 14px 14px 14px; padding: 10px 14px; white-space: pre-wrap; word-break: break-word; }
 .msg.user { margin-left: auto; max-width: min(72%, var(--chat-user-max-width)); text-align: right; }
 /* the wrapper's text-align only right-hugs the bubble / label; the message text itself reads left */
-.msg.user .bubble { display: inline-block; max-width: 100%; background: #e4e7eb; color: #171a1f; border: 1px solid transparent; border-radius: 14px 4px 14px 14px; text-align: left; }
+.msg.user .bubble { display: inline-block; max-width: 100%; background: var(--bubble-user-bg); color: #171a1f; border: 1px solid transparent; border-radius: 14px 4px 14px 14px; text-align: left; }
 /* The assistant bubble stops just short of the column's right edge — the side the user's bubble
    hugs — so the two speakers never share an edge while the reply still reads at full width. */
 .msg.assistant { margin-right: auto; max-width: min(calc(100% - 40px), var(--chat-assistant-max-width)); }
@@ -1819,11 +1902,13 @@ select.rich-card-input[multiple] { padding: 3px; }
 .chat-bg-preview-image { position: absolute; inset: 0; background-position: center; background-size: cover; background-repeat: no-repeat; }
 .chat-bg-preview-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--faint); font-size: 11.5px; }
 .chat-bg-preview.has-image .chat-bg-preview-empty { display: none; }
+.chat-bg-preview-bubble { position: absolute; left: 9px; right: 9px; bottom: 9px; height: 27px; display: flex; align-items: center; padding: 0 9px; border: 1px solid var(--border); border-radius: 7px; background: color-mix(in srgb, var(--bg-panel) calc(var(--chat-msg-opacity) * 100%), transparent); color: var(--text); font-size: 11px; line-height: 1; }
+.chat-bg-preview:not(.has-image) .chat-bg-preview-bubble { display: none; }
 .chat-bg-controls { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
 .chat-bg-file { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chat-bg-name { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
 .chat-bg-opacity { display: flex; align-items: center; gap: 10px; max-width: 440px; color: var(--muted); font-size: 12.5px; }
-.chat-bg-opacity-label { flex: 0 0 auto; }
+.chat-bg-opacity-label { flex: 0 0 auto; min-width: 106px; }
 .chat-bg-opacity input[type="range"] { flex: 1; min-width: 120px; margin: 0; accent-color: var(--accent); }
 .chat-bg-opacity input[type="range"]:disabled { opacity: 0.45; }
 .chat-bg-opacity-value { flex: 0 0 auto; min-width: 38px; text-align: right; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -1966,6 +2051,7 @@ select.rich-card-input[multiple] { padding: 3px; }
     --amber: #a9690a;
     --red: #cf3f3f;
     --shadow-float: 0 8px 22px rgba(15, 23, 42, 0.10);
+    --bubble-user-bg: #e3ecfb;
   }
 
   .brand-logo-dark { display: none; }
@@ -1974,7 +2060,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 
   .profile-menu, .composer-menu, .session-menu, .chat-bg-menu { box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16); }
 
-  .msg.user .bubble { background: #e3ecfb; color: #1d2530; }
+  .msg.user .bubble { color: #1d2530; }
   .btn.primary { background: #2f5da3; border-color: #2f5da3; color: #ffffff; }
   .btn.primary:hover { background: #264d8c; border-color: #264d8c; }
   .nav-sessions-row .new-session { border-color: #8fb0e8; }

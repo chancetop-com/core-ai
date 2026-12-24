@@ -15,7 +15,7 @@ import { chooseChatBackgroundFile, registerChatBackgroundProtocol } from './chat
 import { removeChatBackground, stageChatBackground } from './chat/chatBackgroundStore';
 import { PluginPageHost, PluginPageError } from './plugins/PluginPageHost';
 import { runPluginTerminal } from './plugins/pluginTerminal';
-import { isChatBackgroundFile, normalizeChatBackgroundOpacity } from '../shared/chatBackground';
+import { isChatBackgroundFile, migrateChatBackgroundDefaults, normalizeChatBackgroundOpacity, normalizeChatMessageOpacity } from '../shared/chatBackground';
 import { PRIVILEGED_SCHEMES } from '../shared/protocolSchemes';
 import {
   type AuthServerEntry,
@@ -113,8 +113,12 @@ interface DesktopSettings {
   chatBackgroundImage?: string;
   /** Original background image file name, shown in Settings. */
   chatBackgroundName?: string;
-  /** Chat background image opacity, 0-100 (default 25). */
+  /** Chat background image opacity, 0-100 (default 60). */
   chatBackgroundOpacity?: number;
+  /** Message bubble opacity over the background image, 0-100 (default 80). */
+  chatMessageOpacity?: number;
+  /** Version stamp of the chat background default values a settings file has been migrated to. */
+  chatBackgroundDefaultsVersion?: number;
   /** Bundled engine version whose standalone CLI copies this install has already refreshed. */
   cliSyncedEngineVersion?: string;
 }
@@ -236,7 +240,9 @@ function normalizeSettings(loaded: DesktopSettings): DesktopSettings {
     delete result.chatBackgroundName;
   }
   if (typeof result.chatBackgroundName !== 'string') delete result.chatBackgroundName;
+  migrateChatBackgroundDefaults(result);
   result.chatBackgroundOpacity = normalizeChatBackgroundOpacity(result.chatBackgroundOpacity);
+  result.chatMessageOpacity = normalizeChatMessageOpacity(result.chatMessageOpacity);
   result.notifyTarget = normalizeNotifyTarget(result.notifyTarget);
   result.notifySessions = normalizeNotifySessions(result.notifySessions);
   const list = Array.isArray(result.workspaces) ? result.workspaces.filter((entry): entry is string => typeof entry === 'string') : [];
@@ -1082,7 +1088,9 @@ function registerIpc(): void {
       delete settings.chatBackgroundName;
     }
     if (typeof settings.chatBackgroundName !== 'string') delete settings.chatBackgroundName;
+    migrateChatBackgroundDefaults(settings);
     settings.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings.chatBackgroundOpacity);
+    settings.chatMessageOpacity = normalizeChatMessageOpacity(settings.chatMessageOpacity);
     if (patch.notifyTarget !== undefined) settings.notifyTarget = normalizeNotifyTarget(patch.notifyTarget);
     if (patch.notifySessions !== undefined) settings.notifySessions = normalizeNotifySessions(patch.notifySessions);
     if (typeof patch.backgroundScheduling === 'boolean') configureBackgroundScheduling();
@@ -1120,6 +1128,7 @@ function registerIpc(): void {
       settings.chatBackgroundImage = staged.image;
       settings.chatBackgroundName = staged.name;
       settings.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings.chatBackgroundOpacity);
+      settings.chatMessageOpacity = normalizeChatMessageOpacity(settings.chatMessageOpacity);
       saveSettings();
       if (previous && previous !== staged.image) removeChatBackground(previous, dir);
       return { ok: true, settings };
