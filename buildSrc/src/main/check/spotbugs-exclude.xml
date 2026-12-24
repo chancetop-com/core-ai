@@ -51,6 +51,14 @@
         <Bug pattern="ITU_INAPPROPRIATE_TOSTRING_USE" />
     </Match>
 
+    <!-- VA_FORMAT_STRING_USES_NEWLINE: the spill summary, compressed-history archive and summary request are
+         text handed to an LLM (and read back verbatim), so their line breaks must stay '\n' on every platform
+         instead of following the platform separator. -->
+    <Match>
+        <Class name="~ai\.core\.context\.(ToolResultSpill|CompressionArchive|CompressionSummaryInput)" />
+        <Bug pattern="VA_FORMAT_STRING_USES_NEWLINE" />
+    </Match>
+
     <!-- BX_UNBOXING: handled at gateway level, unboxing-reboxing is intentional -->
     <Match>
         <Class name="ai.core.agent.ModelGateway" />
