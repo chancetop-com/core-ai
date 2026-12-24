@@ -50,4 +50,22 @@ class SkillViewMapperTest {
         assertTrue(view.runtimeRequirements.isEmpty());
         assertTrue(view.runtimeSuggestedRefs.isEmpty());
     }
+
+    @Test
+    void exposesDeclaredUiEvents() {
+        var entity = new SkillDefinition();
+        entity.id = "skill-3";
+        entity.namespace = "Admin";
+        entity.name = "campaign";
+        entity.qualifiedName = "Admin/campaign";
+        entity.sourceType = SkillSourceType.UPLOAD;
+        entity.uiEvents = List.of("show_campaign_setup");
+        entity.userId = "user-1";
+        entity.createdAt = ZonedDateTime.now();
+        entity.updatedAt = ZonedDateTime.now();
+
+        var view = SkillViewMapper.toView(entity);
+
+        assertEquals(List.of("show_campaign_setup"), view.uiEvents);
+    }
 }

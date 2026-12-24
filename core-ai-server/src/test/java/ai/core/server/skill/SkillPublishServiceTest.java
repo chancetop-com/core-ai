@@ -63,6 +63,20 @@ class SkillPublishServiceTest {
     }
 
     @Test
+    void publishesUiEventDeclarationsFromFrontmatter() {
+        var store = mock(SkillStore.class);
+        var blobStore = mock(SkillBlobStore.class);
+        when(store.insertIfAbsent(any())).thenReturn(true);
+        var service = service(store, blobStore);
+        var content = content().replace("  tags: demo\n---", "  tags: demo\nui-events:\n  - show_campaign_setup\n---");
+
+        var outcome = service.publish(SkillPublishRequest.upload("u1", "Admin", "demo-skill", content, resources()));
+
+        assertEquals(QualityGateResult.PASSED, outcome.report().gateResult);
+        assertEquals(List.of("show_campaign_setup"), outcome.entity().uiEvents);
+    }
+
+    @Test
     void publishesDomainSkillWithoutEvalWithWarnings() {
         var store = mock(SkillStore.class);
         var blobStore = mock(SkillBlobStore.class);

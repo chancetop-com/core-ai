@@ -30,6 +30,7 @@ public final class SkillViewMapper {
         view.sourceType = entity.sourceType.name();
         view.tier = SkillTiers.toView(SkillTiers.resolve(entity));
         view.allowedTools = entity.allowedTools;
+        view.uiEvents = entity.uiEvents;
         var manifest = SkillSdkCapabilityManifest.parse(entity.allowedTools, entity.metadata);
         view.sdkCapabilitiesVersion = manifest.enabled() ? manifest.contractVersion() : null;
         view.sdkCapabilities = sdkCapabilities(manifest);

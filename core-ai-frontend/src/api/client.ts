@@ -1073,6 +1073,7 @@ export interface SkillDefinition {
     source_type: 'UPLOAD' | 'REPO';
     tier?: SkillTier;
     allowed_tools: string[];
+    ui_events?: string[];
     sdk_capabilities?: SkillSdkCapability[];
     sdk_capabilities_version?: string;
     runtime_requirements?: SkillRuntimeRequirement[];

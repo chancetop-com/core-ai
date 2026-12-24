@@ -22,6 +22,7 @@ public final class SkillPublishCandidate {
     public final String description;
     public final Map<String, String> metadata;
     public final List<String> allowedTools;
+    public final List<String> uiEvents;
     public final String version;
     public final SkillDocument document;
     public final String packageDigest;
@@ -42,6 +43,7 @@ public final class SkillPublishCandidate {
         this.description = builder.description();
         this.metadata = builder.metadata();
         this.allowedTools = builder.allowedTools();
+        this.uiEvents = builder.uiEvents();
         this.version = builder.version();
         this.document = builder.document();
         this.packageDigest = builder.packageDigest();

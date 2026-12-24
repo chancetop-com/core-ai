@@ -70,6 +70,7 @@ public final class SkillPublishCandidateBuilder {
     private String description;
     private Map<String, String> metadata = Map.of();
     private List<String> allowedTools = List.of();
+    private List<String> uiEvents = List.of();
     private String version;
     private SkillDocument document;
     private String packageDigest;
@@ -114,7 +115,8 @@ public final class SkillPublishCandidateBuilder {
             throw invalid("SKILL.md frontmatter must contain a non-empty description");
         }
         this.metadata = parseMetadata(document.frontMatter.get("metadata"));
-        this.allowedTools = parseAllowedTools(document.frontMatter.get("allowed-tools"));
+        this.allowedTools = parseList(document.frontMatter.get("allowed-tools"));
+        this.uiEvents = parseList(document.frontMatter.get("ui-events"));
         this.version = firstNonBlank(metadata.get("version"), string(document.frontMatter.get("version")));
         this.packageDigest = SkillDigest.of(content, resources);
         this.metadataHash = computeMetadataHash();
@@ -144,7 +146,7 @@ public final class SkillPublishCandidateBuilder {
         return Collections.unmodifiableMap(result);
     }
 
-    private List<String> parseAllowedTools(Object raw) {
+    private List<String> parseList(Object raw) {
         if (raw instanceof String text) {
             var trimmed = text.trim();
             return trimmed.isEmpty() ? List.of() : List.of(trimmed.split("\\s+"));
@@ -176,6 +178,7 @@ public final class SkillPublishCandidateBuilder {
             .append("\ndescription=").append(description)
             .append("\nmetadata=").append(new TreeMap<>(metadata))
             .append("\nallowedTools=").append(allowedTools)
+            .append("\nuiEvents=").append(uiEvents)
             .append('\n');
         return "sha256:" + Hash.sha256Hex(canonical.toString());
     }
@@ -214,6 +217,10 @@ public final class SkillPublishCandidateBuilder {
 
     List<String> allowedTools() {
         return allowedTools;
+    }
+
+    List<String> uiEvents() {
+        return uiEvents;
     }
 
     String version() {

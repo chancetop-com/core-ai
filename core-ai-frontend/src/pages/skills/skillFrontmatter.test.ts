@@ -81,6 +81,7 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: '',
       allowedTools: [],
+      uiEvents: [],
       version: '1.3.2',
     }, parsed.body);
 
@@ -95,6 +96,7 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: '',
       allowedTools: [],
+      uiEvents: [],
       version: '1.3.1',
     }, parsed.body);
 
@@ -109,6 +111,7 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: '',
       allowedTools: [],
+      uiEvents: [],
       version: '2.0.0',
     }, parsed.body);
 
@@ -123,6 +126,7 @@ describe('buildSkillMdContent', () => {
       name: values.name,
       description: values.description,
       allowedTools: [],
+      uiEvents: [],
       version: '',
     }, parsed.body);
 
@@ -136,6 +140,7 @@ describe('buildSkillMdContent', () => {
       name: 'restaurant-local-seo',
       description: 'New shorter description.',
       allowedTools: [],
+      uiEvents: [],
       version: '',
     }, parsed.body);
 
@@ -152,6 +157,7 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: 'short',
       allowedTools: [],
+      uiEvents: [],
       version: '2',
     }, parsed.body);
 
@@ -169,6 +175,7 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: '',
       allowedTools: tools,
+      uiEvents: [],
       version: '',
     }, parsed.body);
 
@@ -183,6 +190,7 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: 'title: with colon',
       allowedTools: [],
+      uiEvents: [],
       version: '',
     }, parsed.body);
 
@@ -197,10 +205,63 @@ describe('buildSkillMdContent', () => {
       name: 'demo',
       description: 'line one\nline two',
       allowedTools: [],
+      uiEvents: [],
       version: '',
     }, parsed.body);
 
     expect(rebuilt).toContain('description: |-\n  line one\n  line two');
     expect(valuesOf(rebuilt).description).toBe('line one\nline two');
+  });
+});
+
+describe('ui-events frontmatter', () => {
+  const WITH_UI_EVENTS = ['---', 'name: demo', 'description: short', 'ui-events:', '  - show_campaign_setup', '---', 'body'].join('\n');
+
+  it('joins a ui-events block sequence', () => {
+    expect(valuesOf(WITH_UI_EVENTS)['ui-events']).toBe('show_campaign_setup');
+  });
+
+  it('round-trips untouched ui-events byte-identically', () => {
+    const parsed = parseFrontmatter(WITH_UI_EVENTS);
+
+    const rebuilt = buildSkillMdContent(parsed.keys, {
+      name: 'demo',
+      description: 'short',
+      allowedTools: [],
+      uiEvents: ['show_campaign_setup'],
+      version: '',
+    }, parsed.body);
+
+    expect(rebuilt).toBe(WITH_UI_EVENTS);
+  });
+
+  it('writes a changed ui-events list as a block sequence', () => {
+    const parsed = parseFrontmatter(WITH_UI_EVENTS);
+
+    const rebuilt = buildSkillMdContent(parsed.keys, {
+      name: 'demo',
+      description: 'short',
+      allowedTools: [],
+      uiEvents: ['show_campaign_setup', 'show_campaign_result'],
+      version: '',
+    }, parsed.body);
+
+    expect(rebuilt).toContain('ui-events:\n  - show_campaign_setup\n  - show_campaign_result');
+    expect(valuesOf(rebuilt)['ui-events']).toBe('show_campaign_setup show_campaign_result');
+  });
+
+  it('adds ui-events when the frontmatter has none', () => {
+    const parsed = parseFrontmatter(['---', 'name: demo', 'description: short', '---', 'body'].join('\n'));
+
+    const rebuilt = buildSkillMdContent(parsed.keys, {
+      name: 'demo',
+      description: 'short',
+      allowedTools: [],
+      uiEvents: ['show_campaign_setup'],
+      version: '',
+    }, parsed.body);
+
+    expect(rebuilt).toContain('ui-events:\n  - show_campaign_setup');
+    expect(valuesOf(rebuilt)['ui-events']).toBe('show_campaign_setup');
   });
 });

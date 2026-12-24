@@ -35,6 +35,7 @@ public final class SkillMetadata {
     private final String compatibility;
     private final Map<String, String> metadata;
     private final List<String> allowedTools;
+    private final List<String> uiEvents;
     private final List<String> resources;
 
     private SkillMetadata(Builder builder) {
@@ -51,6 +52,7 @@ public final class SkillMetadata {
         this.compatibility = builder.compatibility;
         this.metadata = Collections.unmodifiableMap(new LinkedHashMap<>(builder.metadata));
         this.allowedTools = List.copyOf(builder.allowedTools);
+        this.uiEvents = List.copyOf(builder.uiEvents);
         this.resources = List.copyOf(builder.resources);
     }
 
@@ -115,6 +117,10 @@ public final class SkillMetadata {
         return allowedTools;
     }
 
+    public List<String> getUiEvents() {
+        return uiEvents;
+    }
+
     public static final class Builder {
         private final String name;
         private final String description;
@@ -129,6 +135,7 @@ public final class SkillMetadata {
         private String compatibility;
         private Map<String, String> metadata = Collections.emptyMap();
         private List<String> allowedTools = Collections.emptyList();
+        private List<String> uiEvents = Collections.emptyList();
         private List<String> resources = Collections.emptyList();
 
         private Builder(String name, String description, String path) {
@@ -189,6 +196,11 @@ public final class SkillMetadata {
 
         public Builder allowedTools(List<String> allowedTools) {
             this.allowedTools = allowedTools != null ? allowedTools : Collections.emptyList();
+            return this;
+        }
+
+        public Builder uiEvents(List<String> uiEvents) {
+            this.uiEvents = uiEvents != null ? uiEvents : Collections.emptyList();
             return this;
         }
 

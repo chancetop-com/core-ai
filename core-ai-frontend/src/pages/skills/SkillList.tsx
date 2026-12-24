@@ -426,6 +426,7 @@ export default function SkillList() {
                                 <div className="mt-1 ml-7 flex items-center gap-4 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                                     <span>Namespace: {s.namespace}</span>
                                     {s.allowed_tools?.length > 0 && <span>Tools: {s.allowed_tools.length}</span>}
+                                    {s.ui_events && s.ui_events.length > 0 && <span>UI events: {s.ui_events.length}</span>}
                                     {s.sdk_capabilities && s.sdk_capabilities.length > 0 && (
                                         <span>SDK: {s.sdk_capabilities.filter(c => c.supported).length}</span>
                                     )}

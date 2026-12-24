@@ -161,6 +161,7 @@ public class SkillPublishService {
         entity.content = candidate.content;
         entity.resources = new SkillResourceWriter(blobStore).toResources(entity.id, candidate.content, candidate.resources);
         entity.allowedTools = candidate.allowedTools.isEmpty() ? null : new ArrayList<>(candidate.allowedTools);
+        entity.uiEvents = candidate.uiEvents.isEmpty() ? null : new ArrayList<>(candidate.uiEvents);
         entity.metadata = candidate.metadata.isEmpty() ? null : Map.copyOf(candidate.metadata);
         entity.version = candidate.version;
         entity.userId = request.userId;

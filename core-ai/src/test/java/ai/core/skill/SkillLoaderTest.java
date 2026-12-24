@@ -244,6 +244,53 @@ class SkillLoaderTest {
     }
 
     @Test
+    void parseSkillMdReadsUiEventsFromBlockSequenceOrInlineString() {
+        String block = """
+                ---
+                name: test-skill
+                description: A test skill
+                ui-events:
+                  - show_campaign_setup
+                  - show_campaign_result
+                ---
+                # Test
+                """;
+        var skill = loader.parseSkillMd(block, "/path/test-skill/SKILL.md", "test-skill");
+        assertNotNull(skill);
+        assertEquals(List.of("show_campaign_setup", "show_campaign_result"), skill.getUiEvents());
+
+        String inline = """
+                ---
+                name: test-skill
+                description: A test skill
+                ui-events: show_campaign_setup
+                ---
+                # Test
+                """;
+        var inlineSkill = loader.parseSkillMd(inline, "/path/test-skill/SKILL.md", "test-skill");
+        assertNotNull(inlineSkill);
+        assertEquals(List.of("show_campaign_setup"), inlineSkill.getUiEvents());
+    }
+
+    @Test
+    void loadFromSourceKeepsUiEvents(@TempDir Path tempDir) throws IOException {
+        Files.writeString(tempDir.resolve("SKILL.md"), """
+                ---
+                name: ui-skill
+                description: Declares a session UI event
+                ui-events:
+                  - show_campaign_setup
+                ---
+                # UI skill
+                """);
+
+        var skills = loader.loadFromSource(tempDir.toString());
+
+        assertEquals(1, skills.size());
+        assertEquals(List.of("show_campaign_setup"), skills.getFirst().getUiEvents());
+    }
+
+    @Test
     void scanResourcesIncludesScriptsAndReferences(@TempDir Path tempDir) throws IOException {
         var skillDir = tempDir.resolve("my-skill");
         var scriptsDir = skillDir.resolve("scripts");

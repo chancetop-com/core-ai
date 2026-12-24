@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -133,5 +133,24 @@ describe('SkillEditor runtime health tab', () => {
     await userEvent.click(screen.getByTestId('skill-editor-tab'));
     expect(await screen.findByTestId('mock-codemirror')).toBeTruthy();
     expect((screen.getByDisplayValue('demo-skill') as HTMLInputElement).value).toBe('demo-skill');
+  });
+
+  it('loads ui-events from the frontmatter and saves edited events as a block sequence', async () => {
+    vi.spyOn(api.skills, 'download').mockResolvedValue({
+      name: 'demo-skill',
+      namespace: 'team',
+      content: '---\nname: demo-skill\ndescription: Do demo work.\nui-events:\n  - show_campaign_setup\n---\n\n# Demo\n',
+      resources: [],
+    });
+    const updateSpy = vi.spyOn(api.skills, 'update').mockResolvedValue(SKILL);
+
+    renderEditor();
+
+    expect(await screen.findByText('show_campaign_setup')).toBeTruthy();
+    await userEvent.type(screen.getByPlaceholderText('Add event...'), 'show_campaign_result{enter}');
+    await userEvent.click(screen.getByRole('button', { name: /^save$/i }));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalled());
+    expect(updateSpy.mock.calls[0][1].content).toContain('ui-events:\n  - show_campaign_setup\n  - show_campaign_result');
   });
 });

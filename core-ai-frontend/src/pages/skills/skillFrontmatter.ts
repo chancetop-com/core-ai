@@ -93,7 +93,7 @@ function renderScalar(key: string, value: string): string {
   return `${key}: "${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
 
-const EDITABLE_KEYS = ['name', 'description', 'allowed-tools', 'version'];
+const EDITABLE_KEYS = ['name', 'description', 'allowed-tools', 'ui-events', 'version'];
 
 /** The server publishes metadata.version; a top-level version is only a fallback for skills without metadata. */
 function metadataVersion(raw: string): string | null {
@@ -105,6 +105,14 @@ function metadataVersion(raw: string): string | null {
 function renderVersion(value: string): string {
   // Always quote: YAML would turn 1.10 into the float 1.1
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+function renderField(key: string, value: string): string {
+  if (key === 'ui-events') {
+    const events = value.split(/\s+/).filter(Boolean);
+    if (events.length > 0) return `${key}:\n${events.map(event => `  - ${event}`).join('\n')}`;
+  }
+  return renderScalar(key, value);
 }
 
 function withMetadataVersion(raw: string, version: string): string {
@@ -132,7 +140,7 @@ function withMetadataVersion(raw: string, version: string): string {
  */
 export function buildSkillMdContent(
   original: FrontmatterKey[],
-  fields: { name: string; description: string; allowedTools: string[]; version: string },
+  fields: { name: string; description: string; allowedTools: string[]; uiEvents: string[]; version: string },
   body: string,
 ): string {
   const metadata = original.find(item => item.key === 'metadata');
@@ -140,6 +148,7 @@ export function buildSkillMdContent(
     name: fields.name,
     description: fields.description,
     'allowed-tools': fields.allowedTools.join(' '),
+    'ui-events': fields.uiEvents.join(' '),
     version: fields.version,
   };
   const lines: string[] = [];
@@ -147,7 +156,7 @@ export function buildSkillMdContent(
     const value = current[key];
     if (!value) return;
     const existing = original.find(item => item.key === key);
-    lines.push(existing && existing.value === value ? existing.raw : renderScalar(key, value));
+    lines.push(existing && existing.value === value ? existing.raw : renderField(key, value));
   };
   const seen = new Set<string>();
   for (const item of original) {

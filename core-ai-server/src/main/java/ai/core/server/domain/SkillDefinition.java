@@ -38,6 +38,8 @@ public class SkillDefinition {
 
     public List<String> allowedTools;
 
+    public List<String> uiEvents;
+
     public Map<String, String> metadata;
 
     public List<SkillResource> resources;

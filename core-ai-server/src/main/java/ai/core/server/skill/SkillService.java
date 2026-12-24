@@ -432,6 +432,7 @@ public class SkillService {
             .namespace(def.namespace)
             .content(def.content)
             .allowedTools(def.allowedTools != null ? def.allowedTools : Collections.emptyList())
+            .uiEvents(def.uiEvents != null ? def.uiEvents : Collections.emptyList())
             .metadata(def.metadata != null ? def.metadata : Collections.emptyMap())
             .resources(resourcePaths)
             .build();

@@ -37,6 +37,9 @@ public class SkillHubDetail {
     @Property(name = "allowed_tools")
     public List<String> allowedTools;
 
+    @Property(name = "ui_events")
+    public List<String> uiEvents;
+
     @Property(name = "metadata")
     public Map<String, String> metadata;
 

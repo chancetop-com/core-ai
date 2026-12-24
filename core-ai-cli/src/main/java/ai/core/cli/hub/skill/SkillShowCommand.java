@@ -43,6 +43,9 @@ class SkillShowCommand extends HubCommandBase {
         if (detail.allowedTools != null && !detail.allowedTools.isEmpty()) {
             sb.append("    allowed_tools: ").append(String.join(", ", detail.allowedTools)).append('\n');
         }
+        if (detail.uiEvents != null && !detail.uiEvents.isEmpty()) {
+            sb.append("    ui_events:     ").append(String.join(", ", detail.uiEvents)).append('\n');
+        }
         if (detail.metadata != null && !detail.metadata.isEmpty()) {
             var metadata = new StringBuilder();
             for (var entry : detail.metadata.entrySet()) {

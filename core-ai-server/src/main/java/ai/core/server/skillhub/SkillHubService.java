@@ -176,6 +176,7 @@ public class SkillHubService {
         view.sourceType = def.sourceType != null ? def.sourceType.name().toLowerCase(java.util.Locale.ROOT) : null;
         view.digest = def.digest;
         view.allowedTools = def.allowedTools;
+        view.uiEvents = def.uiEvents;
         view.metadata = def.metadata;
         view.content = def.content;
         view.updatedAt = def.updatedAt;

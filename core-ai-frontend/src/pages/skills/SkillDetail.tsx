@@ -27,6 +27,7 @@ export default function SkillDetail() {
   const [downloading, setDownloading] = useState(false);
   const [showContent, setShowContent] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [schemaPreview, setSchemaPreview] = useState<{ event: string; content: string | null } | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -80,6 +81,18 @@ export default function SkillDetail() {
     navigator.clipboard.writeText(downloaded.content);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleShowSchema = async (event: string) => {
+    if (!id) return;
+    try {
+      const dl = downloaded ?? await api.skills.download(id);
+      if (!downloaded) setDownloaded(dl);
+      const path = `references/ui-events/${event}.schema.json`;
+      setSchemaPreview({ event, content: dl.resources?.find(r => r.path === path)?.content ?? null });
+    } catch {
+      setSchemaPreview({ event, content: null });
+    }
   };
 
   const handleDelete = async () => {
@@ -298,6 +311,49 @@ export default function SkillDetail() {
               </span>
             ))}
           </div>
+        </div>
+      )}
+
+      {skill.ui_events && skill.ui_events.length > 0 && (
+        <div data-testid="skill-ui-events" className="mb-6 p-4 rounded-xl border"
+          style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
+          <h3 className="text-sm font-medium mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+            UI Events
+            <span className="ml-2 text-xs font-normal" style={{ color: 'var(--color-text-muted)' }}>
+              send_custom_event · schema in references/ui-events/&lt;name&gt;.schema.json
+            </span>
+          </h3>
+          <div className="flex flex-wrap gap-2">
+            {skill.ui_events.map(event => (
+              <button key={event} type="button" data-testid={`ui-event-${event}`} onClick={() => void handleShowSchema(event)}
+                className="px-2 py-1 rounded text-xs cursor-pointer"
+                title={`View references/ui-events/${event}.schema.json`}
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
+                {event}
+              </button>
+            ))}
+          </div>
+          {schemaPreview && (
+            <div className="mt-3">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-mono" style={{ color: 'var(--color-text-secondary)' }}>
+                  references/ui-events/{schemaPreview.event}.schema.json
+                </span>
+                <button onClick={() => setSchemaPreview(null)} className="text-xs cursor-pointer"
+                  style={{ color: 'var(--color-text-secondary)' }}>Close</button>
+              </div>
+              {schemaPreview.content != null ? (
+                <pre data-testid="ui-event-schema" className="p-3 rounded-lg text-xs whitespace-pre-wrap overflow-auto max-h-80"
+                  style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+                  {schemaPreview.content}
+                </pre>
+              ) : (
+                <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  Schema file is not packaged with this skill.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 

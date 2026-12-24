@@ -117,6 +117,18 @@ class SkillHubServiceTest {
     }
 
     @Test
+    void showExposesDeclaredUiEvents() {
+        var def = definition("stephen", "code-review");
+        def.uiEvents = List.of("show_campaign_setup");
+        when(catalog.find("stephen", "code-review")).thenReturn(catalogSkill("stephen", "code-review"));
+        when(skillStore.get("id-1")).thenReturn(Optional.of(def));
+
+        var detail = hubService.show("stephen", "code-review");
+
+        assertEquals(List.of("show_campaign_setup"), detail.uiEvents);
+    }
+
+    @Test
     void showResolvesOldQualifiedNameThroughAlias() {
         var def = definition("platform", "code-review");
         when(catalog.find("alice", "code-review")).thenReturn(null);

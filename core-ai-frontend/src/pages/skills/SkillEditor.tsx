@@ -80,6 +80,8 @@ export default function SkillEditor() {
   const [description, setDescription] = useState('');
   const [allowedTools, setAllowedTools] = useState<string[]>([]);
   const [newTool, setNewTool] = useState('');
+  const [uiEvents, setUiEvents] = useState<string[]>([]);
+  const [newUiEvent, setNewUiEvent] = useState('');
   const [version, setVersion] = useState('');
 
   const [skillBody, setSkillBody] = useState('');
@@ -119,6 +121,12 @@ export default function SkillEditor() {
         } else {
           setAllowedTools(skill.allowed_tools || []);
         }
+        const events = fm['ui-events'];
+        if (events) {
+          setUiEvents(events.split(/\s+/).filter(Boolean));
+        } else {
+          setUiEvents(skill.ui_events || []);
+        }
         setSkillBody(parsed.body);
         setResources(downloaded.resources || []);
         const originals = new Map<string, string>();
@@ -151,7 +159,7 @@ export default function SkillEditor() {
   };
 
   const buildDraft = () => {
-    const fullContent = buildSkillMdContent(parsedRef.current?.keys ?? [], { name, description, allowedTools, version }, skillBody);
+    const fullContent = buildSkillMdContent(parsedRef.current?.keys ?? [], { name, description, allowedTools, uiEvents, version }, skillBody);
 
     // stored binaries and untouched text files are kept server-side instead of being re-sent;
     // only changed or new files travel in the request body
@@ -229,6 +237,14 @@ export default function SkillEditor() {
     setNewTool('');
   };
 
+  const handleAddUiEvent = () => {
+    const event = newUiEvent.trim();
+    if (event && !uiEvents.includes(event)) {
+      setUiEvents([...uiEvents, event]);
+    }
+    setNewUiEvent('');
+  };
+
   const handleNewFile = () => {
     const fname = newFileName.trim();
     if (!fname) return;
@@ -287,7 +303,7 @@ export default function SkillEditor() {
   };
 
   const handleExport = async () => {
-    const fullContent = buildSkillMdContent(parsedRef.current?.keys ?? [], { name, description, allowedTools, version }, skillBody);
+    const fullContent = buildSkillMdContent(parsedRef.current?.keys ?? [], { name, description, allowedTools, uiEvents, version }, skillBody);
 
     const blobCount = resources.filter(r => r.kind === 'blob').length;
     if (blobCount > 0) {
@@ -470,6 +486,30 @@ export default function SkillEditor() {
                     className="px-2 py-0.5 rounded border text-xs w-36" style={inputStyle}
                     placeholder="Add tool..." />
                   <button onClick={handleAddTool}
+                    className="px-2 py-0.5 rounded text-xs border cursor-pointer"
+                    style={{ borderColor: 'var(--color-border)' }}>
+                    <Plus size={12} />
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="text-xs mb-1 block" style={{ color: 'var(--color-text-secondary)' }}>UI Events</label>
+              <div className="flex flex-wrap items-center gap-2">
+                {uiEvents.map(event => (
+                  <span key={event} className="flex items-center gap-1 px-2 py-0.5 rounded text-xs"
+                    style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
+                    {event}
+                    <button onClick={() => setUiEvents(uiEvents.filter(x => x !== event))}
+                      className="cursor-pointer hover:opacity-70"><X size={10} /></button>
+                  </span>
+                ))}
+                <div className="flex items-center gap-1">
+                  <input value={newUiEvent} onChange={e => setNewUiEvent(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && handleAddUiEvent()}
+                    className="px-2 py-0.5 rounded border text-xs w-36" style={inputStyle}
+                    placeholder="Add event..." />
+                  <button onClick={handleAddUiEvent}
                     className="px-2 py-0.5 rounded text-xs border cursor-pointer"
                     style={{ borderColor: 'var(--color-border)' }}>
                     <Plus size={12} />

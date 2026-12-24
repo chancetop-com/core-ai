@@ -173,6 +173,7 @@ public class SkillLoader {
                     .compatibility(base.getCompatibility())
                     .metadata(base.getMetadata())
                     .allowedTools(base.getAllowedTools())
+                    .uiEvents(base.getUiEvents())
                     .build();
         } catch (IOException e) {
             LOGGER.warn("Failed to read skill file: {}", skillFile, e);
@@ -233,13 +234,15 @@ public class SkillLoader {
             String license = (String) data.get("license");
             String compatibility = (String) data.get("compatibility");
             Map<String, String> metadata = parseMetadata(data.get("metadata"));
-            List<String> allowedTools = parseAllowedTools(data.get("allowed-tools"));
+            List<String> allowedTools = parseList(data.get("allowed-tools"));
+            List<String> uiEvents = parseList(data.get("ui-events"));
 
             return SkillMetadata.builder(name, description, filePath)
                     .license(license)
                     .compatibility(compatibility)
                     .metadata(metadata)
                     .allowedTools(allowedTools)
+                    .uiEvents(uiEvents)
                     .build();
         } catch (Exception e) {
             LOGGER.warn("Failed to parse YAML frontmatter in {}", filePath, e);
@@ -269,7 +272,7 @@ public class SkillLoader {
         return Collections.emptyMap();
     }
 
-    private List<String> parseAllowedTools(Object raw) {
+    private List<String> parseList(Object raw) {
         if (raw == null) return Collections.emptyList();
         if (raw instanceof String str) {
             String trimmed = str.trim();

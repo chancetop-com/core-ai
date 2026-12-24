@@ -127,6 +127,30 @@ describe('SkillDetail governance UI', () => {
     expect(screen.queryByTestId('domain-quality-warn-banner')).toBeNull();
   });
 
+  it('lists declared UI events and opens the packaged schema on click', async () => {
+    vi.spyOn(api.skills, 'get').mockResolvedValue({ ...DOMAIN_SKILL, ui_events: ['show_campaign_setup'] });
+    vi.spyOn(api.skills, 'download').mockResolvedValue({
+      name: 'demo-skill',
+      namespace: 'team',
+      content: '---\nname: demo-skill\n---\n',
+      resources: [{ path: 'references/ui-events/show_campaign_setup.schema.json', content: '{"title":"show_campaign_setup"}', kind: 'text' }],
+    });
+    renderDetail();
+
+    const block = await screen.findByTestId('skill-ui-events');
+    expect(block.textContent).toContain('UI Events');
+    expect(block.textContent).toContain('references/ui-events/<name>.schema.json');
+    await userEvent.click(within(block).getByTestId('ui-event-show_campaign_setup'));
+    expect((await screen.findByTestId('ui-event-schema')).textContent).toContain('"title":"show_campaign_setup"');
+  });
+
+  it('hides the UI Events block when no events are declared', async () => {
+    renderDetail();
+
+    await screen.findByTestId('skill-tier-badge');
+    expect(screen.queryByTestId('skill-ui-events')).toBeNull();
+  });
+
   it('hides Manage Tier entry from non-admin users', async () => {
     vi.mocked(useAuth).mockReturnValue({
       user: { apiKey: 'k2', userId: 'user-1', name: 'User', role: 'user', permissions: [] },

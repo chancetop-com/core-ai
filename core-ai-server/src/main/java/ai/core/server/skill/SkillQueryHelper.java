@@ -88,6 +88,11 @@ public final class SkillQueryHelper {
                 if (containsIgnoreCase(tool, needle)) return true;
             }
         }
+        if (skill.uiEvents != null) {
+            for (var event : skill.uiEvents) {
+                if (containsIgnoreCase(event, needle)) return true;
+            }
+        }
         return false;
     }
 

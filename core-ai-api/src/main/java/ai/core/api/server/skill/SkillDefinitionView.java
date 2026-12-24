@@ -40,6 +40,9 @@ public class SkillDefinitionView {
     @Property(name = "allowed_tools")
     public List<String> allowedTools;
 
+    @Property(name = "ui_events")
+    public List<String> uiEvents;
+
     @Property(name = "sdk_capabilities")
     public List<SkillSdkCapabilityView> sdkCapabilities;
 
