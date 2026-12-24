@@ -89,9 +89,11 @@ class ServerBackgroundTaskPersistenceTest {
             assertTrue(manager.awaitTask("bg-settle-1", 5000).isCompleted());
             assertTrue(manager.pollTask("bg-settle-1").isCompleted());
         } finally {
+            // only flip the flag here: joining inside the finally block would let the checked
+            // InterruptedException escape it and mask the failure being reported
             reading.set(false);
-            reader.join(5000);
         }
+        reader.join(5000);
         assertFalse(missing.get(), "a submitted task must stay visible while its terminal state lands");
     }
 
