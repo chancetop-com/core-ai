@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sessionDirs from '../dist/test/sessionDirs.js';
 
-const { sessionsDirOf, isSessionFile } = sessionDirs;
+const { sessionsDirOf, isSessionFile, hasRecoverableLlmLog, sessionExistsInDir, listWorkspaceSessions, readFirstUserTextFromLlmLog } = sessionDirs;
 
 function home() {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'coreai-sessiondirs-')));
@@ -93,4 +93,39 @@ test('subagent thread files are not sessions', () => {
   assert.equal(isSessionFile('cli-20261215-102525-9uot~sub~sa-0f0c3553.data'), false);
   assert.equal(isSessionFile('cli-20261215-102525-9uot~sub~_index.data'), false);
   assert.equal(isSessionFile('cli-20261215-102525-9uot.events.jsonl'), false);
+});
+
+test('listWorkspaceSessions and sessionExistsInDir include recoverable llm-only sessions and ignore uncommitted residue', () => {
+  const root = home();
+  const dir = path.join(sessionsBase(root), 'ws');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'both.data'), JSON.stringify({ messages: [] }));
+  writeFileSync(path.join(dir, 'both.llm.jsonl'), '');
+  writeFileSync(path.join(dir, 'uncommitted.llm.jsonl'), JSON.stringify({
+    v: 1, kind: 'llm_message', turn_id: 't1', seq: 1, role: 'USER',
+    payload_json: JSON.stringify({ role: 'USER', content: [{ type: 'TEXT', text: 'aborted' }] }),
+  }) + '\n');
+  writeFileSync(path.join(dir, 'recoverable.llm.jsonl'), [
+    JSON.stringify({
+      v: 1, kind: 'llm_message', turn_id: 't1', seq: 1, role: 'USER',
+      payload_json: JSON.stringify({ role: 'USER', content: [{ type: 'TEXT', text: 'hello from llm log' }] }),
+    }),
+    JSON.stringify({ v: 1, kind: 'turn_commit', turn_id: 't1', turn_seq: 1, first_llm_seq: 1, last_llm_seq: 1 }),
+  ].join('\n') + '\n');
+  writeFileSync(path.join(dir, 'recoverable~sub~child.llm.jsonl'), [
+    JSON.stringify({
+      v: 1, kind: 'llm_message', turn_id: 't1', seq: 1, role: 'USER',
+      payload_json: JSON.stringify({ role: 'USER', content: [{ type: 'TEXT', text: 'subagent' }] }),
+    }),
+    JSON.stringify({ v: 1, kind: 'turn_commit', turn_id: 't1', turn_seq: 1, first_llm_seq: 1, last_llm_seq: 1 }),
+  ].join('\n') + '\n');
+
+  const listedIds = listWorkspaceSessions(dir).map((entry) => entry.id).sort();
+  assert.deepEqual(listedIds, ['both', 'recoverable']);
+  assert.equal(sessionExistsInDir(dir, 'both'), true);
+  assert.equal(sessionExistsInDir(dir, 'recoverable'), true);
+  assert.equal(sessionExistsInDir(dir, 'uncommitted'), false);
+  assert.equal(hasRecoverableLlmLog(dir, 'uncommitted'), false);
+  assert.equal(hasRecoverableLlmLog(dir, 'recoverable~sub~child'), false);
+  assert.equal(readFirstUserTextFromLlmLog(dir, 'recoverable'), 'hello from llm log');
 });

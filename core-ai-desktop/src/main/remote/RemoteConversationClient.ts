@@ -53,6 +53,27 @@ export interface RemoteHistory {
   oldestSeq: number | null;
 }
 
+export interface RemoteForkOptions {
+  upToMessageSeq?: number;
+  targetAgentId?: string;
+  detachAgent?: boolean;
+  title?: string;
+  prompt?: string;
+}
+
+export interface RemoteForkResult {
+  sessionId: string;
+  agentId: string | null;
+  agentName: string | null;
+  title: string | null;
+  forkedFromSessionId: string;
+  forkedFromMessageSeq: number | null;
+  truncatedActiveTurn: boolean;
+  promptDispatched: boolean;
+  initialCommandId: string | null;
+  created: boolean;
+}
+
 /** What the session runtime accepts: the same descriptor the web composer sends. */
 export interface RemoteAttachment {
   url: string;
@@ -399,6 +420,29 @@ export class RemoteConversationClient {
     const body = await this.request(serverUrl, 'PUT',
       `/api/conversations/v1/sessions/${encodeURIComponent(this.session(sessionId))}/title`, { title: title.trim() });
     return String(body.title ?? title.trim());
+  }
+
+  async fork(serverUrl: string, sessionId: string, options: RemoteForkOptions = {}): Promise<RemoteForkResult> {
+    const payload: Record<string, unknown> = { client_request_id: randomUUID() };
+    if (options.upToMessageSeq != null) payload.up_to_message_seq = options.upToMessageSeq;
+    if (options.targetAgentId) payload.target_agent_id = options.targetAgentId;
+    if (options.detachAgent) payload.detach_agent = true;
+    if (options.title?.trim()) payload.title = options.title.trim();
+    if (options.prompt?.trim()) payload.prompt = options.prompt.trim();
+    const body = await this.request(serverUrl, 'POST',
+      `/api/conversations/v1/sessions/${encodeURIComponent(this.session(sessionId))}/fork`, payload);
+    return {
+      sessionId: String(body.session_id ?? ''),
+      agentId: body.agent_id ? String(body.agent_id) : null,
+      agentName: body.agent_name ? String(body.agent_name) : null,
+      title: body.title ? String(body.title) : null,
+      forkedFromSessionId: String(body.forked_from_session_id ?? sessionId),
+      forkedFromMessageSeq: typeof body.forked_from_message_seq === 'number' ? body.forked_from_message_seq : null,
+      truncatedActiveTurn: body.truncated_active_turn === true,
+      promptDispatched: body.prompt_dispatched === true,
+      initialCommandId: body.initial_command_id ? String(body.initial_command_id) : null,
+      created: body.created !== false,
+    };
   }
 
   /**

@@ -167,6 +167,8 @@ contextBridge.exposeInMainWorld('coreai', {
   remoteAgents: (serverUrl: string, query: string, limit?: number) => ipcRenderer.invoke('remote:agents', serverUrl, query, limit),
   remoteSessions: (serverUrl: string, offset?: number, limit?: number) => ipcRenderer.invoke('remote:sessions', serverUrl, offset, limit),
   remoteCreate: (serverUrl: string, agentId: string) => ipcRenderer.invoke('remote:create', serverUrl, agentId),
+  remoteFork: (serverUrl: string, sessionId: string, options?: Record<string, unknown>) =>
+    ipcRenderer.invoke('remote:fork', serverUrl, sessionId, options),
   remoteSnapshot: (serverUrl: string, sessionId: string) => ipcRenderer.invoke('remote:snapshot', serverUrl, sessionId),
   remoteHistory: (serverUrl: string, sessionId: string, beforeSeq?: number | null, limit?: number) =>
     ipcRenderer.invoke('remote:history', serverUrl, sessionId, beforeSeq, limit),

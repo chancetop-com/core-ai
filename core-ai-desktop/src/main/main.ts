@@ -73,7 +73,7 @@ import { WorkspaceTrustStore } from './plugins/workspaceTrust';
 import { downloadRegistryPlugin, getRegistryPlugin } from './plugins/registryClient';
 import type { PluginView } from '../shared/pluginManifest';
 import { ScheduleWaker } from './schedule/ScheduleWaker';
-import { isSessionFile, sessionsDirOf } from './sessions/sessionDirs';
+import { listWorkspaceSessions, readFirstUserTextFromLlmLog, sessionExistsInDir, sessionsDirOf } from './sessions/sessionDirs';
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
 import { installArgs, UpdateService } from './update/UpdateService';
 
@@ -420,22 +420,25 @@ function readRenamedSessionTitle(workspace: string, sessionId: string): string |
   }
 }
 function readFirstUserText(workspace: string, sessionId: string): string | null {
+  const sessionsDir = sessionsDirOf(workspace);
   try {
-    const file = path.join(sessionsDirOf(workspace), `${sessionId}.data`);
-    if (!existsSync(file) || statSync(file).size > 15 * 1024 * 1024) return null;
-    const data = JSON.parse(readFileSync(file, 'utf8')) as { messages?: unknown[]; history?: unknown[] };
-    for (const list of [data.history, data.messages]) {
-      if (!Array.isArray(list)) continue;
-      for (const message of list as Array<{ role?: unknown; content?: unknown }>) {
-        if (String(message?.role ?? '').toLowerCase() !== 'user') continue;
-        const text = firstTextPart(message.content);
-        if (text) return text;
+    const file = path.join(sessionsDir, `${sessionId}.data`);
+    if (existsSync(file) && statSync(file).size <= 15 * 1024 * 1024) {
+      const data = JSON.parse(readFileSync(file, 'utf8')) as { messages?: unknown[]; history?: unknown[] };
+      for (const list of [data.history, data.messages]) {
+        if (!Array.isArray(list)) continue;
+        for (const message of list as Array<{ role?: unknown; content?: unknown }>) {
+          if (String(message?.role ?? '').toLowerCase() !== 'user') continue;
+          const text = firstTextPart(message.content);
+          if (text) return text;
+        }
       }
+      return null;
     }
-    return null;
   } catch {
     return null;
   }
+  return readFirstUserTextFromLlmLog(sessionsDir, sessionId);
 }
 function readSessionTitle(workspace: string, sessionId: string): string | null {
   return readRenamedSessionTitle(workspace, sessionId) ?? readFirstUserText(workspace, sessionId);
@@ -445,18 +448,14 @@ function summarizeWorkspace(workspace: string): WorkspaceSessionSummary {
   if (!existsSync(workspace)) return summary;
   try {
     const sessionsDir = sessionsDirOf(workspace);
-    let latestFile: string | null = null;
-    for (const name of readdirSync(sessionsDir)) {
-      if (!isSessionFile(name)) continue;
+    for (const entry of listWorkspaceSessions(sessionsDir)) {
       summary.count += 1;
-      const mtime = statSync(path.join(sessionsDir, name)).mtimeMs;
-      if (mtime > summary.latestUpdatedAt) {
-        summary.latestUpdatedAt = mtime;
-        latestFile = name;
+      if (entry.updatedAt > summary.latestUpdatedAt) {
+        summary.latestUpdatedAt = entry.updatedAt;
+        summary.latestSessionId = entry.id;
       }
     }
-    if (latestFile) {
-      summary.latestSessionId = latestFile.slice(0, -5);
+    if (summary.latestSessionId) {
       summary.latestTitle = readSessionTitle(workspace, summary.latestSessionId);
     }
   } catch {
@@ -1019,7 +1018,7 @@ function configureBackgroundScheduling(): void {
     scheduleWaker = new ScheduleWaker({
       knownWorkspaces: () => [...(settings.workspaces ?? []), defaultWorkspacePath()],
       schedulesFile: path.join(os.homedir(), '.core-ai', 'schedules.json'),
-      sessionFileExists: (workspace, sessionId) => existsSync(path.join(sessionsDirOf(workspace), `${sessionId}.data`)),
+      sessionFileExists: (workspace, sessionId) => sessionExistsInDir(sessionsDirOf(workspace), sessionId),
       isRunning: (workspace) => supervisor?.isRunning(workspace) ?? false,
       ensureRunning: (workspace) => supervisor?.ensureRunning(workspace, settings.approvalPolicy ?? 'ask') ?? Promise.resolve(),
       onError: (message) => console.error(`[schedule-waker] ${message}`),
@@ -1770,6 +1769,14 @@ function registerIpc(): void {
     remoteConversationClient().sessions(String(serverUrl ?? ''), Number(offset) || 0, Number(limit) || 30));
   ipcMain.handle('remote:create', (_event, serverUrl: string, agentId: string) =>
     remoteConversationClient().create(String(serverUrl ?? ''), String(agentId ?? '')));
+  ipcMain.handle('remote:fork', (_event, serverUrl: string, sessionId: string, options?: Record<string, unknown>) =>
+    remoteConversationClient().fork(String(serverUrl ?? ''), String(sessionId ?? ''), {
+      upToMessageSeq: typeof options?.upToMessageSeq === 'number' ? options.upToMessageSeq : undefined,
+      targetAgentId: typeof options?.targetAgentId === 'string' ? options.targetAgentId : undefined,
+      detachAgent: options?.detachAgent === true,
+      title: typeof options?.title === 'string' ? options.title : undefined,
+      prompt: typeof options?.prompt === 'string' ? options.prompt : undefined,
+    }));
   ipcMain.handle('remote:snapshot', (_event, serverUrl: string, sessionId: string) =>
     remoteConversationClient().snapshot(String(serverUrl ?? ''), String(sessionId ?? '')));
   ipcMain.handle('remote:history', (_event, serverUrl: string, sessionId: string, beforeSeq?: number | null, limit?: number) =>
