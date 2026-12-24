@@ -48,10 +48,19 @@ public class PgCommandQueue {
         database.execute("DELETE FROM messaging.commands WHERE id = ? AND claimed_by = ?", id, podId);
     }
 
-    public int cancelPendingForSession(String sessionId) {
-        if (sessionId == null || sessionId.isBlank()) return 0;
-        return database.execute("DELETE FROM messaging.commands WHERE session_id = ? AND status = ? AND type = ?",
-                sessionId, "pending", CommandType.SEND_MESSAGE.name());
+    public int cancelPendingForSession(String sessionId, String userId) {
+        if (sessionId == null || userId == null || sessionId.isBlank() || userId.isBlank()) return 0;
+        return database.execute(
+                "DELETE FROM messaging.commands WHERE session_id = ? AND user_id = ? AND status = ? AND type = ?",
+                sessionId, userId, "pending", CommandType.SEND_MESSAGE.name());
+    }
+
+    public boolean hasProcessingSendMessage(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return false;
+        return database.selectOne(
+                "SELECT id, type, session_id, user_id, payload, request_id, target_pod, attempts "
+                        + "FROM messaging.commands WHERE session_id = ? AND status = ? AND type = ? LIMIT 1",
+                PgCommandRow.class, sessionId, "processing", CommandType.SEND_MESSAGE.name()).isPresent();
     }
 
     public int cancelPendingByRequestId(String sessionId, String requestId) {

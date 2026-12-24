@@ -1,15 +1,19 @@
 package ai.core.server.session.fork;
 
 import ai.core.api.server.session.ForkSessionRequest;
+import ai.core.llm.domain.Content;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.media.MediaRef;
+import ai.core.media.SessionMediaKey;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
+import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.SessionAttachmentRef;
@@ -81,6 +85,7 @@ class SessionForkServiceTest {
     private TurnStateRegistry turnStateRegistry;
     private SessionRegistry sessionRegistry;
     private SessionContextPayloadStore payloadStore;
+    private BlobSessionMediaStore mediaStore;
     private SessionForkService forkService;
 
     @BeforeEach
@@ -100,7 +105,7 @@ class SessionForkServiceTest {
         when(resolver.artifactContainer()).thenReturn("artifacts");
         when(resolver.multimodalContainer()).thenReturn("multimodal");
         payloadStore = new SessionContextPayloadStore(resolver);
-        var mediaStore = new BlobSessionMediaStore(resolver, attachmentRepo);
+        mediaStore = new BlobSessionMediaStore(resolver, attachmentRepo);
 
         var pgQueue = mock(PgCommandQueue.class);
         doAnswer(inv -> {
@@ -292,6 +297,102 @@ class SessionForkServiceTest {
         kbChild.inheritedKnowledgeBaseIds = List.of("kb-1");
         assertTrue(SessionKnowledgeHelper.hasAnyKnowledge(kbChild));
         assertThrows(ForbiddenException.class, () -> SessionKnowledgeHelper.requireNoKnowledgeOnSession(kbChild));
+    }
+
+    @Test
+    void preservesMidTurnCompressedReplyAndRewritesFullImageRefAndArtifacts() {
+        var source = seedMidTurnCompressedWithImageRef("src-mid", "u1", "agent-a");
+
+        var directRes = forkService.fork(new SessionForkService.ForkCommand(
+                source.id, "u1", null, "chat", null, new ForkSessionRequest(), true));
+        var directMsgs = projectResume(directRes.sessionId);
+        assertEquals("mid-turn answer", directMsgs.getLast().getJoinedTextContent());
+        var childMeta = sessionStore.get(directRes.sessionId).orElseThrow();
+        assertNotNull(childMeta.artifacts);
+        assertEquals("art-file-1", childMeta.artifacts.getFirst().fileId);
+
+        var imagePart = directMsgs.stream()
+                .flatMap(m -> m.content == null ? List.<Content>of().stream() : m.content.stream())
+                .filter(c -> c.imageRef != null).findFirst().orElseThrow();
+        assertNotEquals("media_src-ref-1", imagePart.imageRef.id);
+        assertTrue(imagePart.imageRef.blobName.contains(directRes.sessionId));
+        var readBytes = mediaStore.read(new SessionMediaKey(directRes.sessionId, "u1"), imagePart.imageRef);
+        assertTrue(readBytes.isPresent());
+
+        var detachReq = new ForkSessionRequest();
+        detachReq.detachAgent = Boolean.TRUE;
+        var foldedRes = forkService.fork(new SessionForkService.ForkCommand(
+                source.id, "u1", null, "chat", null, detachReq, true));
+        var foldedMsgs = projectResume(foldedRes.sessionId);
+        var lastFolded = foldedMsgs.getLast().getJoinedTextContent();
+        assertTrue(lastFolded.contains("[Tool Call: inspect"));
+        assertTrue(lastFolded.contains("mid-turn answer"));
+    }
+
+    private ChatSession seedMidTurnCompressedWithImageRef(String sessionId, String userId, String agentId) {
+        var now = ZonedDateTime.now();
+        var session = new ChatSession();
+        session.id = sessionId;
+        session.userId = userId;
+        session.agentId = agentId;
+        session.source = "chat";
+        session.title = "MidTurn";
+        session.createdAt = now;
+        var art = new AgentRunArtifact();
+        art.fileId = "art-file-1";
+        art.fileName = "summary.md";
+        session.artifacts = List.of(art);
+        sessionStore.insertIfAbsent(session);
+
+        var mediaBlob = seedMidTurnMedia(sessionId, userId, now);
+        seedMidTurnMessagesAndView(sessionId, mediaBlob, now);
+        return session;
+    }
+
+    private String seedMidTurnMedia(String sessionId, String userId, ZonedDateTime now) {
+        var blobName = "ai/session-media/" + sessionId + "/img.png";
+        blobs.put("multimodal::" + blobName, "PNGDATA".getBytes(StandardCharsets.UTF_8));
+        var media = new SessionAttachmentRef();
+        media.id = "media_src-ref-1";
+        media.sessionId = sessionId;
+        media.userId = userId;
+        media.container = "multimodal";
+        media.blobName = blobName;
+        media.kind = SessionAttachmentRef.KIND_MEDIA;
+        media.contentType = "image/png";
+        media.sourceSizeBytes = 7L;
+        media.createdAt = now;
+        attachmentRepo.insert(media);
+        chatMessageStore.insertIfAbsent(displayMsg(sessionId, 1L, "user", "q1", null));
+        chatMessageStore.insertIfAbsent(displayMsg(sessionId, 2L, "agent", "mid-turn answer art-file-1", "tr-m1"));
+        return blobName;
+    }
+
+    private void seedMidTurnMessagesAndView(String sessionId, String blobName, ZonedDateTime now) {
+        turnStore.insert(turnRecord(sessionId, "t1", 1L, 2L, 1L, 3L));
+        var imgMsg = Message.of(RoleType.USER, "look at image");
+        imgMsg.content = List.of(
+                Content.of("look at image"),
+                Content.of(MediaRef.blob("media_src-ref-1", "multimodal", blobName, "image/png", "png", 7L)));
+        llmStore.insertBatch(List.of(
+                llmRecord(sessionId, "m1", "t1", 1L, RoleType.USER, MessageSerializer.toJson(imgMsg)),
+                llmRecord(sessionId, "m2", "t1", 2L, RoleType.ASSISTANT, MessageSerializer.toJson(
+                        Message.of(RoleType.ASSISTANT, null, null, null,
+                                List.of(FunctionCall.of("c1", "function", "inspect", "{}")), ""))),
+                llmRecord(sessionId, "m3", "t1", 3L, RoleType.ASSISTANT, MessageSerializer.toJson(
+                        Message.of(RoleType.ASSISTANT, "mid-turn answer")))));
+        var view = new SessionContextViewRecord();
+        view.id = "v-mid";
+        view.sessionId = sessionId;
+        view.viewSeq = 1L;
+        view.afterTurnId = "t1";
+        view.afterLlmSeq = 1L;
+        view.viewType = SessionContextView.TYPE_AUTO_COMPRESSION;
+        view.syntheticMessagesJson = MessageSerializer.toJsonList(List.of(Message.of(RoleType.USER, "mid summary")));
+        view.keptMessageIdsJson = MessageSerializer.toStringListJson(List.of("m1"));
+        view.invalidatedByRewind = Boolean.FALSE;
+        view.createdAt = now;
+        viewStore.insert(view);
     }
 
     private ObjectStorageService mockStorage() {

@@ -296,9 +296,10 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
     @Override
     public void cancel(String sessionId) {
         var userId = AuthContext.userId(webContext);
+        readableSessionMeta(sessionId, userId, true);
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
-        if (pgCommandQueue != null) pgCommandQueue.cancelPendingForSession(sessionId);
+        if (pgCommandQueue != null) pgCommandQueue.cancelPendingForSession(sessionId, userId);
         var command = SessionCommand.cancelTurn(sessionId, userId);
         commandPublisher.publish(command);
     }

@@ -10,6 +10,7 @@ import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentKnowledgeConfig;
+import ai.core.server.domain.AgentRunArtifact;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.media.BlobSessionMediaStore;
@@ -30,6 +31,7 @@ import ai.core.utils.JsonUtil;
 import core.framework.inject.Inject;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ConflictException;
+import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
 
 import java.nio.charset.StandardCharsets;
@@ -191,7 +193,11 @@ public class SessionForkService {
                 permissionService.check(command.callerUserId(), PermissionService.RESOURCE_TYPE_AGENT, targetId);
                 var def = agentDefinitionStore.get(targetId)
                         .orElseThrow(() -> new NotFoundException("target agent not found, agentId=" + targetId));
-                executableTarget = AgentDependencyAccessPolicy.executableSessionAgent(def, command.callerUserId());
+                try {
+                    executableTarget = AgentDependencyAccessPolicy.executableSessionAgent(def, command.callerUserId());
+                } catch (IllegalArgumentException e) {
+                    throw new ForbiddenException("target agent is unavailable for this user", "AGENT_UNAVAILABLE", e);
+                }
             }
         }
 
@@ -238,10 +244,10 @@ public class SessionForkService {
         var sourceViews = plan.anchor().anchorTurn() != null
                 ? viewStore.listBySession(plan.source().id) : List.<SessionContextViewRecord>of();
 
-        var mediaIds = SessionForkMediaHelper.extractMediaIds(sourceDisplay, sourceLlmMessages);
+        var refIds = SessionForkMediaHelper.extractRefIds(sourceDisplay, sourceLlmMessages, sourceViews, payloadStore);
         var preparedMedia = mediaStore != null
-                ? mediaStore.prepareCopyForFork(plan.source().id, childSessionId, plan.command().callerUserId(), mediaIds)
-                : new BlobSessionMediaStore.PreparedMediaCopy(Map.of(), List.of());
+                ? mediaStore.prepareCopyForFork(plan.source().id, childSessionId, plan.command().callerUserId(), refIds)
+                : new BlobSessionMediaStore.PreparedMediaCopy(Map.of(), Map.of(), List.of());
 
         SessionForkCloner.ClonedContext clonedContext = null;
         try {
@@ -271,7 +277,7 @@ public class SessionForkService {
         return SessionForkCloner.cloneStructured(new SessionForkCloner.CloneContextInput(
                 plan.source().id, prepared.childSessionId(), plan.anchor().anchorTurn(), plan.anchor().sourceTurns(),
                 sourceLlmMessages, sourceViews, plan.target().foldTools(), prepared.media().mediaIdMap(),
-                payloadStore, prepared.now()));
+                prepared.media().copiedByOldId(), payloadStore, prepared.now()));
     }
 
     private ForkSessionResponse commitForkTransaction(ForkExecutionPlan plan, PreparedClone prepared,
@@ -280,7 +286,7 @@ public class SessionForkService {
         boolean hasPrompt = plan.req().prompt != null && !plan.req().prompt.isBlank();
         var initialCommandId = hasPrompt ? UUID.randomUUID().toString() : null;
         var childSession = buildChildSession(plan, prepared.childSessionId(), childTitle,
-                prepared.rewrittenDisplay().size(), prepared.now());
+                prepared.rewrittenDisplay(), prepared.now());
         var response = buildResponse(childSession, plan.anchor(), hasPrompt, initialCommandId);
         turnStore.runInTransaction(() -> persistForkRecords(plan, prepared, childSession, clonedContext, response));
         return response;
@@ -310,7 +316,7 @@ public class SessionForkService {
     }
 
     private ChatSession buildChildSession(ForkExecutionPlan plan, String childSessionId, String childTitle,
-                                          int displayCount, ZonedDateTime now) {
+                                          List<ChatMessage> display, ZonedDateTime now) {
         var source = plan.source();
         var target = plan.target();
         var anchor = plan.anchor();
@@ -322,7 +328,7 @@ public class SessionForkService {
         child.source = normalizeSource(plan.req().source, command.defaultSource());
         child.apiKeyId = command.apiKeyId();
         child.title = childTitle;
-        child.messageCount = (long) displayCount;
+        child.messageCount = (long) display.size();
         child.createdAt = now;
         child.lastMessageAt = now;
         child.loadedTools = target.sameAgent() && source.loadedTools != null ? new ArrayList<>(source.loadedTools) : new ArrayList<>();
@@ -330,6 +336,7 @@ public class SessionForkService {
         child.loadedSubAgentIds = target.sameAgent() && source.loadedSubAgentIds != null ? new ArrayList<>(source.loadedSubAgentIds) : new ArrayList<>();
         child.datasetConfig = target.datasetConfig();
         child.knowledgeConfig = target.knowledgeConfig();
+        child.artifacts = inheritArtifacts(source.artifacts, display);
         child.forkedFromSessionId = source.id;
         child.forkedFromTurnId = anchor.anchorTurn() != null ? anchor.anchorTurn().id : null;
         child.forkedFromMessageSeq = anchor.forkedFromMessageSeq();
@@ -339,6 +346,18 @@ public class SessionForkService {
         child.internalAccessScope = source.internalAccessScope;
         child.inheritedKnowledgeBaseIds = target.inheritedKnowledgeBaseIds();
         return child;
+    }
+
+    private List<AgentRunArtifact> inheritArtifacts(List<AgentRunArtifact> sourceArtifacts, List<ChatMessage> display) {
+        if (sourceArtifacts == null || sourceArtifacts.isEmpty()) return null;
+        var displayJson = JsonUtil.toJson(display);
+        var inherited = new ArrayList<AgentRunArtifact>();
+        for (var artifact : sourceArtifacts) {
+            if (artifact != null && artifact.fileId != null && displayJson.contains(artifact.fileId)) {
+                inherited.add(artifact);
+            }
+        }
+        return inherited.isEmpty() ? null : inherited;
     }
 
     private ForkSessionResponse buildResponse(ChatSession child, SessionForkAnchorResolver.AnchorResolution anchor,

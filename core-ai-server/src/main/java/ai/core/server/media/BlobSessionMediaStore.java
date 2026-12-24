@@ -205,48 +205,65 @@ public class BlobSessionMediaStore implements SessionMediaStore {
     }
 
     public PreparedMediaCopy prepareCopyForFork(String sourceSessionId, String targetSessionId, String userId,
-                                                Set<String> mediaIds) {
-        if (mediaIds == null || mediaIds.isEmpty()) {
-            return new PreparedMediaCopy(Map.of(), List.of());
+                                                Set<String> refIds) {
+        if (refIds == null || refIds.isEmpty()) {
+            return new PreparedMediaCopy(Map.of(), Map.of(), List.of());
         }
         var storage = storageResolver != null ? storageResolver.resolve() : null;
         var targetContainer = storageResolver != null ? storageResolver.multimodalContainer() : null;
         if (storage == null || targetContainer == null) {
-            return new PreparedMediaCopy(Map.of(), List.of());
+            return new PreparedMediaCopy(Map.of(), Map.of(), List.of());
         }
         var idMap = new LinkedHashMap<String, String>();
+        var refMap = new LinkedHashMap<String, SessionAttachmentRef>();
         var preparedRefs = new ArrayList<SessionAttachmentRef>();
         try {
-            for (var oldMediaId : mediaIds) {
-                var sourceRef = repository.findOwned(oldMediaId, sourceSessionId, userId);
-                if (sourceRef == null || !SessionAttachmentRef.KIND_MEDIA.equals(sourceRef.kind) || expired(sourceRef)) {
-                    continue;
-                }
-                var newMediaId = "media_" + UUID.randomUUID();
-                var newBlobName = BLOB_PREFIX + targetSessionId + "/" + UUID.randomUUID() + "." + extension(sourceRef.contentType);
-                storage.copyObject(sourceRef.container, sourceRef.blobName, targetContainer, newBlobName);
-                var metadata = head(storage, targetContainer, newBlobName);
-                var copied = new SessionAttachmentRef();
-                copied.id = newMediaId;
-                copied.sessionId = targetSessionId;
-                copied.userId = userId;
-                copied.container = targetContainer;
-                copied.blobName = newBlobName;
-                copied.fileName = sourceRef.fileName;
-                copied.kind = SessionAttachmentRef.KIND_MEDIA;
-                copied.contentType = sourceRef.contentType;
-                copied.sourceSizeBytes = metadata != null && metadata.sizeBytes() != null
-                        ? metadata.sizeBytes() : sourceRef.sourceSizeBytes;
-                copied.sourceETag = metadata != null ? metadata.etag() : sourceRef.sourceETag;
-                copied.createdAt = ZonedDateTime.now();
-                idMap.put(oldMediaId, newMediaId);
-                preparedRefs.add(copied);
+            for (var oldRefId : refIds) {
+                var sourceRef = repository.findOwned(oldRefId, sourceSessionId, userId);
+                if (!copyableForFork(sourceRef)) continue;
+                var copied = copySingleRefForFork(storage, targetContainer, targetSessionId, userId, sourceRef, preparedRefs);
+                idMap.put(oldRefId, copied.id);
+                refMap.put(oldRefId, copied);
             }
-            return new PreparedMediaCopy(Map.copyOf(idMap), List.copyOf(preparedRefs));
+            return new PreparedMediaCopy(Map.copyOf(idMap), Map.copyOf(refMap), List.copyOf(preparedRefs));
         } catch (RuntimeException e) {
             cleanupCopiedBlobs(preparedRefs);
             throw e;
         }
+    }
+
+    private boolean copyableForFork(SessionAttachmentRef sourceRef) {
+        if (sourceRef == null) return false;
+        if (SessionAttachmentRef.KIND_MEDIA.equals(sourceRef.kind)) return !expired(sourceRef);
+        return SessionAttachmentRef.KIND_VIDEO.equals(sourceRef.kind);
+    }
+
+    private SessionAttachmentRef copySingleRefForFork(ObjectStorageService storage, String targetContainer,
+                                                      String targetSessionId, String userId,
+                                                      SessionAttachmentRef sourceRef,
+                                                      List<SessionAttachmentRef> preparedRefs) {
+        boolean isVideo = SessionAttachmentRef.KIND_VIDEO.equals(sourceRef.kind);
+        var newId = (isVideo ? "video_" : "media_") + UUID.randomUUID();
+        var newBlobName = BLOB_PREFIX + targetSessionId + "/" + UUID.randomUUID() + "." + extension(sourceRef.contentType);
+        var copied = new SessionAttachmentRef();
+        copied.id = newId;
+        copied.sessionId = targetSessionId;
+        copied.userId = userId;
+        copied.container = targetContainer;
+        copied.blobName = newBlobName;
+        copied.fileName = sourceRef.fileName;
+        copied.kind = sourceRef.kind;
+        copied.fileId = sourceRef.fileId;
+        copied.contentType = sourceRef.contentType;
+        copied.sourceSizeBytes = sourceRef.sourceSizeBytes;
+        copied.sourceETag = sourceRef.sourceETag;
+        copied.createdAt = ZonedDateTime.now();
+        preparedRefs.add(copied);
+        storage.copyObject(sourceRef.container, sourceRef.blobName, targetContainer, newBlobName);
+        var metadata = head(storage, targetContainer, newBlobName);
+        if (metadata != null && metadata.sizeBytes() != null) copied.sourceSizeBytes = metadata.sizeBytes();
+        if (metadata != null && metadata.etag() != null) copied.sourceETag = metadata.etag();
+        return copied;
     }
 
     public void insertPreparedRefs(List<SessionAttachmentRef> refs) {
@@ -307,5 +324,7 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         return storage;
     }
 
-    public record PreparedMediaCopy(Map<String, String> mediaIdMap, List<SessionAttachmentRef> preparedRefs) { }
+    public record PreparedMediaCopy(Map<String, String> mediaIdMap,
+                                    Map<String, SessionAttachmentRef> copiedByOldId,
+                                    List<SessionAttachmentRef> preparedRefs) { }
 }

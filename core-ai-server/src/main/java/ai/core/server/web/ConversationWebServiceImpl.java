@@ -320,12 +320,14 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     public ConversationCancelResponse cancel(String sessionId, ConversationCancelRequest request) {
         var userId = userId();
         sessionRegistry.requireUserVisible(sessionId, userId);
-        int cancelledPending = pgCommandQueue != null ? pgCommandQueue.cancelPendingForSession(sessionId) : 0;
+        int cancelledPending = pgCommandQueue != null ? pgCommandQueue.cancelPendingForSession(sessionId, userId) : 0;
+        boolean processingSend = pgCommandQueue != null && pgCommandQueue.hasProcessingSendMessage(sessionId);
         var liveness = turnStateRegistry.liveness(sessionId);
+        boolean activeOrProcessing = processingSend || liveness != TurnStateRegistry.TurnLiveness.NOT_RUNNING;
         var response = new ConversationCancelResponse();
         response.sessionId = sessionId;
-        response.cancelled = cancelledPending > 0 || liveness != TurnStateRegistry.TurnLiveness.NOT_RUNNING;
-        if (liveness != TurnStateRegistry.TurnLiveness.NOT_RUNNING) {
+        response.cancelled = cancelledPending > 0 || activeOrProcessing;
+        if (activeOrProcessing) {
             commandPublisher.publish(SessionCommand.cancelTurn(sessionId, userId));
         }
         return response;

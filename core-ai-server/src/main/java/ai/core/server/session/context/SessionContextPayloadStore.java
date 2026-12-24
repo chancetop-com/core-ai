@@ -79,14 +79,21 @@ public class SessionContextPayloadStore {
     }
 
     public String copyPayload(String sourceBlobRef, String targetSessionId, long targetSeq) {
+        return copyPayload(sourceBlobRef, targetSessionId, targetSeq, null);
+    }
+
+    public String copyPayload(String sourceBlobRef, String targetSessionId, long targetSeq,
+                              List<String> registeredRefs) {
         var ref = decodeRef(sourceBlobRef);
         if (ref == null) throw new IllegalArgumentException("invalid session context blob ref: " + sourceBlobRef);
         var storage = resolveStorage();
         if (storage == null) throw new IllegalStateException("object storage is not configured");
         var targetContainer = storageResolver.artifactContainer();
         var targetBlobName = blobName(targetSessionId, targetSeq);
+        var targetRef = encodeRef(targetContainer, targetBlobName);
+        if (registeredRefs != null) registeredRefs.add(targetRef);
         storage.copyObject(ref.container(), ref.blobName(), targetContainer, targetBlobName);
-        return encodeRef(targetContainer, targetBlobName);
+        return targetRef;
     }
 
     public void deletePayload(String blobRef) {

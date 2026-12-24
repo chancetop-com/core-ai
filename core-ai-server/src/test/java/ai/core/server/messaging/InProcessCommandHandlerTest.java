@@ -8,6 +8,7 @@ import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.a2a.ServerA2AService;
 import ai.core.server.asynctask.AsyncToolTaskService;
+import ai.core.server.runtime.CapacityExceededException;
 import ai.core.server.sandbox.PendingFile;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.session.AgentSessionManager;
@@ -18,8 +19,10 @@ import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.argThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -86,8 +89,8 @@ class InProcessCommandHandlerTest {
 
         verify(noticePrompt).answeredAndRefresh(session, "u-1", "chan-1", "qqbot:c2c:OPENID");
         // the one writer of the user message, whatever entry point the command came from
-        verify(chatMessageService).writeUserMessage("s-1", "publish it");
-        verify(session).sendMessage("publish it", null, null);
+        verify(chatMessageService).writeUserMessageForInput(eq("s-1"), eq("publish it"), anyString());
+        verify(session).sendTrackedMessage(eq("publish it"), eq(null), eq(null), anyString());
     }
 
     @Test
@@ -132,8 +135,8 @@ class InProcessCommandHandlerTest {
         handler.handle(SessionCommand.sendMessage("s-1", "u-1", "animate this", null, null, images));
 
         verify(storageService).downloadObject("uploads", "ai/image.jpg");
-        verify(session).sendMessage(eq("animate this"), eq(null), argThat(contents ->
-                contents.size() == 1 && "aW1hZ2U=".equals(contents.getFirst().data)));
+        verify(session).sendTrackedMessage(eq("animate this"), eq(null), argThat(contents ->
+                contents.size() == 1 && "aW1hZ2U=".equals(contents.getFirst().data)), anyString());
     }
 
     @Test
@@ -163,8 +166,23 @@ class InProcessCommandHandlerTest {
 
         handler.handle(SessionCommand.sendMessage("s-1", "u-1", "animate this", null, null, images));
 
-        verify(session).sendMessage(argThat(message -> message.contains("Image 1 -> /workspace/attachments/image.jpg")),
-                eq(null), any());
+        verify(session).sendTrackedMessage(argThat(message -> message.contains("Image 1 -> /workspace/attachments/image.jpg")),
+                eq(null), any(), anyString());
+    }
+
+    @Test
+    void rethrowsCapacityExceededOnAsyncSendSoCommandConsumerCanRetry() {
+        var sessionManager = mock(AgentSessionManager.class);
+        var eventPublisher = mock(EventPublisher.class);
+        doThrow(new CapacityExceededException("USER_SESSION_LIMIT", 5, "session limit reached"))
+                .when(sessionManager).getSession("s-1", null, "u-1");
+        var deps = new SessionCommandDependencies(sessionManager, null, mock(SessionOwnershipRegistry.class),
+                null, eventPublisher, null, null, null, null);
+        var handler = new InProcessCommandHandler(deps, new CommandRpcDependencies(null, null, null, null, null));
+
+        assertThrows(CapacityExceededException.class,
+                () -> handler.handle(SessionCommand.sendMessage("s-1", "u-1", "fork prompt", null)));
+        verify(eventPublisher, never()).publish(any(), any());
     }
 
     @Test

@@ -14,6 +14,7 @@ import ai.core.server.sandbox.PendingFile;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandboxhub.SandboxHubCommands;
 import ai.core.server.session.AgentSessionManager;
+import ai.core.server.runtime.CapacityExceededException;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionKnowledgeHelper;
 import ai.core.server.tool.LoadedToolRefNames;
@@ -153,6 +154,7 @@ public class InProcessCommandHandler {
 
     private void handleCommandError(SessionCommand command, Throwable t, RpcResponder responder) {
         LOGGER.error("failed to process command, sessionId={}, type={}", command.sessionId(), command.type(), t);
+        if (responder == null && command.type() == CommandType.SEND_MESSAGE && t instanceof CapacityExceededException cap) throw cap;
         publishCommandError(command, t);
         if (command.type().rpc()) tryRespondError(command, t.getMessage(), responder);
     }
@@ -431,18 +433,11 @@ public class InProcessCommandHandler {
     // --- Payload DTOs (internal) ---
 
     @SuppressWarnings("unused")
-    private record LoadToolsPayload(List<ai.core.server.domain.ToolRef> tools) {
-    }
-
+    private record LoadToolsPayload(List<ai.core.server.domain.ToolRef> tools) { }
     @SuppressWarnings("unused")
-    private record LoadSkillsPayload(List<String> skillIds) {
-    }
-
+    private record LoadSkillsPayload(List<String> skillIds) { }
     @SuppressWarnings("unused")
-    private record UnloadSkillsPayload(List<String> skillIds) {
-    }
-
+    private record UnloadSkillsPayload(List<String> skillIds) { }
     @SuppressWarnings("unused")
-    private record LoadSubAgentsPayload(List<String> agentIds) {
-    }
+    private record LoadSubAgentsPayload(List<String> agentIds) { }
 }
