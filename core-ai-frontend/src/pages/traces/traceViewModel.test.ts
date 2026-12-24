@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Trace } from '../../api/client';
+import { sourceColors, typeColors } from './colors';
 import {
   extractAssistantContent,
   extractMessages,
@@ -7,6 +8,8 @@ import {
   isReplayableRequest,
   isTraceStoppable,
   isTruncatedPayload,
+  resolveTraceSource,
+  resolveTraceType,
 } from './traceViewModel';
 
 describe('trace span payload extraction', () => {
@@ -269,5 +272,48 @@ describe('isTraceStoppable', () => {
   it('is false for traces with no server-side agent run behind them', () => {
     expect(isTraceStoppable(trace({ agentRunId: undefined, agentRunStatus: undefined }))).toBe(false);
     expect(isTraceStoppable(trace({ agentRunId: 'run-1', agentRunStatus: undefined }))).toBe(false);
+  });
+});
+
+describe('trace source and type resolution', () => {
+  const trace = (patch: Partial<Trace>): Trace => ({
+    id: 'trace-1',
+    traceId: '2fd027e4ab55b0d40b1074aec08ebc09',
+    name: 'gateway',
+    type: 'llm_call',
+    source: undefined,
+    sessionId: '',
+    userId: '',
+    status: 'COMPLETED',
+    metadata: {},
+    inputTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    durationMs: 0,
+    startedAt: '2026-12-23T10:18:27Z',
+    completedAt: '2026-12-23T10:18:29Z',
+    createdAt: '2026-12-23T10:18:29Z',
+    ...patch,
+  });
+
+  it('does not label a trace without a recorded source as external', () => {
+    const unknown = trace({});
+    expect(resolveTraceSource(unknown)).toBe('unknown');
+    expect(sourceColors(resolveTraceSource(unknown)).label).toBe('Unknown');
+  });
+
+  it('keeps recorded and metadata source values, and falls back to chat for a session trace', () => {
+    expect(resolveTraceSource(trace({ source: 'api' }))).toBe('api');
+    expect(resolveTraceSource(trace({ metadata: { source: 'cli' } }))).toBe('cli');
+    expect(resolveTraceSource(trace({ sessionId: 'run:1' }))).toBe('chat');
+    expect(resolveTraceSource(trace({ source: 'external' }))).toBe('external');
+  });
+
+  it('does not label an unclassifiable trace as external', () => {
+    const unknown = trace({ type: undefined });
+    expect(resolveTraceType(unknown)).toBe('unknown');
+    expect(typeColors(resolveTraceType(unknown)).label).toBe('Unknown');
+    expect(resolveTraceType(trace({ type: undefined, model: 'deepseek-flash' }))).toBe('llm_call');
+    expect(resolveTraceType(trace({ type: 'external' }))).toBe('external');
   });
 });

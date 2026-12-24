@@ -103,6 +103,28 @@ public class AgentRunTracer {
         });
     }
 
+    <T> T runDirectLLMCallWithTrace(String source, String callerUserId, AgentDefinition definition, TraceCallable<T> callable) {
+        var spanBuilder = telemetryConfig.getOpenTelemetry().getTracer("core-ai-server", "1.0.0")
+                .spanBuilder("llm_call.call")
+                .setSpanKind(SpanKind.INTERNAL)
+                .setAttribute(LANGFUSE_OBSERVATION_TYPE, "agent")
+                .setAttribute(GEN_AI_OPERATION_NAME, "agent")
+                .setAttribute(CLIENT_TYPE, source);
+        if (definition.id != null) spanBuilder.setAttribute(GEN_AI_AGENT_ID, definition.id);
+        if (definition.name != null) spanBuilder.setAttribute(GEN_AI_AGENT_NAME, definition.name);
+        if (callerUserId != null) spanBuilder.setAttribute(USER_ID, callerUserId);
+        var span = spanBuilder.startSpan();
+        try (var _ = span.makeCurrent();
+             var _ = TracePayloadPolicy.metadataOnly()) {
+            return callable.call(span);
+        } catch (Exception e) {
+            span.setStatus(StatusCode.ERROR, e.getClass().getSimpleName());
+            throw e;
+        } finally {
+            span.end();
+        }
+    }
+
     <T> T runWithTrace(AgentRun runEntity, AgentDefinition definition, WorkflowTraceContext traceContext,
                        String spanName, TraceCallable<T> callable) {
         var spanBuilder = telemetryConfig.getOpenTelemetry().getTracer("core-ai-server", "1.0.0")

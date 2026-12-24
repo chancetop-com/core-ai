@@ -32,7 +32,7 @@ import java.util.UUID;
  */
 public class IngestService {
     private static final Logger LOGGER = LoggerFactory.getLogger(IngestService.class);
-    private static final Set<String> OPERATION_TRACE_NAMES = Set.of("agent.run", "agent.turn", "llm_call.run");
+    private static final Set<String> OPERATION_TRACE_NAMES = Set.of("agent.run", "agent.turn", "llm_call.run", "llm_call.call");
 
     static String resolveUserId(String authUserId, Map<String, String> attributes) {
         if (authUserId != null && !authUserId.isBlank()) return authUserId;

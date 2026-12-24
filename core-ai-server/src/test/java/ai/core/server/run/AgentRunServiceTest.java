@@ -19,6 +19,7 @@ import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.skill.SkillService;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.domain.Trace;
+import ai.core.telemetry.TelemetryConfig;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.NotFoundException;
@@ -575,6 +576,8 @@ class AgentRunServiceTest {
         service.apiUserQuotaService = mock(ai.core.server.apiuser.ApiUserQuotaService.class);
         service.personalAssistantService = PersonalAssistantStubs.passThrough();
         service.traceStore = mock(TraceStore.class);
+        service.agentRunTracer = new AgentRunTracer();
+        service.agentRunTracer.telemetryConfig = TelemetryConfig.builder().build();
         return service;
     }
 

@@ -39,7 +39,7 @@ export interface TimelineBounds {
   totalMs: number;
 }
 
-const WRAPPER_TRACE_NAMES = new Set(['agent.run', 'agent.turn', 'llm_call.run']);
+const WRAPPER_TRACE_NAMES = new Set(['agent.run', 'agent.turn', 'llm_call.run', 'llm_call.call']);
 
 export function traceDisplayName(trace: Trace): string {
   const name = trace.name?.trim();
@@ -214,7 +214,7 @@ export function resolveTraceType(trace: Trace): string {
   if (trace.type) return trace.type;
   if (trace.agentName || trace.sessionId) return 'agent';
   if (trace.model) return 'llm_call';
-  return 'external';
+  return 'unknown';
 }
 
 const UNFINISHED_AGENT_RUN_STATUSES = new Set(['PENDING', 'RUNNING', 'PAUSED']);
@@ -231,7 +231,7 @@ export function resolveTraceSource(trace: Trace): string {
   if (trace.source) return trace.source;
   if (trace.metadata?.source) return trace.metadata.source;
   if (trace.sessionId) return 'chat';
-  return 'external';
+  return 'unknown';
 }
 
 export function getTimelineBounds(trace: Trace, spans: Span[]): TimelineBounds {

@@ -86,6 +86,12 @@ class IngestServiceTest {
     }
 
     @Test
+    void friendlyTraceNameUsesAgentNameForDirectLlmCall() {
+        assertEquals("campaign-message-validation-agent",
+            IngestService.friendlyTraceName("llm_call.call", "campaign-message-validation-agent"));
+    }
+
+    @Test
     void startTraceCreatesRunningAgentRowWithoutSpans() {
         var harness = new Harness();
         when(harness.traceStore.insertIfAbsent(any())).thenReturn(Boolean.TRUE);
