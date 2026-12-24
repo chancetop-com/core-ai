@@ -14,6 +14,12 @@ const { UpdateService, compareVersions, pickLatestDesktopRelease, parseLatestYml
 
 const INSTALLER_BYTES = Buffer.alloc(64 * 1024, 7);
 const INSTALLER_SHA = createHash('sha512').update(INSTALLER_BYTES).digest('base64');
+const DMG = 'core-ai-desktop-mac-arm64.dmg';
+const ZIP = 'core-ai-desktop-mac-arm64.zip';
+const ZIP_SHA = createHash('sha512').update('zip').digest('base64');
+const DMG_ENTRY = `  - url: ${DMG}\n    sha512: ${INSTALLER_SHA}\n    size: ${INSTALLER_BYTES.length}`;
+const ZIP_ENTRY = `  - url: ${ZIP}\n    sha512: ${ZIP_SHA}\n    size: 3`;
+const MAC_FEED = `version: 0.1.3\nfiles:\n${ZIP_ENTRY}\n${DMG_ENTRY}\npath: ${ZIP}\nsha512: ${ZIP_SHA}\n`;
 const FEED_TEXT = [
   'version: 0.1.3',
   'files:',
@@ -47,17 +53,20 @@ function releaseFixture(version, { draft = false } = {}) {
     html_url: `https://github.com/chancetop-com/core-ai/releases/tag/desktop-v${version}`,
     assets: [
       { name: 'latest.yml', browser_download_url: `https://assets.test/desktop-v${version}/latest.yml`, size: FEED_TEXT.length },
-      { name: 'latest-mac.yml', browser_download_url: `https://assets.test/desktop-v${version}/latest-mac.yml`, size: 515 },
+      { name: 'latest-mac.yml', browser_download_url: `https://assets.test/desktop-v${version}/latest-mac.yml`, size: MAC_FEED.length },
       { name: 'core-ai-desktop-win-x64.exe', browser_download_url: `https://assets.test/desktop-v${version}/core-ai-desktop-win-x64.exe`, size: INSTALLER_BYTES.length },
-      { name: 'core-ai-desktop-mac-arm64.dmg', browser_download_url: `https://assets.test/desktop-v${version}/core-ai-desktop-mac-arm64.dmg`, size: INSTALLER_BYTES.length },
+      { name: DMG, browser_download_url: `https://assets.test/desktop-v${version}/${DMG}`, size: INSTALLER_BYTES.length },
+      { name: ZIP, browser_download_url: `https://assets.test/desktop-v${version}/${ZIP}`, size: 3 },
     ],
   };
 }
 
-function stubFetch({ releases = [], feed = FEED_TEXT, blockDownloads = false } = {}) {
+function stubFetch({ releases = [], feed = FEED_TEXT, macFeed = MAC_FEED, blockDownloads = false } = {}) {
   return async (url) => {
     if (url.startsWith('https://api.github.com/')) return new Response(JSON.stringify(releases), { status: 200 });
-    if (url.endsWith('latest.yml') || url.endsWith('latest-mac.yml')) return new Response(feed, { status: 200 });
+    if (url.endsWith('latest.yml')) return new Response(feed);
+    if (url.endsWith('latest-mac.yml')) return new Response(macFeed);
+    if (!blockDownloads && url.endsWith('.zip')) return new Response('zip');
     if (!blockDownloads && (url.endsWith('.exe') || url.endsWith('.dmg'))) {
       return new Response(INSTALLER_BYTES, { status: 200, headers: { 'content-length': String(INSTALLER_BYTES.length) } });
     }
@@ -114,10 +123,23 @@ test('pickLatestDesktopRelease picks the newest desktop-v* release', () => {
 });
 
 test('parseLatestYml reads the sha512 and size of the artifact', () => {
-  const parsed = parseLatestYml(FEED_TEXT);
+  const parsed = parseLatestYml(FEED_TEXT, 'core-ai-desktop-win-x64.exe');
   assert.equal(parsed.sha512, INSTALLER_SHA);
   assert.equal(parsed.size, INSTALLER_BYTES.length);
-  assert.equal(parseLatestYml('version: 0.1.3\n'), null);
+  assert.equal(parseLatestYml('version: 0.1.3\n', DMG), null);
+});
+
+test('checksums belong to the named file, never to the first row or another format', () => {
+  assert.deepEqual(parseLatestYml(MAC_FEED, DMG), { sha512: INSTALLER_SHA, size: INSTALLER_BYTES.length });
+  assert.deepEqual(parseLatestYml(MAC_FEED, ZIP), { sha512: ZIP_SHA, size: 3 });
+  assert.equal(parseLatestYml(MAC_FEED, 'unknown.dmg'), null);
+  assert.equal(parseLatestYml(MAC_FEED.replace(DMG_ENTRY, ''), DMG), null);
+  assert.equal(parseLatestYml(MAC_FEED.replace(ZIP_ENTRY, DMG_ENTRY), DMG), null);
+  assert.equal(parseLatestYml(MAC_FEED.replace(INSTALLER_SHA, 'invalid'), DMG), null);
+  assert.equal(parseLatestYml('files: [', DMG), null);
+  const legacy = `path: ${DMG}\nsha512: ${INSTALLER_SHA}\n`;
+  assert.deepEqual(parseLatestYml(legacy, DMG), { sha512: INSTALLER_SHA, size: 0 });
+  assert.equal(parseLatestYml(legacy, ZIP), null);
 });
 
 test('installArgs is the electron-updater NSIS contract', () => {
@@ -301,6 +323,41 @@ test('macOS downloads the dmg and opens it instead of installing', async () => {
   const state = await service.download();
   assert.equal(state.phase, 'ready');
   assert.equal(opened.length, 1);
+});
+
+test('macOS prefers a matching DMG even when GitHub lists the ZIP first', async () => {
+  const release = releaseFixture('0.1.3');
+  release.assets.reverse();
+  const macFeed = MAC_FEED.replace(`${ZIP_ENTRY}\n${DMG_ENTRY}`, `${DMG_ENTRY}\n${ZIP_ENTRY}`);
+  const { service, opened } = makeService({
+    platform: 'darwin', arch: 'arm64', fetchImpl: stubFetch({ releases: [release], macFeed }),
+  });
+  assert.equal((await service.check()).assetName, DMG);
+  assert.equal((await service.download()).phase, 'ready');
+  assert.equal(path.basename(opened[0]), 'core-ai-desktop-mac-arm64-0.1.3.dmg');
+});
+
+test('macOS checks the ZIP itself when the release has no DMG', async () => {
+  const release = releaseFixture('0.1.3');
+  release.assets = release.assets.filter(asset => asset.name !== DMG);
+  const { service, opened } = makeService({
+    platform: 'darwin', arch: 'arm64', fetchImpl: stubFetch({ releases: [release] }),
+  });
+  assert.equal((await service.check()).assetName, ZIP);
+  assert.equal((await service.download()).phase, 'ready');
+  assert.equal(readFileSync(opened[0], 'utf8'), 'zip');
+});
+
+test('macOS never opens a DMG with missing or mismatched metadata', async () => {
+  for (const macFeed of [MAC_FEED.replace(DMG_ENTRY, ''), MAC_FEED.replace(INSTALLER_SHA, ZIP_SHA),
+    MAC_FEED.replace(String(INSTALLER_BYTES.length), '12')]) {
+    const { service, opened } = makeService({
+      platform: 'darwin', arch: 'arm64', fetchImpl: stubFetch({ releases: [releaseFixture('0.1.3')], macFeed }),
+    });
+    await service.check();
+    assert.equal((await service.download()).phase, 'error');
+    assert.deepEqual(opened, []);
+  }
 });
 
 test('a check keeps only the pending release installer', async () => {

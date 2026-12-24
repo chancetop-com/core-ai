@@ -15,6 +15,13 @@ npm run dist
 
 ## macOS previews
 
+Use `npm run dist` to build both the DMG and ZIP. Its `postdist` step verifies
+their sizes and SHA-512 checksums, then puts the DMG first in `latest-mac.yml`.
+The top-level `path` and `sha512` still describe the ZIP. Clients through
+0.1.122 use the first Mac asset returned by GitHub and the first checksum in
+the feed. After publishing, check that GitHub lists the DMG first for arm64.
+Newer clients look up the checksum by installer filename.
+
 The Mac package targets Apple Silicon. Without `CSC_NAME` or `CSC_LINK`, the build
 uses an ad-hoc signature with Hardened Runtime enabled. Signing is required so
 the packaged app does not retain Electron's invalid pre-packaging signature.

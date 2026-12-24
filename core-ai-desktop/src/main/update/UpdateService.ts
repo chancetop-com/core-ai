@@ -16,6 +16,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { JSON_SCHEMA, load } from 'js-yaml';
 
 const RELEASES_API = 'https://api.github.com/repos/chancetop-com/core-ai/releases?per_page=100';
 const DESKTOP_TAG_PATTERN = /^desktop-v(\d+(?:\.\d+)*)$/;
@@ -103,17 +104,45 @@ export function pickReleaseAsset(release: DesktopRelease, platform: NodeJS.Platf
   const key = PLATFORM_ASSET_KEY[platform];
   if (!key) return null;
   const prefix = `core-ai-desktop-${key}-`;
+  if (platform === 'darwin') {
+    return release.assets.find((asset) => asset.name === `${prefix}${arch}.dmg`)
+      ?? release.assets.find((asset) => asset.name === `${prefix}${arch}.zip`)
+      ?? null;
+  }
   return release.assets.find((asset) => asset.name.startsWith(`${prefix}${arch}.`))
     ?? release.assets.find((asset) => asset.name.startsWith(prefix))
     ?? null;
 }
 
-/** electron-builder's latest.yml carries the artifact checksum (base64 sha512) and size. */
-export function parseLatestYml(text: string): { sha512: string; size: number } | null {
-  const sha = /(?:^|\n)\s*sha512:\s*([A-Za-z0-9+/=]+)/.exec(text);
-  if (!sha) return null;
-  const size = /(?:^|\n)\s*size:\s*(\d+)/.exec(text);
-  return { sha512: sha[1], size: size ? Number(size[1]) : 0 };
+interface FeedFile {
+  url?: string;
+  sha512?: string;
+  size?: number;
+}
+
+/** The top-level path can refer to a ZIP even when the selected installer is a DMG. */
+export function parseLatestYml(text: string, assetName: string): { sha512: string; size: number } | null {
+  let feed: (FeedFile & { files?: FeedFile[]; path?: string }) | null;
+  try {
+    feed = load(text, { schema: JSON_SCHEMA }) as typeof feed;
+  } catch {
+    return null;
+  }
+  if (!feed || !assetName) return null;
+  let entry: FeedFile;
+  if (feed.files === undefined) {
+    if (feed.path !== assetName) return null;
+    entry = feed;
+  } else {
+    if (!Array.isArray(feed.files)) return null;
+    const matches = feed.files.filter((file) => file?.url === assetName);
+    if (matches.length !== 1) return null;
+    entry = matches[0];
+  }
+  const { sha512, size } = entry;
+  if (typeof sha512 !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(sha512)) return null;
+  if (size !== undefined && (!Number.isSafeInteger(size) || size <= 0)) return null;
+  return { sha512, size: size ?? 0 };
 }
 
 /**
@@ -421,15 +450,18 @@ export class UpdateService {
     const feedName = PLATFORM_FEED_ASSET[this.platform()];
     const feed = release.assets.find((entry) => entry.name === feedName);
     if (!feed) throw new Error(`release ${release.version} has no ${feedName} checksum file`);
-    const checksum = parseLatestYml(await this.fetchText(feed.url));
-    if (!checksum) throw new Error(`could not parse ${feedName}`);
+    const checksum = parseLatestYml(await this.fetchText(feed.url), asset.name);
+    if (!checksum) throw new Error(`no valid checksum for ${asset.name} in ${feedName}`);
+    if (checksum.size && asset.size && checksum.size !== asset.size) {
+      throw new Error(`size mismatch for ${asset.name} in ${feedName}`);
+    }
     const size = checksum.size || asset.size;
 
     if (existsSync(target) && statSync(target).size === size && await fileSha512(target) === checksum.sha512) {
       return { sha512: checksum.sha512, size };
     }
     await this.fetchAsset(asset, target);
-    if (await fileSha512(target) !== checksum.sha512) {
+    if ((size && statSync(target).size !== size) || await fileSha512(target) !== checksum.sha512) {
       rmSync(target, { force: true });
       throw new Error('checksum mismatch — the downloaded installer was discarded');
     }
