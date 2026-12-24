@@ -25,4 +25,7 @@ public class SharedSessionView {
 
     @Property(name = "artifacts")
     public List<SharedSessionArtifact> artifacts;
+
+    @Property(name = "allow_fork")
+    public Boolean allowFork;
 }

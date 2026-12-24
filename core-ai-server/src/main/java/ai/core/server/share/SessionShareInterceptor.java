@@ -41,7 +41,8 @@ public class SessionShareInterceptor implements Interceptor {
         var path = request.path();
         boolean anonymous = path.startsWith("/api/public/session-shares/") || path.startsWith("/shared/sessions/");
         boolean management = path.startsWith("/api/sessions/") && path.contains("/shares");
-        if (!anonymous && !management) return invocation.proceed();
+        boolean shareFork = path.startsWith("/api/session-shares/");
+        if (!anonymous && !management && !shareFork) return invocation.proceed();
         if (anonymous && !allow(request.clientIP())) {
             return headers(Response.text("Too many sharing requests. Please retry.")
                 .status(HTTPStatus.TOO_MANY_REQUESTS).header("Retry-After", "60"));

@@ -15,7 +15,13 @@ public interface SessionShareStore {
 
     Optional<SessionShare> getByToken(String token);
 
+    default Optional<SessionShare> lockForShareByToken(String token) {
+        return getByToken(token);
+    }
+
     boolean replace(SessionShare value, String expectedId);
+
+    boolean updateAllowFork(String sessionId, String shareId, boolean allowFork, ZonedDateTime now);
 
     void revoke(String sessionId, String shareId, ZonedDateTime now);
 }

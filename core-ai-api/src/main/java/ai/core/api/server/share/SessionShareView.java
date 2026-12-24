@@ -33,4 +33,7 @@ public class SessionShareView {
 
     @Property(name = "revoked_at")
     public ZonedDateTime revokedAt;
+
+    @Property(name = "allow_fork")
+    public Boolean allowFork;
 }

@@ -43,4 +43,6 @@ public class SessionShare {
 
     @NotNull
     public List<SessionShareFile> files;
+
+    public Boolean allowFork;
 }

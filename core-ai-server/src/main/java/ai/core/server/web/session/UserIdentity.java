@@ -17,4 +17,5 @@ public class UserIdentity {
     public String role;
     public List<String> permissions;
     public ZonedDateTime expiredAt;
+    public Boolean humanLogin;
 }

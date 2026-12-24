@@ -10,6 +10,7 @@ public final class AuthContext {
     public static final String KEY_ID_KEY = "auth.keyId";
     public static final String DELEGATOR_ID_KEY = "auth.delegatorId";
     public static final String SANDBOX_PRINCIPAL_KEY = "auth.sandboxPrincipal";
+    public static final String HUMAN_SESSION_KEY = "auth.humanSession";
 
     public static String userId(WebContext context) {
         return (String) context.get(USER_ID_KEY);
@@ -33,6 +34,10 @@ public final class AuthContext {
      */
     public static SandboxPrincipal sandboxPrincipal(WebContext context) {
         return (SandboxPrincipal) context.get(SANDBOX_PRINCIPAL_KEY);
+    }
+
+    public static boolean isHumanSession(WebContext context) {
+        return Boolean.TRUE.equals(context.get(HUMAN_SESSION_KEY));
     }
 
     private AuthContext() {

@@ -2,6 +2,7 @@ package ai.core.server.share;
 
 import ai.core.api.server.share.CreateSessionShareRequest;
 import ai.core.api.server.share.ListSharedMessagesRequest;
+import ai.core.api.server.share.UpdateSessionShareAllowForkRequest;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.artifact.PublicUrlConfiguration;
 import ai.core.server.domain.ChatMessage;
@@ -365,6 +366,31 @@ class SessionShareServiceTest {
         service.revoke("session-1", "share-1", "owner-1");
         verify(shares).revoke("session-1", "share-1", NOW);
         assertThrows(NotFoundException.class, () -> service.current("session-1", "other-owner"));
+    }
+
+    @Test
+    void defaultsAllowForkToFalseAndUpdatesActiveShareAtomicallyWithoutResurrectingRevokedShare() {
+        var created = service.create("session-1", "owner-1", new CreateSessionShareRequest());
+        assertEquals(Boolean.FALSE, created.allowFork);
+
+        var existing = share();
+        existing.allowFork = Boolean.FALSE;
+        when(shares.getBySessionId("session-1")).thenReturn(Optional.of(existing));
+        when(shares.updateAllowFork("session-1", "share-1", true, NOW)).thenReturn(Boolean.TRUE);
+
+        var toggleReq = new CreateSessionShareRequest();
+        toggleReq.allowFork = Boolean.TRUE;
+        var updated = service.create("session-1", "owner-1", toggleReq);
+        assertEquals("share-1", updated.id);
+        assertEquals(Boolean.TRUE, updated.allowFork);
+        verify(shares).updateAllowFork("session-1", "share-1", true, NOW);
+        verify(shares, never()).replace(existing, "share-1");
+
+        var updateReq = new UpdateSessionShareAllowForkRequest();
+        updateReq.allowFork = Boolean.FALSE;
+        when(shares.updateAllowFork("session-1", "share-1", false, NOW)).thenReturn(Boolean.FALSE);
+        assertThrows(ConflictException.class,
+                () -> service.updateAllowFork("session-1", "share-1", "owner-1", updateReq));
     }
 
 }

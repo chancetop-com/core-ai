@@ -89,13 +89,17 @@ class SessionShareFileServiceTest {
         reference.userId = session.userId;
         reference.container = "uploads";
         reference.blobName = "picture.png";
+        reference.sourceETag = "etag-img-1";
         when(service.attachmentRepository.findBySource(session.id, session.userId, "uploads", "picture.png")).thenReturn(reference);
         var message = new ChatMessage();
         message.sessionId = session.id;
+        message.seq = 2L;
         message.content = url;
         var files = service.capture(session, List.of(message));
         assertEquals(1, files.size());
         assertEquals("image-1", files.getFirst().attachmentRefId);
+        assertEquals(2L, files.getFirst().firstMessageSeq);
+        assertEquals("etag-img-1", files.getFirst().sourceETag);
         verify(service.storageResolver, never()).resolve();
     }
 

@@ -36,7 +36,11 @@ public class SessionIdentity {
 
     /** Stores the resolved identity for the given internal user into the session. */
     public void setLoginSession(String userId) {
-        webContext.request().session().set(USER_IDENTITY, JsonUtil.toJson(buildIdentity(userId)));
+        setLoginSession(userId, true);
+    }
+
+    public void setLoginSession(String userId, boolean humanLogin) {
+        webContext.request().session().set(USER_IDENTITY, JsonUtil.toJson(buildIdentity(userId, humanLogin)));
     }
 
     /** Reads the current identity; null when no session identity exists. */
@@ -93,7 +97,7 @@ public class SessionIdentity {
 
     private UserIdentity refreshIfExpired(UserIdentity identity) {
         if (identity.expiredAt != null && identity.expiredAt.isBefore(ZonedDateTime.now())) {
-            var refreshed = buildIdentity(identity.userId);
+            var refreshed = buildIdentity(identity.userId, Boolean.TRUE.equals(identity.humanLogin));
             var session = webContext.request().session();
             // SSE/websocket requests expose a read-only session (no Set-Cookie possible after headers are sent),
             // so the refreshed identity is served for this request only and persisted on the next regular HTTP request
@@ -106,7 +110,7 @@ public class SessionIdentity {
         return identity;
     }
 
-    private UserIdentity buildIdentity(String userId) {
+    private UserIdentity buildIdentity(String userId, boolean humanLogin) {
         var user = userStore.get(userId)
                 .orElseThrow(() -> new UnauthorizedException("user not found: " + userId));
         var identity = new UserIdentity();
@@ -115,6 +119,7 @@ public class SessionIdentity {
         identity.role = user.role;
         identity.permissions = permissionService.permissionsOf(userId);
         identity.expiredAt = ZonedDateTime.now().plus(PERMISSIONS_TTL);
+        identity.humanLogin = humanLogin;
         return identity;
     }
 }

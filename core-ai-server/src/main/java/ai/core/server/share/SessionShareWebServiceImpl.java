@@ -4,6 +4,7 @@ import ai.core.api.server.share.CreateSessionShareRequest;
 import ai.core.api.server.share.SessionShareStatusResponse;
 import ai.core.api.server.share.SessionShareView;
 import ai.core.api.server.share.SessionShareWebService;
+import ai.core.api.server.share.UpdateSessionShareAllowForkRequest;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsBypass;
 import ai.core.server.rbac.PermissionsRequired;
@@ -30,6 +31,12 @@ public class SessionShareWebServiceImpl implements SessionShareWebService {
     @PermissionsBypass
     public SessionShareStatusResponse current(String sessionId) {
         return shareService.current(sessionId, AuthContext.userId(webContext));
+    }
+
+    @Override
+    @PermissionsRequired(PermissionCodes.TRACE_VIEW)
+    public SessionShareView updateAllowFork(String sessionId, String shareId, UpdateSessionShareAllowForkRequest request) {
+        return shareService.updateAllowFork(sessionId, shareId, AuthContext.userId(webContext), request);
     }
 
     @Override

@@ -85,6 +85,13 @@ public class SessionShareFileService {
         }
     }
 
+    private static void recordFirstSeq(SessionShareFile file, Long seq) {
+        if (file == null || seq == null) return;
+        if (file.firstMessageSeq == null || seq < file.firstMessageSeq) {
+            file.firstMessageSeq = seq;
+        }
+    }
+
     @Inject
     FileService fileService;
     @Inject
@@ -113,30 +120,35 @@ public class SessionShareFileService {
         for (var message : messages) {
             if (!session.id.equals(message.sessionId)) continue;
             var text = JsonUtil.toJson(message);
+            for (var file : files.values()) {
+                if (file.firstMessageSeq == null && file.fileId != null && mentions(text, file.fileId)) {
+                    recordFirstSeq(file, message.seq);
+                }
+            }
             for (var reference : references) {
                 if (mentions(text, reference.id) || mentions(text, reference.targetPath)) {
-                    addReference(files, reference, session, reference.targetPath);
+                    addReference(files, reference, session, reference.targetPath, message.seq);
                 }
             }
             var matcher = URL.matcher(text);
-            while (matcher.find()) captureUrl(files, urlValue(matcher.group()), session);
+            while (matcher.find()) captureUrl(files, urlValue(matcher.group()), session, message.seq);
             if (files.size() > MAX_FILES) throw new BadRequestException("too many files to share");
         }
         return new ArrayList<>(files.values());
     }
 
-    private void captureUrl(Map<String, SessionShareFile> files, String url, ChatSession session) {
+    private void captureUrl(Map<String, SessionShareFile> files, String url, ChatSession session, Long messageSeq) {
         var path = localPath(url);
         var privateFile = PRIVATE_FILE.matcher(path);
         if (privateFile.matches()) {
-            addFile(files, ownedFile(privateFile.group(1), session.userId));
+            addFile(files, ownedFile(privateFile.group(1), session.userId), messageSeq);
             return;
         }
         var publicFile = PUBLIC_FILE.matcher(path);
         if (publicFile.matches()) {
             try {
                 var record = fileService.getShared(publicFile.group(1));
-                if (Objects.equals(record.userId, session.userId)) addFile(files, record);
+                if (Objects.equals(record.userId, session.userId)) addFile(files, record, messageSeq);
             } catch (NotFoundException ignored) {
                 return;
             }
@@ -145,18 +157,25 @@ public class SessionShareFileService {
         var location = locate(url);
         if (location == null) return;
         var reference = attachmentRepository.findBySource(session.id, session.userId, location.container(), location.blobName());
-        addReference(files, reference, session, url);
+        addReference(files, reference, session, url, messageSeq);
     }
 
-    private void addFile(Map<String, SessionShareFile> files, FileRecord record) {
-        if (record != null) files.putIfAbsent("file:" + record.id, fromFile(record));
+    private void addFile(Map<String, SessionShareFile> files, FileRecord record, Long messageSeq) {
+        if (record == null) return;
+        var file = files.computeIfAbsent("file:" + record.id, k -> fromFile(record));
+        recordFirstSeq(file, messageSeq);
     }
 
-    private void addReference(Map<String, SessionShareFile> files, SessionAttachmentRef reference, ChatSession session, String sourceUrl) {
+    private void addReference(Map<String, SessionShareFile> files, SessionAttachmentRef reference,
+                              ChatSession session, String sourceUrl, Long messageSeq) {
         if (reference == null || !Objects.equals(reference.sessionId, session.id)
             || !Objects.equals(reference.userId, session.userId)) return;
         var key = "attachment:" + reference.id;
-        if (files.containsKey(key)) return;
+        var existing = files.get(key);
+        if (existing != null) {
+            recordFirstSeq(existing, messageSeq);
+            return;
+        }
         var file = new SessionShareFile();
         file.id = UUID.randomUUID().toString();
         file.attachmentRefId = reference.id;
@@ -166,6 +185,8 @@ public class SessionShareFileService {
         file.contentType = reference.contentType;
         file.size = reference.sourceSizeBytes;
         file.sourceUrl = sourceUrl;
+        file.firstMessageSeq = messageSeq;
+        file.sourceETag = resolveReferenceETag(reference);
         files.put(key, file);
     }
 
@@ -191,7 +212,12 @@ public class SessionShareFileService {
             file.container = record.storagePath.substring(0, separator);
             file.blobName = record.storagePath.substring(separator + 1);
         }
+        file.sourceETag = record.contentHash != null && !record.contentHash.isBlank() ? record.contentHash : null;
         return file;
+    }
+
+    private String resolveReferenceETag(SessionAttachmentRef reference) {
+        return reference.sourceETag != null && !reference.sourceETag.isBlank() ? reference.sourceETag : null;
     }
 
     public String rewrite(String text, SessionShare share) {

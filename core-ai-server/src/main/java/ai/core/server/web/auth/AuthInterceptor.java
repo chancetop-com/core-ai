@@ -7,6 +7,7 @@ import ai.core.server.web.session.SessionIdentity;
 import core.framework.inject.Inject;
 import core.framework.web.Interceptor;
 import core.framework.web.Invocation;
+import core.framework.web.Request;
 import core.framework.web.Response;
 import core.framework.web.exception.ForbiddenException;
 import core.framework.web.exception.UnauthorizedException;
@@ -100,36 +101,44 @@ public class AuthInterceptor implements Interceptor {
         if (identity != null) {
             SubUserDelegationResolver.rejectHeaderIfPresent(request);
             invocation.context().put(AuthContext.USER_ID_KEY, identity.userId);
+            if (Boolean.TRUE.equals(identity.humanLogin)) {
+                invocation.context().put(AuthContext.HUMAN_SESSION_KEY, Boolean.TRUE);
+            }
             return invocation.proceed();
         }
 
         // 2. bearer api key fallback (CLI / api users / non-cookie clients); gateway routes also
         // accept the Anthropic protocol's x-api-key header as that bearer credential
+        authenticateBearerOrHeader(invocation, request, path);
+        if (path.startsWith(ADMIN_API_USERS_PREFIX)) {
+            requireAdmin(AuthContext.userId(invocation.context()));
+        }
+        return invocation.proceed();
+    }
+
+    private void authenticateBearerOrHeader(Invocation invocation, Request request, String path) {
         var gatewayAuthorization = path.startsWith("/api/gateway/") ? RequestAuthenticator.apiKeyAuthorization(request) : null;
         var apiKeyResult = gatewayAuthorization == null
                 ? requestAuthenticator.authenticateFromApiKeyRecord(request)
                 : requestAuthenticator.authenticateFromApiKeyRecord(request, gatewayAuthorization);
         if (apiKeyResult != null) {
-            // X-Subuser-Id switches the effective identity to the declared sub user: ownership,
-            // quota, permissions and traces all follow the sub user; without it the key owner is used
             SubUserDelegationResolver.requireDelegableSurface(path, request);
             SubUserDelegationResolver.apply(invocation.context(), delegationResolver.resolve(request, apiKeyResult));
-        } else {
-            SubUserDelegationResolver.rejectHeaderIfPresent(request);
-            var userId = gatewayAuthorization == null
-                    ? requestAuthenticator.authenticate(request)
-                    : requestAuthenticator.authenticate(request, gatewayAuthorization);
-            invocation.context().put(AuthContext.USER_ID_KEY, userId);
-            // 3. persist identity into session for internal users so subsequent requests skip key lookup
-            var user = userStore.get(userId).orElse(null);
-            if (user != null && !USER_TYPE_API.equals(user.userType)) {
-                sessionIdentity.setLoginSession(userId);
-            }
+            return;
         }
-        if (path.startsWith(ADMIN_API_USERS_PREFIX)) {
-            requireAdmin(AuthContext.userId(invocation.context()));
+        SubUserDelegationResolver.rejectHeaderIfPresent(request);
+        var userId = gatewayAuthorization == null
+                ? requestAuthenticator.authenticate(request)
+                : requestAuthenticator.authenticate(request, gatewayAuthorization);
+        invocation.context().put(AuthContext.USER_ID_KEY, userId);
+        boolean ssoHumanLogin = request.header("X-Auth-Request-Email").filter(v -> !v.isBlank()).isPresent();
+        if (ssoHumanLogin) {
+            invocation.context().put(AuthContext.HUMAN_SESSION_KEY, Boolean.TRUE);
         }
-        return invocation.proceed();
+        var user = userStore.get(userId).orElse(null);
+        if (user != null && !USER_TYPE_API.equals(user.userType)) {
+            sessionIdentity.setLoginSession(userId, ssoHumanLogin);
+        }
     }
 
     /**

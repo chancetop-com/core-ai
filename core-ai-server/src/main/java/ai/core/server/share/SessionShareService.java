@@ -6,6 +6,7 @@ import ai.core.api.server.share.SessionShareStatusResponse;
 import ai.core.api.server.share.SessionShareView;
 import ai.core.api.server.share.SharedSessionMessagesResponse;
 import ai.core.api.server.share.SharedSessionView;
+import ai.core.api.server.share.UpdateSessionShareAllowForkRequest;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.artifact.PublicUrlConfiguration;
 import ai.core.server.domain.ChatMessage;
@@ -103,8 +104,9 @@ public class SessionShareService {
             throw new ForbiddenException("sessions with mounted knowledge spaces cannot be shared");
         }
         requireOwnerPermission(userId, false);
+        var requestedAllowFork = request == null ? null : request.allowFork;
         var existing = shareStore.getBySessionId(sessionId).orElse(null);
-        if (active(existing)) return toView(existing);
+        if (active(existing)) return reuseOrUpdateActiveShare(existing, requestedAllowFork);
         requireIdle(sessionId);
         var boundary = latestCompletedMessage(sessionId);
         var query = boundedQuery(sessionId, boundary.seq);
@@ -122,6 +124,7 @@ public class SessionShareService {
         share.messageCount = count;
         share.createdAt = ZonedDateTime.now(clock);
         share.expiresAt = share.createdAt.plusDays(days);
+        share.allowFork = Boolean.TRUE.equals(requestedAllowFork);
         share.traceIds = captureTraceIds(messages, share);
         share.files = fileService.capture(session, messages);
         if (share.files.size() > MAX_FILES) throw new BadRequestException("session exceeds the sharing limit of 1000 files");
@@ -138,6 +141,33 @@ public class SessionShareService {
             throw new ConflictException("share changed; refresh and try again");
         }
         return toView(share);
+    }
+
+    private SessionShareView reuseOrUpdateActiveShare(SessionShare existing, Boolean requestedAllowFork) {
+        if (requestedAllowFork == null || Objects.equals(Boolean.TRUE.equals(existing.allowFork), requestedAllowFork)) {
+            return toView(existing);
+        }
+        if (!shareStore.updateAllowFork(existing.sessionId, existing.id, requestedAllowFork, ZonedDateTime.now(clock))) {
+            throw new ConflictException("share is no longer active; refresh and try again");
+        }
+        existing.allowFork = requestedAllowFork;
+        return toView(existing);
+    }
+
+    public SessionShareView updateAllowFork(String sessionId, String shareId, String userId,
+                                            UpdateSessionShareAllowForkRequest request) {
+        if (request == null || request.allowFork == null) {
+            throw new BadRequestException("allow_fork is required");
+        }
+        requireOwned(sessionId, userId);
+        requireOwnerPermission(userId, false);
+        if (!shareStore.updateAllowFork(sessionId, shareId, request.allowFork, ZonedDateTime.now(clock))) {
+            throw new ConflictException("share is no longer active; refresh and try again");
+        }
+        var updated = shareStore.getBySessionId(sessionId)
+                .filter(s -> Objects.equals(s.id, shareId) && active(s))
+                .orElseThrow(() -> new ConflictException("share is no longer active; refresh and try again"));
+        return toView(updated);
     }
 
     public SessionShareStatusResponse current(String sessionId, String userId) {
@@ -165,6 +195,11 @@ public class SessionShareService {
     public SessionShare requirePublic(String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) throw unavailable();
         var share = shareStore.getByToken(token).orElseThrow(SessionShareService::unavailable);
+        requirePublicShareValid(share);
+        return share;
+    }
+
+    void requirePublicShareValid(SessionShare share) {
         if (!active(share)) throw unavailable();
         var session = sessionStore.get(share.sessionId).orElseThrow(SessionShareService::unavailable);
         if (session.deletedAt != null || !Objects.equals(session.userId, share.ownerUserId)
@@ -173,7 +208,6 @@ public class SessionShareService {
             throw unavailable();
         }
         requireOwnerPermission(share.ownerUserId, true);
-        return share;
     }
 
     public SharedSessionView get(String token) {
@@ -185,6 +219,7 @@ public class SessionShareService {
         view.createdAt = share.createdAt;
         view.expiresAt = share.expiresAt;
         view.artifacts = projection.artifacts(share.files, share);
+        view.allowFork = Boolean.TRUE.equals(share.allowFork);
         return view;
     }
 
@@ -276,10 +311,11 @@ public class SessionShareService {
         view.createdAt = share.createdAt;
         view.expiresAt = share.expiresAt;
         view.revokedAt = share.revokedAt;
+        view.allowFork = Boolean.TRUE.equals(share.allowFork);
         return view;
     }
 
-    private boolean active(SessionShare share) {
+    boolean active(SessionShare share) {
         return share != null && share.revokedAt == null && share.expiresAt != null
             && share.expiresAt.isAfter(ZonedDateTime.now(clock));
     }

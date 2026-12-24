@@ -38,6 +38,12 @@ public class PgSessionShareStore implements SessionShareStore {
     }
 
     @Override
+    public Optional<SessionShare> lockForShareByToken(String token) {
+        return database.selectOne(SELECT + " WHERE token = ? FOR SHARE", PgSessionShareRow.class, token)
+                .map(PgSessionShareStore::fromRow);
+    }
+
+    @Override
     public boolean replace(SessionShare value, String expectedId) {
         var json = JsonSanitizer.json(JsonUtil.toJson(value));
         if (expectedId == null) {
@@ -50,6 +56,14 @@ public class PgSessionShareStore implements SessionShareStore {
                         + " SET id = ?, token = ?, created_at = ?, expires_at = ?, revoked_at = ?, data = ?::jsonb, updated_at = now()"
                         + " WHERE session_id = ? AND id = ?",
                 value.id, value.token, value.createdAt, value.expiresAt, value.revokedAt, json, value.sessionId, expectedId) > 0;
+    }
+
+    @Override
+    public boolean updateAllowFork(String sessionId, String shareId, boolean allowFork, ZonedDateTime now) {
+        return database.execute("UPDATE " + TABLE
+                        + " SET data = jsonb_set(data, '{allowFork}', to_jsonb(?::boolean), true), updated_at = now()"
+                        + " WHERE session_id = ? AND id = ? AND revoked_at IS NULL AND expires_at > ?",
+                allowFork, sessionId, shareId, now) > 0;
     }
 
     @Override

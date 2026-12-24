@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * @author Xander
  */
 public class SessionShareLogAppender implements LogAppender {
-    private static final Pattern SHARE_URL = Pattern.compile("(/(?:api/public/session-shares|shared/sessions)/)[A-Za-z0-9_-]+");
+    private static final Pattern SHARE_URL = Pattern.compile("(/(?:api/public/session-shares|api/session-shares|shared/sessions)/)[A-Za-z0-9_-]+");
     private static final Pattern CAPABILITY = Pattern.compile("(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])");
     private static String mask(String value, boolean sharing) {
         if (value == null) return null;

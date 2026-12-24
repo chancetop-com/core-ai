@@ -30,4 +30,8 @@ public class SessionShareFile {
     public String title;
 
     public String description;
+
+    public Long firstMessageSeq;
+
+    public String sourceETag;
 }

@@ -1,14 +1,21 @@
 package ai.core.server.share;
 
 import ai.core.server.SessionShareModule;
+import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.agent.PersonalAssistantService;
+import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.artifact.PublicUrlConfiguration;
+import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.channel.ChannelConfigStore;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
+import ai.core.server.domain.SessionAttachmentRefRepository;
 import ai.core.server.domain.SessionShare;
 import ai.core.server.domain.SessionShareFile;
 import ai.core.server.domain.User;
+import ai.core.server.file.FileRecordStore;
+import ai.core.server.file.FileService;
 import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.messaging.TurnStateRegistry.TurnLiveness;
 import ai.core.server.rbac.PermissionCodes;
@@ -16,6 +23,9 @@ import ai.core.server.sandbox.SandboxService;
 import ai.core.server.session.ChatMessageQuery;
 import ai.core.server.session.ChatMessageStore;
 import ai.core.server.session.ChatSessionStore;
+import ai.core.server.session.context.SessionLlmMessageStore;
+import ai.core.server.session.context.SessionTurnStore;
+import ai.core.server.session.fork.SessionForkIdempotencyStore;
 import ai.core.server.trace.SpanStore;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
@@ -204,6 +214,7 @@ class SessionShareHttpTest {
             bindIdentity();
             bindSession();
             bindTraces();
+            bindForkDependencies();
             http().intercept(bind(AuthInterceptor.class));
             http().intercept(bind(PermissionInterceptor.class));
             load(new SharingModule(store(), files()));
@@ -289,6 +300,19 @@ class SessionShareHttpTest {
             var access = mock(TraceAccessControl.class);
             when(access.canRead(any(), eq("owner-1"), any())).thenReturn(Boolean.TRUE);
             bind(TraceAccessControl.class, access);
+        }
+
+        private void bindForkDependencies() {
+            bind(FileService.class, mock(FileService.class));
+            bind(FileRecordStore.class, mock(FileRecordStore.class));
+            bind(SessionAttachmentRefRepository.class, mock(SessionAttachmentRefRepository.class));
+            bind(ObjectStorageServiceResolver.class, mock(ObjectStorageServiceResolver.class));
+            bind(SessionTurnStore.class, mock(SessionTurnStore.class));
+            bind(SessionLlmMessageStore.class, mock(SessionLlmMessageStore.class));
+            bind(SessionForkIdempotencyStore.class, mock(SessionForkIdempotencyStore.class));
+            bind(AgentDefinitionStore.class, mock(AgentDefinitionStore.class));
+            bind(PersonalAssistantService.class, mock(PersonalAssistantService.class));
+            bind(ApiUserQuotaService.class, mock(ApiUserQuotaService.class));
         }
 
         private PgSessionShareStore store() {
