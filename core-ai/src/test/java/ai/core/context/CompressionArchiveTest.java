@@ -5,6 +5,7 @@ import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Usage;
 import ai.core.sandbox.Sandbox;
+import ai.core.utils.MessageTokenCounterUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -235,6 +236,27 @@ class CompressionArchiveTest {
         assertTrue(summaryText.contains("Short summary"), summaryText);
         assertFalse(summaryText.contains("[Compressed History Archive]"), summaryText);
         assertFalse(Files.exists(spillRoot.resolve("archive-disabled-session")));
+    }
+
+    @Test
+    void archiveIsKeptOnlyWhenItShrinksTheContextAndDoesNotUndoThresholdRelief() {
+        var plain = List.of(Message.of(RoleType.ASSISTANT, "word ".repeat(80)));
+        var archived = List.of(Message.of(RoleType.ASSISTANT, "word ".repeat(680)));
+        var archivedBeyondOriginal = List.of(Message.of(RoleType.ASSISTANT, "word ".repeat(1200)));
+        int plainTokens = MessageTokenCounterUtil.count(plain);
+        int archivedTokens = MessageTokenCounterUtil.count(archived);
+        int originalContextTokens = MessageTokenCounterUtil.count(archivedBeyondOriginal);
+
+        assertTrue(plainTokens < archivedTokens && archivedTokens < originalContextTokens,
+            "fixture: plain < archived < original context");
+        assertTrue(CompressionArchive.keepsCompression(archived, plain, originalContextTokens, archivedTokens + 100),
+            "plain and archived results stay below the trigger");
+        assertFalse(CompressionArchive.keepsCompression(archived, plain, originalContextTokens, (plainTokens + archivedTokens) / 2),
+            "archive pushes a below-trigger result back over the trigger");
+        assertTrue(CompressionArchive.keepsCompression(archived, plain, originalContextTokens, plainTokens),
+            "plain result already reaches the trigger, archive still shrinks the context");
+        assertFalse(CompressionArchive.keepsCompression(archivedBeyondOriginal, plain, archivedTokens, plainTokens),
+            "archive does not shrink the original context");
     }
 
     @Test

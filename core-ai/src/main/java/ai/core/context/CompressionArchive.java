@@ -5,6 +5,7 @@ import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.sandbox.Sandbox;
+import ai.core.utils.MessageTokenCounterUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,6 +36,12 @@ final class CompressionArchive {
             LOGGER.warn("Failed to archive compressed messages, continuing with the summary only", e);
             return Section.EMPTY;
         }
+    }
+
+    static boolean keepsCompression(List<Message> archived, List<Message> plain, int contextTokens, int triggerTokens) {
+        int archivedTokens = MessageTokenCounterUtil.count(archived);
+        if (archivedTokens >= contextTokens) return false;
+        return MessageTokenCounterUtil.count(plain) >= triggerTokens || archivedTokens < triggerTokens;
     }
 
     private static String block(String storedPath, String archive, List<Message> compressedMessages, int readBackTokenLimit) {

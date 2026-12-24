@@ -234,8 +234,7 @@ public class Compression {
         if (scope.archiveEnabled()) {
             var section = CompressionArchive.attach(toCompress, scope.sessionId(), scope.sandbox(), maxToolResultTokens);
             var archived = section.attached() ? buildCompressedResult(systemMsg, summary + section.text(), preservedUserMsg, toKeep) : null;
-            int limit = effectiveTriggerTokens() > 0 ? Math.min(contextTokens, effectiveTriggerTokens()) : contextTokens;
-            if (archived != null && MessageTokenCounterUtil.count(archived) < limit) {
+            if (archived != null && CompressionArchive.keepsCompression(archived, result, contextTokens, effectiveTriggerTokens())) {
                 result = archived;
             } else {
                 LOGGER.debug("Archive overhead would not shrink the context, dropping it");
