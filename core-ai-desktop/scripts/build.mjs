@@ -92,3 +92,5 @@ copyFileSync('src/renderer/styles.css', 'dist/renderer/styles.css');
 copyFileSync('src/assets/logo.svg', 'dist/renderer/logo.svg');
 copyFileSync('src/assets/logo-light.svg', 'dist/renderer/logo-light.svg');
 copyFileSync('src/assets/logo.png', 'dist/logo.png');
+copyFileSync('src/assets/trayTemplate.png', 'dist/trayTemplate.png');
+copyFileSync('src/assets/trayTemplate@2x.png', 'dist/trayTemplate@2x.png');

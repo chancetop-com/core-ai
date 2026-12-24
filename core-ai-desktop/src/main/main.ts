@@ -985,8 +985,10 @@ function showMainWindow(): void {
 function ensureTray(): void {
   if (tray) return;
   try {
-    const icon = nativeImage.createFromPath(path.join(__dirname, 'logo.png'));
-    tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
+    const iconName = process.platform === 'darwin' ? 'trayTemplate.png' : 'logo.png';
+    const icon = nativeImage.createFromPath(path.join(__dirname, iconName));
+    if (icon.isEmpty()) throw new Error(`Could not load ${iconName}`);
+    tray = new Tray(icon);
     tray.setToolTip('core-ai-desktop');
     tray.on('click', showMainWindow);
     tray.setContextMenu(Menu.buildFromTemplate([
