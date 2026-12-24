@@ -96,7 +96,7 @@ class ServerA2AServiceTest {
 
         service.stream("agent-1", request("review the diff"), "user-1", event -> { }, () -> { });
 
-        verify(service.chatMessageService).writeUserMessage("context-1", "review the diff");
+        verify(service.chatMessageService).writeUserMessageForInput(eq("context-1"), eq("review the diff"), any());
     }
 
     @Test
@@ -114,8 +114,8 @@ class ServerA2AServiceTest {
 
         service.stream("agent-1", request, "user-1", event -> { }, () -> { });
 
-        verify(mockSession.session()).sendMessage(eq(deliveredText), isNull(), same(contents));
-        verify(service.chatMessageService).writeUserMessage("context-1", deliveredText);
+        verify(mockSession.session()).sendTrackedMessage(eq(deliveredText), isNull(), same(contents), any());
+        verify(service.chatMessageService).writeUserMessageForInput(eq("context-1"), eq(deliveredText), any());
     }
 
     @Test
@@ -129,7 +129,7 @@ class ServerA2AServiceTest {
 
         service.stream("agent-1", request, "user-1", event -> { }, () -> { });
 
-        verify(service.chatMessageService, never()).writeUserMessage(any(), any());
+        verify(service.chatMessageService, never()).writeUserMessageForInput(any(), any(), any());
     }
 
     @Test
@@ -158,7 +158,7 @@ class ServerA2AServiceTest {
         assertSame(state, resumed);
         verify(session.session).approveToolCall("call-1", ApprovalDecision.APPROVE);
         // an approval resumes the turn; it is not a second user turn in the conversation
-        verify(service.chatMessageService, times(1)).writeUserMessage("context-1", "hello");
+        verify(service.chatMessageService, times(1)).writeUserMessageForInput(eq("context-1"), eq("hello"), any());
 
         fire(session.listeners, listener -> listener.onTextChunk(TextChunkEvent.of("context-1", "done")));
         fire(session.listeners, listener -> listener.onTurnComplete(TurnCompleteEvent.of("context-1", "done")));

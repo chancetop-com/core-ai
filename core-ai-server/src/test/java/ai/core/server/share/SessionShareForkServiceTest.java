@@ -485,7 +485,7 @@ class SessionShareForkServiceTest {
         when(store.insertIfAbsent(any(ChatMessage.class))).thenAnswer(inv -> {
             ChatMessage m = inv.getArgument(0);
             messagesBySession.computeIfAbsent(m.sessionId, k -> new ArrayList<>()).add(m);
-            return true;
+            return Boolean.TRUE;
         });
         return store;
     }

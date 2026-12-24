@@ -20,6 +20,7 @@ import ai.core.server.session.context.SessionLlmMessageStore;
 import ai.core.server.session.context.SessionTurnRecord;
 import ai.core.server.session.context.SessionTurnStore;
 import ai.core.session.context.SessionContextTurn;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -87,6 +88,7 @@ final class SessionForkTestDoubles {
         return r;
     }
 
+    @SuppressFBWarnings("RFI_SET_ACCESSIBLE")
     static void injectField(Object target, String fieldName, Object value) {
         try {
             var field = target.getClass().getDeclaredField(fieldName);
@@ -121,8 +123,8 @@ final class SessionForkTestDoubles {
         @Override
         public List<ChatSession> find(ChatSessionQuery request) {
             return map.values().stream()
-                    .filter(s -> request.includeDeleted || s.deletedAt == null)
-                    .filter(s -> request.includeInternalDerived || !ChatSession.isInternalDerived(s))
+                    .filter(s -> (request.includeDeleted || s.deletedAt == null)
+                            && (request.includeInternalDerived || !ChatSession.isInternalDerived(s)))
                     .toList();
         }
 
@@ -196,7 +198,7 @@ final class SessionForkTestDoubles {
 
         @Override
         public long latestSeq(String sessionId) {
-            return list.stream().filter(m -> sessionId.equals(m.sessionId) && m.seq != null)
+            return list.stream().filter(m -> m.seq != null && sessionId.equals(m.sessionId))
                     .mapToLong(m -> m.seq).max().orElse(0L);
         }
 

@@ -18,6 +18,7 @@ import core.framework.web.Request;
 import core.framework.web.Response;
 import core.framework.web.WebContext;
 import core.framework.web.exception.ForbiddenException;
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -121,6 +122,7 @@ class SessionShareForkSecurityTest {
     }
 
     @Test
+    @SuppressFBWarnings("RFI_SET_ACCESSIBLE")
     void apiKeySessionCookieIsNotMarkedHumanAndRoutesRequireChatUsePermission() throws Exception {
         var previewMethod = SessionShareForkWebServiceImpl.class.getMethod("preview", String.class);
         var forkMethod = SessionShareForkWebServiceImpl.class.getMethod("fork", String.class, ForkSharedSessionRequest.class);
