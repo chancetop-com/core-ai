@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import type { PluggableList } from 'unified';
-import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
+import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, GitBranch, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
 import type { SessionArtifact } from '../../../api/session';
 import type { CardSegment, ChatMessage, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
 import { formatMessageTime, formatMessageTimeFull, getMessageText } from '../utils';
@@ -191,6 +191,7 @@ interface ChatMessageRowProps {
   interactiveDisabled: boolean;
   readOnly?: boolean;
   onViewTrace?: (traceId: string) => void;
+  onForkFromMessage?: (upToMessageSeq: number) => void;
 }
 
 export const ChatMessageRow = memo(function ChatMessageRow({
@@ -212,6 +213,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   interactiveDisabled,
   readOnly = false,
   onViewTrace,
+  onForkFromMessage,
 }: ChatMessageRowProps) {
   const sandboxSeg = msg.segments?.find(s => s.type === 'sandbox') as SandboxSegment | undefined;
   const compressionSeg = msg.segments?.find(s => s.type === 'compression') as CompressionSegment | undefined;
@@ -395,10 +397,22 @@ export const ChatMessageRow = memo(function ChatMessageRow({
             ))}
           </div>
         )}
-        {(msg.timestamp || hasTextSegments(msg.segments) || showFeedback || msg.traceId) && (
+        {(msg.timestamp || hasTextSegments(msg.segments) || showFeedback || msg.traceId || (!readOnly && msg.role === 'agent' && !isStreamingLast && msg.seq != null && onForkFromMessage)) && (
           <div className={`flex items-center gap-2 mt-1 ${msg.role === 'user' ? 'justify-end' : ''}`}>
             {hasTextSegments(msg.segments) && (
               <CopyButton text={getMessageText(msg)} />
+            )}
+            {!readOnly && msg.role === 'agent' && !isStreamingLast && msg.seq != null && onForkFromMessage && (
+              <button
+                type="button"
+                onClick={() => onForkFromMessage(msg.seq!)}
+                className="inline-flex items-center gap-1 text-[11px] leading-none cursor-pointer hover:underline"
+                style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)' }}
+                title="Fork conversation from this response"
+              >
+                <GitBranch size={12} />
+                Fork
+              </button>
             )}
             {!readOnly && showFeedback && (
               <button
@@ -493,6 +507,7 @@ interface ChatMessagesPanelProps {
   showFeedback?: boolean;
   onFeedbackClick?: () => void;
   onQuickReply: (value: string) => void;
+  onForkFromMessage?: (upToMessageSeq: number) => void;
 }
 
 const ChatMessagesPanel = memo(function ChatMessagesPanel({
@@ -523,6 +538,7 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
   showFeedback,
   onFeedbackClick,
   onQuickReply,
+  onForkFromMessage,
 }: ChatMessagesPanelProps) {
   const renderableMessages = useMemo<VisibleMessage[]>(() => (
     messages
@@ -715,6 +731,7 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
               onFeedbackClick={onFeedbackClick}
               onQuickReply={onQuickReply}
               interactiveDisabled={interactiveDisabled}
+              onForkFromMessage={onForkFromMessage}
             />
           );
         })}

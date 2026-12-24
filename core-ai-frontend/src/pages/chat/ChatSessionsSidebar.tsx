@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MessageSquare, Plus, Loader2, MoreHorizontal, Pencil, Link2, Share2, Trash2, CheckSquare, Square, X } from 'lucide-react';
+import { MessageSquare, Plus, Loader2, MoreHorizontal, Pencil, Link2, Share2, Trash2, CheckSquare, Square, X, GitBranch } from 'lucide-react';
 import { sessionApi } from '../../api/session';
 import type { ChatSessionSummary } from '../../api/session';
 import { formatMessageTimeFull } from './utils';
@@ -15,6 +15,7 @@ interface Props {
   onDeleted?: (sessionId: string) => void;
   onCopyLink?: (session: ChatSessionSummary) => void;
   onShare?: (session: ChatSessionSummary) => void;
+  onFork?: (session: ChatSessionSummary) => void;
 }
 
 function formatTime(iso?: string): string {
@@ -42,7 +43,7 @@ const SOURCE_FILTERS: { key: string; label: string }[] = [
   { key: 'workflow', label: 'Workflow' },
 ];
 
-export default function ChatSessionsSidebar({ currentSessionId, draftSession, refreshKey, onOpen, onNewChat, onDraftResolved, onDeleted, onCopyLink, onShare }: Props) {
+export default function ChatSessionsSidebar({ currentSessionId, draftSession, refreshKey, onOpen, onNewChat, onDraftResolved, onDeleted, onCopyLink, onShare, onFork }: Props) {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -271,8 +272,13 @@ export default function ChatSessionsSidebar({ currentSessionId, draftSession, re
                 <MessageSquare size={14} className="mt-0.5 shrink-0" style={{ color: 'var(--color-text-secondary)' }} />
               )}
               <div className="flex-1 min-w-0">
-                <div className="text-sm truncate" title={s.title || s.id}>
-                  {s.title || '(untitled)'}
+                <div className="text-sm truncate flex items-center gap-1" title={s.title || s.id}>
+                  {s.forked_from_session_id && (
+                    <span title={`Forked from ${s.forked_from_session_id}`} className="shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
+                      <GitBranch size={11} />
+                    </span>
+                  )}
+                  <span className="truncate">{s.title || '(untitled)'}</span>
                 </div>
                 <div className="text-[10px] mt-0.5 flex items-center gap-1" style={{ color: 'var(--color-text-secondary)' }}
                   title={formatMessageTimeFull(s.last_message_at || s.created_at)}>
@@ -309,6 +315,11 @@ export default function ChatSessionsSidebar({ currentSessionId, draftSession, re
                     className="w-full flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:opacity-80"
                     style={{ color: 'var(--color-text)' }}>
                     <Link2 size={13} /> Copy link
+                  </button>}
+                  {onFork && <button onClick={() => { setMenuId(null); onFork(s); }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:opacity-80"
+                    style={{ color: 'var(--color-text)' }}>
+                    <GitBranch size={13} /> Fork conversation
                   </button>}
                   {onShare && <button onClick={() => { setMenuId(null); onShare(s); }}
                     className="w-full flex items-center gap-2 px-3 py-1.5 cursor-pointer hover:opacity-80"

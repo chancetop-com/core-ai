@@ -6,7 +6,7 @@ import { comparisonApi } from '../../api/comparison';
 import type { ComparisonSessionContext } from '../../api/comparison';
 import { useCapabilities } from '../../api/capabilities';
 import { useAuth } from '../../api/auth';
-import type { SseEvent, SseTextChunkEvent, SseReasoningChunkEvent, SseToolStartEvent, SseToolResultEvent, SseToolApprovalRequestEvent, SseTurnCompleteEvent, SsePlanUpdateEvent, SseEnvironmentOutputChunkEvent, SseCompressionEvent, SseErrorEvent, SseStatusChangeEvent, SseSandboxEvent, SseTaskStatusEvent, SseCustomEvent, ChatSessionSummary, SessionArtifact, SessionFeedback } from '../../api/session';
+import type { SseEvent, SseTextChunkEvent, SseReasoningChunkEvent, SseToolStartEvent, SseToolResultEvent, SseToolApprovalRequestEvent, SseTurnCompleteEvent, SsePlanUpdateEvent, SseEnvironmentOutputChunkEvent, SseCompressionEvent, SseErrorEvent, SseStatusChangeEvent, SseSandboxEvent, SseTaskStatusEvent, SseCustomEvent, ChatSessionSummary, ForkSessionRequest, SessionArtifact, SessionFeedback } from '../../api/session';
 import { api } from '../../api/client';
 import type { AgentDefinition, AgentKnowledgeConfig, NotificationSettings, ToolRegistryView, SkillDefinition, ToolRef } from '../../api/client';
 import type { IdName } from '../../api/session';
@@ -28,6 +28,7 @@ import { adoptCachedChat, chatCacheKeys } from './cache';
 import { clearActiveAgentBubble, ensureTrailingAgentBubble, hasReplySince, hasUnfinishedTools, needsReplySync, replyCursor, trackStrandedTurn, type ReplyCursor } from './streamRecovery';
 import SandboxTerminalPanel from './components/SandboxTerminalPanel';
 import SessionShareModal from './components/SessionShareModal';
+import ForkSessionModal from './components/ForkSessionModal';
 
 const VoiceTranscriberSidebar = lazy(() => import('./components/VoiceTranscriberSidebar'));
 const ArtifactDrawer = lazy(() => import('./components/ArtifactDrawer'));
@@ -183,6 +184,7 @@ export default function Chat() {
   const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactSpec | null>(null);
   const [sharingSession, setSharingSession] = useState<{ id: string; title?: string } | null>(null);
+  const [forkTarget, setForkTarget] = useState<{ sessionId: string; title?: string; agentId?: string; upToMessageSeq?: number } | null>(null);
   // Session named by the URL that could not be loaded (missing, deleted, or not ours);
   // the address bar keeps the link so the user can retry or correct it.
   const [unavailableSessionId, setUnavailableSessionId] = useState<string | null>(null);
@@ -2242,6 +2244,17 @@ export default function Chat() {
     composerRef.current?.setDraft(allText);
   }, [voiceSegments]);
 
+  const handleConfirmFork = useCallback(async (request: ForkSessionRequest) => {
+    if (!forkTarget) return;
+    const idempotencyKey = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `fork-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const result = await sessionApi.fork(forkTarget.sessionId, request, idempotencyKey);
+    setForkTarget(null);
+    setSidebarRefreshKey(k => k + 1);
+    syncUrlToSession(result.session_id);
+  }, [forkTarget, syncUrlToSession]);
+
   const activeSidebarSessionId = optimisticSession?.id || sessionId;
 
   return (
@@ -2258,6 +2271,7 @@ export default function Chat() {
         onNewChat={handleNewChat}
         onDraftResolved={handleDraftResolved}
         onDeleted={handleSessionDeleted}
+        onFork={session => setForkTarget({ sessionId: session.id, title: session.title, agentId: session.agent_id })}
         onShare={session => setSharingSession({ id: session.id, title: session.title })}
         onCopyLink={session => void copySessionLink(session.id)}
       />
@@ -2276,6 +2290,18 @@ export default function Chat() {
       />
       {sharingSession && <SessionShareModal key={sharingSession.id} sessionId={sharingSession.id} title={sharingSession.title}
         running={sharingSession.id === sessionId && status === 'running'} onClose={() => setSharingSession(null)} />}
+      {forkTarget && (
+        <ForkSessionModal
+          sourceTitle={forkTarget.title}
+          currentAgentId={forkTarget.agentId}
+          upToMessageSeq={forkTarget.upToMessageSeq}
+          agents={[...myAgents, ...otherAgents]
+            .filter(a => a.type !== 'LLM_CALL' && (a.status === 'PUBLISHED' || a.type === 'local'))
+            .map(a => ({ id: a.id, name: a.name }))}
+          onConfirm={handleConfirmFork}
+          onClose={() => setForkTarget(null)}
+        />
+      )}
 
       {runningComparison && !comparisonContext && (
         <div className="mx-6 mt-4 flex items-center gap-3 rounded-xl border px-4 py-3 text-sm"
@@ -2343,6 +2369,14 @@ export default function Chat() {
         showFeedback={status === 'idle' && !!sessionId && hasHadAgentReply}
         onFeedbackClick={() => setShowFeedbackModal(true)}
         onQuickReply={handleQuickReply}
+        onForkFromMessage={sessionId && !comparisonContext
+          ? upToMessageSeq => setForkTarget({
+            sessionId,
+            title: optimisticSession?.title,
+            agentId: selectedAgentId || undefined,
+            upToMessageSeq,
+          })
+          : undefined}
       />
 
       <ChatComposer

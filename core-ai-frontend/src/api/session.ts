@@ -198,6 +198,9 @@ export interface ChatSessionSummary {
   created_at?: string;
   last_message_at?: string;
   notify_on_complete?: boolean;   // per-chat switch: notify on the owner's channel when a long turn ends
+  forked_from_session_id?: string;
+  forked_from_message_seq?: number;
+  detached_no_tools?: boolean;
 }
 
 export interface SessionArtifact {
@@ -251,11 +254,33 @@ export interface SessionInfo {
   id: string;
   agent_id: string;
   workspace_id?: string;
+  forked_from_session_id?: string;
+  forked_from_message_seq?: number;
+  detached_no_tools?: boolean;
   loaded_tools?: { id: string; type?: string; source?: string }[];
   loaded_skill_ids?: string[];
   loaded_sub_agent_ids?: string[];
   dataset_config?: { dataset_id: string; permission: string; is_output?: boolean }[];
   knowledge_config?: { knowledge_base_id: string; allow_propose?: boolean }[];
+}
+
+export interface ForkSessionRequest {
+  up_to_message_seq?: number;
+  target_agent_id?: string;
+  detach_agent?: boolean;
+  source?: string;
+  title?: string;
+  prompt?: string;
+}
+
+export interface ForkSessionResponse {
+  session_id: string;
+  title?: string;
+  forked_from_session_id: string;
+  forked_from_message_seq?: number;
+  truncated_active_turn: boolean;
+  prompt_dispatched: boolean;
+  initial_command_id?: string;
 }
 
 export interface SessionStatusResponse {
@@ -377,6 +402,16 @@ export const sessionApi = {
     }
     return request<CreateSessionResponse>('/api/sessions', {
       method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  fork: (sessionId: string, body: ForkSessionRequest = {}, idempotencyKey?: string) => {
+    const headers = getAuthHeaders();
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+    return request<ForkSessionResponse>(`/api/sessions/${sessionId}/fork`, {
+      method: 'POST',
+      headers,
       body: JSON.stringify(body),
     });
   },

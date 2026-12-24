@@ -190,6 +190,87 @@ describe('ChatMessageRow', () => {
     expect(wrapper).not.toBeNull();
     expect(wrapper?.querySelectorAll('p').length).toBe(2);
   });
+
+  it('shows Fork action on completed agent responses with seq and hides it when readOnly or streaming', () => {
+    const onFork = vi.fn();
+    const completedReply: ChatMessage = {
+      role: 'agent',
+      seq: 4,
+      segments: [{ type: 'text', content: 'Completed answer' }],
+    };
+
+    const { rerender } = render(
+      <ChatMessageRow
+        msg={completedReply}
+        msgIndex={0}
+        messagesLength={1}
+        isStreamingLast={false}
+        isThinking={false}
+        planTodos={null}
+        sessionArtifacts={[]}
+        agentMarkdownComponents={{}}
+        onOpenArtifact={vi.fn()}
+        terminalEnabled={false}
+        onOpenSandboxTerminal={vi.fn()}
+        onApproval={vi.fn()}
+        showFeedback={false}
+        onQuickReply={vi.fn()}
+        interactiveDisabled={false}
+        readOnly={false}
+        onForkFromMessage={onFork}
+      />,
+    );
+
+    const forkBtn = screen.getByRole('button', { name: 'Fork' });
+    fireEvent.click(forkBtn);
+    expect(onFork).toHaveBeenCalledExactlyOnceWith(4);
+
+    rerender(
+      <ChatMessageRow
+        msg={completedReply}
+        msgIndex={0}
+        messagesLength={1}
+        isStreamingLast={true}
+        isThinking={false}
+        planTodos={null}
+        sessionArtifacts={[]}
+        agentMarkdownComponents={{}}
+        onOpenArtifact={vi.fn()}
+        terminalEnabled={false}
+        onOpenSandboxTerminal={vi.fn()}
+        onApproval={vi.fn()}
+        showFeedback={false}
+        onQuickReply={vi.fn()}
+        interactiveDisabled={false}
+        readOnly={false}
+        onForkFromMessage={onFork}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Fork' })).toBeNull();
+
+    rerender(
+      <ChatMessageRow
+        msg={completedReply}
+        msgIndex={0}
+        messagesLength={1}
+        isStreamingLast={false}
+        isThinking={false}
+        planTodos={null}
+        sessionArtifacts={[]}
+        agentMarkdownComponents={{}}
+        onOpenArtifact={vi.fn()}
+        terminalEnabled={false}
+        onOpenSandboxTerminal={vi.fn()}
+        onApproval={vi.fn()}
+        showFeedback={false}
+        onQuickReply={vi.fn()}
+        interactiveDisabled={false}
+        readOnly={true}
+        onForkFromMessage={onFork}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Fork' })).toBeNull();
+  });
 });
 
 describe('ChatMessagesPanel', () => {

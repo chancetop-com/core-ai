@@ -61,6 +61,33 @@ describe.each(['status', 'history'] as const)('session %s request', method => {
   });
 });
 
+describe('sessionApi.fork', () => {
+  it('posts fork request with optional Idempotency-Key header', async () => {
+    const responseBody = {
+      session_id: 'forked-1',
+      forked_from_session_id: 'chat',
+      forked_from_message_seq: 4,
+      title: 'Fork of Chat',
+      truncated_active_turn: false,
+      prompt_dispatched: false,
+    };
+    const fetcher = vi.fn().mockResolvedValue(Response.json(responseBody));
+    vi.stubGlobal('fetch', fetcher);
+
+    const res = await sessionApi.fork('chat', { up_to_message_seq: 4, detach_agent: true }, 'idem-123');
+
+    expect(res).toEqual(responseBody);
+    expect(fetcher).toHaveBeenCalledWith('/api/sessions/chat/fork', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        'Content-Type': 'application/json',
+        'Idempotency-Key': 'idem-123',
+      }),
+      body: JSON.stringify({ up_to_message_seq: 4, detach_agent: true }),
+    }));
+  });
+});
+
 describe.each(Object.entries(endpoints))('%s', (_, open) => {
   it('delivers the final batch once, including a split event, before closing', () => {
     const received: string[] = [];
