@@ -309,11 +309,10 @@ public class BackgroundTaskManager {
 
     private boolean cancelRunning(String taskId, RunningTask running) {
         if (!running.notified.compareAndSet(false, true)) return false;
-        runningTasks.remove(taskId, running);
-        activeTaskCount.decrementAndGet();
         running.future.cancel(true);
         runNeverStarted(taskId, running);
         recordTerminal(taskId, "cancelled", null, "cancelled by user", running.outputRef, running.completion);
+        endRunning(taskId, running);
         publishTerminal(taskId, "cancelled", running.outputRef, null, "cancelled by user", running);
         return true;
     }
@@ -333,10 +332,17 @@ public class BackgroundTaskManager {
 
     private void notifyTerminal(String taskId, String status, String result, String error, RunningTask running) {
         if (!running.notified.compareAndSet(false, true)) return;
+        // the terminal record lands before the running entry disappears, so a poll/await arriving at the
+        // completion boundary reads the settled result instead of "task not found"
+        recordTerminal(taskId, status, result, error, running.outputRef, running.completion);
+        endRunning(taskId, running);
+        publishTerminal(taskId, status, running.outputRef, result, error, running);
+    }
+
+    /** Drops the in-flight entry once its terminal record exists: readers then always find one of the two. */
+    private void endRunning(String taskId, RunningTask running) {
         runningTasks.remove(taskId, running);
         activeTaskCount.decrementAndGet();
-        recordTerminal(taskId, status, result, error, running.outputRef, running.completion);
-        publishTerminal(taskId, status, running.outputRef, result, error, running);
     }
 
     private void publishTerminal(String taskId, String status, String outputRef, String result, String error,
