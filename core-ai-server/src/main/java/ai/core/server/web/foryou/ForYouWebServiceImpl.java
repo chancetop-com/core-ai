@@ -38,12 +38,16 @@ import core.framework.web.exception.UnauthorizedException;
 
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 
 /**
  * @author stephen
  */
 @PermissionsRequired(PermissionCodes.DASHBOARD_VIEW)
 public class ForYouWebServiceImpl implements ForYouWebService {
+    private static final long MAX_TOKEN_USAGE_RANGE_DAYS = 3660;
+
     @Inject
     WebContext webContext;
 
@@ -161,9 +165,28 @@ public class ForYouWebServiceImpl implements ForYouWebService {
 
     @Override
     public ForYouTokenUsageView tokenUsage(ForYouTokenUsageRequest request) {
+        validateTokenUsageRange(request.from, request.to);
         var data = forYouService.tokenUsage(userId(), request.range != null ? request.range : "7d",
             request.from, request.to);
         return toTokenUsageView(data);
+    }
+
+    private void validateTokenUsageRange(String fromDate, String toDate) {
+        if (fromDate == null || toDate == null || fromDate.isBlank() || toDate.isBlank()) return;
+        LocalDate from;
+        LocalDate to;
+        try {
+            from = LocalDate.parse(fromDate);
+            to = LocalDate.parse(toDate);
+        } catch (DateTimeParseException e) {
+            throw new BadRequestException("invalid date format, expected YYYY-MM-DD", "INVALID_DATE", e);
+        }
+        if (from.isAfter(to)) {
+            throw new BadRequestException("from must not be after to");
+        }
+        if (ChronoUnit.DAYS.between(from, to) > MAX_TOKEN_USAGE_RANGE_DAYS) {
+            throw new BadRequestException("date range exceeds maximum allowed span");
+        }
     }
 
     private ChatSessionSummaryView toSessionView(ChatSession s) {

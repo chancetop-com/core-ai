@@ -13,6 +13,7 @@ import ai.core.server.trace.TraceQuery;
 import ai.core.server.trace.TraceStore;
 import core.framework.inject.Inject;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.time.ZoneId;
@@ -28,6 +29,8 @@ public class ForYouService {
     private static final ZoneId UTC = ZoneId.of("UTC");
     /** The name the daily rollup stores for traces without a model; live traces must match it. */
     private static final String UNKNOWN_MODEL = "unknown";
+
+    Clock clock = Clock.systemUTC();
 
     @Inject
     UserReportStore reportStore;
@@ -174,34 +177,38 @@ public class ForYouService {
     // --- Token Usage ---
 
     public TokenUsageData tokenUsage(String userId, String range, String fromDate, String toDate) {
-        LocalDate today = LocalDate.now(UTC);
-        DateRange dateRange = resolveDateRange(range, fromDate, toDate);
-        ZonedDateTime start = dateRange.start;
-        ZonedDateTime end = dateRange.end;
+        LocalDate today = LocalDate.now(clock);
+        DateRange dateRange = resolveDateRange(range, fromDate, toDate, today);
+        if (dateRange.from.isAfter(dateRange.to)) {
+            return emptyUsage();
+        }
 
         Map<LocalDate, DailyUsage> dailyMap = new TreeMap<>();
+        for (LocalDate d = dateRange.from; !d.isAfter(dateRange.to); d = d.plusDays(1)) {
+            dailyMap.put(d, new DailyUsage());
+        }
         Map<String, ModelUsageItem> models = new HashMap<>();
 
-        // Today: live traces (not yet aggregated into trace_daily_stats)
-        boolean includeToday = end.isAfter(today.atStartOfDay(UTC))
-            && !start.isAfter(today.atStartOfDay(UTC));
+        boolean includeToday = !dateRange.from.isAfter(today) && !dateRange.to.isBefore(today);
         if (includeToday) {
-            accumulateFromTraces(dailyMap, models, userId, today.atStartOfDay(UTC), end);
+            accumulateFromTraces(dailyMap, models, userId, today.atStartOfDay(UTC), today.plusDays(1).atStartOfDay(UTC));
         }
 
-        // Historical: trace_daily_stats (pre-aggregated, dates strictly before today)
-        LocalDate historicalEnd = end.minusSeconds(1).toLocalDate();
-        if (!historicalEnd.isBefore(today)) {
-            historicalEnd = today.minusDays(1);
-        }
-        boolean includeHistorical = !start.toLocalDate().isAfter(historicalEnd);
-        if (includeHistorical) {
-            accumulateFromStats(dailyMap, userId, start.toLocalDate(), historicalEnd);
-            accumulateModelsFromStats(models, userId, start.toLocalDate(), historicalEnd);
+        LocalDate historicalEnd = dateRange.to.isBefore(today) ? dateRange.to : today.minusDays(1);
+        if (!dateRange.from.isAfter(historicalEnd)) {
+            accumulateFromStats(dailyMap, userId, dateRange.from, historicalEnd);
+            accumulateModelsFromStats(models, userId, dateRange.from, historicalEnd);
         }
 
         var data = buildResult(dailyMap);
         data.models = rankModels(models);
+        return data;
+    }
+
+    private TokenUsageData emptyUsage() {
+        var data = new TokenUsageData();
+        data.daily = List.of();
+        data.models = List.of();
         return data;
     }
 
@@ -269,25 +276,20 @@ public class ForYouService {
         return ranked;
     }
 
-    private DateRange resolveDateRange(String range, String fromDate, String toDate) {
-        ZonedDateTime start;
-        ZonedDateTime end;
-
+    private DateRange resolveDateRange(String range, String fromDate, String toDate, LocalDate today) {
         if (fromDate != null && toDate != null && !fromDate.isBlank() && !toDate.isBlank()) {
-            start = LocalDate.parse(fromDate).atStartOfDay(UTC);
-            end = LocalDate.parse(toDate).plusDays(1).atStartOfDay(UTC);
-        } else {
-            var now = ZonedDateTime.now(UTC);
-            int days = switch (range) {
-                case "yesterday" -> 1;
-                case "7d" -> 7;
-                case "30d" -> 30;
-                default -> 7;
-            };
-            start = now.minusDays(days).withHour(0).withMinute(0).withSecond(0).withNano(0);
-            end = now;
+            return new DateRange(LocalDate.parse(fromDate), LocalDate.parse(toDate));
         }
-        return new DateRange(start, end);
+        String effectiveRange = range != null ? range : "7d";
+        return switch (effectiveRange) {
+            case "today" -> new DateRange(today, today);
+            case "yesterday" -> {
+                LocalDate yesterday = today.minusDays(1);
+                yield new DateRange(yesterday, yesterday);
+            }
+            case "30d" -> new DateRange(today.minusDays(29), today);
+            default -> new DateRange(today.minusDays(6), today);
+        };
     }
 
     private void accumulateFromStats(Map<LocalDate, DailyUsage> dailyMap, String userId,
@@ -338,7 +340,7 @@ public class ForYouService {
         return data;
     }
 
-    private record DateRange(ZonedDateTime start, ZonedDateTime end) {
+    private record DateRange(LocalDate from, LocalDate to) {
 
     }
 

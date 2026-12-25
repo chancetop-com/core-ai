@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   LineChart,
@@ -46,6 +46,7 @@ export default function ForYou() {
   const [error, setError] = useState<string | null>(null);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactSpec | null>(null);
   const [tokenUsage, setTokenUsage] = useState<ForYouTokenUsage | null>(null);
+  const [tokenLoaded, setTokenLoaded] = useState(false);
   const [tokenRange, setTokenRange] = useState<RangeMode>('7d');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -56,9 +57,9 @@ export default function ForYou() {
   const handleTokenRangeChange = (r: RangeMode) => {
     setTokenRange(r);
     if (r === 'custom') {
-      // default to the same window as the 7d preset so the date fields open pre-filled
-      setCustomFrom(dateInputValue(7));
-      setCustomTo(dateInputValue(1));
+      // default to the same UTC window as the 7d preset so the date fields open pre-filled
+      setCustomFrom(utcDateStr(6));
+      setCustomTo(utcDateStr(0));
     } else {
       setCustomFrom('');
       setCustomTo('');
@@ -76,16 +77,24 @@ export default function ForYou() {
 
   useEffect(() => { loadDashboard(); }, []);
 
-  const loadTokenUsage = useCallback(() => {
-    if (tokenRange === 'custom' && customFrom && customTo) {
-      api.forYou.tokenUsage(undefined, customFrom, customTo).then(setTokenUsage).catch(() => {});
-    } else {
-      const range = tokenRange === 'custom' ? '7d' : tokenRange;
-      api.forYou.tokenUsage(range).then(setTokenUsage).catch(() => {});
+  useEffect(() => {
+    if (tokenRange === 'custom' && (!customFrom || !customTo || customFrom > customTo)) {
+      return;
     }
+    let cancelled = false;
+    const req = tokenRange === 'custom'
+      ? api.forYou.tokenUsage(undefined, customFrom, customTo)
+      : api.forYou.tokenUsage(tokenRange);
+    req
+      .then(data => {
+        if (!cancelled) setTokenUsage(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setTokenLoaded(true);
+      });
+    return () => { cancelled = true; };
   }, [customFrom, customTo, tokenRange]);
-
-  useEffect(() => { loadTokenUsage(); }, [loadTokenUsage]);
 
   const addTodo = async () => {
     if (!newTodoTitle.trim()) return;
@@ -191,6 +200,7 @@ export default function ForYou() {
       {!loading && (
         <TokenUsageSection
           tokenUsage={tokenUsage}
+          tokenLoading={!tokenLoaded}
           tokenRange={tokenRange}
           onRangeChange={handleTokenRangeChange}
           customFrom={customFrom}
@@ -443,25 +453,24 @@ function formatLargeNum(n: number): string {
 }
 
 function formatCost(usd: number): string {
+  if (usd <= 0) return '$0.00';
   if (usd < 0.01) return '< $0.01';
   return `$${usd.toFixed(2)}`;
 }
 
-function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+// yyyy-mm-dd in UTC, matching server token-usage day boundaries
+function utcDateStr(daysAgo = 0): string {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - daysAgo))
+    .toISOString()
+    .slice(0, 10);
 }
 
-// yyyy-mm-dd (local date) for the custom range date inputs
-function dateInputValue(daysAgo: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() - daysAgo);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
+function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange,
   customFrom, customTo, onCustomFromChange, onCustomToChange,
 }: {
   tokenUsage: ForYouTokenUsage | null;
+  tokenLoading: boolean;
   tokenRange: RangeMode;
   onRangeChange: (r: RangeMode) => void;
   customFrom: string;
@@ -469,7 +478,7 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
   onCustomFromChange: (v: string) => void;
   onCustomToChange: (v: string) => void;
 }) {
-  if (!tokenUsage || tokenUsage.total_tokens === 0) {
+  if (!tokenUsage) {
     return (
       <section className="mb-6">
         <div className="flex items-center justify-between mb-3 gap-3">
@@ -482,7 +491,7 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
             onCustomFromChange={onCustomFromChange} onCustomToChange={onCustomToChange} />
         </div>
         <div className="rounded-lg border p-6 text-center text-sm" style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
-          No token usage data for this period.
+          {tokenLoading ? 'Loading token usage...' : 'No token usage data for this period.'}
         </div>
       </section>
     );
@@ -490,13 +499,16 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
 
   // Build chart data: two lines — total tokens + cost
   const chartData = tokenUsage.daily.map(d => ({
-    date: tokenRange === 'yesterday' ? d.date : d.date.slice(5),
+    date: d.date,
     tokens: d.input_tokens + d.output_tokens,
     cost: Math.round(d.cost_usd * 10000) / 10000,
     // detail for tooltip
     input: d.input_tokens,
     output: d.output_tokens,
   }));
+  const singleDay = chartData.length === 1;
+  const hasTokenActivity = chartData.some(d => d.tokens > 0);
+  const hasCostActivity = chartData.some(d => d.cost > 0);
 
   return (
     <section className="mb-6">
@@ -527,13 +539,19 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
           <ResponsiveContainer width="100%" height={220}>
             <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
-              <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--color-text-secondary)' }} />
+              <XAxis
+                dataKey="date"
+                tick={{ fontSize: 11, fill: 'var(--color-text-secondary)' }}
+                tickFormatter={(value: string) => (singleDay ? value : value.slice(5))}
+                interval="preserveStartEnd"
+              />
               <YAxis
                 yAxisId="tokens"
                 orientation="left"
                 tick={{ fontSize: 11, fill: '#6366f1' }}
                 tickFormatter={formatLargeNum}
-                domain={[0, 'auto']}
+                domain={hasTokenActivity ? [0, 'auto'] : [0, 4]}
+                allowDecimals={false}
                 width={50}
               />
               <YAxis
@@ -541,7 +559,7 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
                 orientation="right"
                 tick={{ fontSize: 11, fill: '#f59e0b' }}
                 tickFormatter={(v: number) => `$${v.toFixed(2)}`}
-                domain={[0, 'auto']}
+                domain={hasCostActivity ? [0, 'auto'] : [0, 1]}
                 width={50}
               />
               <Tooltip
@@ -553,9 +571,9 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
                 }}
                 formatter={(value: unknown, name: unknown) => {
                   const v = Number(value);
-                  const label = String(name);
-                  if (label === 'tokens') return [formatLargeNum(v), 'Tokens'];
-                  if (label === 'cost') return [`$${v.toFixed(4)}`, 'Cost'];
+                  const label = String(name ?? '');
+                  if (label === 'Tokens' || label === 'tokens') return [formatLargeNum(v), 'Tokens'];
+                  if (label === 'Cost' || label === 'cost') return [`$${v.toFixed(4)}`, 'Cost'];
                   return [String(v), label];
                 }}
               />
@@ -567,7 +585,7 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
                 name="Tokens"
                 stroke="#6366f1"
                 strokeWidth={2}
-                dot={false}
+                dot={singleDay ? { r: 4, fill: '#6366f1' } : false}
                 activeDot={{ r: 4, fill: '#6366f1' }}
               />
               <Line
@@ -577,7 +595,7 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
                 name="Cost"
                 stroke="#f59e0b"
                 strokeWidth={2}
-                dot={false}
+                dot={singleDay ? { r: 4, fill: '#f59e0b' } : false}
                 activeDot={{ r: 4, fill: '#f59e0b' }}
               />
             </LineChart>
@@ -605,13 +623,11 @@ function RangeSwitcher({ value, onChange, customFrom, customTo, onCustomFromChan
   onCustomFromChange: (v: string) => void;
   onCustomToChange: (v: string) => void;
 }) {
-  const fromRef = useRef<HTMLInputElement>(null);
-  const toRef = useRef<HTMLInputElement>(null);
   // clicking the field doesn't open the native picker in every browser/window state;
   // force it inside the click gesture so the calendar always pops up
-  const openPicker = (ref: RefObject<HTMLInputElement | null>) => () => {
+  const openPicker = (e: MouseEvent<HTMLInputElement>) => {
     try {
-      ref.current?.showPicker();
+      e.currentTarget.showPicker?.();
     } catch {
       // already open or showPicker unsupported — native behavior still applies
     }
@@ -635,15 +651,15 @@ function RangeSwitcher({ value, onChange, customFrom, customTo, onCustomFromChan
       {value === 'custom' && (
         <div className="flex items-center gap-1.5">
           <Calendar size={14} style={{ color: 'var(--color-text-secondary)' }} />
-          <input ref={fromRef} type="date" value={customFrom} onChange={e => onCustomFromChange(e.target.value)}
-            onClick={openPicker(fromRef)}
-            max={customTo || todayStr()}
+          <input type="date" value={customFrom} onChange={e => onCustomFromChange(e.target.value)}
+            onClick={openPicker}
+            max={customTo || utcDateStr(0)}
             className="px-2 py-1.5 rounded border text-xs w-32"
             style={{ background: 'var(--color-bg)', borderColor: 'var(--color-border)', color: 'var(--color-text)' }} />
           <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>to</span>
-          <input ref={toRef} type="date" value={customTo} onChange={e => onCustomToChange(e.target.value)}
-            onClick={openPicker(toRef)}
-            min={customFrom} max={todayStr()}
+          <input type="date" value={customTo} onChange={e => onCustomToChange(e.target.value)}
+            onClick={openPicker}
+            min={customFrom} max={utcDateStr(0)}
             className="px-2 py-1.5 rounded border text-xs w-32"
             style={{ background: 'var(--color-bg)', borderColor: 'var(--color-border)', color: 'var(--color-text)' }} />
         </div>
