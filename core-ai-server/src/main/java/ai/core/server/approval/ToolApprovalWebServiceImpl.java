@@ -117,8 +117,8 @@ public class ToolApprovalWebServiceImpl implements ToolApprovalWebService {
     }
 
     @Override
-    public ListApprovalsResponse listByRun(String runId) {
-        return listByHost(ApprovalHostType.AGENT_RUN, runId);
+    public ListApprovalsResponse listByRun(String id) {
+        return listByHost(ApprovalHostType.AGENT_RUN, id);
     }
 
     @Override

@@ -43,8 +43,8 @@ public interface ToolApprovalWebService {
     IssueAuthUrlResponse issueAuthUrl(@PathParam("approvalId") String approvalId, IssueAuthUrlRequest request);
 
     @GET
-    @Path("/api/runs/:runId/approvals")
-    ListApprovalsResponse listByRun(@PathParam("runId") String runId);
+    @Path("/api/runs/:id/approvals")
+    ListApprovalsResponse listByRun(@PathParam("id") String id);
 
     @GET
     @Path("/api/sessions/:sessionId/approvals")
