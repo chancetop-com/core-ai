@@ -186,11 +186,12 @@ final class PgToolApprovalCheckpointDao {
 
     int cleanupTerminalCheckpoints(ZonedDateTime olderThan) {
         return database.execute("UPDATE " + CHECKPOINT_TABLE
-                        + " SET agent_persistence_json = '{}', harness_state_json = '{}', definition_snapshot_json = '{}', "
-                        + "pending_call_json = '{}', remaining_calls_json = '[]', attachments_json = NULL, updated_at = now() "
+                        + " SET agent_persistence_json = ?, harness_state_json = ?, definition_snapshot_json = ?, "
+                        + "pending_call_json = ?, remaining_calls_json = ?, attachments_json = NULL, updated_at = now() "
                         + "WHERE resume_state IN (?, ?, ?) AND updated_at < ? "
                         + "AND NOT EXISTS (SELECT 1 FROM app.tool_approvals a WHERE a.approval_id = " + CHECKPOINT_TABLE
                         + ".approval_id AND a.status = ?)",
+                "{}", "{}", "{}", "{}", "[]",
                 CheckpointResumeState.COMPLETED.name(), CheckpointResumeState.FAILED.name(), CheckpointResumeState.CANCELLED.name(),
                 olderThan, ToolApprovalStatus.PENDING.name());
     }

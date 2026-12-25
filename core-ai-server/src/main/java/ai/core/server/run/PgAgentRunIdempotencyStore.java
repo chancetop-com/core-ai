@@ -1,6 +1,7 @@
 package ai.core.server.run;
 
 import ai.core.server.domain.AgentRunRequestRecord;
+import ai.core.server.domain.RunStatus;
 import core.framework.db.Database;
 import core.framework.inject.Inject;
 
@@ -15,7 +16,7 @@ public class PgAgentRunIdempotencyStore implements AgentRunIdempotencyStore {
     private static final String SCOPE = " WHERE caller_user_id = ? AND agent_id = ? AND idempotency_key = ?";
 
     private static final String NOT_WAITING_APPROVAL = " AND NOT EXISTS (SELECT 1 FROM app.agent_runs r "
-            + "WHERE r.id = app.agent_run_requests.run_id AND r.status = 'WAITING_APPROVAL')";
+            + "WHERE r.id = app.agent_run_requests.run_id AND r.status = ?)";
 
     @Inject
     public Database database;
@@ -39,7 +40,7 @@ public class PgAgentRunIdempotencyStore implements AgentRunIdempotencyStore {
         return database.execute("UPDATE app.agent_run_requests SET id = ?, payload_hash = ?, run_id = ?, created_at = ?, expires_at = ?"
                 + SCOPE + " AND expires_at <= ?" + NOT_WAITING_APPROVAL,
             request.id, request.payloadHash, request.runId, request.createdAt, request.expiresAt,
-            request.callerUserId, request.agentId, request.idempotencyKey, now) > 0;
+            request.callerUserId, request.agentId, request.idempotencyKey, now, RunStatus.WAITING_APPROVAL.name()) > 0;
     }
 
     @Override
@@ -50,7 +51,8 @@ public class PgAgentRunIdempotencyStore implements AgentRunIdempotencyStore {
 
     @Override
     public int deleteExpired(ZonedDateTime now) {
-        return database.execute("DELETE FROM app.agent_run_requests WHERE expires_at <= ?" + NOT_WAITING_APPROVAL, now);
+        return database.execute("DELETE FROM app.agent_run_requests WHERE expires_at <= ?" + NOT_WAITING_APPROVAL,
+            now, RunStatus.WAITING_APPROVAL.name());
     }
 
     private AgentRunRequestRecord toRecord(PgAgentRunIdempotencyRow row) {
