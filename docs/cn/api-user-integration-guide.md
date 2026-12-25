@@ -468,6 +468,57 @@ data: {"id":"...","errorCode":"UNAUTHORIZED","message":"invalid api key"}
 
 > 多轮会话的每轮消息都会计入该用户的 token 消耗与配额。
 
+### 4.5 会话分叉（Session Fork）
+
+从已有会话的任意已完成回复节点拉出一条独立分支，原会话完全不受影响；支持保留原 Agent、剥离为无工具纯对话，或切换由其他 Agent 接手，并支持携带初始 `prompt` 异步触发（如后台悄悄总结、并行方案试跑）。
+
+**发起分叉：**
+
+```
+POST /api/sessions/{sessionId}/fork
+Idempotency-Key: <可选幂等键，强烈建议传入>
+```
+
+请求体（所有字段均为可选；空对象 `{}` 表示从最新已完成回复、以原 Agent 配置分叉）：
+
+```json
+{
+  "up_to_message_seq": 4,
+  "detach_agent": true,
+  "title": "三点总结",
+  "prompt": "用三点总结上述结论"
+}
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `up_to_message_seq` | integer（可选） | 截断到指定已完成回复的 `seq`（可通过 `GET /api/sessions/{sessionId}/history` 读取 `messages[].seq`，支持回溯到上下文压缩前的轮次）；不传则分叉到最新已完成回复 |
+| `prompt` | string（可选） | 可选初始提问；传入后接口**立即返回 `201`**，由后端异步执行该轮推理 |
+| `detach_agent` | boolean（可选） | `true` 时剥离原 Agent 的工具与沙箱，进入纯对话模式（与 `target_agent_id` 互斥） |
+| `target_agent_id` | string（可选） | 将分叉后的上下文交给另一个已发布 Agent 接手（需具备该目标 Agent 权限） |
+| `title` | string（可选） | 自定义分支标题（最多 100 字符） |
+| `source` | string（可选） | 会话来源标识；API Key 调用默认 `"api"`，传入 `"chat"` 时也会出现在 Web Chat 侧边栏 |
+
+响应（`201 Created`）：
+
+```json
+{
+  "session_id": "forked-session-uuid",
+  "title": "三点总结",
+  "forked_from_session_id": "source-session-uuid",
+  "forked_from_message_seq": 4,
+  "truncated_active_turn": false,
+  "prompt_dispatched": true,
+  "initial_command_id": "cmd-uuid"
+}
+```
+
+**获取分叉结果或继续对话：**
+
+- **轮询读取异步 `prompt` 结果**：先轮询 `GET /api/sessions/{forkSessionId}/status` 至 `status == "idle"`，再调用 `GET /api/sessions/{forkSessionId}/history` 读取生成的回复。
+- **流式续聊**：与普通多轮会话一致，可通过 `PUT /api/sessions/events?agent-session-id={forkSessionId}` + `POST /api/sessions/{forkSessionId}/messages` 或单请求 `POST /api/sessions/messages/stream?agent-session-id={forkSessionId}` 续聊。
+- **幂等保护**：同一 `Idempotency-Key` + 相同请求体重复提交返回原分叉结果；若复用同一 `Idempotency-Key` 但请求体不同，返回 `409 CONFLICT`。
+
 ---
 
 ## 5. 错误码

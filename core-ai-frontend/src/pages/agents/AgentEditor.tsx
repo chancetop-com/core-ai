@@ -8,12 +8,12 @@ import { sessionApi } from '../../api/session';
 import type { SseTextChunkEvent, SseErrorEvent } from '../../api/session';
 import KeyValueVariablesEditor from '../../components/KeyValueVariablesEditor';
 import { useAuth } from '../../api/auth';
-import { useCapabilities } from '../../api/capabilities';
 import { hasPermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
 import { agentVersionApi } from '../../api/comparison';
 import type { AgentVersion, ComparisonVariantConfig } from '../../api/comparison';
 import QualityReportPanel from './QualityReportPanel';
+import { CollapsibleApiUsage } from './ApiUsagePanel';
 import { ApiError, publishAgent, qualityApi, type QualityReport } from '../../api/quality';
 import { findReferenceIssue, qualityMessage, referenceLabel, referenceReason } from './agentHealth';
 import { isChatModel } from './modelOptions';
@@ -3189,173 +3189,6 @@ function ResponseSchemaEditor({ value, onChange, inputStyle }: {
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; agentType?: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="rounded-xl border"
-      style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-      <button onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center justify-between p-4 cursor-pointer text-left">
-        <div className="flex items-center gap-2">
-          <Code size={14} style={{ color: 'var(--color-text-secondary)' }} />
-          <h3 className="font-medium text-sm">API Usage</h3>
-        </div>
-        {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-      </button>
-      {open && (
-        <div className="border-t" style={{ borderColor: 'var(--color-border)' }}>
-          <ApiUsagePanel agentId={agentId} agentType={agentType} />
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ApiUsagePanel({ agentId, agentType }: { agentId: string; agentType?: string }) {
-  const [copied, setCopied] = useState('');
-  const capabilities = useCapabilities();
-  const kafka = capabilities.asyncKafka;
-  const isLlmCall = agentType === 'LLM_CALL';
-  const targetType = isLlmCall ? 'LLM_CALL' : 'AGENT';
-  const [tab, setTab] = useState<'call' | 'trigger' | 'session' | 'kafka'>(isLlmCall ? 'call' : 'trigger');
-  const apiKey = localStorage.getItem('apiKey') || '<YOUR_API_KEY>';
-  const baseUrl = window.location.origin;
-
-  const callCurl = `curl -X POST '${baseUrl}/api/agents/${agentId}/call' \\
-  -H 'Content-Type: application/json' \\
-  -H 'Authorization: Bearer ${apiKey}' \\
-  -d '{"input": "Hello, what can you do?"}'
-
-# Response:
-# {"status": "COMPLETED", "output": "...", "token_usage": {"input": 27, "output": 42}, "run_id": "..."}`;
-
-  const triggerCurl = `# 1. Submit durable async invocation (idempotent by request_id)
-curl -X POST '${baseUrl}/api/async/v1/runs' \\
-  -H 'Content-Type: application/json' \\
-  -H 'Authorization: Bearer ${apiKey}' \\
-  -d '{
-    "request_id": "req-001",
-    "target_type": "${targetType}",
-    "target_id": "${agentId}",
-    "input": "Hello, what can you do?",
-    "notify_mode": "POLL_ONLY"
-  }'
-
-# 2. Poll authoritative status & result
-curl '${baseUrl}/api/async/v1/runs/<RUN_ID>' \\
-  -H 'Authorization: Bearer ${apiKey}'`;
-
-  const sessionCurl = `# 1. Create session
-SESSION_ID=$(curl -s -X POST '${baseUrl}/api/sessions' \\
-  -H 'Content-Type: application/json' \\
-  -H 'Authorization: Bearer ${apiKey}' \\
-  -d '{"agent_id": "${agentId}"}' | jq -r '.sessionId')
-
-# 2. Connect SSE (in another terminal)
-curl -N -X PUT "${baseUrl}/api/sessions/events?agent-session-id=$SESSION_ID" \\
-  -H 'Authorization: Bearer ${apiKey}' \\
-  -H 'Accept: text/event-stream'
-
-# 3. Send message
-curl -X POST "${baseUrl}/api/sessions/$SESSION_ID/messages" \\
-  -H 'Content-Type: application/json' \\
-  -H 'Authorization: Bearer ${apiKey}' \\
-  -d '{"message": "Hello!"}'`;
-
-  const resultTopic = kafka.resultTopic || '<RESULT_TOPIC>';
-  const requestTopic = kafka.requestTopic || '<REQUEST_TOPIC>';
-  const kafkaModeB = kafka.inboundEnabled
-    ? `
-
-# Mode B: Send request directly to Kafka topic (${requestTopic})
-{
-  "schema_version": 1,
-  "command": "SUBMIT",
-  "business_user_id": "<YOUR_BUSINESS_USER_ID>",
-  "request_id": "order-10001-attempt-1",
-  "correlation_id": "order-10001",
-  "target_type": "${targetType}",
-  "target_id": "${agentId}",
-  "input": "Hello, what can you do?"
-}`
-    : '';
-
-  const kafkaSnippet = `# Mode A: Submit via HTTP + receive result on Kafka topic (${resultTopic})
-curl -X POST '${baseUrl}/api/async/v1/runs' \\
-  -H 'Content-Type: application/json' \\
-  -H 'Authorization: Bearer ${apiKey}' \\
-  -d '{
-    "request_id": "order-10001-attempt-1",
-    "correlation_id": "order-10001",
-    "target_type": "${targetType}",
-    "target_id": "${agentId}",
-    "input": "Hello, what can you do?",
-    "notify_mode": "KAFKA"
-  }'${kafkaModeB}
-
-# Consume results from topic: ${resultTopic}
-# Filter records by Kafka Headers (no JSON parse needed):
-#   x-coreai-business-id == "<YOUR_BUSINESS_USER_ID>"
-#   x-coreai-target-id   == "${agentId}"
-# Deduplicate at-least-once deliveries using payload.event_id`;
-
-  const handleCopy = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopied(key);
-    setTimeout(() => setCopied(''), 2000);
-  };
-
-  const tabs: { key: 'call' | 'trigger' | 'session' | 'kafka'; label: string }[] = isLlmCall
-    ? [
-        { key: 'call', label: 'Call (Sync)' },
-        { key: 'trigger', label: 'Async (HTTP)' },
-        ...(kafka.enabled ? [{ key: 'kafka' as const, label: 'Kafka' }] : []),
-      ]
-    : [
-        { key: 'trigger', label: 'Trigger (Async)' },
-        { key: 'session', label: 'Session (Stream)' },
-        ...(kafka.enabled ? [{ key: 'kafka' as const, label: 'Kafka' }] : []),
-      ];
-
-  const activeTab = tabs.some(t => t.key === tab) ? tab : tabs[0].key;
-  const currentCode = activeTab === 'call'
-    ? callCurl
-    : activeTab === 'trigger'
-      ? triggerCurl
-      : activeTab === 'kafka'
-        ? kafkaSnippet
-        : sessionCurl;
-
-  return (
-    <div>
-      <div className="flex items-center justify-between px-4 py-3">
-        <div />
-        <button onClick={() => handleCopy(currentCode, activeTab)}
-          className="flex items-center gap-1 text-xs px-2 py-1 rounded cursor-pointer"
-          style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-tertiary)' }}>
-          {copied === activeTab ? <><Check size={12} style={{ color: 'var(--color-success)' }} /> Copied</> : <><Copy size={12} /> Copy</>}
-        </button>
-      </div>
-      <div className="flex border-b" style={{ borderColor: 'var(--color-border)' }}>
-        {tabs.map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
-            className="px-4 py-1.5 text-xs font-medium cursor-pointer"
-            style={{
-              color: activeTab === t.key ? 'var(--color-primary)' : 'var(--color-text-secondary)',
-              borderBottom: activeTab === t.key ? '2px solid var(--color-primary)' : '2px solid transparent',
-            }}>
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <pre className="px-4 py-3 text-xs font-mono overflow-auto whitespace-pre-wrap"
-        style={{ maxHeight: '240px', color: 'var(--color-text-secondary)' }}>
-        {currentCode}
-      </pre>
     </div>
   );
 }

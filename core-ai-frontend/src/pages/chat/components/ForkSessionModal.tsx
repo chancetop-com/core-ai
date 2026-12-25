@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
-import { GitBranch, Loader2, X } from 'lucide-react';
+import { Code2, GitBranch, Loader2, X } from 'lucide-react';
 import type { ForkSessionRequest } from '../../../api/session';
+import ApiCodeBlock from '../../../components/ApiCodeBlock';
+import { maskApiKey, readStoredApiKey } from '../../../components/apiKeyDisplay';
 
 export interface ForkAgentOption {
   id: string;
@@ -8,6 +10,7 @@ export interface ForkAgentOption {
 }
 
 interface Props {
+  sessionId?: string;
   sourceTitle?: string;
   currentAgentId?: string;
   upToMessageSeq?: number;
@@ -18,7 +21,37 @@ interface Props {
 
 type TakeoverMode = 'same' | 'detach' | 'switch';
 
+function buildLiveForkCurl(opts: {
+  sessionId: string;
+  upToMessageSeq?: number;
+  title: string;
+  mode: TakeoverMode;
+  targetAgentId: string;
+  includeAsyncPrompt: boolean;
+  apiKey: string;
+}): string {
+  const body: Record<string, unknown> = {};
+  if (opts.upToMessageSeq != null) body.up_to_message_seq = opts.upToMessageSeq;
+  if (opts.title.trim()) body.title = opts.title.trim();
+  if (opts.mode === 'detach') body.detach_agent = true;
+  if (opts.mode === 'switch' && opts.targetAgentId) body.target_agent_id = opts.targetAgentId;
+  if (opts.includeAsyncPrompt) body.prompt = 'Summarize the key takeaways in 3 bullet points';
+
+  const bodyJson = JSON.stringify(body, null, 2)
+    .split('\n')
+    .map((line, index) => (index === 0 ? line : `  ${line}`))
+    .join('\n');
+  const origin = window.location.origin;
+  const escapedBody = bodyJson.replaceAll("'", "'\\''");
+  return `curl -X POST '${origin}/api/sessions/${opts.sessionId}/fork' \\
+  -H 'Content-Type: application/json' \\
+  -H 'Authorization: Bearer ${opts.apiKey}' \\
+  -H 'Idempotency-Key: fork-${opts.sessionId.slice(0, 8)}-1' \\
+  -d '${escapedBody}'`;
+}
+
 export default function ForkSessionModal({
+  sessionId,
   sourceTitle,
   currentAgentId,
   upToMessageSeq,
@@ -34,7 +67,24 @@ export default function ForkSessionModal({
   const [title, setTitle] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [showApi, setShowApi] = useState(false);
+  const [includeAsyncPrompt, setIncludeAsyncPrompt] = useState(false);
   const lastSubmissionRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  const storedKey = readStoredApiKey() || '';
+  const rawApiKey = storedKey || '<YOUR_API_KEY>';
+  const liveCurl = sessionId
+    ? buildLiveForkCurl({
+        sessionId,
+        upToMessageSeq,
+        title,
+        mode,
+        targetAgentId,
+        includeAsyncPrompt,
+        apiKey: rawApiKey,
+      })
+    : '';
+  const displayCurl = storedKey ? liveCurl.split(rawApiKey).join(maskApiKey(storedKey)) : liveCurl;
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -75,7 +125,7 @@ export default function ForkSessionModal({
         aria-modal="true"
         aria-label="Fork conversation"
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl border p-5 shadow-xl"
+        className={`w-full ${showApi ? 'max-w-xl' : 'max-w-md'} rounded-xl border p-5 shadow-xl transition-all`}
         style={{ background: 'var(--color-bg)', borderColor: 'var(--color-border)' }}
       >
         <div className="flex items-center justify-between mb-3">
@@ -183,26 +233,70 @@ export default function ForkSessionModal({
           </div>
         )}
 
-        <div className="flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="px-3 py-1.5 rounded-lg text-xs cursor-pointer"
-            style={{ color: 'var(--color-text-secondary)' }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSubmit()}
-            disabled={submitting}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
-            style={{ background: 'var(--color-primary)', color: 'white' }}
-          >
-            {submitting ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />}
-            {submitting ? 'Forking…' : 'Create fork'}
-          </button>
+        {showApi && sessionId && (
+          <div className="mb-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+                Equivalent Fork API request
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
+                <input
+                  type="checkbox"
+                  checked={includeAsyncPrompt}
+                  onChange={e => setIncludeAsyncPrompt(e.target.checked)}
+                />
+                <span>Include async prompt</span>
+              </label>
+            </div>
+            <ApiCodeBlock
+              method="POST"
+              endpoint={`/api/sessions/${sessionId}/fork`}
+              code={liveCurl}
+              displayCode={displayCurl}
+              compact
+            />
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            {sessionId && (
+              <button
+                type="button"
+                onClick={() => setShowApi(prev => !prev)}
+                disabled={submitting}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+                style={{
+                  background: showApi ? 'var(--color-primary-bg)' : 'var(--color-bg-tertiary)',
+                  color: showApi ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+                }}
+              >
+                <Code2 size={13} />
+                <span>{showApi ? 'Hide API' : 'API cURL'}</span>
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={submitting}
+              className="px-3 py-1.5 rounded-lg text-xs cursor-pointer"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={submitting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50"
+              style={{ background: 'var(--color-primary)', color: 'white' }}
+            >
+              {submitting ? <Loader2 size={13} className="animate-spin" /> : <GitBranch size={13} />}
+              {submitting ? 'Forking…' : 'Create fork'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

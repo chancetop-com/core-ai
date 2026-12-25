@@ -2289,6 +2289,7 @@ export default function Chat() {
         running={sharingSession.id === sessionId && status === 'running'} onClose={() => setSharingSession(null)} />}
       {forkTarget && (
         <ForkSessionModal
+          sessionId={forkTarget.sessionId}
           sourceTitle={forkTarget.title}
           currentAgentId={forkTarget.agentId}
           upToMessageSeq={forkTarget.upToMessageSeq}
