@@ -88,6 +88,7 @@ import { listWorkspaceSessions, readFirstUserTextFromLlmLog, sessionExistsInDir,
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
 import { installArgs, UpdateService } from './update/UpdateService';
 import { isMacAppSignedForAutoUpdate, stageAndQuitWithSquirrel } from './update/MacAutoUpdate';
+import { WindowParker } from './window/WindowParker';
 import {
   isThemeId,
   normalizeDarkThemeId,
@@ -155,6 +156,7 @@ declare const __APP_VERSION__: string;
 
 const clientVersion = __APP_VERSION__;
 let mainWindow: BrowserWindow | null = null;
+const windowParker = new WindowParker();
 let supervisor: EngineSupervisor | null = null;
 let pluginHost: PluginHost | null = null;
 let pluginPageHost: PluginPageHost | null = null;
@@ -1073,7 +1075,7 @@ function createWindow(): void {
     // The X button parks the app in the system tray instead of quitting; the tray menu is the way out.
     if (quitting || !tray) return;
     event.preventDefault();
-    mainWindow?.hide();
+    if (mainWindow) windowParker.park(mainWindow);
   });
   void mainWindow.loadFile(rendererPath);
   // Model output is rendered as sanitized markdown, and the sanitizer allows unknown protocols so
@@ -1097,6 +1099,7 @@ function createWindow(): void {
     }
   });
   mainWindow.on('closed', () => {
+    windowParker.cancel();
     mainWindow = null;
     pluginPageHost?.closeAll();
     void browserManager?.stop();
@@ -1158,6 +1161,7 @@ function ensureWindowOnVisibleDisplay(win: BrowserWindow): void {
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) createWindow();
   if (!mainWindow) return;
+  windowParker.cancel();
   if (process.platform === 'darwin') app.show();
   if (mainWindow.isMinimized()) mainWindow.restore();
   ensureWindowOnVisibleDisplay(mainWindow);
@@ -2335,6 +2339,7 @@ if (!gotLock) app.quit();
 else {
   app.on('second-instance', () => {
     if (!mainWindow) createWindow();
+    windowParker.cancel();
     if (mainWindow?.isMinimized()) mainWindow.restore();
     mainWindow?.show();
     mainWindow?.focus();

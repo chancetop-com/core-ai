@@ -1950,10 +1950,7 @@ function renderSidebar(): void {
         if (entry.kind === 'cloud' && entry.serverUrl) {
           openRemoteConversation(entry.serverUrl, entry.id, entry.agentName ?? null, entry.title);
         } else if (entry.workspace && entry.workspace !== state.workspace) {
-          void (async () => {
-            await connect(entry.workspace!);
-            await openSession(entry.id);
-          })();
+          void openWorkspaceSession(entry.workspace, entry.id);
         } else {
           selectSessionsTab('local');
           if (entry.id !== state.sessionId) void openSession(entry.id);
@@ -3141,8 +3138,7 @@ function resumeTarget(): WorkspaceSummary | null {
 
 async function resumeLastSession(summary: WorkspaceSummary): Promise<void> {
   if (!summary.latestSessionId) return;
-  await connect(summary.path);
-  await openSession(summary.latestSessionId);
+  await openWorkspaceSession(summary.path, summary.latestSessionId);
 }
 
 function renderSessionItems(): void {
@@ -3213,10 +3209,7 @@ function renderSessionItems(): void {
             btn.append(el('span', 'project-session-title', r.title || r.sessionId));
             btn.title = `${r.title || r.sessionId}\n${wsPath}`;
             btn.onclick = () => {
-              void (async () => {
-                await connect(wsPath);
-                await openSession(r.sessionId);
-              })();
+              void openWorkspaceSession(wsPath, r.sessionId);
             };
             row.append(btn);
             group.append(row);
@@ -3970,11 +3963,8 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
     title: r.title ?? undefined,
     updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
   }));
-  state.capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
-  if (token !== connectToken) return;
-  state.workspaceTrust = await window.coreai.workspaceTrust(workspace).catch(() => null);
-  if (token !== connectToken) return;
-  renderSidebar();
+  state.capabilities = [];
+  state.workspaceTrust = null;
   if (workspace === state.info?.defaultWorkspacePath) state.defaultExists = true;
   state.sessionId = null;
   state.sessionTitle = '';
@@ -4005,11 +3995,24 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   sessionStackEl = null;
   chatTitleEl = null;
   chatBadgesEl = null;
+  state.artifacts = [];
+  sessionArtifacts.clear();
   applyComposerStatus('idle');
-  void refreshVoiceState();
   if (!state.workspaces.includes(workspace)) {
     state.workspaces = [workspace, ...state.workspaces].slice(0, 8);
   }
+  renderSidebar();
+  // Everything below waits for the engine, and a cold one takes seconds to start: put the chat on
+  // screen first. From here on the user may already be typing or have opened a session, so nothing
+  // after this point may reset the conversation or rebuild its window.
+  if (state.nav === 'sessions') void renderContent();
+
+  state.capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
+  if (token !== connectToken) return;
+  void refreshVoiceState();
+  state.workspaceTrust = await window.coreai.workspaceTrust(workspace).catch(() => null);
+  if (token !== connectToken) return;
+  updateChatHeader();
   const settings = await window.coreai.getSettings();
   if (token !== connectToken) return;
   state.info.backgroundScheduling = settings?.backgroundScheduling === true;
@@ -4024,13 +4027,26 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   if (token !== connectToken) return;
   await refreshModelState();
   if (token !== connectToken) return;
-  state.artifacts = [];
-  sessionArtifacts.clear();
   await refreshArtifactBase();
   if (token !== connectToken) return;
   void refreshArtifactBaseline();
-  renderContent();
-  renderWorkspaceTrust();
+  if (state.nav !== 'sessions') void renderContent();
+}
+
+function knownSessionTitle(sessionId: string): string | undefined {
+  return state.sessions.find((session) => session.sessionId === sessionId)?.title
+    ?? pinnedSessions.find((entry) => entry.kind === 'local' && entry.id === sessionId)?.title;
+}
+
+/** Opens the session right away instead of showing a blank chat until the workspace's engine is up. */
+async function openWorkspaceSession(workspace: string, sessionId: string): Promise<void> {
+  const connecting = workspace === state.workspace ? null : connect(workspace);
+  await openSession(sessionId);
+  await connecting;
+  // An older session is missing from the cached rows, so its title is only known once they are listed.
+  if (state.sessionId !== sessionId || state.sessionTitle !== sessionId) return;
+  state.sessionTitle = knownSessionTitle(sessionId) ?? sessionId;
+  updateChatHeader();
 }
 
 async function enterDefaultMode(): Promise<void> {
@@ -4304,6 +4320,16 @@ async function showConversationView(): Promise<void> {
   await renderContent();
 }
 
+/** A cold engine takes seconds to answer; say so instead of leaving the conversation empty. */
+function showHistoryLoadingHint(view: SessionView): () => void {
+  const hint = loadingLine('Loading conversation…');
+  const timer = window.setTimeout(() => view.transcript.prepend(hint), 200);
+  return () => {
+    window.clearTimeout(timer);
+    hint.remove();
+  };
+}
+
 /**
  * Switching sessions only swaps which window is on screen. The outgoing view keeps its DOM,
  * streaming bubble, turn clock and tool map alive (swept later if it has nothing in flight), so a
@@ -4314,7 +4340,7 @@ async function openSession(sessionId: string): Promise<void> {
   localStorage.setItem(SESSIONS_TAB_KEY, 'local');
   const target = sessionId;
   state.sessionId = sessionId;
-  state.sessionTitle = state.sessions.find((session) => session.sessionId === sessionId)?.title ?? sessionId;
+  state.sessionTitle = knownSessionTitle(sessionId) ?? sessionId;
   state.pendingBinding = null;
   state.currentConnectionId = null;
   state.currentProvider = null;
@@ -4330,7 +4356,8 @@ async function openSession(sessionId: string): Promise<void> {
   if (state.sessionId !== target) return;
   showSessionView(view);
 
-  const resumed = await call('session/resume', { sessionId: target });
+  const stopLoadingHint = view.historyLoaded ? null : showHistoryLoadingHint(view);
+  const resumed = await call('session/resume', { sessionId: target }).finally(() => stopLoadingHint?.());
   if (state.sessionId !== target) return;
   if (resumed) applyResumeStatus(view, resumed);
 
@@ -8943,7 +8970,7 @@ async function openScheduleDetail(task: ScheduledTaskView): Promise<void> {
   };
   actions.append(runNow);
   const open = el('button', 'btn small', 'Open session');
-  open.onclick = async () => { drawer.remove(); if (state.workspace !== workspace) await connect(workspace); await openSession(value.sessionId); };
+  open.onclick = async () => { drawer.remove(); await openWorkspaceSession(workspace, value.sessionId); };
   actions.append(open);
   const remove = el('button', 'btn small danger', 'Delete');
   remove.onclick = async () => {
@@ -13530,10 +13557,7 @@ const usageHost: UsageHost = {
   plansRead: (id, force) => window.coreai.plansRead(id, force),
   projectName: (workspace) => projectDisplayName(workspace),
   openSession: (workspace, sessionId) => {
-    void (async () => {
-      if (workspace !== state.workspace) await connect(workspace);
-      await openSession(sessionId);
-    })();
+    void openWorkspaceSession(workspace, sessionId);
   },
   signIn: (onSuccess) => openLoginDialog(onSuccess),
 };

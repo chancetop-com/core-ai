@@ -61,6 +61,7 @@ const targets = [
   { entryPoints: ['src/main/plans/cliSession.ts'], outfile: 'dist/test/cliSession.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/planQuota.ts'], outfile: 'dist/test/planQuota.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/usage.ts'], outfile: 'dist/test/usage.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/window/WindowParker.ts'], outfile: 'dist/test/windowParker.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/UpdateService.ts'], outfile: 'dist/test/updateService.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/MacAutoUpdate.ts'], outfile: 'dist/test/macAutoUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/CliUpdate.ts'], outfile: 'dist/test/cliUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },
