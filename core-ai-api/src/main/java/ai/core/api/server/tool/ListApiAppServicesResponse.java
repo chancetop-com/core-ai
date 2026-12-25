@@ -52,5 +52,8 @@ public class ListApiAppServicesResponse {
 
         @Property(name = "output_schema")
         public String outputSchema;
+
+        @Property(name = "need_auth")
+        public Boolean needAuth;
     }
 }

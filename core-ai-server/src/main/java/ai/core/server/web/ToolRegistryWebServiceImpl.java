@@ -260,6 +260,7 @@ public class ToolRegistryWebServiceImpl implements ToolRegistryWebService {
                 opView.responseType = op.responseType();
                 opView.inputSchema = op.inputSchema();
                 opView.outputSchema = op.outputSchema();
+                opView.needAuth = op.needAuth();
                 return opView;
             }).toList();
             return view;
