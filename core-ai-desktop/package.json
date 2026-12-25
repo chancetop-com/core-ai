@@ -7,7 +7,7 @@
   "license": "SEE LICENSE IN ../LICENSE",
   "main": "dist/main.js",
   "coreAi": {
-    "pinnedEngine": "2.0.112"
+    "pinnedEngine": "2.0.113"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
