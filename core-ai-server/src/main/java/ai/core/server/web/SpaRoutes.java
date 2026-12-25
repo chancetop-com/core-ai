@@ -11,7 +11,7 @@ import java.util.List;
  */
 public final class SpaRoutes {
     public static final List<String> PATHS = List.of(
-        "/", "/login", "/register", "/authorize", "/chat", "/agents", "/sessions",
+        "/", "/login", "/register", "/authorize", "/chat", "/agents", "/sessions", "/approvals", "/approvals/:approvalId",
         "/system-prompts", "/dashboard", "/traces", "/generations", "/observability", "/calls", "/skills", "/plugins",
         "/prompts", "/scheduler", "/tasks", "/api-tools", "/mcp",
         "/triggers", "/datasets", "/reports", "/reports/:id", "/datasets/reports", "/datasets/reports/:id",
