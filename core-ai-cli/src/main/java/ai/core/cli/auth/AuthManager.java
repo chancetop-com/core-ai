@@ -31,7 +31,7 @@ public final class AuthManager {
      * config with user profile info.
      *
      * @param defaultUrl default server URL to show in the prompt,
-     *        or null to use the built-in default
+     *        or null to require the user to enter one
      */
     public static AuthConfig loginInteractive(TerminalUI ui, String defaultUrl) {
         return loginInteractive(ui, defaultUrl, false);
@@ -41,14 +41,25 @@ public final class AuthManager {
     public static AuthConfig loginInteractive(TerminalUI ui, String defaultUrl, boolean insecure) {
         ui.printStreamingChunk("\n" + AnsiTheme.PROMPT + "  Login" + AnsiTheme.RESET + "\n\n");
 
-        var promptDefault = defaultUrl != null ? defaultUrl : "https://core-ai-server.connexup-uat.net";
-        var serverUrl = ui.readRawLine("  Server URL [" + promptDefault + "]: ");
+        var serverUrl = readServerUrl(ui, defaultUrl);
         if (serverUrl == null) return null;
-        serverUrl = serverUrl.trim();
-        if (serverUrl.isEmpty()) serverUrl = promptDefault;
-        if (serverUrl.endsWith("/")) serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
 
         return login(ui, serverUrl, insecure);
+    }
+
+    /** Asks until a URL is given; returns null when the user cancels or the input ends. */
+    static String readServerUrl(TerminalUI ui, String defaultUrl) {
+        var prompt = defaultUrl != null ? "  Server URL [" + defaultUrl + "]: " : "  Server URL: ";
+        while (true) {
+            var input = ui.readRawLine(prompt);
+            if (input == null) return null;
+            var serverUrl = input.isBlank() ? defaultUrl : input.trim();
+            if (serverUrl != null) {
+                return serverUrl.endsWith("/") ? serverUrl.substring(0, serverUrl.length() - 1) : serverUrl;
+            }
+            ui.printStreamingChunk(AnsiTheme.WARNING + "  Enter the URL of your server, e.g. https://core-ai.example.com, "
+                    + "or press Ctrl+C to cancel." + AnsiTheme.RESET + "\n");
+        }
     }
 
     /**

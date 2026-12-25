@@ -217,6 +217,10 @@ public class CliApp {
             ui.printStreamingChunk("\n  " + AnsiTheme.ERROR + e.getMessage() + AnsiTheme.RESET + "\n");
             CliAppHelper.closeQuietly(ui);
             return prompt != null ? 1 : 0;
+        } catch (ModelNotConfiguredException e) {
+            CliAppHelper.closeQuietly(ui);
+            ConsoleWriter.printError(e.getMessage());
+            return 1;
         }
         var shutdownResources = sessionContext.result().shutdownResources();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -240,6 +244,10 @@ public class CliApp {
 
     private SessionContext initializeSession(TerminalUI ui) {
         var bc = bootstrapCore();
+        if (bc.result().llmProviders.isEmpty()) {
+            CliAppHelper.closeShutdownResources(bc.result());
+            throw new ModelNotConfiguredException(configFile);
+        }
         var modelName = modelOverride != null ? modelOverride : bc.result().llmProviders.getDefaultProvider().config.getModel();
         var runBudget = CliBudgetConfig.create(options, bc.props(), modelName);
         String currentSessionId;

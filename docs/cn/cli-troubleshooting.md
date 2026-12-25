@@ -46,13 +46,15 @@ Get-Command core-ai-cli -All
 
 ### 启动后要求登录 Server {#login-prompt}
 
-CLI 没有找到可用的模型配置。你可以登录 Server，也可以[填写自己的密钥](cli.md#own-key)。
+CLI 没有找到可用的模型配置。你可以登录 Server，也可以按 <kbd>Ctrl+C</kbd> 取消，然后[填写自己的密钥](cli.md#own-key)。
 
-如果只在桌面端配置过模型，CLI 目前仍会显示登录提示。把密钥写进 `~/.core-ai/agent.properties` 就不会再出现。
+如果已经在桌面端配置过模型，仍然看到这个提示，说明 CLI 是 2.0.113 或更早的版本。运行 `core-ai-cli --upgrade` 升级后，它会直接使用桌面端的配置。
 
-### 报错后直接退出 {#no-provider}
+### 提示 `No model is configured` {#no-provider}
 
-在脚本里使用 `--prompt`，而又没有配置任何模型时，CLI 会报错退出。先[配置模型](cli.md#configure-model)再运行。
+没有可用的模型，CLI 会列出配置方法，并以退出码 1 结束。[配置模型](cli.md#configure-model)后再运行。
+
+在脚本和 CI 里，CLI 不会弹出登录提示，而是直接显示这段说明。运行前先写好 `~/.core-ai/agent.properties`，或者用 `core-ai-cli --login <地址>` 登录。
 
 ## macOS {#macos}
 
@@ -85,7 +87,7 @@ Agent 运行命令时，依次使用 `pwsh`、`powershell` 和 `cmd` 中第一�
 | 退出码 4 | 账号没有这个资源的权限，联系管理员 |
 | 自签名证书被拒绝 | 只对你信任的测试服务，登录时加 `--insecure` |
 
-在 CI 里不方便登录时，用环境变量 `CORE_AI_SERVER` 和 `CORE_AI_API_KEY`。
+在 CI 里调用 Server 上的资源时，可以不登录，改用环境变量 `CORE_AI_SERVER` 和 `CORE_AI_API_KEY`。它们只对 `mcp`、`agent`、`skill` 这类命令有效，不能为 `--prompt` 提供模型。
 
 ## 参数和编码 {#arguments}
 

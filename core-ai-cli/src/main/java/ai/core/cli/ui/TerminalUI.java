@@ -254,6 +254,12 @@ public class TerminalUI {
         return !promptMode && jlineReader != null && System.console() != null;
     }
 
+    /** Whether a person can answer a prompt: false when stdin or stdout is redirected (scripts, CI). */
+    public boolean canPrompt() {
+        var console = System.console();
+        return console != null && console.isTerminal();
+    }
+
     public void setPromptMode(boolean promptMode) {
         this.promptMode = promptMode;
     }

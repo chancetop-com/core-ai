@@ -117,6 +117,11 @@ public class LlmProviderProfile {
         return null;
     }
 
+    /** Whether the profile can be wired as a connection. The API key may be empty, e.g. for a local server. */
+    public boolean hasEndpoint() {
+        return id != null && baseUrl != null && !id.isBlank() && !baseUrl.isBlank();
+    }
+
     public String effectiveDefaultModel() {
         if (defaultModel != null && !defaultModel.isBlank()) return defaultModel.trim();
         if (models != null) {

@@ -35,10 +35,7 @@ public final class ProviderWiring {
     public static void applyProfiles(LlmProviderStore store, LLMProviders providers, PropertySource props,
                                      LLMTracer tracer) {
         for (var profile : store.profiles()) {
-            if (profile == null || profile.id == null || profile.id.isBlank()
-                    || profile.baseUrl == null || profile.baseUrl.isBlank()) {
-                continue;
-            }
+            if (profile == null || !profile.hasEndpoint()) continue;
             var type = profile.providerTypeOrNull();
             var base = LLMProviderFactory.baseConfig(props);
             base.removeReasoningEffort();

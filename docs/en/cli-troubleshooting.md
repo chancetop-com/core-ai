@@ -45,13 +45,15 @@ Get-Command core-ai-cli -All
 
 ### It asks you to sign in to a Server {#login-prompt}
 
-The CLI found no model settings it can use. Sign in to a Server, or [add your own key](cli.md#own-key).
+The CLI found no model settings it can use. Sign in to a Server, or press <kbd>Ctrl+C</kbd> to cancel and [add your own key](cli.md#own-key).
 
-If you only set up a model in the desktop app, the CLI currently still shows the sign-in prompt. Put the key in `~/.core-ai/agent.properties` to stop it.
+If you already set up a model in the desktop app and still see this prompt, your CLI is version 2.0.113 or earlier. Run `core-ai-cli --upgrade`, and it will use the desktop settings directly.
 
-### It exits with an error right away {#no-provider}
+### `No model is configured` {#no-provider}
 
-In a script, `--prompt` fails when no model is set up. [Set up a model](cli.md#configure-model) first.
+There is no model to use, so the CLI lists the ways to set one up and exits with code 1. [Set up a model](cli.md#configure-model), then run the command again.
+
+In scripts and CI, the CLI shows this message instead of asking you to sign in. Before you run it, create `~/.core-ai/agent.properties` or sign in with `core-ai-cli --login <address>`.
 
 ## macOS {#macos}
 
@@ -84,7 +86,7 @@ To run commands, the agent uses the first one available of `pwsh`, `powershell` 
 | Exit code 4 | Your account can't use this resource. Ask your administrator |
 | A self-signed certificate is rejected | Only for a test service you trust, add `--insecure` when you sign in |
 
-In CI, where signing in is awkward, set `CORE_AI_SERVER` and `CORE_AI_API_KEY` instead.
+To call Server resources in CI without signing in, set `CORE_AI_SERVER` and `CORE_AI_API_KEY`. They work only for commands such as `mcp`, `agent` and `skill`, and do not give `--prompt` a model.
 
 ## Arguments and encoding {#arguments}
 

@@ -7,6 +7,7 @@ import ai.core.cli.utils.PathUtils;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Properties;
 
 /**
@@ -56,15 +57,19 @@ public final class LoginCommand {
     /**
      * Default URL shown in the interactive prompt: the {@code core.server.url} of
      * {@code ~/.core-ai/agent.properties} if configured, otherwise null (which makes
-     * {@link AuthManager} fall back to its built-in default).
+     * {@link AuthManager} require a URL).
      */
-    private static String configuredDefaultServerUrl() {
-        var configFile = PathUtils.DEFAULT_CONFIG;
+    public static String configuredDefaultServerUrl() {
+        return configuredDefaultServerUrl(PathUtils.DEFAULT_CONFIG);
+    }
+
+    static String configuredDefaultServerUrl(Path configFile) {
         if (!Files.exists(configFile)) return null;
         try (InputStream in = Files.newInputStream(configFile)) {
             var props = new Properties();
             props.load(in);
-            return props.getProperty("core.server.url");
+            var serverUrl = props.getProperty("core.server.url");
+            return serverUrl == null || serverUrl.isBlank() ? null : serverUrl.trim();
         } catch (IOException e) {
             return null;
         }
