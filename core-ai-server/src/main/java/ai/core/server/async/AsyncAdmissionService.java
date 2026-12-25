@@ -7,6 +7,7 @@ import ai.core.api.server.async.AsyncTargetType;
 import ai.core.api.server.run.LLMCallRequest;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDefinition;
@@ -20,6 +21,7 @@ import ai.core.server.runtime.CapacityExceededException;
 import ai.core.server.user.UserStore;
 import ai.core.utils.JsonUtil;
 import core.framework.inject.Inject;
+import core.framework.log.ActionLogContext;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ConflictException;
 import core.framework.web.exception.ForbiddenException;
@@ -43,6 +45,7 @@ public class AsyncAdmissionService {
     public static final String SOURCE_HTTP = "HTTP";
     public static final String SOURCE_KAFKA = "KAFKA";
     private static final int MAX_REQUEST_ID_LENGTH = 128;
+    private static final int MAX_TARGET_NAME_LENGTH = 256;
     private static final int MAX_CORRELATION_ID_LENGTH = 128;
     private static final int MAX_TIMEOUT_SECONDS = 3600;
     private static final int MAX_METADATA_ENTRIES = 16;
@@ -97,6 +100,8 @@ public class AsyncAdmissionService {
     @Inject
     AgentDefinitionStore agentDefinitionStore;
     @Inject
+    AgentNameResolutionService agentNameResolutionService;
+    @Inject
     UserStore userStore;
     @Inject
     PermissionService permissionService;
@@ -113,14 +118,12 @@ public class AsyncAdmissionService {
             throw new BadRequestException("unsupported schema_version: " + schemaVersion, AsyncErrorCodes.INVALID_REQUEST);
         }
         var requestId = normalizeRequiredId(command.requestId(), "request_id", MAX_REQUEST_ID_LENGTH);
-        var targetId = normalizeRequiredId(command.targetId(), "target_id", MAX_REQUEST_ID_LENGTH);
-        if (command.targetType() == null) {
-            throw new BadRequestException("target_type is required", AsyncErrorCodes.INVALID_REQUEST);
-        }
+        var targetReference = resolveTargetReference(command);
         var correlationId = normalizeOptionalId(command.correlationId(), "correlation_id", MAX_CORRELATION_ID_LENGTH);
         validateTimingAndMetadata(command);
 
         var identity = resolveCallerIdentity(command.businessUserId(), command.effectiveUserId());
+        var targetId = resolveTargetId(targetReference, identity.effectiveUserId());
         var requestHash = AsyncRequestHasher.hash(new AsyncRequestHasher.HashInput(
                 schemaVersion, command.targetType(), targetId, command.input(),
                 command.attachments(), command.timeoutSeconds(), command.notifyMode(), correlationId));
@@ -148,6 +151,32 @@ public class AsyncAdmissionService {
         var validated = new ValidatedRequest(identity, requestId, requestHash, correlationId,
                 notifyResolution, definition, resolvedInput);
         return persistNewInvocation(command, validated);
+    }
+
+    private TargetReference resolveTargetReference(AdmissionCommand command) {
+        if (command.targetType() == null) {
+            throw new BadRequestException("target_type is required", AsyncErrorCodes.INVALID_REQUEST);
+        }
+        var targetId = normalizeOptionalId(command.targetId(), "target_id", MAX_REQUEST_ID_LENGTH);
+        var targetName = normalizeOptionalId(command.targetName(), "target_name", MAX_TARGET_NAME_LENGTH);
+        if (targetId != null && targetName != null) {
+            throw new BadRequestException("specify either target_id or target_name, not both", AsyncErrorCodes.INVALID_REQUEST);
+        }
+        if (targetId == null && targetName == null) {
+            throw new BadRequestException("target_id or target_name is required", AsyncErrorCodes.INVALID_REQUEST);
+        }
+        if (targetName != null && command.targetType() != AsyncTargetType.AGENT) {
+            throw new BadRequestException("target_name is only supported for target_type AGENT", AsyncErrorCodes.INVALID_REQUEST);
+        }
+        return new TargetReference(targetId, targetName);
+    }
+
+    private String resolveTargetId(TargetReference targetReference, String effectiveUserId) {
+        if (targetReference.targetId() != null) return targetReference.targetId();
+        ActionLogContext.put("requested_agent_name", targetReference.targetName());
+        var resolved = agentNameResolutionService.resolve(targetReference.targetName(), effectiveUserId);
+        ActionLogContext.put("resolved_target_id", resolved);
+        return resolved;
     }
 
     private void validateTimingAndMetadata(AdmissionCommand command) {
@@ -349,8 +378,12 @@ public class AsyncAdmissionService {
 
     public record AdmissionCommand(String source, String businessUserId, String effectiveUserId, Integer schemaVersion,
                                    String requestId, String correlationId, AsyncTargetType targetType, String targetId,
-                                   String input, List<AsyncAttachmentRef> attachments, AsyncNotifyMode notifyMode,
-                                   Integer timeoutSeconds, ZonedDateTime deadlineAt, Map<String, String> metadata) {
+                                   String targetName, String input, List<AsyncAttachmentRef> attachments,
+                                   AsyncNotifyMode notifyMode, Integer timeoutSeconds, ZonedDateTime deadlineAt,
+                                   Map<String, String> metadata) {
+    }
+
+    private record TargetReference(String targetId, String targetName) {
     }
 
     public record AdmissionResult(AsyncInvocation invocation, boolean deduplicated) {

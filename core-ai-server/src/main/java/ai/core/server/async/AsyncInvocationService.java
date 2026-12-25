@@ -75,6 +75,7 @@ public class AsyncInvocationService {
                 request.correlationId,
                 request.targetType,
                 request.targetId,
+                request.targetName,
                 request.input,
                 request.attachments,
                 request.notifyMode,

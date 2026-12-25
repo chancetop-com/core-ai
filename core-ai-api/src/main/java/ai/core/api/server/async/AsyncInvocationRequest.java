@@ -26,9 +26,11 @@ public class AsyncInvocationRequest {
     @Property(name = "target_type")
     public AsyncTargetType targetType;
 
-    @NotNull
     @Property(name = "target_id")
     public String targetId;
+
+    @Property(name = "target_name")
+    public String targetName;
 
     @Property(name = "input")
     public String input;

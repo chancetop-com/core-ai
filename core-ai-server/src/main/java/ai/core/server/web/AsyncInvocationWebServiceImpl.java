@@ -35,6 +35,7 @@ public class AsyncInvocationWebServiceImpl implements AsyncInvocationWebService 
         var idempotencyKey = webContext.request().header(IDEMPOTENCY_KEY_HEADER).orElse(null);
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("target_id", request.targetId);
+        ActionLogContext.put("target_name", request.targetName);
         return asyncInvocationService.submit(request, idempotencyKey, userId, delegatorId);
     }
 

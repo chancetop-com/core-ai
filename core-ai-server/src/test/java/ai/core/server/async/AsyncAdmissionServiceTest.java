@@ -7,6 +7,7 @@ import ai.core.api.server.async.AsyncTargetType;
 import ai.core.api.server.run.LLMCallRequest;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.ApiUserService;
 import ai.core.server.apiuser.PermissionService;
@@ -148,6 +149,71 @@ class AsyncAdmissionServiceTest {
     }
 
     @Test
+    void resolvesTargetNameToAgentIdBeforeHashingAndPersisting() {
+        var harness = harness();
+        when(harness.invocationStore.findByIdempotencyKey("api:biz-1", "api:biz-1", "req-1")).thenReturn(Optional.empty());
+        when(harness.agentNameResolutionService.resolve("plan-agent", "api:biz-1")).thenReturn("agent-1");
+        when(harness.agentDefinitionStore.get("agent-1")).thenReturn(Optional.of(publishedDefinition("agent-1", DefinitionType.AGENT)));
+        when(harness.invocationStore.insertIfAbsent(any())).thenReturn(Boolean.TRUE);
+
+        var result = harness.service.submit(byNameCommand("req-1", AsyncTargetType.AGENT, null, "plan-agent", "hello", null));
+
+        assertFalse(result.deduplicated());
+        assertEquals("agent-1", result.invocation().targetId);
+        var expectedHash = AsyncRequestHasher.hash(new AsyncRequestHasher.HashInput(
+                1, AsyncTargetType.AGENT, "agent-1", "hello", null, null, null, null));
+        assertEquals(expectedHash, result.invocation().requestHash);
+        verify(harness.agentNameResolutionService).resolve("plan-agent", "api:biz-1");
+    }
+
+    @Test
+    void deduplicatesNameRetryAgainstInvocationCreatedByTargetId() {
+        var harness = harness();
+        var hash = AsyncRequestHasher.hash(new AsyncRequestHasher.HashInput(
+                1, AsyncTargetType.AGENT, "agent-1", "hello", null, null, AsyncNotifyMode.KAFKA, null));
+        var existing = new AsyncInvocation();
+        existing.id = "inv-1";
+        existing.requestId = "req-1";
+        existing.requestHash = hash;
+        existing.runId = "run-1";
+        existing.state = AsyncInvocationStatus.QUEUED;
+        existing.notifyMode = AsyncNotifyMode.KAFKA;
+        when(harness.invocationStore.findByIdempotencyKey("api:biz-1", "api:biz-1", "req-1")).thenReturn(Optional.of(existing));
+        when(harness.agentNameResolutionService.resolve("plan-agent", "api:biz-1")).thenReturn("agent-1");
+
+        var result = harness.service.submit(byNameCommand("req-1", AsyncTargetType.AGENT, null, "plan-agent", "hello", AsyncNotifyMode.KAFKA));
+
+        assertTrue(result.deduplicated());
+        assertEquals("run-1", result.invocation().runId);
+        verifyNoInteractions(harness.quotaService, harness.permissionService, harness.agentRunStore);
+    }
+
+    @Test
+    void rejectsTargetNameForLlmCallTargetType() {
+        var harness = harness();
+
+        var error = assertThrows(BadRequestException.class,
+                () -> harness.service.submit(byNameCommand("req-1", AsyncTargetType.LLM_CALL, null, "plan-agent", "hello", null)));
+
+        assertEquals(AsyncErrorCodes.INVALID_REQUEST, error.errorCode());
+        verifyNoInteractions(harness.agentNameResolutionService, harness.invocationStore);
+    }
+
+    @Test
+    void rejectsAmbiguousOrMissingTargetReference() {
+        var harness = harness();
+
+        var both = assertThrows(BadRequestException.class, () -> harness.service.submit(
+                byNameCommand("req-1", AsyncTargetType.AGENT, "agent-1", "plan-agent", "hello", null)));
+        assertEquals(AsyncErrorCodes.INVALID_REQUEST, both.errorCode());
+
+        var neither = assertThrows(BadRequestException.class,
+                () -> harness.service.submit(byNameCommand("req-1", AsyncTargetType.AGENT, null, null, "hello", null)));
+        assertEquals(AsyncErrorCodes.INVALID_REQUEST, neither.errorCode());
+        verifyNoInteractions(harness.invocationStore);
+    }
+
+    @Test
     void rejectsWhenBusinessPendingLimitReached() {
         var harness = harness();
         when(harness.invocationStore.findByIdempotencyKey("api:biz-1", "api:biz-1", "req-1")).thenReturn(Optional.empty());
@@ -164,6 +230,7 @@ class AsyncAdmissionServiceTest {
         service.kafkaControlStore = mock(AsyncKafkaControlStore.class);
         service.agentRunStore = mock(AgentRunStore.class);
         service.agentDefinitionStore = mock(AgentDefinitionStore.class);
+        service.agentNameResolutionService = mock(AgentNameResolutionService.class);
         service.userStore = mock(UserStore.class);
         service.permissionService = mock(PermissionService.class);
         service.apiUserQuotaService = mock(ApiUserQuotaService.class);
@@ -178,7 +245,8 @@ class AsyncAdmissionServiceTest {
         when(service.kafkaControlStore.get()).thenReturn(AsyncKafkaControl.defaults());
 
         return new Harness(service, service.invocationStore, service.agentRunStore,
-                service.agentDefinitionStore, service.permissionService, service.apiUserQuotaService);
+                service.agentDefinitionStore, service.agentNameResolutionService,
+                service.permissionService, service.apiUserQuotaService);
     }
 
     private AgentDefinition publishedDefinition(String id, DefinitionType type) {
@@ -198,12 +266,21 @@ class AsyncAdmissionServiceTest {
                                                            String input, List<AsyncAttachmentRef> attachments,
                                                            AsyncNotifyMode notifyMode) {
         return new AsyncAdmissionService.AdmissionCommand(AsyncAdmissionService.SOURCE_HTTP,
-                "api:biz-1", "api:biz-1", 1, requestId, null, type, targetId,
+                "api:biz-1", "api:biz-1", 1, requestId, null, type, targetId, null,
                 input, attachments, notifyMode, null, null, Map.of("order", "123"));
+    }
+
+    private AsyncAdmissionService.AdmissionCommand byNameCommand(String requestId, AsyncTargetType type, String targetId,
+                                                                 String targetName, String input,
+                                                                 AsyncNotifyMode notifyMode) {
+        return new AsyncAdmissionService.AdmissionCommand(AsyncAdmissionService.SOURCE_HTTP,
+                "api:biz-1", "api:biz-1", 1, requestId, null, type, targetId, targetName,
+                input, null, notifyMode, null, null, Map.of("order", "123"));
     }
 
     private record Harness(AsyncAdmissionService service, AsyncInvocationStore invocationStore,
                            AgentRunStore agentRunStore, AgentDefinitionStore agentDefinitionStore,
+                           AgentNameResolutionService agentNameResolutionService,
                            PermissionService permissionService, ApiUserQuotaService quotaService) {
     }
 }

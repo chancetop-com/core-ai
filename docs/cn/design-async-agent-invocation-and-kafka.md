@@ -417,6 +417,8 @@ stateDiagram-v2
 | `GET /api/async/v1/runs?correlation_id=...&status=...&limit=20` | 按业务关联单号（如订单号）分页查历史调用 |
 | `POST /api/async/v1/runs/:runId/cancel` | 幂等取消，返回 `202` 与最新状态（`CANCELLED` / `CANCEL_REQUESTED` / 已有终态） |
 
+**`target_id` 与 `target_name` 二选一（HTTP 提交）**：`POST /api/async/v1/runs` 的目标既可按 `target_id` 也可按 `target_name` 指定（不能同时传，也不能都不传，否则 `400 INVALID_REQUEST`）。`target_name` 仅支持 `target_type = AGENT`，复用门 1（`POST /api/runs/agent/trigger-by-name`）的 `AgentNameResolutionService` 解析：以有效调用者身份（含 `X-Subuser-Id` 委派后的子用户）匹配规范名，大小写/首尾空格不敏感，不匹配展示名；0 命中 `404 AGENT_NOT_FOUND`，多命中 `409 AMBIGUOUS_AGENT_NAME`。解析出的 `target_id` 写入调用记录的 `target_id`、事件头的 `x-coreai-target-id` 与结果消息体，因此名称触发与 id 触发共用同一条 Kafka 回调链路，且同一 `request_id` 不论用 `target_name` 还是解析后的 `target_id` 提交、只要最终目标与内容一致即视为同一请求（幂等哈希按解析后的 `target_id` 计算）。Kafka 请求消息仍只认 `target_id`。
+
 ### 5.2 Kafka Record Header 过滤约定与 `core-ai-api` 共享 DTO
 
 在 `core-ai-api` 新增 `ai.core.api.server.async` 包，所有 DTO 遵守 `core-ng` `@Property` / `@NotNull` / 无 `Object` 约束，供内部 Java 后端直接依赖。
@@ -458,7 +460,7 @@ stateDiagram-v2
 
 ### 5.3 幂等与核心错误码
 
-- **规范化哈希**：对 `schema_version + target_type + target_id + input + attachments + timeout_seconds + notify_mode + correlation_id` 计算 SHA-256（字段顺序无关，保留 `input` 原文空白）。受理顺序严格为 **身份校验 → 查原记录（去重先于扣额度）→ 比哈希 → 新请求准入**。
+- **规范化哈希**：对 `schema_version + target_type + target_id + input + attachments + timeout_seconds + notify_mode + correlation_id` 计算 SHA-256（字段顺序无关，保留 `input` 原文空白）；HTTP 以 `target_name` 提交时，`target_id` 取按名解析后的真实 id。受理顺序严格为 **身份校验 → 查原记录（去重先于扣额度）→ 比哈希 → 新请求准入**。
 - **关键错误码**：`INVALID_REQUEST`（400）、`UNAUTHORIZED`（401）、`FORBIDDEN` / `TARGET_NOT_ALLOWED`（403）、`NOT_FOUND`（404）、`IDEMPOTENCY_CONFLICT`（409）、`QUOTA_EXCEEDED` / `CAPACITY_EXCEEDED`（429 + `retry_after_seconds`）、`KAFKA_DISABLED`（503）、以及终态码 `MAX_TURNS_EXCEEDED`（标 `FAILED`，不再误标成功）、`DEADLINE_EXCEEDED`（`TIMED_OUT`）、`EXECUTION_FAILED`（`FAILED`）、`EXECUTION_OUTCOME_UNKNOWN`（`UNKNOWN`，`effects_may_have_occurred=true`）。
 
 ---

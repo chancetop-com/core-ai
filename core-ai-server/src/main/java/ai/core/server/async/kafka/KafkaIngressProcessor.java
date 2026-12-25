@@ -222,6 +222,7 @@ public class KafkaIngressProcessor {
                 parsed.correlationId,
                 parsed.targetType,
                 parsed.targetId,
+                null,
                 parsed.input,
                 parsed.attachments,
                 AsyncNotifyMode.KAFKA,
