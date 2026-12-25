@@ -3235,3 +3235,125 @@ html.christmas[data-mode="dark"] {
   .christmas-bulb { animation: none !important; }
 }
 
+/* ---------- Usage ---------- */
+/* Token-type hues are validated for color-vision deficiency on every studio theme's panel surface. */
+:root { --usage-cached: #00a888; --usage-input: #338ced; --usage-output: #e76624; }
+html[data-mode="light"] { --usage-cached: #00b894; --usage-input: #257de0; --usage-output: #f47230; }
+
+.panel.usage-panel { --panel-column-width: 920px; }
+.usage-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0 8px; }
+.usage-plans { margin: 14px 0 26px; }
+.usage-plans[hidden] { display: none; }
+.usage-plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; gap: 12px; }
+.usage-plan { display: grid; gap: 10px; transition: opacity 120ms ease; }
+.usage-plan.loading { opacity: 0.55; }
+.usage-plan-head { display: flex; align-items: center; gap: 8px; }
+.usage-plan-head h4 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.usage-plan-tier { font-size: 12px; color: var(--muted); }
+.usage-plan-blocked { margin-left: auto; font-size: 12px; font-weight: 500; color: var(--red); }
+.usage-plan-group { margin-bottom: -4px; font-size: 12px; line-height: 18px; color: var(--muted); }
+.usage-plan-group small { display: block; font-size: 11.5px; line-height: 16px; color: var(--faint); }
+.usage-plan-note { font-size: 12px; line-height: 18px; color: var(--muted); overflow-wrap: anywhere; }
+.usage-plan-note code { font-family: var(--mono); font-size: 11.5px; color: var(--text); }
+.usage-window { --window-fill: var(--accent); }
+.usage-window.low { --window-fill: var(--amber); }
+.usage-window.empty { --window-fill: var(--red); }
+.usage-window-line { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; line-height: 18px; white-space: nowrap; }
+.usage-window-line b { flex: 0 0 auto; margin-left: auto; font-weight: 600; }
+.usage-window-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.usage-window.empty .usage-window-line b { color: var(--red); }
+.usage-window-track { height: 6px; margin-top: 4px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--window-fill) 18%, transparent); }
+.usage-window-track i { display: block; height: 100%; border-radius: 3px; background: var(--window-fill); }
+.usage-window-reset { flex: 0 0 auto; font-size: 11.5px; color: var(--muted); }
+.usage-project-filter { width: auto; max-width: 220px; height: 30px; }
+.usage-body { display: grid; gap: 14px; transition: opacity 120ms ease; }
+.usage-body.loading { opacity: 0.55; }
+
+.usage-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.usage-tile, .usage-card { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-panel); }
+.usage-tile { padding: 14px 16px; }
+.usage-tile-label { font-size: 12px; line-height: 18px; color: var(--muted); }
+.usage-tile-value { margin: 2px 0; font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.usage-tile-note { font-size: 12px; line-height: 18px; color: var(--muted); }
+
+.usage-card { padding: 14px 16px 16px; }
+.usage-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.usage-card-head h3 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.usage-card-controls { display: flex; align-items: center; gap: 8px; }
+.usage-card-note { font-size: 12px; color: var(--muted); }
+.usage-empty { display: grid; justify-items: center; gap: 6px; padding: 44px 20px; text-align: center; font-size: 13px; color: var(--muted); }
+.usage-empty-title { font-size: 15px; font-weight: 600; color: var(--text); }
+.usage-empty .btn { margin-top: 8px; }
+.usage-more { margin-top: 12px; }
+.usage-footnote { margin: 2px 2px 8px; font-size: 12px; line-height: 18px; color: var(--muted); }
+
+.usage-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 14px; font-size: 12px; line-height: 18px; color: var(--muted); }
+.usage-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.usage-legend-item b { font-weight: 600; color: var(--text); }
+.usage-legend-swatch { width: 10px; height: 10px; border-radius: 3px; }
+
+.usage-chart { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 10px; padding-top: 8px; }
+.usage-chart-axis { position: relative; min-width: 34px; height: 200px; }
+.usage-chart-tick { position: absolute; right: 0; transform: translateY(50%); font-size: 11px; line-height: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
+.usage-chart-plot { position: relative; height: 200px; border-radius: 4px; outline-offset: 4px; }
+.usage-chart-grid { position: absolute; left: 0; right: 0; height: 1px; background: var(--border); }
+.usage-chart-columns { position: absolute; inset: 0; display: flex; }
+.usage-chart-slot { flex: 1 1 0; min-width: 0; height: 100%; padding: 0 1px; border-radius: 4px; }
+.usage-chart-slot.active { background: var(--hover); }
+.usage-chart-stack { display: flex; flex-direction: column; justify-content: flex-end; width: 100%; max-width: 24px; height: 100%; margin: 0 auto; }
+/* The 2px surface gap is transparent padding, so the painted part of a stack still ends on its value. */
+.usage-chart-segment { flex: 0 0 auto; min-height: 3px; padding-top: 2px; background: var(--segment); background-clip: content-box; box-sizing: border-box; }
+.usage-chart-segment:first-child { padding-top: 0; min-height: 2px; border-radius: 4px 4px 0 0; }
+.usage-chart-labels { grid-column: 2; display: flex; font-size: 11px; line-height: 16px; color: var(--muted); }
+.usage-chart-labels span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; }
+/* The newest column is always labelled; its text must grow inwards, not out of the card. */
+.usage-chart-labels span:last-child { justify-content: flex-end; }
+.usage-chart-tip { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 5; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-elev); box-shadow: var(--shadow-float); font-size: 12px; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.usage-chart-tip[hidden] { display: none; }
+.usage-tip-name { color: var(--muted); }
+.usage-tip-row { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.usage-tip-row b { font-weight: 600; color: var(--text); }
+.usage-tip-key { flex: 0 0 auto; width: 10px; height: 2px; border-radius: 1px; }
+
+.usage-table-wrap { overflow-x: auto; }
+.usage-table th, .usage-table td { white-space: nowrap; vertical-align: middle; }
+.usage-table td { font-variant-numeric: tabular-nums; }
+.usage-table tbody tr:last-child td { border-bottom: 0; }
+.usage-table th:not(:first-child), .usage-table td:not(:first-child) { text-align: right; }
+.usage-table th:first-child, .usage-table td:first-child { padding-left: 0; }
+.usage-table th:last-child, .usage-table td:last-child { padding-right: 0; }
+.usage-table.usage-requests :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(4)) { text-align: left; }
+/* The session title takes whatever the other columns leave, and is the one that gives way. */
+.usage-table.usage-requests td:nth-child(2) { width: 100%; max-width: 0; min-width: 160px; }
+.usage-table.usage-requests td:nth-child(3) { min-width: 140px; max-width: 170px; }
+.panel .usage-table tr:hover td { background: transparent; }
+
+.usage-share { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 5px 12px; min-width: 200px; }
+.usage-share-name { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.usage-share-value { color: var(--muted); }
+.usage-share-track { grid-column: 1 / -1; height: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.usage-share-track i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+
+.usage-source-name { display: flex; align-items: baseline; gap: 8px; }
+.usage-source-name b { font-weight: 600; }
+.usage-source-name span { font-size: 11.5px; color: var(--muted); }
+.usage-sources tbody + tbody .usage-source td { padding-top: 18px; }
+.usage-sources .usage-source td { font-weight: 600; }
+.usage-sources .usage-model td:first-child { padding-left: 14px; }
+.usage-source-note { margin: 12px 0 0; font-size: 12px; line-height: 18px; color: var(--muted); }
+.usage-stacked, .usage-session-link { display: grid; }
+.usage-requests td:is(:nth-child(2), :nth-child(3)) :is(.usage-stacked, .usage-session-link) > * { overflow: hidden; text-overflow: ellipsis; }
+.usage-stacked small, .usage-session-link small { font-size: 11.5px; line-height: 16px; color: var(--muted); }
+.usage-session-link { width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.usage-session-link:hover > span { text-decoration: underline; text-underline-offset: 3px; }
+.usage-status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.usage-status::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.usage-status.completed::before { background: var(--green); }
+.usage-status.failed { color: var(--red); }
+.usage-status.failed::before { background: var(--red); }
+.usage-status.running { color: var(--text); }
+.usage-status.running::before { background: var(--accent); }
+
+@media (max-width: 1080px) {
+  .usage-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

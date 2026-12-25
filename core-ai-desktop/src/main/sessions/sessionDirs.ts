@@ -218,6 +218,20 @@ export function sessionsDirOf(workspace: string, home: string = os.homedir()): s
   return path.join(base, registered ?? unclaimedDirName(base, basename, id, registry));
 }
 
+/** Reverse lookup: which workspace each directory under ~/.core-ai/sessions belongs to, by its last known path. */
+export function workspacesBySessionsDir(home: string = os.homedir()): Map<string, string> {
+  const base = sessionsBaseDir(home);
+  const workspaces = new Map<string, string>();
+  for (const registry of [rebuildRegistry(base), readRegistry(base)]) {
+    for (const entry of Object.values(registry.workspaces ?? {})) {
+      const dir = text(entry?.dir);
+      const lastPath = text(entry?.lastPath);
+      if (dir && lastPath) workspaces.set(dir, lastPath);
+    }
+  }
+  return workspaces;
+}
+
 function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }

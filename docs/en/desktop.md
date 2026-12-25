@@ -92,6 +92,18 @@ Computer use lets the agent take screenshots, click and type, which helps with s
 
 Connect QQ, WeChat, Telegram, DingTalk or Discord in **Settings → Channels & Tasks**. This relies on the OCG service running on your machine. See [Skills](/en/skills) for how to install it.
 
+## Check your usage {#usage}
+
+Open **Library → Usage** to see the tokens, requests, success rate and estimated cost.
+
+- **This computer**: every session on this machine, including the ones you ran with the CLI. Split it by project. The latest requests show their status and duration; click one to open its session.
+  **Models by source** lists every model under the source that served it: each core-ai connection, plus Claude Code, Codex and Antigravity on this machine. Those three are read from their local session records, model names and token counts only.
+- **Cloud account**: the daily usage Server recorded for your account. Requires signing in.
+
+**Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool installed on this machine. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials, and its chats don't use these subscriptions.
+
+Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill.
+
 ## Add capabilities {#extend}
 
 | Where | What for |

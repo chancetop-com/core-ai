@@ -19,6 +19,7 @@ const shared = {
 
 const targets = [
   { entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
+  { entryPoints: ['src/main/toolUsage/worker.ts'], outfile: 'dist/toolUsageWorker.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
   { entryPoints: ['src/preload/pluginPagePreload.ts'], outfile: 'dist/pluginPagePreload.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
   { entryPoints: ['src/main/engine/RpcClient.ts'], outfile: 'dist/test/rpcClient.js', platform: 'node', target: 'node20', format: 'cjs' },
@@ -51,6 +52,15 @@ const targets = [
   { entryPoints: ['src/main/auth/AuthStore.ts'], outfile: 'dist/test/authStore.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/remote/RemoteConversationClient.ts'], outfile: 'dist/test/remoteConversation.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/home/HomeDataClient.ts'], outfile: 'dist/test/homeData.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/usage/UsageStore.ts'], outfile: 'dist/test/usageStore.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/usage/UsageTracker.ts'], outfile: 'dist/test/usageTracker.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/toolUsage/ToolUsageLedger.ts'], outfile: 'dist/test/toolUsageLedger.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/toolUsage/ToolUsageClient.ts'], outfile: 'dist/test/toolUsageClient.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/plans/planReaders.ts'], outfile: 'dist/test/planReaders.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/plans/PlanQuotaService.ts'], outfile: 'dist/test/planQuotaService.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/plans/cliSession.ts'], outfile: 'dist/test/cliSession.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/shared/planQuota.ts'], outfile: 'dist/test/planQuota.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/shared/usage.ts'], outfile: 'dist/test/usage.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/UpdateService.ts'], outfile: 'dist/test/updateService.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/MacAutoUpdate.ts'], outfile: 'dist/test/macAutoUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/CliUpdate.ts'], outfile: 'dist/test/cliUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },

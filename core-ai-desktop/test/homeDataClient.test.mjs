@@ -220,3 +220,28 @@ test('digest query is only sent for an ISO date', async () => {
     server.close();
   }
 });
+
+test('token usage asks for explicit UTC dates and keeps only the counts', async () => {
+  const { server, calls, base } = await withServer((call, response) => {
+    json(response, 200, {
+      total_tokens: 130,
+      daily: [
+        { date: '2026-12-24', input_tokens: 100, output_tokens: 30, cached_tokens: 80, cost_usd: 0.02, total_tokens: 130 },
+        { date: 'not-a-date', input_tokens: 9 },
+        { date: '2026-12-25' },
+      ],
+    });
+  });
+  try {
+    const days = await client(base).tokenUsage('2026-12-24', '2026-12-25');
+    assert.equal(calls[0].url, '/api/for-you/token-usage?from=2026-12-24&to=2026-12-25');
+    assert.equal(calls[0].headers.authorization, 'Bearer secret-key');
+    assert.deepEqual(days, [
+      { date: '2026-12-24', inputTokens: 100, outputTokens: 30, cachedTokens: 80, costUsd: 0.02 },
+      { date: '2026-12-25', inputTokens: 0, outputTokens: 0, cachedTokens: 0, costUsd: 0 },
+    ]);
+    await assert.rejects(() => client(base).tokenUsage('2026-12-24&x=1', '2026-12-25'), (error) => error.code === 'invalid_request');
+  } finally {
+    server.close();
+  }
+});

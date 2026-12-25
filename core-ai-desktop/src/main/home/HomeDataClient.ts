@@ -2,6 +2,7 @@
 // process, with the stored login. A plugin page never sees the API key or chooses the server URL.
 import * as http from 'node:http';
 import * as https from 'node:https';
+import type { CloudUsageDay } from '../../shared/usage';
 import { activeAuthEntry, loadAuthEntries, type AuthEntry } from '../auth/AuthStore';
 
 export class HomeDataError extends Error {
@@ -91,6 +92,7 @@ export interface HomeDataOptions {
 }
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const REPORT_DATA_RANGES = new Set(['TODAY', 'YESTERDAY', 'LAST_N_COMPLETE_DAYS', 'ROLLING_DAYS']);
 const MAX_LIST_LIMIT = 50;
 const MAX_TODO_TITLE = 200;
@@ -297,7 +299,7 @@ export class HomeDataClient {
   }
 
   async todoDigest(date?: string): Promise<HomeTodoDigest> {
-    const query = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? `?date=${date}` : '';
+    const query = date && DATE_PATTERN.test(date) ? `?date=${date}` : '';
     const body = await this.request('GET', `/api/for-you/todos/digest${query}`);
     return {
       date: String(body.date ?? date ?? ''),
@@ -312,6 +314,22 @@ export class HomeDataClient {
       startedAt: text(body.started_at),
       completedAt: text(body.completed_at),
     };
+  }
+
+  /** Daily token totals of the signed-in user, for an inclusive range of UTC dates (YYYY-MM-DD). */
+  async tokenUsage(from: string, to: string): Promise<CloudUsageDay[]> {
+    if (!DATE_PATTERN.test(from) || !DATE_PATTERN.test(to)) throw new HomeDataError('invalid_request', 'dates must be YYYY-MM-DD');
+    const body = await this.request('GET', `/api/for-you/token-usage?from=${from}&to=${to}`);
+    if (!Array.isArray(body.daily)) return [];
+    return (body.daily as Array<Record<string, unknown>>)
+      .filter((row) => typeof row?.date === 'string' && DATE_PATTERN.test(row.date))
+      .map((row) => ({
+        date: row.date as string,
+        inputTokens: numberOf(row.input_tokens) ?? 0,
+        outputTokens: numberOf(row.output_tokens) ?? 0,
+        cachedTokens: numberOf(row.cached_tokens) ?? 0,
+        costUsd: numberOf(row.cost_usd) ?? 0,
+      }));
   }
 
   private entry(): AuthEntry | null {

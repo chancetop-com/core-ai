@@ -117,6 +117,25 @@ contextBridge.exposeInMainWorld('coreai', {
       ipcRenderer.removeListener('notifications:delivery', listener);
     };
   },
+  usageReport: (query: Record<string, unknown>) => ipcRenderer.invoke('usage:report', query),
+  usageCloud: (range: string) => ipcRenderer.invoke('usage:cloud', range),
+  plansList: () => ipcRenderer.invoke('plans:list'),
+  plansRead: (id: string, force: boolean) => ipcRenderer.invoke('plans:read', id, force),
+  usageTools: (range: string) => ipcRenderer.invoke('usage:tools', range),
+  onUsageToolsUpdated: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('usage:tools-updated', listener);
+    return () => {
+      ipcRenderer.removeListener('usage:tools-updated', listener);
+    };
+  },
+  onUsageChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('usage:changed', listener);
+    return () => {
+      ipcRenderer.removeListener('usage:changed', listener);
+    };
+  },
   updateStatus: () => ipcRenderer.invoke('update:status'),
   updateCheck: () => ipcRenderer.invoke('update:check'),
   updateDownload: () => ipcRenderer.invoke('update:download'),

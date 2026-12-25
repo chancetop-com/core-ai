@@ -1,6 +1,6 @@
 // Electron main: window + IPC + engine supervision. Agent work (loops, file IO, compression)
 // stays in the engine child process; this process only routes.
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
 import QRCode from 'qrcode';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -43,17 +43,27 @@ import { SubscriptionError, SubscriptionService } from './observations/Subscript
 import { WatchStore } from './observations/WatchStore';
 import { CuaManager } from './computer/CuaManager';
 import { RemoteConversationClient, type RemoteAttachment } from './remote/RemoteConversationClient';
-import { HomeDataClient } from './home/HomeDataClient';
+import { HomeDataClient, HomeDataError } from './home/HomeDataClient';
+import { runCli } from './plans/cliSession';
+import { PLAN_READERS } from './plans/planReaders';
+import { PlanQuotaService } from './plans/PlanQuotaService';
+import { ToolUsageClient, type WorkerHandle } from './toolUsage/ToolUsageClient';
+import { UsageStore } from './usage/UsageStore';
+import { UsageTracker } from './usage/UsageTracker';
+import type { ToolUsageReport } from '../shared/toolUsage';
+import { cloudWindow, fillCloudDays, normalizeRange, rangeStart, type CloudUsageDay, type UsageEnvelope, type UsageQuery, type UsageReport } from '../shared/usage';
 import { CompletionNotifier, normalizeNotifySessions, normalizeNotifyTarget, notifyHandshakeText, notifySessionKey, type NotifyTarget } from './notifications/CompletionNotifier';
 import { probeModels } from './providers/ProviderProbe';
 import {
   blankStore,
   deleteProfile,
+  effectiveDefaultConnection,
   extractHost,
   fallbackConnection,
   loadProviderStore,
   providersFile,
   renameProfile,
+  resolveProfile,
   saveProviderStore,
   setDefaultConnection,
   storeView,
@@ -160,6 +170,9 @@ let channelBridge: ChannelBridge | null = null;
 let completionNotifier: CompletionNotifier | null = null;
 let originStore: OriginStore | null = null;
 let watchStore: WatchStore | null = null;
+let usageTracker: UsageTracker | null = null;
+const toolUsage = new ToolUsageClient(startToolUsageWorker, () => send('usage:tools-updated', {}));
+const planQuotas = new PlanQuotaService({ readers: PLAN_READERS, resolve: resolveExecutable, run: runCli });
 let subscriptionService: SubscriptionService | null = null;
 let remoteConversations: RemoteConversationClient | null = null;
 let homeData: HomeDataClient | null = null;
@@ -185,6 +198,8 @@ protocol.registerSchemesAsPrivileged(PRIVILEGED_SCHEMES);
 const WINDOW_DEFAULT = { width: 1280, height: 840 };
 const WINDOW_MIN = { width: 960, height: 600 };
 const UPDATE_CHECK_DELAY_MS = 3_000;
+/** The first scan reads every transcript on disk; let the window and engine have it to themselves first. */
+const USAGE_SCAN_DELAY_MS = 5_000;
 /** A tray-resident app can run for days; releases are picked up without a restart. */
 const UPDATE_RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const CLI_SYNC_DELAY_MS = 4_000;
@@ -936,6 +951,9 @@ async function prepareForUpdateQuit(): Promise<void> {
     channelBridge?.stop();
     subscriptionService?.stop();
     await supervisor?.shutdownAll();
+    toolUsage.close();
+    usageTracker?.close();
+    usageTracker = null;
     watchStore?.close();
     watchStore = null;
     subscriptionService = null;
@@ -1189,6 +1207,53 @@ function remoteConversationClient(): RemoteConversationClient {
 function homeDataClient(): HomeDataClient {
   if (!homeData) homeData = new HomeDataClient({ loadEntries: () => loadAuthEntries() });
   return homeData;
+}
+
+/** Workspaces the renderer may open sessions in, as the user opened them. */
+function openableWorkspaces(): string[] {
+  return [...new Set([...(settings.workspaces ?? []), defaultWorkspacePath()])].filter((workspace) => existsSync(workspace));
+}
+
+function createUsageTracker(): UsageTracker {
+  return new UsageTracker({
+    store: UsageStore.open(path.join(app.getPath('userData'), 'usage', 'usage.db')),
+    home: os.homedir(),
+    knownWorkspaces: openableWorkspaces,
+    sessionTitle: (workspace, sessionId) => readSessionTitle(workspace, sessionId),
+    isRunning: (workspace, sessionId) => providerRunningSessions.get(workspace)?.has(sessionId) === true,
+    defaultConnection: () => effectiveDefaultConnection(loadProviderStore().store, authStatus().loggedIn).connectionId,
+    // A signed-in server can offer any model, so nothing rules it out as the one that served it.
+    connectionsOffering: (model) => authStatus().loggedIn ? [] : loadProviderStore().store.profiles
+      .filter((profile) => profile.models.includes(model) || profile.defaultModel === model)
+      .map((profile) => profile.id),
+    connectionLabel: (connectionId) => connectionId === 'server'
+      ? 'core-ai server'
+      : resolveProfile(loadProviderStore().store, connectionId)?.label || null,
+    onChanged: () => send('usage:changed', {}),
+    log: (line) => console.log(`[usage] ${line}`),
+  });
+}
+
+function startToolUsageWorker(): WorkerHandle {
+  const child = utilityProcess.fork(
+    path.join(__dirname, 'toolUsageWorker.js'),
+    [path.join(app.getPath('userData'), 'usage', 'tools.db')],
+    { serviceName: 'core-ai usage reader' },
+  );
+  return {
+    postMessage: (message) => child.postMessage(message),
+    onMessage: (listener) => child.on('message', listener),
+    onExit: (listener) => child.on('exit', listener),
+    kill: () => child.kill(),
+  };
+}
+
+/** Turn boundaries are the only moments the ledger can change. */
+function trackUsage(method: string, params: Record<string, unknown>): void {
+  if (method !== 'session/event' && method !== 'status_change') return;
+  const event = params.event && typeof params.event === 'object' ? params.event as Record<string, unknown> : null;
+  const type = method === 'status_change' ? method : event?.type;
+  if (type === 'status_change' || type === 'turn_complete' || type === 'error') usageTracker?.schedule();
 }
 
 const REMOTE_ATTACHMENT_TYPES = new Set(['IMAGE', 'VIDEO', 'PDF', 'FILE']);
@@ -1905,11 +1970,43 @@ function registerIpc(): void {
     // method name would bypass their validation (MCP config, trust writes, intake quiescing).
     if (isInternalRpc(String(method ?? ''))) return { ok: false, error: { code: -32601, message: `method not available: ${method}` } };
     try {
+      // Deleting a session deletes its transcript; count what it used first.
+      if (method === 'session/delete') await usageTracker?.sync().catch(() => undefined);
       const result = await supervisor.call(workspace, method, params ?? {}, settings.approvalPolicy ?? 'ask');
       return { ok: true, result };
     } catch (error) {
       if (error instanceof RpcCallError) return { ok: false, error: { code: error.code, message: error.message, data: error.data } };
       return { ok: false, error: { code: 0, message: error instanceof Error ? error.message : String(error) } };
+    }
+  });
+  ipcMain.handle('usage:report', async (event, query: UsageQuery): Promise<UsageEnvelope<UsageReport>> => {
+    if (!isMainFrameSender(event)) return { ok: false, code: 'forbidden', message: 'usage is only available from the app window' };
+    if (!usageTracker) return { ok: false, code: 'unavailable', message: 'the usage database could not be opened' };
+    try {
+      return { ok: true, result: await usageTracker.report(query ?? { range: '7d' }) };
+    } catch (error) {
+      return { ok: false, code: 'failed', message: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle('plans:list', (event) => isMainFrameSender(event) ? planQuotas.installed() : []);
+  ipcMain.handle('plans:read', (event, id: unknown, force: unknown) =>
+    isMainFrameSender(event) ? planQuotas.read(id, force === true) : null);
+  ipcMain.handle('usage:tools', async (event, range: unknown): Promise<UsageEnvelope<ToolUsageReport>> => {
+    if (!isMainFrameSender(event)) return { ok: false, code: 'forbidden', message: 'usage is only available from the app window' };
+    try {
+      return { ok: true, result: await toolUsage.report(rangeStart(normalizeRange(range), Date.now())) };
+    } catch (error) {
+      return { ok: false, code: 'failed', message: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle('usage:cloud', async (event, range: unknown): Promise<UsageEnvelope<CloudUsageDay[]>> => {
+    if (!isMainFrameSender(event)) return { ok: false, code: 'forbidden', message: 'usage is only available from the app window' };
+    try {
+      const { from, to, dates } = cloudWindow(normalizeRange(range), Date.now());
+      return { ok: true, result: fillCloudDays(dates, await homeDataClient().tokenUsage(from, to)) };
+    } catch (error) {
+      const code = error instanceof HomeDataError ? error.code : 'failed';
+      return { ok: false, code, message: error instanceof Error ? error.message : String(error) };
     }
   });
   // Direct remote conversations: the main process holds the credential and the event stream; the
@@ -2356,6 +2453,7 @@ else {
       },
       onEvent: (workspace, method, params) => {
         trackProviderTurnStatus(workspace, method, params);
+        trackUsage(method, params);
         pluginPageHost?.onEngineEvent(workspace, method, params);
         channelBridge?.onEngineEvent(workspace, method, params);
         completionNotifier?.onEngineEvent(workspace, method, params);
@@ -2470,6 +2568,13 @@ else {
       watchStore = null;
       subscriptionService = null;
     }
+    try {
+      usageTracker = createUsageTracker();
+      usageTracker.schedule(USAGE_SCAN_DELAY_MS);
+    } catch (error) {
+      console.error(`[usage] ledger unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      usageTracker = null;
+    }
     completionNotifier = new CompletionNotifier({
       isEnabled: (workspace, sessionId) => settings.notifySessions?.[notifySessionKey(workspace, sessionId)] === true,
       target: () => settings.notifyTarget ?? null,
@@ -2544,11 +2649,16 @@ else {
     channelBridge?.stop();
     subscriptionService?.stop();
     const failsafe = setTimeout(() => {
+      toolUsage.close();
+      usageTracker?.close();
       watchStore?.close();
       app.exit(0);
     }, 8_000);
     void supervisor.shutdownAll().finally(() => {
       clearTimeout(failsafe);
+      toolUsage.close();
+      usageTracker?.close();
+      usageTracker = null;
       watchStore?.close();
       watchStore = null;
       subscriptionService = null;

@@ -30,6 +30,7 @@ import {
   type OcgTargetView,
 } from './notifications';
 import { createRichCard, parseRichCard } from './richCard';
+import { refreshToolUsage, refreshUsagePanel, renderUsagePanel, type UsageBridge, type UsageHost } from './usage/usageView';
 import { appendFollowing } from './scrollFollow';
 import { artifactRenderers, composerActions, dockTabs, isPluginDockKey, normalizePlugins, pluginCapabilityLabel, pluginNeedsConsent, pluginSummary, settingsSections, slotActions, type PluginSlotAction } from './pluginView';
 import { chatBackgroundImageValue, chatBackgroundUrl, DEFAULT_CHAT_BACKGROUND_OPACITY, DEFAULT_CHAT_MESSAGE_OPACITY, normalizeChatBackgroundOpacity, normalizeChatMessageOpacity } from '../shared/chatBackground';
@@ -708,6 +709,13 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   pluginPageSetBounds(token: string, bounds: { x: number; y: number; width: number; height: number }): Promise<boolean>;
   pluginPageClose(token: string): Promise<boolean>;
   onPluginsChanged(callback: () => void): () => void;
+  usageReport: UsageBridge['usageReport'];
+  usageCloud: UsageBridge['usageCloud'];
+  plansList: UsageBridge['plansList'];
+  plansRead: UsageBridge['plansRead'];
+  usageTools: UsageBridge['usageTools'];
+  onUsageToolsUpdated(callback: () => void): () => void;
+  onUsageChanged(callback: () => void): () => void;
   onBrowserState(callback: (status: BrowserStatus) => void): () => void;
   info(): Promise<any>;
   remoteServers(): Promise<Array<{ serverUrl: string; name: string | null; userId: string | null; active: boolean; insecure: boolean }>>;
@@ -745,7 +753,7 @@ declare global {
   }
 }
 
-type NavKey = 'sessions' | 'hub' | 'skills' | 'memory' | 'schedules' | 'plugins' | 'settings';
+type NavKey = 'sessions' | 'hub' | 'skills' | 'memory' | 'schedules' | 'plugins' | 'usage' | 'settings';
 
 interface SessionRow { sessionId: string; title?: string; updatedAt?: string; status?: string; state?: string; persistenceFailed?: boolean }
 interface UiTool {
@@ -784,15 +792,18 @@ type SessionsTab = 'local' | 'server';
 
 type SettingsTabKey = 'general' | 'appearance' | 'models' | 'tools' | 'channels' | 'about';
 
-const NAV: Array<{ key: NavKey; label: string; icon: keyof typeof ICONS }> = [
+const NAV: Array<{ key: NavKey; label: string; icon: keyof typeof ICONS; keywords?: string }> = [
   { key: 'sessions', label: 'Sessions', icon: 'sessions' },
   { key: 'skills', label: 'Skills', icon: 'skills' },
   { key: 'memory', label: 'Memory', icon: 'memory' },
   { key: 'schedules', label: 'Scheduled tasks', icon: 'schedules' },
   { key: 'hub', label: 'Hub', icon: 'hub' },
   { key: 'plugins', label: 'Plugins', icon: 'plugins' },
+  { key: 'usage', label: 'Usage', icon: 'usage', keywords: 'tokens cost requests statistics models quota' },
   { key: 'settings', label: 'Settings', icon: 'settings' },
 ];
+/** Pages behind the sidebar's Library button, in menu order. */
+const LIBRARY_KEYS: readonly NavKey[] = ['skills', 'memory', 'hub', 'plugins', 'schedules', 'usage'];
 
 const state: {
   info: any;
@@ -1498,6 +1509,7 @@ const ICONS = {
   artifacts: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
   skills: '<path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9-4.9-1.8 4.9-1.8L12 3z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/>',
   schedules: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>',
+  usage: '<line x1="5" y1="20" x2="5" y2="13"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="19" y1="20" x2="19" y2="9"/>',
   plugins: '<path d="M19.4 7.9a1.1 1.1 0 0 0 .3.9l1.5 1.5a2.4 2.4 0 0 1 0 3.4l-1.5 1.5a1 1 0 0 1-.9.3c-.5-.1-.8-.5-1-.9a2.4 2.4 0 1 0-3.2 3.2c.4.2.8.5.9 1a1 1 0 0 1-.3.9l-1.5 1.5a2.4 2.4 0 0 1-3.4 0l-1.5-1.5a1 1 0 0 0-.9-.3c-.5.1-.8.5-1 .9a2.4 2.4 0 1 1-3.2-3.2c.5-.2.9-.5 1-1a1 1 0 0 0-.3-.9L2.8 13.7a2.4 2.4 0 0 1 0-3.4l1.5-1.5a1 1 0 0 1 .9-.3c.5.1.8.5 1 1a2.4 2.4 0 1 0 3.2-3.2c-.5-.2-.9-.5-1-1a1 1 0 0 1 .3-.9L10.3 2.8a2.4 2.4 0 0 1 3.4 0l1.5 1.5a1 1 0 0 0 .9.3c.5-.1.8-.5 1-.9a2.4 2.4 0 1 1 3.2 3.2c-.5.2-.9.5-1 1z"/>',
   search: '<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/>',
   compose: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
@@ -1730,8 +1742,7 @@ function openLibraryMenu(anchor: HTMLElement): void {
   if (state.sessionsTab === 'server') {
     menu.append(el('div', 'library-menu-note', 'For Local chats on this computer. Cloud agents are configured on the server.'));
   }
-  const libraryKeys: NavKey[] = ['skills', 'memory', 'hub', 'plugins', 'schedules'];
-  for (const key of libraryKeys) {
+  for (const key of LIBRARY_KEYS) {
     const item = NAV.find((n) => n.key === key);
     if (!item) continue;
     const isActive = state.nav === item.key && !(item.key === 'plugins' && state.pluginPage);
@@ -2312,15 +2323,14 @@ function renderSidebarFooter(): void {
   }
 
   const inCloud = state.sessionsTab === 'server';
-  const libraryKeys: NavKey[] = ['skills', 'memory', 'hub', 'plugins', 'schedules'];
-  const inLibrary = libraryKeys.includes(state.nav) || Boolean(state.pluginPage);
+  const inLibrary = LIBRARY_KEYS.includes(state.nav) || Boolean(state.pluginPage);
   const activeLibLabel = state.pluginPage
     ? state.pluginPage.title
     : (inLibrary ? (NAV.find((n) => n.key === state.nav)?.label ?? 'Library') : null);
   const libRow = el('button', `nav-item library-trigger${inLibrary ? ' active' : ''}`) as HTMLButtonElement;
   libRow.type = 'button';
   libRow.dataset.role = 'library';
-  libRow.title = 'Skills, Memory, Hub, Plugins & Scheduled tasks (Local)';
+  libRow.title = 'Skills, Memory, Hub, Plugins, Scheduled tasks & Usage (Local)';
   libRow.append(
     icon('library'),
     el('span', 'nav-text', activeLibLabel ? `Library · ${activeLibLabel}` : 'Library'),
@@ -2640,6 +2650,15 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
   const moreThemes = el('button', 'profile-menu-item', 'Appearance & themes…');
   moreThemes.onclick = () => openSettingsView('appearance');
   menu.append(moreThemes);
+  const usage = el('button', 'profile-menu-item', 'Usage');
+  usage.onclick = () => {
+    closeProfileMenu();
+    dismissPluginPage();
+    state.nav = 'usage';
+    renderSidebar();
+    void renderContent();
+  };
+  menu.append(usage);
   menu.append(el('div', 'profile-menu-sep'));
 
   const relogin = el('button', 'profile-menu-item', '⇄ Sign in again');
@@ -7996,6 +8015,7 @@ const PANEL_TITLES: Record<string, string> = {
   skills: 'Skills',
   memory: 'Memory',
   plugins: 'Plugins',
+  usage: 'Usage',
   settings: 'Settings',
 };
 
@@ -12828,6 +12848,22 @@ async function mountPanelWhenReady(content: HTMLElement, token: number, title: s
   }
 }
 
+const usageHost: UsageHost = {
+  usageReport: (query) => window.coreai.usageReport(query),
+  usageCloud: (range) => window.coreai.usageCloud(range),
+  usageTools: (range) => window.coreai.usageTools(range),
+  plansList: () => window.coreai.plansList(),
+  plansRead: (id, force) => window.coreai.plansRead(id, force),
+  projectName: (workspace) => projectDisplayName(workspace),
+  openSession: (workspace, sessionId) => {
+    void (async () => {
+      if (workspace !== state.workspace) await connect(workspace);
+      await openSession(sessionId);
+    })();
+  },
+  signIn: (onSuccess) => openLoginDialog(onSuccess),
+};
+
 async function renderContent(): Promise<void> {
   const token = ++contentRenderToken;
   const content = document.getElementById('content') as HTMLElement;
@@ -12879,6 +12915,10 @@ async function renderContent(): Promise<void> {
       if (token === contentRenderToken) mountContent(content, panel);
       return;
     }
+    if (state.nav === 'usage') {
+      await mountPanelWhenReady(content, token, PANEL_TITLES.usage, renderUsagePanel(usageHost));
+      return;
+    }
     // The other panels are engine-backed but not about one specific workspace (hub, skills,
     // memory, scheduled tasks): stand up the default workspace on first use instead
     // of asking the user to pick a folder — connect() re-renders this same panel against it.
@@ -12917,6 +12957,8 @@ async function renderContent(): Promise<void> {
     pending = renderMemoryPanel();
   } else if (state.nav === 'plugins') {
     pending = renderPluginsPanel();
+  } else if (state.nav === 'usage') {
+    pending = renderUsagePanel(usageHost);
   } else {
     pending = renderSettingsPanel();
   }
@@ -13014,6 +13056,7 @@ function openAppCommandPalette(): void {
       id: `nav:${navItem.key}`,
       group: 'Library · Local',
       label: navItem.label,
+      keywords: navItem.keywords,
       action: () => {
         dismissPluginPage();
         state.nav = navItem.key;
@@ -13188,6 +13231,8 @@ async function bootstrap(): Promise<void> {
     },
   });
   window.coreai.onRemotePush(handleRemotePush);
+  window.coreai.onUsageChanged(refreshUsagePanel);
+  window.coreai.onUsageToolsUpdated(refreshToolUsage);
   // The startup update check can settle while this bootstrap is still loading panels: subscribe
   // first, then pull a snapshot (covers a check that finished before this window subscribed).
   window.coreai.onUpdateState((next: UpdateState) => {

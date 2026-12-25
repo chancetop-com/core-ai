@@ -92,6 +92,18 @@ Computer use 让 Agent 截图、点击和输入，适合没有命令行也没有
 
 在 **Settings → Channels & Tasks** 连接 QQ、微信、Telegram、钉钉或 Discord。连接依赖本机运行的 OCG 服务，安装方法见[技能页](/skills/)。
 
+## 查看用量 {#usage}
+
+打开 **Library → Usage**，查看用掉的 token、请求次数、成功率和估算费用。
+
+- **This computer**：本机所有会话，包括在终端里用 CLI 跑的。可以按项目拆分，最近的请求会列出状态和耗时，点一下就能打开对应会话。
+  其中 **Models by source** 列出每个来源用过的每个模型：core-ai 的各个连接，以及本机的 Claude Code、Codex 和 Antigravity。后三个读自它们保存在本机的会话记录，只取模型名和 token 数。
+- **Cloud account**：Server 为你的账号记录的每日用量，需要登录。
+
+页面顶部的 **Plans** 显示本机 Claude Code、Codex 和 Antigravity 订阅的剩余额度和重置时间，装了哪个就显示哪个。数据由这些工具自己的命令行提供，桌面端不读取它们的登录凭据，对话也不会占用这些订阅。
+
+用 Server 模型的本地会话在两边都会出现，不要把两个数相加。费用是按模型单价估算的，不是账单。
+
 ## 扩展能力 {#extend}
 
 | 入口 | 用途 |

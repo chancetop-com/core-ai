@@ -36,21 +36,26 @@ function quoteShellArg(value: string): string {
   return /[\s"]/u.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-function runCommand(file: string, args: string[], timeoutMs: number): Promise<CommandResult> {
+export function launchSpec(file: string, args: string[]): { command: string; args: string[]; verbatim: boolean } {
   // CreateProcess cannot launch .cmd/.bat shims directly; npm and many global CLIs are exactly that.
   // cmd /s /c strips the first and last quote, so the whole command line is wrapped once more.
-  const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file);
-  const command = useShell ? (process.env.ComSpec ?? 'cmd.exe') : file;
-  const commandArgs = useShell
-    ? ['/d', '/s', '/c', `""${file}" ${args.map(quoteShellArg).join(' ')}"`]
-    : args;
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { command: file, args, verbatim: false };
+  return {
+    command: process.env.ComSpec ?? 'cmd.exe',
+    args: ['/d', '/s', '/c', `""${file}" ${args.map(quoteShellArg).join(' ')}"`],
+    verbatim: true,
+  };
+}
+
+function runCommand(file: string, args: string[], timeoutMs: number): Promise<CommandResult> {
+  const spec = launchSpec(file, args);
   const extraDirs = path.isAbsolute(file) ? [path.dirname(file)] : [];
   return new Promise((resolve) => {
-    execFile(command, commandArgs, {
+    execFile(spec.command, spec.args, {
       env: augmentedProcessEnv(extraDirs),
       timeout: timeoutMs,
       windowsHide: true,
-      windowsVerbatimArguments: useShell,
+      windowsVerbatimArguments: spec.verbatim,
       maxBuffer: 8 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1;
