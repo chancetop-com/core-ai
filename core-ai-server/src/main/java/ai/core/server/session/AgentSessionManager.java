@@ -12,6 +12,7 @@ import ai.core.server.dataset.DatasetService;
 import ai.core.server.file.FileService;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
 import ai.core.server.agent.SubAgentAssembler;
+import ai.core.server.agent.AssistantBehaviorPrompt;
 import ai.core.server.agent.UserIdentityPrompt;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
@@ -244,6 +245,7 @@ public class AgentSessionManager {
         var caller = CallerContexts.attach(context, userStore, userId);
         if (sandbox2 != null) context.sandbox(sandbox2);
         UserIdentityPrompt.attach(context, definition, caller);
+        AssistantBehaviorPrompt.attach(context, definition);
         MemoryCapability.attach(toolRegistry, context, definition, agentMemoryService, sessionSearchService, sessionReadService);
 
         var memoryInject = memoryExperimentService.prepareAndRecord(definition.id, sessionId, "session:" + sessionId);

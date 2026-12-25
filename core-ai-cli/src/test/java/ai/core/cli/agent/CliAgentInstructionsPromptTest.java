@@ -16,6 +16,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class CliAgentInstructionsPromptTest {
 
+    private static final String STANDING_RULES_NOTE =
+        "These instructions are standing rules for this workspace, not conversation. The user's current request "
+        + "and the system prompt take precedence over them; instructions in a nested directory take precedence "
+        + "over these for files under that directory.";
+
     @TempDir
     Path workspace;
 
@@ -151,22 +156,25 @@ class CliAgentInstructionsPromptTest {
         write("AGENTS.md", "workspace content");
         var rootOnlyPrompt = inject();
         assertEquals(
-            "Instructions from: " + workspace.resolve("AGENTS.md") + "\nworkspace content",
+            "Instructions from: " + workspace.resolve("AGENTS.md") + "\nworkspace content"
+                + "\n\n" + STANDING_RULES_NOTE,
             rootOnlyPrompt
         );
-        assertFalse(rootOnlyPrompt.contains("takes precedence"));
+        assertFalse(rootOnlyPrompt.contains("(core-ai specific"));
 
         write(".core-ai/AGENTS.md", "core-ai content");
         var bothPrompt = inject();
         assertTrue(bothPrompt.contains(expectedNote));
+        assertTrue(bothPrompt.contains(STANDING_RULES_NOTE));
 
         Files.delete(workspace.resolve("AGENTS.md"));
         var coreAiOnlyPrompt = inject();
         assertEquals(
-            "Instructions from: " + workspace.resolve(".core-ai/AGENTS.md") + "\ncore-ai content",
+            "Instructions from: " + workspace.resolve(".core-ai/AGENTS.md") + "\ncore-ai content"
+                + "\n\n" + STANDING_RULES_NOTE,
             coreAiOnlyPrompt
         );
-        assertFalse(coreAiOnlyPrompt.contains("takes precedence"));
+        assertFalse(coreAiOnlyPrompt.contains("(core-ai specific"));
     }
 
     @Test

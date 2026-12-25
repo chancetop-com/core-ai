@@ -15,6 +15,10 @@ record CliAgentInstructionsPrompt(Path workspace) implements PromptInject {
     private static final String[] PROJECT_FILES = {"AGENTS.md", "instructions.md", "CLAUDE.md"};
     private static final String CORE_AI_PRECEDENCE_NOTE =
         " (core-ai specific; takes precedence over the workspace-root instructions above where the two conflict)";
+    private static final String STANDING_RULES_NOTE =
+        "These instructions are standing rules for this workspace, not conversation. The user's current request "
+        + "and the system prompt take precedence over them; instructions in a nested directory take precedence "
+        + "over these for files under that directory.";
 
     @Override
     public SectionType type() {
@@ -23,6 +27,11 @@ record CliAgentInstructionsPrompt(Path workspace) implements PromptInject {
 
     @Override
     public String inject() {
+        var body = instructionsBody();
+        return body.isEmpty() ? "" : body + "\n\n" + STANDING_RULES_NOTE;
+    }
+
+    private String instructionsBody() {
         var rootSection = loadSection(workspace);
         var coreAiSection = loadSection(workspace.resolve(".core-ai"));
         if (rootSection.isPresent() && coreAiSection.isPresent()) {

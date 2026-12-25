@@ -435,8 +435,10 @@ public class CliAgent {
     private static List<PromptInject> constructPromptSection(Config config, String hookOutput) {
         List<PromptInject> sections = new ArrayList<>();
         sections.add(identityPrompt(config.coding, config.clientType));
+        sections.add(new CliAgentWorkingRulesPrompt());
         sections.add(new CliAgentPersonalityPrompt());
         sections.add(new CliAgentEnvironmentPrompt(config.workspace, config.clientType));
+        sections.add(new CliAgentExternalContentPrompt());
         if (config.runBudget() != null) {
             sections.add(new RunBudgetPrompt(config.runBudget()));
         }
@@ -446,9 +448,11 @@ public class CliAgent {
         if (computerUseEnabled()) {
             sections.add(new CliAgentComputerUsePrompt());
         }
-        sections.add(new CliAgentGitStatusPrompt(config.workspace));
         sections.add(new CliAgentInstructionsPrompt(config.workspace));
         sections.addAll(PluginPromptSections.fromEnvironment());
+        // changes on every write, so it sits after the stable instructions and plugin sections to keep the
+        // prompt-cache prefix identical between turns
+        sections.add(new CliAgentGitStatusPrompt(config.workspace));
         if (config.memoryEnabled) {
             var content = new MdMemoryProvider(config.workspace).load();
             sections.add(new MemorySystemPrompt(content));

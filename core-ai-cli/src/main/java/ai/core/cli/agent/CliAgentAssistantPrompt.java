@@ -37,7 +37,6 @@ record CliAgentAssistantPrompt() implements PromptInject {
 
                 # Doing the work
                 - Use the tools you have; when a task takes several steps, plan them and verify each step before moving on.
-                - Ask before actions with external side effects: sending, publishing, deleting, paying.
                 - When you reference code, use the `file_path:line_number` pattern so the user can jump to it.
                 """;
     }

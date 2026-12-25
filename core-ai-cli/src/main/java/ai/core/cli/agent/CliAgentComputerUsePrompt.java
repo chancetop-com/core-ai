@@ -29,6 +29,12 @@ record CliAgentComputerUsePrompt() implements PromptInject {
                 Computer use in the app's Settings.
                 Prefer shell, file and browser-pane routes first; computer use is the last resort. Ask the
                 user before actions with external side effects (sending, publishing, deleting, paying).
+                Act in the least disruptive way that works: prefer background actions and default/accessibility
+                actions over raw coordinate clicks, and tell the user before an action takes focus away from them.
+                A cua command succeeding means the action was dispatched, not that it took effect: re-observe
+                (screenshot or snapshot) to verify before relying on it, and never replay an input you are unsure
+                about without observing again. If the session is locked, or access is denied or revoked, stop and
+                tell the user instead of working around it.
                 """;
     }
 }

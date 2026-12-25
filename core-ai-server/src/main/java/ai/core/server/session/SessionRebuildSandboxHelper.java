@@ -4,6 +4,7 @@ import ai.core.agent.ExecutionContext;
 import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxConfig;
 import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.agent.AssistantBehaviorPrompt;
 import ai.core.server.agent.UserIdentityPrompt;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.sandbox.SandboxService;
@@ -45,6 +46,7 @@ final class SessionRebuildSandboxHelper {
             var user = userStore.get(params.userId()).orElse(null);
             context.setCaller(CallerContexts.fromUser(user));
             if (!params.detachedNoTools()) UserIdentityPrompt.attach(context, agentId, agentDefinitionStore, user);
+            if (!params.detachedNoTools()) AssistantBehaviorPrompt.attach(context, agentId, agentDefinitionStore);
             if (params.state() != null && ChatSession.SCOPE_INTERNAL_DERIVED.equals(params.state().internalAccessScope)) {
                 context.getCustomVariables().put(ChatSession.CTX_INTERNAL_DERIVED, Boolean.TRUE);
             }
