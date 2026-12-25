@@ -31,7 +31,8 @@ public class AgentRunnerModule extends Module {
         bindServices();
         bindScheduledJobs();
         bindWebServices();
-        log().maskFields("input", "output", "idempotency_key", "runtime_variables", "attachments", "rubric", "run_nonce");
+        log().maskFields("input", "output", "idempotency_key", "runtime_variables", "attachments", "rubric", "run_nonce",
+                "token", "auth_url", "approval_token");
     }
 
     private void bindServices() {

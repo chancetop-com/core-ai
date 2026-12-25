@@ -5,11 +5,13 @@ import ai.core.api.server.async.AsyncNotificationStatus;
 import ai.core.api.server.async.AsyncNotifyMode;
 import ai.core.api.server.async.AsyncResultEventMessage;
 import ai.core.api.server.async.AsyncRunView;
+import ai.core.server.approval.ToolApprovalRecord;
 import ai.core.server.domain.AgentRunArtifact;
 import ai.core.utils.JsonUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 
 import java.time.ZonedDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -23,6 +25,7 @@ public final class AsyncViewMapper {
     public static final int SCHEMA_VERSION = 1;
     public static final String EVENT_RUN_TERMINAL = "RUN_TERMINAL";
     public static final String EVENT_REQUEST_REJECTED = "REQUEST_REJECTED";
+    public static final String EVENT_APPROVAL_REQUIRED = "APPROVAL_REQUIRED";
 
     private static final TypeReference<Map<String, String>> STRING_MAP_TYPE = new StringMapType();
     private static final TypeReference<List<AsyncRunView.AsyncArtifactRef>> ARTIFACT_LIST_TYPE = new ArtifactListType();
@@ -105,6 +108,26 @@ public final class AsyncViewMapper {
         outbox.attempts = 0;
         outbox.availableAt = message.occurredAt;
         outbox.createdAt = message.occurredAt;
+        return outbox;
+    }
+
+    public static AsyncOutboxEvent buildApprovalRequiredOutboxEvent(AsyncInvocation invocation, ToolApprovalRecord approval,
+                                                                    String approvalPageUrl, int stateVersion,
+                                                                    ZonedDateTime occurredAt) {
+        var outbox = buildOutboxEvent(invocation, EVENT_APPROVAL_REQUIRED, stateVersion, occurredAt);
+        var message = JsonUtil.fromJson(AsyncResultEventMessage.class, outbox.payloadJson);
+        var meta = new LinkedHashMap<String, String>();
+        if (message.metadata != null) meta.putAll(message.metadata);
+        meta.put("approvalId", approval.approvalId);
+        meta.put("hostType", approval.hostType.name());
+        meta.put("hostId", approval.hostId);
+        meta.put("toolName", approval.toolName);
+        meta.put("argsSha256", approval.argsSha256);
+        if (approvalPageUrl != null) meta.put("approvalPageUrl", approvalPageUrl);
+        if (approval.businessGuideUrl != null) meta.put("businessGuideUrl", approval.businessGuideUrl);
+        if (approval.waitExpiresAt != null) meta.put("waitExpiresAt", approval.waitExpiresAt.toInstant().toString());
+        message.metadata = meta;
+        outbox.payloadJson = JsonUtil.toJson(message);
         return outbox;
     }
 

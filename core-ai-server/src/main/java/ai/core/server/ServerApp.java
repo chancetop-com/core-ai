@@ -213,7 +213,7 @@ public class ServerApp extends App {
         loadNotificationModules();
         loadGatewayAlertModules();
         load(new ForYouModule());
-        load(new AgentRunnerModule());
+        loadAgentRunnerModules();
         loadEvaluationAndGovernance();
         // Agent Hub needs ServerA2AService (A2AModule) and AgentRunService (AgentRunnerModule): core-ng
         // resolves @Inject while binding, so it must load after both.
@@ -231,6 +231,11 @@ public class ServerApp extends App {
         load(new ProjectModule());
     }
 
+    private void loadAgentRunnerModules() {
+        load(new ToolApprovalModule());
+        load(new AgentRunnerModule());
+    }
+
     private void loadNotificationModules() {
         load(new NotificationModule());
         load(new ai.core.server.agenthealth.AgentHealthModule());
@@ -240,12 +245,14 @@ public class ServerApp extends App {
         load(new AgentRunStoreModule());
         load(new EventStoreModule());
         load(new AsyncInvocationStoreModule());
+        load(new ToolApprovalStoreModule());
     }
 
     private void loadMessagingAndAsyncModules() {
         load(new MessagingRuntimeModule());
         load(new AsyncInvocationModule());
         load(new EventRuntimeModule());
+        load(new ToolApprovalRuntimeModule());
     }
 
     /** gateway overflow guardrails and alerts need the trace store, the user store and the notification pipeline */

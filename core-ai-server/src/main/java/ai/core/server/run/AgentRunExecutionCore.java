@@ -3,8 +3,12 @@ package ai.core.server.run;
 import ai.core.agent.Agent;
 import ai.core.agent.CancelReason;
 import ai.core.agent.MaxTurnsExceededException;
+import ai.core.agent.NodeStatus;
 import ai.core.api.server.run.LLMCallRequest;
 import ai.core.sandbox.Sandbox;
+import ai.core.server.approval.ToolApprovalCheckpointRecord;
+import ai.core.server.approval.ToolApprovalRecord;
+import ai.core.server.approval.ToolApprovalStore;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.DefinitionType;
@@ -14,6 +18,7 @@ import ai.core.server.domain.TriggerType;
 import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandboxhub.RunAgentRegistry;
+import ai.core.tool.approval.AgentPauseState;
 import core.framework.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -202,10 +207,75 @@ public class AgentRunExecutionCore {
         }
     }
 
+    public ExecutionOutcome resume(ResumeRequest request) {
+        var runEntity = request.runEntity();
+        var definition = request.definition();
+        var cp = request.checkpoint();
+        var cancelCheck = request.cancelCheck();
+        int configured = request.timeoutSeconds() != null && request.timeoutSeconds() > 0
+                ? request.timeoutSeconds() : RunTimeouts.seconds(definition);
+        long elapsedSec = cp.activeElapsedMs != null ? Math.max(0L, cp.activeElapsedMs / 1000L) : 0L;
+        int timeoutSeconds = (int) Math.max(30L, configured - elapsedSec);
+        Sandbox sandbox = null;
+        Agent agent = null;
+        ScheduledFuture<?> ownershipLease = null;
+        ScheduledFuture<?> timeoutFuture = null;
+        var timedOut = new AtomicBoolean(false);
+        try {
+            var sandboxConfig = sandboxService.getEffectiveConfig(definition);
+            sandbox = sandboxService.createSandbox(sandboxConfig, runEntity.id, definition.userId);
+            var snapshot = AgentRunApprovalCheckpointCodec.decodeHarness(cp);
+            var variables = AgentRunApprovalCheckpointCodec.decodeVariables(cp);
+            agent = AgentRunResumeBuilder.buildForResume(builder, new AgentRunResumeBuilder.ResumeBuildParams(
+                    runEntity, definition, sandbox, variables, request.attachments(), cp, snapshot));
+            activeAgents.put(runEntity.id, agent);
+            if (cancelCheck.getAsBoolean()) {
+                return ExecutionOutcome.cancelled(null, null, runEntity.traceId);
+            }
+            ownershipLease = publishRunAgent(runEntity.id, agent, sandbox);
+            var targetAgent = agent;
+            timeoutFuture = scheduler.schedule(() -> {
+                timedOut.set(true);
+                targetAgent.cancel(CancelReason.TIMEOUT);
+            }, timeoutSeconds, TimeUnit.SECONDS);
+            var resumeInput = AgentRunApprovalCheckpointCodec.buildResumeInput(cp, request.approval(), agent, request.approvalStore());
+            var output = tracer.resumeAgentWithTrace(runEntity, definition, agent, resumeInput, cp.parentTraceId, cp.parentSpanId);
+            var execReq = new ExecutionRequest(runEntity, definition, request.attachments(), timeoutSeconds, cancelCheck);
+            return completedAgentOutcome(execReq, agent, output, timeoutSeconds, timedOut.get());
+        } catch (Exception e) {
+            var execReq = new ExecutionRequest(runEntity, definition, request.attachments(), timeoutSeconds, cancelCheck);
+            return failedAgentOutcome(execReq, agent, e, timeoutSeconds, timedOut.get());
+        } finally {
+            cleanupAgentExecution(runEntity, agent, sandbox, timeoutFuture, ownershipLease);
+        }
+    }
+
+    private void cleanupAgentExecution(AgentRun runEntity, Agent agent, Sandbox sandbox,
+                                       ScheduledFuture<?> timeoutFuture, ScheduledFuture<?> ownershipLease) {
+        activeAgents.remove(runEntity.id);
+        if (timeoutFuture != null) timeoutFuture.cancel(false);
+        if (ownershipLease != null) ownershipLease.cancel(false);
+        if (agent != null) {
+            if (runAgents != null) runAgents.unregister(runEntity.id);
+            if (ownershipRegistry != null) ownershipRegistry.release(runEntity.id);
+        }
+        if (sandbox != null) {
+            var trigger = runEntity.triggeredBy != null ? runEntity.triggeredBy : TriggerType.API;
+            sandboxReleases().schedule(runEntity.id, trigger);
+        }
+    }
+
     private ExecutionOutcome completedAgentOutcome(ExecutionRequest request, Agent agent, String output,
                                                    int timeoutSeconds, boolean timedOut) {
         var runEntity = request.runEntity();
         var usage = tokenUsage(agent);
+        if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            var pauseState = agent.getExecutionContext() != null ? agent.getExecutionContext().getPauseState() : null;
+            var spanIds = AgentRunTracer.currentSpanIds();
+            var capture = new PauseCapture(pauseState, AgentRunApprovalCheckpointCodec.serializeAgent(agent),
+                    spanIds[0], spanIds[1], agent.getCurrentCostUsd(), agent);
+            return ExecutionOutcome.waitingApproval(usage, builder.buildTranscript(agent), runEntity.traceId, capture);
+        }
         var transcript = builder.buildTranscript(agent);
         if (timedOut || isTimedOutCancellation(agent)) {
             return ExecutionOutcome.timedOut("execution timed out after " + timeoutSeconds + "s", usage, transcript, runEntity.traceId);
@@ -267,6 +337,7 @@ public class AgentRunExecutionCore {
 
     public enum Status {
         SUCCEEDED,
+        WAITING_APPROVAL,
         FAILED,
         TIMED_OUT,
         CANCELLED
@@ -277,26 +348,41 @@ public class AgentRunExecutionCore {
                                    BooleanSupplier cancelCheck) {
     }
 
+    public record ResumeRequest(AgentRun runEntity, AgentDefinition definition,
+                                List<LLMCallRequest.Attachment> attachments, Integer timeoutSeconds,
+                                ToolApprovalCheckpointRecord checkpoint, ToolApprovalRecord approval,
+                                ToolApprovalStore approvalStore, BooleanSupplier cancelCheck) {
+    }
+
+    public record PauseCapture(AgentPauseState pauseState, String agentPersistenceJson,
+                               String parentTraceId, String parentSpanId, double costUsd, Agent agent) {
+    }
+
     public record ExecutionOutcome(Status status, String output, String errorCode, String errorMessage,
                                    boolean retryable, String errorStack, TokenUsage tokenUsage,
-                                   List<TranscriptEntry> transcript, String traceId) {
+                                   List<TranscriptEntry> transcript, String traceId, PauseCapture pauseCapture) {
         public static ExecutionOutcome succeeded(String output, TokenUsage tokenUsage,
                                                  List<TranscriptEntry> transcript, String traceId) {
-            return new ExecutionOutcome(Status.SUCCEEDED, output, null, null, false, null, tokenUsage, transcript, traceId);
+            return new ExecutionOutcome(Status.SUCCEEDED, output, null, null, false, null, tokenUsage, transcript, traceId, null);
+        }
+
+        public static ExecutionOutcome waitingApproval(TokenUsage tokenUsage, List<TranscriptEntry> transcript,
+                                                       String traceId, PauseCapture pauseCapture) {
+            return new ExecutionOutcome(Status.WAITING_APPROVAL, null, null, null, false, null, tokenUsage, transcript, traceId, pauseCapture);
         }
 
         public static ExecutionOutcome failed(String errorCode, String errorMessage, String errorStack,
                                               TokenUsage tokenUsage, List<TranscriptEntry> transcript, String traceId) {
-            return new ExecutionOutcome(Status.FAILED, null, errorCode, errorMessage, false, errorStack, tokenUsage, transcript, traceId);
+            return new ExecutionOutcome(Status.FAILED, null, errorCode, errorMessage, false, errorStack, tokenUsage, transcript, traceId, null);
         }
 
         public static ExecutionOutcome timedOut(String message, TokenUsage tokenUsage,
                                                 List<TranscriptEntry> transcript, String traceId) {
-            return new ExecutionOutcome(Status.TIMED_OUT, null, CODE_TIMED_OUT, message, true, null, tokenUsage, transcript, traceId);
+            return new ExecutionOutcome(Status.TIMED_OUT, null, CODE_TIMED_OUT, message, true, null, tokenUsage, transcript, traceId, null);
         }
 
         public static ExecutionOutcome cancelled(TokenUsage tokenUsage, List<TranscriptEntry> transcript, String traceId) {
-            return new ExecutionOutcome(Status.CANCELLED, null, CODE_CANCELLED, "execution cancelled", false, null, tokenUsage, transcript, traceId);
+            return new ExecutionOutcome(Status.CANCELLED, null, CODE_CANCELLED, "execution cancelled", false, null, tokenUsage, transcript, traceId, null);
         }
     }
 }

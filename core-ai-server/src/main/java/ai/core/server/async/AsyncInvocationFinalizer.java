@@ -2,6 +2,10 @@ package ai.core.server.async;
 
 import ai.core.api.server.async.AsyncInvocationStatus;
 import ai.core.api.server.async.AsyncNotifyMode;
+import ai.core.server.approval.ApprovalHostType;
+import ai.core.server.approval.ToolApprovalCheckpointRecord;
+import ai.core.server.approval.ToolApprovalRecord;
+import ai.core.server.approval.ToolApprovalService;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TokenUsage;
@@ -46,6 +50,7 @@ public class AsyncInvocationFinalizer {
     private static RunStatus toRunStatus(AsyncInvocationStatus status) {
         return switch (status) {
             case SUCCEEDED -> RunStatus.COMPLETED;
+            case WAITING_APPROVAL -> RunStatus.WAITING_APPROVAL;
             case TIMED_OUT -> RunStatus.TIMEOUT;
             case CANCELLED -> RunStatus.CANCELLED;
             case FAILED, UNKNOWN, REJECTED -> RunStatus.FAILED;
@@ -133,6 +138,77 @@ public class AsyncInvocationFinalizer {
         return finalized.get();
     }
 
+    public boolean parkForApprovalWithEpoch(AsyncInvocation invocation, ToolApprovalRecord approval,
+                                            ToolApprovalCheckpointRecord checkpoint, AgentRun runEntity,
+                                            String approvalPageUrl, ToolApprovalService approvalService) {
+        var now = approval.createdAt != null ? approval.createdAt : ZonedDateTime.now();
+        int nextStateVersion = (invocation.stateVersion != null ? invocation.stateVersion : 1) + 1;
+        var parked = new AtomicBoolean(false);
+        transactionRunner.runInTransaction(() -> {
+            if (!invocationStore.parkForApprovalWithEpoch(invocation.id, invocation.epoch, invocation.traceId, now)) return;
+            invocation.state = AsyncInvocationStatus.WAITING_APPROVAL;
+            invocation.stateVersion = nextStateVersion;
+            invocation.ownerInstance = null;
+            invocation.leaseUntil = null;
+            if (runEntity != null) {
+                transitions().parkForApproval(runEntity, approval, checkpoint, approvalPageUrl, approvalService);
+            } else if (approvalService != null) {
+                approvalService.parkInCurrentTransaction(approval, checkpoint);
+            }
+            enqueueApprovalOutboxIfRequested(invocation, approval, approvalPageUrl, nextStateVersion, now);
+            parked.set(true);
+        });
+        return parked.get();
+    }
+
+    public boolean finalizeWaitingApprovalCancel(AsyncInvocation invocation, ZonedDateTime finishedAt,
+                                                 ToolApprovalService approvalService) {
+        var finalized = new AtomicBoolean(false);
+        int nextStateVersion = (invocation.stateVersion != null ? invocation.stateVersion : 1) + 1;
+        transactionRunner.runInTransaction(() -> {
+            if (!invocationStore.cancelWaitingApproval(invocation.id, finishedAt)) return;
+            invocation.state = AsyncInvocationStatus.CANCELLED;
+            invocation.stateVersion = nextStateVersion;
+            invocation.cancelRequestedAt = finishedAt;
+            invocation.finishedAt = finishedAt;
+            invocation.errorCode = AsyncErrorCodes.CANCELLED;
+            invocation.errorMessage = "cancelled while waiting for tool approval";
+            invocation.retryable = Boolean.FALSE;
+            invocation.dispatchPayload = null;
+            if (invocation.runId != null) {
+                transitions().cancel(invocation.runId, finishedAt);
+                if (approvalService != null) {
+                    approvalService.cancelPendingInCurrentTransaction(ApprovalHostType.AGENT_RUN, invocation.runId,
+                            "async invocation cancelled", finishedAt);
+                }
+            }
+            enqueueOutboxIfRequested(invocation, nextStateVersion, finishedAt);
+            finalized.set(true);
+        });
+        return finalized.get();
+    }
+
+    public boolean finalizeWaitingApprovalExpired(AsyncInvocation invocation, String errorMessage, ZonedDateTime finishedAt) {
+        var finalized = new AtomicBoolean(false);
+        int nextStateVersion = (invocation.stateVersion != null ? invocation.stateVersion : 1) + 1;
+        transactionRunner.runInTransaction(() -> {
+            if (!invocationStore.expireWaitingApproval(invocation.id, errorMessage, finishedAt)) return;
+            invocation.state = AsyncInvocationStatus.TIMED_OUT;
+            invocation.stateVersion = nextStateVersion;
+            invocation.finishedAt = finishedAt;
+            invocation.errorCode = AsyncErrorCodes.DEADLINE_EXCEEDED;
+            invocation.errorMessage = errorMessage;
+            invocation.retryable = Boolean.FALSE;
+            invocation.dispatchPayload = null;
+            if (invocation.runId != null) {
+                transitions().expireWaitingApproval(invocation.runId, errorMessage, finishedAt);
+            }
+            enqueueOutboxIfRequested(invocation, nextStateVersion, finishedAt);
+            finalized.set(true);
+        });
+        return finalized.get();
+    }
+
     public boolean finalizeQueuedDeadlineExpired(AsyncInvocation invocation, ZonedDateTime finishedAt) {
         var finalized = new AtomicBoolean(false);
         int nextStateVersion = (invocation.stateVersion != null ? invocation.stateVersion : 1) + 1;
@@ -211,6 +287,16 @@ public class AsyncInvocationFinalizer {
 
     private AgentRunLifecycleTransitions transitions() {
         return lifecycleTransitions != null ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
+    }
+
+    private void enqueueApprovalOutboxIfRequested(AsyncInvocation invocation, ToolApprovalRecord approval,
+                                                  String approvalPageUrl, int stateVersion, ZonedDateTime occurredAt) {
+        if (invocation.notifyMode != AsyncNotifyMode.KAFKA) return;
+        if (invocation.resultTopic == null || invocation.resultTopic.isBlank()) return;
+        var outbox = AsyncViewMapper.buildApprovalRequiredOutboxEvent(invocation, approval, approvalPageUrl, stateVersion, occurredAt);
+        outboxStore.insertIfAbsent(outbox);
+        var wake = outboxWakeCallback;
+        if (wake != null) wake.run();
     }
 
     private void enqueueOutboxIfRequested(AsyncInvocation invocation, int stateVersion, ZonedDateTime occurredAt) {

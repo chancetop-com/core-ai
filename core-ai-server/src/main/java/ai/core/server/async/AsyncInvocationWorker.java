@@ -4,6 +4,8 @@ import ai.core.agent.CancelReason;
 import ai.core.api.server.async.AsyncAttachmentRef;
 import ai.core.api.server.async.AsyncInvocationStatus;
 import ai.core.api.server.run.LLMCallRequest;
+import ai.core.server.approval.ToolApprovalService;
+import ai.core.server.approval.ToolApprovalStore;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
@@ -67,6 +69,7 @@ public class AsyncInvocationWorker {
     private static AsyncInvocationFinalizer.FinalizationData toFinalizationData(AgentRunExecutionCore.ExecutionOutcome outcome) {
         var status = switch (outcome.status()) {
             case SUCCEEDED -> AsyncInvocationStatus.SUCCEEDED;
+            case WAITING_APPROVAL -> AsyncInvocationStatus.WAITING_APPROVAL;
             case TIMED_OUT -> AsyncInvocationStatus.TIMED_OUT;
             case CANCELLED -> AsyncInvocationStatus.CANCELLED;
             case FAILED -> AsyncInvocationStatus.FAILED;
@@ -104,6 +107,9 @@ public class AsyncInvocationWorker {
     FileService fileService;
     @Inject
     PodRegistry podRegistry;
+
+    private volatile ToolApprovalService toolApprovalService;
+    private volatile ToolApprovalStore toolApprovalStore;
 
     public AsyncInvocationWorker() {
         this.maxConcurrency = DEFAULT_CONCURRENCY;
@@ -167,6 +173,11 @@ public class AsyncInvocationWorker {
         return activeInvocations.size();
     }
 
+    public void setToolApproval(ToolApprovalService approvalService, ToolApprovalStore approvalStore) {
+        this.toolApprovalService = approvalService;
+        this.toolApprovalStore = approvalStore;
+    }
+
     boolean pollOnce() {
         if (!slots.tryAcquire()) return false;
         var claimed = claimFairly();
@@ -202,14 +213,20 @@ public class AsyncInvocationWorker {
             renewFuture = startLeaseRenewal(invocation, leaseLost);
             var attachments = resolveAttachments(payload.attachments, invocation);
             var runEntity = loadOrCreateRunEntity(invocation, payload, startedAt);
-            var request = new AgentRunExecutionCore.ExecutionRequest(
-                    runEntity, payload.definition, attachments, payload.timeoutSeconds,
-                    () -> cancelledIds.contains(invocation.id) || leaseLost.get());
-            var outcome = executionCore.execute(request);
+            var resumeCtx = AsyncWorkerApprovalHelper.findResumable(invocation.runId, toolApprovalStore);
+            var outcome = AsyncWorkerApprovalHelper.executeOrResume(new AsyncWorkerApprovalHelper.ExecuteParams(
+                    executionCore, runEntity, payload, attachments, resumeCtx, toolApprovalStore,
+                    () -> cancelledIds.contains(invocation.id) || leaseLost.get()));
             if (leaseLost.get()) {
                 LOGGER.warn("dropping outcome after lease lost, invocationId={}, epoch={}", invocation.id, invocation.epoch);
                 return;
             }
+            if (outcome.status() == AgentRunExecutionCore.Status.WAITING_APPROVAL) {
+                AsyncWorkerApprovalHelper.parkInvocation(new AsyncWorkerApprovalHelper.ParkParams(
+                        invocation, runEntity, payload, attachments, outcome, resumeCtx, finalizer, toolApprovalService));
+                return;
+            }
+            AsyncWorkerApprovalHelper.markResumedCheckpointTerminal(resumeCtx, outcome, toolApprovalStore);
             finalizer.finalizeWithEpoch(invocation, toFinalizationData(outcome));
         } catch (Exception e) {
             LOGGER.error("unexpected error executing async invocation, invocationId={}", invocation.id, e);
@@ -292,9 +309,7 @@ public class AsyncInvocationWorker {
             invocation.stateVersion = (invocation.stateVersion != null ? invocation.stateVersion : 1) + 1;
             invocation.executionStartedAt = startedAt;
             if (invocation.runId != null) {
-                var transitions = lifecycleTransitions != null
-                        ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
-                transitions.markRunningInTransaction(invocation.runId, startedAt);
+                transitionRunToRunning(invocation.runId, startedAt);
             }
             return true;
         }
@@ -304,6 +319,14 @@ public class AsyncInvocationWorker {
             finalizeCancelled(latest);
         }
         return false;
+    }
+
+    private void transitionRunToRunning(String runId, ZonedDateTime startedAt) {
+        var transitions = lifecycleTransitions != null
+                ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
+        if (!transitions.markRunningInTransaction(runId, startedAt)) {
+            agentRunStore.claimRunningFromWaiting(runId);
+        }
     }
 
     private ScheduledFuture<?> startLeaseRenewal(AsyncInvocation invocation, AtomicBoolean leaseLost) {

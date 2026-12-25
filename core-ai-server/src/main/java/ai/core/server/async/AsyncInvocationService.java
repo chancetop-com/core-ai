@@ -8,6 +8,10 @@ import ai.core.api.server.async.ListAsyncRunsRequest;
 import ai.core.api.server.async.ListAsyncRunsResponse;
 import ai.core.server.apiuser.ApiUserService;
 import ai.core.server.apiuser.PermissionService;
+import ai.core.server.approval.ApprovalHostType;
+import ai.core.server.approval.ToolApprovalService;
+import ai.core.server.approval.ToolApprovalViewMapper;
+import ai.core.server.artifact.PublicUrlConfiguration;
 import ai.core.server.messaging.PodRegistry;
 import ai.core.server.messaging.RpcClient;
 import ai.core.server.messaging.SessionCommand;
@@ -61,6 +65,14 @@ public class AsyncInvocationService {
     PodRegistry podRegistry;
     @Inject
     RpcClient rpcClient;
+
+    private volatile ToolApprovalService toolApprovalService;
+    private volatile PublicUrlConfiguration publicUrlConfiguration;
+
+    public void setToolApproval(ToolApprovalService toolApprovalService, PublicUrlConfiguration publicUrlConfiguration) {
+        this.toolApprovalService = toolApprovalService;
+        this.publicUrlConfiguration = publicUrlConfiguration;
+    }
 
     public AsyncInvocationAcceptedResponse submit(AsyncInvocationRequest request, String idempotencyHeader,
                                                   String callerUserId, String delegatorUserId) {
@@ -150,6 +162,13 @@ public class AsyncInvocationService {
             current = invocationStore.findById(current.id).orElse(current);
             if (current.isTerminal()) return current;
         }
+        if (current.state == AsyncInvocationStatus.WAITING_APPROVAL) {
+            if (finalizer.finalizeWaitingApprovalCancel(current, now, toolApprovalService)) {
+                return current;
+            }
+            current = invocationStore.findById(current.id).orElse(current);
+            if (current.isTerminal()) return current;
+        }
         if (current.state == AsyncInvocationStatus.LEASED || current.state == AsyncInvocationStatus.RUNNING) {
             invocationStore.requestCancelActive(current.id, now);
             current = invocationStore.findById(current.id).orElse(current);
@@ -219,7 +238,12 @@ public class AsyncInvocationService {
     private AsyncRunView toView(AsyncInvocation invocation) {
         var latestOutboxState = outboxStore.findLatestStateByInvocationId(invocation.id).orElse(null);
         var notificationStatus = AsyncViewMapper.resolveNotificationStatus(invocation, latestOutboxState);
-        return AsyncViewMapper.toRunView(invocation, notificationStatus);
+        var view = AsyncViewMapper.toRunView(invocation, notificationStatus);
+        if (invocation.state == AsyncInvocationStatus.WAITING_APPROVAL && invocation.runId != null && toolApprovalService != null) {
+            toolApprovalService.findPendingByHost(ApprovalHostType.AGENT_RUN, invocation.runId).ifPresent(pending ->
+                    view.pendingApproval = ToolApprovalViewMapper.toPendingView(pending, publicUrlConfiguration, null));
+        }
+        return view;
     }
 
     private NotFoundException notFound(String id) {
