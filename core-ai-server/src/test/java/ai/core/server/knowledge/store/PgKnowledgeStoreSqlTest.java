@@ -144,6 +144,9 @@ class PgKnowledgeStoreSqlTest {
         verify(db, atLeastOnce()).execute(sql.capture(), any(Object[].class));
         verify(db, atLeastOnce()).select(sql.capture(), any(), any(Object[].class));
         assertSafe(sql.getAllValues());
+        assertTrue(sql.getAllValues().stream().anyMatch(statement -> statement.startsWith("SELECT set_config(")),
+                "the search timeout must be set through an explain-safe SELECT, not SET LOCAL");
+        assertFalse(sql.getAllValues().stream().anyMatch(statement -> statement.startsWith("SET ")));
     }
 
     private void assertSafe(List<String> statements) {

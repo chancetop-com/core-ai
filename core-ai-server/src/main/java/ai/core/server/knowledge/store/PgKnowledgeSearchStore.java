@@ -16,7 +16,12 @@ import java.util.List;
  * @author xander
  */
 public class PgKnowledgeSearchStore {
-    private static final String SEARCH_TIMEOUT = "SET LOCAL statement_timeout = 3000";
+    /**
+     * core-ng runs EXPLAIN on every statement it executes, and PostgreSQL rejects {@code EXPLAIN SET LOCAL};
+     * {@code set_config(..., true)} is a plain SELECT that sets the same transaction-local statement timeout.
+     */
+    private static final String SEARCH_TIMEOUT = "SELECT set_config(?, ?, true) AS value";
+    private static final String STATEMENT_TIMEOUT_MILLIS = "3000";
     private static final int MAX_PINNED = 50;
 
     static String escapeLike(String term) {
@@ -82,7 +87,7 @@ public class PgKnowledgeSearchStore {
         params.add(query.limit());
         var sql = candidateSql(query.terms(), query.requireAll(), query.prefix() != null, query.excludeDocId() != null);
         try (var transaction = database.beginTransaction()) {
-            database.execute(SEARCH_TIMEOUT);
+            database.select(SEARCH_TIMEOUT, PgKnowledgeTextRow.class, "statement_timeout", STATEMENT_TIMEOUT_MILLIS);
             var rows = database.select(sql, PgKnowledgeSectionHitRow.class, params.toArray());
             transaction.commit();
             return rows;

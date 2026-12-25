@@ -21,6 +21,7 @@ import ai.core.server.knowledge.store.PgKnowledgeProposalStore;
 import ai.core.server.knowledge.store.PgKnowledgeRevisionRow;
 import ai.core.server.knowledge.store.PgKnowledgeSearchStore;
 import ai.core.server.knowledge.store.PgKnowledgeSectionHitRow;
+import ai.core.server.knowledge.store.PgKnowledgeTextRow;
 import ai.core.server.session.SessionKnowledgeHelper;
 import core.framework.module.Module;
 
@@ -39,6 +40,7 @@ public class KnowledgeModule extends Module {
         db().view(PgKnowledgeRevisionRow.class);
         db().view(PgKnowledgeCountRow.class);
         db().view(PgKnowledgeSectionHitRow.class);
+        db().view(PgKnowledgeTextRow.class);
         db().view(PgKnowledgePinnedRow.class);
         db().view(PgKnowledgeLinkedDocRow.class);
         db().view(PgKnowledgeProposalRow.class);
