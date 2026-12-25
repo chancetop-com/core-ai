@@ -71,6 +71,8 @@ const Channels = lazy(() => import('./pages/channels/Channels'));
 const CostAlerts = lazy(() => import('./pages/cost-alerts/CostAlerts'));
 const OpenClaw = lazy(() => import('./pages/openclaw/OpenClaw'));
 const ForYou = lazy(() => import('./pages/for-you/ForYou'));
+const PendingApprovalsPage = lazy(() => import('./pages/approvals/PendingApprovalsPage'));
+const ApprovalPage = lazy(() => import('./pages/approvals/ApprovalPage'));
 const ArtifactList = lazy(() => import('./pages/artifacts/ArtifactList'));
 const SharedArtifact = lazy(() => import('./pages/shared/SharedArtifact'));
 const SharedSession = lazy(() => import('./pages/shared/SharedSession'));
@@ -118,8 +120,8 @@ function LegacyQualityRedirect() {
 
 /** Unauthenticated deep links land on login and come back to the exact page they asked for. */
 function RedirectToLogin() {
-  const { pathname, search } = useLocation();
-  const returnTo = sanitizeReturnTo(`${pathname}${search}`);
+  const { pathname, search, hash } = useLocation();
+  const returnTo = sanitizeReturnTo(`${pathname}${search}${hash}`);
   return <Navigate to={returnTo ? `/login?returnTo=${encodeURIComponent(returnTo)}` : '/login'} replace />;
 }
 
@@ -235,6 +237,8 @@ function AuthenticatedApp() {
                   <Route element={<Layout />}>
                     <Route path="/for-you" element={<RequirePermission permission="dashboard.view"><ForYou /></RequirePermission>} />
                     <Route path="/for-you/artifacts" element={<RequirePermission permission="dashboard.view"><ArtifactList /></RequirePermission>} />
+                    <Route path="/approvals" element={<PendingApprovalsPage />} />
+                    <Route path="/approvals/:approvalId" element={<ApprovalPage />} />
                     {caps.chat && <Route path="/chat" element={<RequirePermission permission="chat.use"><Chat /></RequirePermission>} />}
                     <Route path="/projects" element={<RequirePermission permission="project.view"><ProjectList /></RequirePermission>} />
                     <Route path="/projects/:id/subjects/:subjectId" element={<RequirePermission permission="project.view"><SubjectDetail /></RequirePermission>} />

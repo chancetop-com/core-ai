@@ -1,6 +1,6 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
-import { Activity, Brain, ChevronRight, ClipboardCheck, Cpu, Files, FlaskConical, FolderKanban, Gauge, GitCompare, Library, MessageCircle, PanelLeft, Play, PlugZap, RotateCcw, Star, Terminal } from 'lucide-react';
+import { Activity, Brain, ChevronRight, ClipboardCheck, Cpu, Files, FlaskConical, FolderKanban, Gauge, GitCompare, Library, MessageCircle, PanelLeft, Play, PlugZap, RotateCcw, ShieldCheck, Star, Terminal } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 import { useChristmasTheme } from '../hooks/useChristmasTheme';
 import { useCapabilities } from '../api/capabilities';
@@ -56,6 +56,7 @@ export default function Layout() {
     const titles: Record<string, string> = {
       '/chat': 'Chat',
       '/for-you': 'For You',
+      '/approvals': 'Tool Approvals',
       '/projects': 'Projects',
       '/observability': 'Observation',
       '/traces': 'Traces',
@@ -96,6 +97,7 @@ export default function Layout() {
     const path = location.pathname;
     const title = titles[path]
       || (path.startsWith('/experiments/evaluations/') ? 'Evaluation' : null)
+      || (path.startsWith('/approvals/') ? 'Approval Detail' : null)
       || (path.startsWith('/agents/') ? 'Agent Detail' : null)
       || (path.startsWith('/skills/marketplace/') ? 'Marketplace Repo' : null)
       || (path.startsWith('/skills/') ? 'Skill Detail' : null)
@@ -125,6 +127,7 @@ export default function Layout() {
     if (to === '/tasks') return pathname === '/admin/tasks' || pathname.startsWith('/runs/');
     if (to === '/projects') return pathname === '/projects' || pathname.startsWith('/projects/');
     if (to === '/for-you') return pathname === '/for-you' || pathname.startsWith('/for-you/');
+    if (to === '/approvals') return pathname === '/approvals' || pathname.startsWith('/approvals/');
     if (to === '/experiments') return pathname === '/experiments' || pathname.startsWith('/experiments/');
     return pathname === to;
   };
@@ -138,6 +141,7 @@ export default function Layout() {
   const navItems: NavItem[] = [
     { to: '/for-you', icon: Star, label: 'For You', show: true, permission: 'dashboard.view', children: [
       { to: '/for-you/artifacts', icon: Files, label: 'Artifacts', show: true, permission: 'dashboard.view' },
+      { to: '/approvals', icon: ShieldCheck, label: 'Approvals', show: true, permission: 'dashboard.view' },
     ]},
     { to: '/chat', icon: MessageCircle, label: 'Chat', show: caps.chat, permission: 'chat.use' },
     { to: '/projects', icon: FolderKanban, label: 'Projects', show: true, permission: 'project.view' },
