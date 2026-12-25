@@ -1,57 +1,95 @@
-package ai.core.server.web;
+package ai.core.api;
 
 import ai.core.api.server.ToolApprovalWebService;
 import core.framework.api.web.service.Path;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URISyntaxException;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeSet;
+import java.util.jar.JarFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * core-ng rejects two dynamic path segments that share a position under the same static prefix but use
- * different variable names ("found conflict dynamic pattern"), and the app then refuses to boot. No unit
- * test of a single web service can see the other service's pattern, so the conflict only surfaces as a
- * crash-looping pod (e.g. {@code /api/runs/:id} next to {@code /api/runs/:runId/approvals}). This scans
- * every web service interface in {@code ai.core.api.server} and requires dynamic variable names to be
- * consistent per path position.
+ * core-ng keeps one node per dynamic path position and rejects two paths passing through it with
+ * different variable names ("found conflict dynamic pattern"), so the server refuses to boot. The
+ * clash only exists across web services, e.g. {@code /api/runs/:id} next to
+ * {@code /api/runs/:runId/approvals}, which is why no single service test caught it. This scans
+ * every web service interface in {@code ai.core.api.server} and requires the variable names to
+ * agree per path position.
  *
  * @author core-ai-cli
  */
-class RoutePathVariableConflictTest {
-    private static final String API_PACKAGE = "ai/core/api/server";
+class ApiRoutePathVariableConflictTest {
+    private static final String API_PACKAGE = "ai.core.api.server";
+    private static final String API_PACKAGE_PATH = API_PACKAGE.replace('.', '/');
 
-    private static java.nio.file.Path classesRoot() {
+    private static File codeSource() {
         try {
-            var location = java.nio.file.Path.of(ToolApprovalWebService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            // the api module reaches the server test runtime either as a classes directory or as a jar
-            return Files.isDirectory(location) ? location : FileSystems.newFileSystem(location, Map.of()).getPath("/");
-        } catch (URISyntaxException | IOException e) {
+            return new File(ToolApprovalWebService.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (URISyntaxException e) {
             throw new IllegalStateException(e);
         }
     }
 
+    // the api module reaches this test runtime either as a classes directory or as a jar
     private static List<String> classNames() {
-        var root = classesRoot();
-        try (var files = Files.walk(root.resolve(API_PACKAGE))) {
-            return files.filter(file -> file.toString().endsWith(".class"))
-                        .map(file -> root.relativize(file).toString())
-                        .filter(name -> !name.contains("$"))
-                        .map(name -> name.substring(0, name.length() - ".class".length()).replace('\\', '.').replace('/', '.'))
-                        .toList();
+        var location = codeSource();
+        return location.isDirectory() ? classNamesInDirectory(new File(location, API_PACKAGE_PATH), API_PACKAGE) : classNamesInJar(location);
+    }
+
+    private static List<String> classNamesInDirectory(File directory, String packageName) {
+        var names = new ArrayList<String>();
+        var files = directory.listFiles();
+        if (files == null) {
+            return names;
+        }
+        for (var file : files) {
+            if (file.isDirectory()) {
+                names.addAll(classNamesInDirectory(file, packageName + "." + file.getName()));
+                continue;
+            }
+            if (isApiClassFile(file.getName())) {
+                names.add(packageName + "." + simpleClassName(file.getName()));
+            }
+        }
+        return names;
+    }
+
+    private static List<String> classNamesInJar(File jar) {
+        try (var jarFile = new JarFile(jar)) {
+            return jarFile.stream()
+                          .map(entry -> entry.getName())
+                          .map(ApiRoutePathVariableConflictTest::apiClassNameInJar)
+                          .filter(Objects::nonNull)
+                          .toList();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    private static boolean isApiClassFile(String fileName) {
+        return fileName.endsWith(".class") && !fileName.contains("$");
+    }
+
+    private static String simpleClassName(String fileName) {
+        return fileName.substring(0, fileName.length() - ".class".length());
+    }
+
+    private static String apiClassNameInJar(String entryName) {
+        if (entryName.startsWith(API_PACKAGE_PATH + "/") && isApiClassFile(entryName)) {
+            return simpleClassName(entryName).replace('/', '.');
+        }
+        return null;
     }
 
     private static List<String> declaredPaths() {
@@ -79,8 +117,8 @@ class RoutePathVariableConflictTest {
     }
 
     /**
-     * Mirrors the core-ng path trie: one dynamic node owns every path passing through it, so all of them
-     * must agree on the variable name whatever follows the segment.
+     * Mirrors the core-ng path trie: one dynamic node owns every path passing through it, so all of
+     * them have to agree on the variable name whatever follows the segment.
      */
     private static Map<String, TreeSet<String>> dynamicNamesByPrefix(List<String> paths) {
         var names = new LinkedHashMap<String, TreeSet<String>>();
