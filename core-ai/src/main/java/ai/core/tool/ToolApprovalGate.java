@@ -24,7 +24,8 @@ final class ToolApprovalGate {
         if (policy == null || policy.isEmpty()) return null;
         var matched = policy.match(tool, functionCall, tool.getNamespace());
         if (matched.isEmpty()) return null;
-        if (Boolean.TRUE.equals(context.getCustomVariable("__eval_mode", Boolean.class))) {
+        var evalMode = context.getCustomVariable("__eval_mode");
+        if (Boolean.TRUE.equals(evalMode) || evalMode instanceof String s && "true".equalsIgnoreCase(s)) {
             return ToolCallResult.failed("[EVAL_MODE_APPROVAL_BLOCKED] Tool '" + tool.getName()
                     + "' requires user approval and is blocked in evaluation mode.")
                     .withToolName(tool.getName());
