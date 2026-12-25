@@ -14,7 +14,7 @@ public class HubCatalogWebServiceImpl implements HubCatalogWebService {
     HubCatalogService hubCatalogService;
 
     @Override
-    @PermissionsRequired({PermissionCodes.MCP_CALL, PermissionCodes.APITOOL_CALL, PermissionCodes.CHAT_USE})
+    @PermissionsRequired({PermissionCodes.MCP_CALL, PermissionCodes.APITOOL_CALL, PermissionCodes.CHAT_USE, PermissionCodes.KNOWLEDGE_VIEW})
     public HubCatalogResponse catalog() {
         return hubCatalogService.catalog();
     }

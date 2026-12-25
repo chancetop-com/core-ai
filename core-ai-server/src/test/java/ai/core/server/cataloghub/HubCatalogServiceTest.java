@@ -6,15 +6,21 @@ import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRegistryEntry;
+import ai.core.server.knowledge.KnowledgeBaseService;
+import ai.core.server.knowledge.KnowledgeChannel;
+import ai.core.server.knowledge.KnowledgeRole;
+import ai.core.server.knowledge.store.PgKnowledgeBaseRow;
 import ai.core.server.mcphub.McpToolCatalogService;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.web.session.SessionIdentity;
+import core.framework.web.Request;
 import core.framework.web.WebContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,8 +36,10 @@ class HubCatalogServiceTest {
     private McpToolCatalogService mcpCatalog;
     private ApiToolCatalogService apiCatalog;
     private AgentCatalogService agentCatalog;
+    private KnowledgeBaseService knowledgeBaseService;
     private SessionIdentity sessionIdentity;
     private PermissionService permissionService;
+    private WebContext webContext;
     private HubCatalogService service;
 
     @BeforeEach
@@ -39,15 +47,17 @@ class HubCatalogServiceTest {
         mcpCatalog = mock(McpToolCatalogService.class);
         apiCatalog = mock(ApiToolCatalogService.class);
         agentCatalog = mock(AgentCatalogService.class);
+        knowledgeBaseService = mock(KnowledgeBaseService.class);
         sessionIdentity = mock(SessionIdentity.class);
         permissionService = mock(PermissionService.class);
-        var webContext = mock(WebContext.class);
+        webContext = mock(WebContext.class);
         when(webContext.get(AuthContext.USER_ID_KEY)).thenReturn("caller-1");
 
         service = new HubCatalogService();
         service.mcpCatalog = mcpCatalog;
         service.apiCatalog = apiCatalog;
         service.agentCatalog = agentCatalog;
+        service.knowledgeBaseService = knowledgeBaseService;
         service.sessionIdentity = sessionIdentity;
         service.permissionService = permissionService;
         service.webContext = webContext;
@@ -58,6 +68,9 @@ class HubCatalogServiceTest {
         when(permissionService.has("caller-1", PermissionCodes.MCP_CALL)).thenReturn(granted.contains(PermissionCodes.MCP_CALL));
         when(permissionService.has("caller-1", PermissionCodes.APITOOL_CALL)).thenReturn(granted.contains(PermissionCodes.APITOOL_CALL));
         when(permissionService.has("caller-1", PermissionCodes.CHAT_USE)).thenReturn(granted.contains(PermissionCodes.CHAT_USE));
+        when(permissionService.has("caller-1", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(granted.contains(PermissionCodes.KNOWLEDGE_VIEW));
+        when(permissionService.hasInternalPermission("caller-1", PermissionCodes.KNOWLEDGE_VIEW))
+                .thenReturn(granted.contains(PermissionCodes.KNOWLEDGE_VIEW));
     }
 
     @Test
@@ -159,6 +172,71 @@ class HubCatalogServiceTest {
         assertTrue(response.tools.isEmpty());
         verify(mcpCatalog).allTools();
         verify(apiCatalog, never()).allOperations();
+    }
+
+    @Test
+    void catalogListsKnowledgeSpacesThroughTheCallersChannel() {
+        granted(PermissionCodes.KNOWLEDGE_VIEW);
+        requestChannel("Bearer cli-key");
+        when(knowledgeBaseService.list("caller-1", KnowledgeChannel.CLI)).thenReturn(List.of(
+                new KnowledgeBaseService.Access(knowledgeBase("kb-1", "Engineering Handbook", "Runbooks and processes", "PUBLIC"),
+                        KnowledgeRole.EDITOR)));
+
+        var response = service.catalog();
+
+        assertEquals(List.of("knowledge"), response.sections);
+        assertTrue(response.sources.isEmpty());
+        var tool = response.tools.getFirst();
+        assertEquals("knowledge", tool.kind);
+        assertEquals("Engineering Handbook", tool.name);
+        assertEquals("Engineering Handbook", tool.path);
+        assertEquals("PUBLIC", tool.group);
+        assertEquals("kb-1", tool.refId);
+        assertEquals("Runbooks and processes", tool.description);
+        assertNull(tool.stale);
+    }
+
+    @Test
+    void webSessionCatalogListsKnowledgeSpacesWithoutTheCliFilter() {
+        when(sessionIdentity.hasAny(PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(Boolean.TRUE);
+        when(permissionService.hasInternalPermission("caller-1", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(Boolean.TRUE);
+        requestChannel(null);
+        when(knowledgeBaseService.list("caller-1", KnowledgeChannel.WEB)).thenReturn(List.of(
+                new KnowledgeBaseService.Access(knowledgeBase("kb-2", "Private Playbook", null, "PRIVATE"), KnowledgeRole.VIEWER)));
+
+        var response = service.catalog();
+
+        assertEquals(List.of("knowledge"), response.sections);
+        assertEquals("Private Playbook", response.tools.getFirst().path);
+    }
+
+    @Test
+    void externalApiUsersNeverSeeKnowledgeSpaces() {
+        when(permissionService.has("caller-1", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(Boolean.TRUE);
+        when(permissionService.hasInternalPermission("caller-1", PermissionCodes.KNOWLEDGE_VIEW)).thenReturn(Boolean.FALSE);
+
+        var response = service.catalog();
+
+        assertTrue(response.sections.isEmpty());
+        assertTrue(response.tools.isEmpty());
+        verify(knowledgeBaseService, never()).list("caller-1", KnowledgeChannel.CLI);
+        verify(knowledgeBaseService, never()).list("caller-1", KnowledgeChannel.WEB);
+    }
+
+    private void requestChannel(String authorization) {
+        var request = mock(Request.class);
+        when(request.header("Authorization")).thenReturn(Optional.ofNullable(authorization));
+        when(webContext.request()).thenReturn(request);
+    }
+
+    private PgKnowledgeBaseRow knowledgeBase(String id, String name, String description, String visibility) {
+        var row = new PgKnowledgeBaseRow();
+        row.id = id;
+        row.name = name;
+        row.description = description;
+        row.visibility = visibility;
+        row.status = "ACTIVE";
+        return row;
     }
 
     private AgentCatalogService.CatalogAgent catalogAgent(String id, String name, DefinitionType type) {

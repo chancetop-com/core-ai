@@ -7427,7 +7427,7 @@ async function openScheduleDetail(task: ScheduledTaskView): Promise<void> {
 // the one-shot hub catalog, skills from the skill hub (pull installs the same managed copy as
 // `core-ai-cli skill pull`). Discovery is read-only; management stays in the web console.
 
-type HubKind = 'mcp' | 'api' | 'agent' | 'llm_call' | 'skill' | 'plugin';
+type HubKind = 'mcp' | 'api' | 'agent' | 'llm_call' | 'knowledge' | 'skill' | 'plugin';
 type HubFilter = 'all' | HubKind;
 
 interface HubRow {
@@ -7448,6 +7448,7 @@ const HUB_KIND_LABELS: Record<HubKind, string> = {
   api: 'API tool',
   agent: 'Agent',
   llm_call: 'LLM call',
+  knowledge: 'Knowledge',
   skill: 'Skill',
   plugin: 'Plugin',
 };
@@ -7458,6 +7459,7 @@ const HUB_FILTERS: Array<[HubFilter, string]> = [
   ['api', 'API tools'],
   ['agent', 'Agents'],
   ['llm_call', 'LLM calls'],
+  ['knowledge', 'Knowledge'],
   ['skill', 'Skills'],
   ['plugin', 'Plugins'],
 ];
@@ -7467,7 +7469,7 @@ const HUB_SECTION_CAP = 50;
 function hubSignInState(retry?: () => void): HTMLElement {
   const empty = el('div', 'empty-state');
   empty.append(el('div', 'big', 'Not connected'));
-  empty.append(el('div', 'notice', 'Sign in to browse server capabilities — MCP tools, API tools, agents, skills and desktop plugins your account can use. Local sessions work without it.'));
+  empty.append(el('div', 'notice', 'Sign in to browse server capabilities — MCP tools, API tools, agents, knowledge spaces, skills and desktop plugins your account can use. Local sessions work without it.'));
   const button = el('button', 'btn primary', 'Sign in');
   button.style.marginTop = '10px';
   button.onclick = () => openLoginDialog(retry);
@@ -7632,6 +7634,13 @@ function buildHubRow(row: HubRow, installed: HubInstalled, onPulled: (row: HubRo
     load.disabled = !mount.connected;
     load.onclick = () => void loadHelper(row, load, mount);
     actions.append(load);
+  }
+  if (row.kind === 'knowledge' && row.refId && state.auth?.serverUrl) {
+    const open = el('button', 'btn small', 'Open ↗');
+    open.title = 'Open this knowledge space in the web console';
+    open.onclick = () => void window.coreai.openExternal(
+      `${String(state.auth?.serverUrl).replace(/\/+$/, '')}/knowledge/${encodeURIComponent(row.refId ?? '')}`);
+    actions.append(open);
   }
   if (actions.childElementCount) head.append(actions);
   item.append(head);
@@ -7842,7 +7851,7 @@ function buildHelperRow(helper: HubHelper, onChanged: () => void): HTMLElement {
 
 function renderHubFooter(footer: HTMLElement, counts: Record<HubKind, number>, sections: string[] | null, generatedAt: string | null): void {
   footer.replaceChildren();
-  const totals = `${counts.mcp} MCP tools · ${counts.api} API operations · ${counts.agent} agents · ${counts.llm_call} LLM calls · ${counts.skill} skills · ${counts.plugin} plugins`;
+  const totals = `${counts.mcp} MCP tools · ${counts.api} API operations · ${counts.agent} agents · ${counts.llm_call} LLM calls · ${counts.knowledge} knowledge spaces · ${counts.skill} skills · ${counts.plugin} plugins`;
   footer.append(el('div', 'hint', generatedAt ? `${totals} · catalog generated ${fmtTime(generatedAt)}` : totals));
   const missing = sections == null ? [] : HUB_FILTERS
     .filter(([key]) => key !== 'all' && key !== 'skill' && key !== 'plugin' && !sections.includes(key))
@@ -7926,8 +7935,8 @@ async function fetchHubPanelData(force: boolean): Promise<{
 async function renderHubPanel(): Promise<HTMLElement> {
   const host = hostOf(state.auth?.serverUrl);
   const { root, body } = panel('Hub', host
-    ? `Server capabilities via the hub — signed in to ${host}. Load agents as helpers, pull skills and install desktop plugins; management stays in the web console.`
-    : 'Server capabilities via the hub — MCP tools, API tools, agents, skills and desktop plugins.');
+    ? `Server capabilities via the hub — signed in to ${host}. Load agents as helpers, pull skills, install desktop plugins and open knowledge spaces; management stays in the web console.`
+    : 'Server capabilities via the hub — MCP tools, API tools, agents, knowledge spaces, skills and desktop plugins.');
 
   const view: { filter: HubFilter; query: string } = { filter: 'all', query: '' };
   const cached = hubSnapshot && hubSnapshot.key === hubSnapshotKey()
@@ -7977,7 +7986,7 @@ async function renderHubPanel(): Promise<HTMLElement> {
 
     const rows = hubRows(catalogData, skillsData, pluginsData);
     const installed = hubInstalledSet(local);
-    const counts: Record<HubKind, number> = { mcp: 0, api: 0, agent: 0, llm_call: 0, skill: 0, plugin: 0 };
+    const counts: Record<HubKind, number> = { mcp: 0, api: 0, agent: 0, llm_call: 0, knowledge: 0, skill: 0, plugin: 0 };
     for (const row of rows) counts[row.kind] += 1;
 
     const loadedIds = new Set(helpersData.helpers.map((helper) => helper.agentId));
@@ -8010,7 +8019,7 @@ async function renderHubPanel(): Promise<HTMLElement> {
     const toolbar = el('div', 'hub-toolbar');
     const search = el('input', 'hub-search') as HTMLInputElement;
     search.type = 'search';
-    search.placeholder = 'Search tools, agents, skills, plugins…';
+    search.placeholder = 'Search tools, agents, knowledge spaces, skills, plugins…';
     search.value = view.query;
     toolbar.append(search);
     const chips = el('div', 'hub-chips');

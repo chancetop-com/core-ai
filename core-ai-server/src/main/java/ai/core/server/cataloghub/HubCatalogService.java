@@ -7,6 +7,8 @@ import ai.core.server.agenthub.AgentCatalogService;
 import ai.core.server.apitoolhub.ApiToolCatalogService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.DefinitionType;
+import ai.core.server.knowledge.KnowledgeBaseService;
+import ai.core.server.knowledge.KnowledgeChannel;
 import ai.core.server.mcphub.McpToolCatalogService;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.web.auth.AuthContext;
@@ -20,14 +22,17 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Composes the three hub catalogs into one response: every MCP tool, every Service API operation and
- * the visible agent / LLM_CALL definitions. A local client builds its whole catalog from this single
- * call, instead of one listing per MCP server and per API app.
+ * Composes the hub catalogs into one response: every MCP tool, every Service API operation, the
+ * visible agent / LLM_CALL definitions and the visible knowledge spaces. A local client builds its
+ * whole catalog from this single call, instead of one listing per MCP server and per API app.
  * <p>
  * A section is included only when the caller holds the permission its own read surface requires
- * ({@code mcp.call}, {@code apitool.call}, {@code chat.use}). The check mirrors
- * {@code PermissionInterceptor}: a session identity's permissions first, then {@link PermissionService}
- * for API keys. The endpoint therefore never widens what the individual hub endpoints allow.
+ * ({@code mcp.call}, {@code apitool.call}, {@code chat.use}, {@code knowledge.view}). The check
+ * mirrors {@code PermissionInterceptor}: a session identity's permissions first, then
+ * {@link PermissionService} for API keys. The endpoint therefore never widens what the individual
+ * hub endpoints allow. Knowledge spaces additionally follow their read surface: only internal
+ * users see them, and the caller's channel decides whether {@code allow_cli_access} spaces only
+ * are listed.
  *
  * @author stephen
  */
@@ -38,6 +43,8 @@ public class HubCatalogService {
     ApiToolCatalogService apiCatalog;
     @Inject
     AgentCatalogService agentCatalog;
+    @Inject
+    KnowledgeBaseService knowledgeBaseService;
     @Inject
     SessionIdentity sessionIdentity;
     @Inject
@@ -62,6 +69,10 @@ public class HubCatalogService {
             sections.add("agent");
             sections.add("llm_call");
             collectAgents(userId, tools);
+        }
+        if (mayReadKnowledge(userId)) {
+            sections.add("knowledge");
+            collectKnowledge(userId, tools);
         }
 
         var response = new HubCatalogResponse();
@@ -127,6 +138,30 @@ public class HubCatalogService {
             view.description = agent.description();
             tools.add(view);
         }
+    }
+
+    private void collectKnowledge(String userId, List<HubCatalogTool> tools) {
+        var channel = KnowledgeChannel.of(webContext.request());
+        for (var access : knowledgeBaseService.list(userId, channel)) {
+            var base = access.base();
+            var view = new HubCatalogTool();
+            view.kind = "knowledge";
+            view.name = base.name;
+            view.path = base.name;
+            view.group = base.visibility;
+            view.refId = base.id;
+            view.description = base.description;
+            tools.add(view);
+        }
+    }
+
+    /**
+     * Knowledge spaces fail closed for external API users (their permission check always passes),
+     * so this asks the same internal-user rule the knowledge read surface enforces.
+     */
+    private boolean mayReadKnowledge(String userId) {
+        return permissionService.hasInternalPermission(userId, PermissionCodes.KNOWLEDGE_VIEW)
+                && may(userId, PermissionCodes.KNOWLEDGE_VIEW);
     }
 
     /** The interceptor's resolution order, so a per-section check answers what the route check would. */

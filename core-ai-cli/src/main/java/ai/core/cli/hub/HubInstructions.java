@@ -33,6 +33,12 @@ public final class HubInstructions {
                  exit 6 = still running: core-ai-cli agent status <task_id>
               3. Continue the same conversation with --context-id <context_id>.
               Never send local files wholesale; send the excerpt the agent needs.
+            Knowledge: check the company knowledge spaces before answering from memory or guessing:
+              1. List:   core-ai-cli knowledge spaces --json            # spaces you can reach from this CLI
+              2. Index:  core-ai-cli knowledge ls <space> --json        # path + title + summary of every document
+              3. Search: core-ai-cli knowledge grep <space> "<keywords>" --json   # hits with snippets and citations
+              4. Read:   core-ai-cli knowledge read <space> <docId|path> --json   # exact lines; follow "links"
+              Propose edits to a NATIVE document with core-ai-cli knowledge propose <space> ... (an editor approves).
             Models: for a one-shot LLM call where you write the prompt yourself (no agent needed):
               core-ai-cli model list --json
               core-ai-cli model call -m <model> --system "..." --user "..." [--attach-file img.png] [--response-schema schema.json] --json

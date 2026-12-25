@@ -23,7 +23,8 @@ Prerequisites: the `core-ai-cli` binary on PATH (see "Installing core-ai-cli" in
 | API tools | `core-ai-cli api-tool …` | **Available** (CLI ≥ 2.0.8) | API-Tool Hub |
 | Agents | `core-ai-cli agent …` | **Available** (CLI ≥ 2.0.10) | Agent Hub |
 | Desktop plugins | `core-ai-cli plugin …` | **Available** (CLI ≥ 2.0.82) | Plugin Hub |
-| Everything at once | `core-ai-cli catalog …` | **Available** (CLI ≥ 2.0.19) | Tools and agents only |
+| Knowledge spaces | `core-ai-cli knowledge …` | **Available** (`spaces`/`ls`/`grep`/`read`/`propose` CLI ≥ 2.0.105; `sync` CLI ≥ 2.0.104) | Knowledge Hub |
+| Everything at once | `core-ai-cli catalog …` | **Available** (CLI ≥ 2.0.19) | Tools, agents, knowledge spaces |
 
 If your installed CLI reports an unknown subcommand (exit code 2), it predates that hub — upgrade with `core-ai-cli upgrade`, or fall back to the Web UI.
 
@@ -246,29 +247,62 @@ cat history.json | core-ai-cli model call -m gpt-4.1 --messages-file - --user "a
 
 ## Catalog (`core-ai-cli catalog`)
 
-The whole catalog in **one request**: every MCP tool, Service API operation and agent / LLM_CALL
-definition the account can call, from `GET /api/hub/catalog`. It exists because enumerating a large
-account through the per-kind commands costs one listing per MCP server and per API app — dozens of
-requests and, locally, a process start each. The `core_ai_session` SDK's local transport builds its
-catalog from this command.
+The whole catalog in **one request**: every MCP tool, Service API operation, agent / LLM_CALL
+definition and knowledge space the account can call or read, from `GET /api/hub/catalog`. It exists
+because enumerating a large account through the per-kind commands costs one listing per MCP server
+and per API app — dozens of requests and, locally, a process start each. The `core_ai_session` SDK's
+local transport builds its catalog from this command.
 
 | Command | Purpose |
 |---------|---------|
-| `core-ai-cli catalog [--kind mcp\|api\|agent\|llm_call] [--json]` | One response with `sections`, `sources` and `tools` |
+| `core-ai-cli catalog [--kind mcp\|api\|agent\|llm_call\|knowledge] [--json]` | One response with `sections`, `sources` and `tools` |
 
 - `sections` names the kinds the response covers; a kind missing from it is one these credentials may
-  not read (the three read surfaces keep their own permissions: `mcp.call`, `apitool.call`,
-  `chat.use`) — a gap to report, not an empty result to mistake for "nothing there".
+  not read (the read surfaces keep their own permissions: `mcp.call`, `apitool.call`, `chat.use`,
+  `knowledge.view`) — a gap to report, not an empty result to mistake for "nothing there".
 - `sources` carries the MCP servers and API apps behind the tools, including a `stale` flag for a
   source the server could not refresh.
 - Each tool is `{kind, name, path, group, ref_id, description, stale}`; `path` is what every other
-  command addresses (`server/tool`, `app/service/operation`, or the bare name for agents).
+  command addresses (`server/tool`, `app/service/operation`, the bare name for agents, or the space
+  name for a `knowledge` entry).
+- A `knowledge` entry is a knowledge space, not a callable tool: `ref_id` is the space id, `group` is
+  its visibility (`PUBLIC` / `PRIVATE`), and the space is read with `core-ai-cli knowledge` (see
+  Knowledge Hub below). Like `core-ai-cli knowledge spaces`, it only lists spaces with
+  `allow_cli_access` enabled when the caller authenticates with an API key or CLI login.
 - Human mode prints the counts and the sources; `--json` prints the whole response — the tools
   themselves are the machine contract.
 
 ```bash
 core-ai-cli catalog --json | jq '{tools: (.tools | length), kinds: (.tools | group_by(.kind) | map({kind: .[0].kind, n: length}))}'
 core-ai-cli catalog --kind agent --json
+core-ai-cli catalog --kind knowledge --json
+```
+
+## Knowledge Hub (`core-ai-cli knowledge`)
+
+Knowledge spaces hold the company's business processes, rules and reference documents. The CLI reads
+and searches them through the same `/api/knowledge/*` REST surface as the web console. Only spaces
+with `allow_cli_access` enabled are visible to CLI credentials, and the caller must be an internal
+user with `knowledge.view`.
+
+| Command | Purpose |
+|---------|---------|
+| `core-ai-cli knowledge spaces [--json]` | List the knowledge spaces you can reach: id, visibility, your role, description and each space's `pinned_paths` (required reading) |
+| `core-ai-cli knowledge ls <space> [--prefix /dir/] [--all] [--json]` | Document index: `path`, `title`, `summary`, `doc_id` and version. Spaces over 200 documents collapse to top-level folders until you pass `--prefix` or `--all` |
+| `core-ai-cli knowledge grep <space> "<keywords>" [--prefix /dir/] [--exclude-doc ID] [--limit N] [--json]` | Keyword search: AND-matched first, falling back to partial matches with an honest `hint`; each hit carries a snippet, line range and citation |
+| `core-ai-cli knowledge read <space> <docId\|path> [--version N] [--start-line 1] [--max-lines 200] [--json]` | Read exact lines with line numbers, citation and resolved internal links. `EXTERNAL` mirrors come wrapped in `[EXTERNAL_UNTRUSTED_CONTENT]` |
+| `core-ai-cli knowledge propose <space> --mode create\|append\|replace_section ... --reason "..." [--json]` | Submit a change proposal for a `NATIVE` document; an editor approves it in the web console |
+| `core-ai-cli knowledge sync <space> <dir> [--prefix /docs/] [--source-url-base URL] [--prune] [--dry-run]` | Mirror local Markdown into a space as read-only `EXTERNAL` documents (incremental by file hash) |
+
+`<space>` accepts the space name or its id (names are resolved among the spaces you can reach; pass
+the id when ambiguous). Every command takes `--json`; errors use the shared exit codes (3 not logged
+in, 4 permission denied, 5 not found).
+
+```bash
+core-ai-cli knowledge spaces --json
+core-ai-cli knowledge ls "Engineering Handbook" --prefix /processes/ --json
+core-ai-cli knowledge grep "Engineering Handbook" "order refund" --limit 8 --json
+core-ai-cli knowledge read "Engineering Handbook" /processes/order-refund.md --start-line 1 --max-lines 200
 ```
 
 ## Snippet for other agents
@@ -298,6 +332,12 @@ Agents: when a sub-task fits a specialist better than you, delegate:
      exit 6 = still running: core-ai-cli agent status <task_id>
   3. Continue the same conversation with --context-id <context_id>.
   Never send local files wholesale; send the excerpt the agent needs.
+Knowledge: check the company knowledge spaces before answering from memory or guessing:
+  1. List:   core-ai-cli knowledge spaces --json            # spaces you can reach from this CLI
+  2. Index:  core-ai-cli knowledge ls <space> --json        # path + title + summary of every document
+  3. Search: core-ai-cli knowledge grep <space> "<keywords>" --json   # hits with snippets and citations
+  4. Read:   core-ai-cli knowledge read <space> <docId|path> --json   # exact lines; follow "links"
+  Propose edits to a NATIVE document with core-ai-cli knowledge propose <space> ... (an editor approves).
 Models: for a one-shot LLM call where you write the prompt yourself (no agent needed):
   core-ai-cli model list --json
   core-ai-cli model call -m <model> --system "..." --user "..." [--attach-file img.png] [--response-schema schema.json] --json
