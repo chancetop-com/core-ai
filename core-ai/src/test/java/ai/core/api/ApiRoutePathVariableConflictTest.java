@@ -13,8 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,7 +70,7 @@ class ApiRoutePathVariableConflictTest {
     private static List<String> classNamesInJar(File jar) {
         try (var jarFile = new JarFile(jar)) {
             return jarFile.stream()
-                          .map(entry -> entry.getName())
+                          .map(ZipEntry::getName)
                           .map(ApiRoutePathVariableConflictTest::apiClassNameInJar)
                           .filter(Objects::nonNull)
                           .toList();
@@ -120,8 +122,8 @@ class ApiRoutePathVariableConflictTest {
      * Mirrors the core-ng path trie: one dynamic node owns every path passing through it, so all of
      * them have to agree on the variable name whatever follows the segment.
      */
-    private static Map<String, TreeSet<String>> dynamicNamesByPrefix(List<String> paths) {
-        var names = new LinkedHashMap<String, TreeSet<String>>();
+    private static Map<String, Set<String>> dynamicNamesByPrefix(List<String> paths) {
+        var names = new LinkedHashMap<String, Set<String>>();
         for (var path : paths) {
             var prefix = new StringBuilder();
             for (var segment : path.split("/")) {
