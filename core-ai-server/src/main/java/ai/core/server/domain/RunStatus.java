@@ -9,6 +9,7 @@ public enum RunStatus {
     // parked on a HUMAN_INPUT node — not claimable (claim filter only takes PENDING/RUNNING); the resume
     // endpoint flips it back to PENDING. Not terminal: no completed_at.
     PAUSED,
+    WAITING_APPROVAL,
     COMPLETED,
     FAILED,
     TIMEOUT,

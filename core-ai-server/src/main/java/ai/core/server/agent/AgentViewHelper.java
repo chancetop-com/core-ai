@@ -15,8 +15,8 @@ import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.DatasetPermission;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
-import ai.core.server.domain.ToolSourceType;
 import ai.core.server.skill.SkillService;
+import ai.core.server.tool.ToolRefMapper;
 import ai.core.server.user.UserStore;
 import ai.core.server.util.IdLists;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -208,25 +208,12 @@ final class AgentViewHelper {
         if (views == null || views.isEmpty()) {
             return null;
         }
-        return views.stream().map(v -> {
-            var ref = new ToolRef();
-            ref.id = v.id;
-            ref.type = v.type != null ? ToolSourceType.valueOf(v.type) : null;
-            ref.source = v.source;
-            if (ref.type == null) ref.inferTypeFromId();
-            return ref;
-        }).toList();
+        return views.stream().map(ToolRefMapper::toDomain).toList();
     }
 
     static List<ToolRefView> toToolRefViews(List<ToolRef> refs) {
         if (refs == null) return null;
-        return refs.stream().map(ref -> {
-            var view = new ToolRefView();
-            view.id = ref.id;
-            view.type = ref.type != null ? ref.type.name() : null;
-            view.source = ref.source;
-            return view;
-        }).toList();
+        return refs.stream().map(ToolRefMapper::toView).toList();
     }
 
     static SandboxConfigView toSandboxConfigView(AgentSandboxConfig config) {

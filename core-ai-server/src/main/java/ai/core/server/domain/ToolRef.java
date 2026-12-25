@@ -1,5 +1,8 @@
 package ai.core.server.domain;
 
+import ai.core.tool.approval.ToolApprovalMode;
+
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -67,11 +70,27 @@ public class ToolRef {
         return ref;
     }
 
+    private static List<String> normalizedToolNames(List<String> names) {
+        return names == null || names.isEmpty() ? List.of() : names;
+    }
+
     public String id;
 
     public ToolSourceType type;
 
     public String source;
+
+    public ToolApprovalMode approvalMode;
+
+    public Integer approvalWaitTimeoutSeconds;
+
+    public Integer approvalTokenTtlSeconds;
+
+    public String onWaitTimeout;
+
+    public List<String> requireApprovalToolNames;
+
+    public String approvalGuideUrl;
 
     public void inferTypeFromId() {
         if (id == null) return;
@@ -100,12 +119,25 @@ public class ToolRef {
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof ToolRef that)) return false;
-        return type == that.type && Objects.equals(id, that.id) && Objects.equals(source, that.source);
+        return type == that.type
+                && Objects.equals(id, that.id)
+                && Objects.equals(source, that.source)
+                && effectiveApprovalMode() == that.effectiveApprovalMode()
+                && Objects.equals(approvalWaitTimeoutSeconds, that.approvalWaitTimeoutSeconds)
+                && Objects.equals(approvalTokenTtlSeconds, that.approvalTokenTtlSeconds)
+                && Objects.equals(onWaitTimeout, that.onWaitTimeout)
+                && Objects.equals(normalizedToolNames(requireApprovalToolNames), normalizedToolNames(that.requireApprovalToolNames))
+                && Objects.equals(approvalGuideUrl, that.approvalGuideUrl);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, type, source);
+        return Objects.hash(id, type, source, effectiveApprovalMode(), approvalWaitTimeoutSeconds,
+                approvalTokenTtlSeconds, onWaitTimeout, normalizedToolNames(requireApprovalToolNames), approvalGuideUrl);
+    }
+
+    public ToolApprovalMode effectiveApprovalMode() {
+        return approvalMode == null ? ToolApprovalMode.AUTO : approvalMode;
     }
 
     @Override

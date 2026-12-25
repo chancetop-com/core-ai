@@ -266,8 +266,7 @@ class ToolRefResolutionService {
     // ── Private helpers ──────────────────────────────────────────────────────────
 
     private String resolveMcpServerName(String name) {
-        if (name.startsWith(CONFIG_PREFIX)) return name.substring(CONFIG_PREFIX.length());
-        return name;
+        return McpRefKeys.resolveServerName(name);
     }
 
     private McpClientManager pickMcpManager(String serverName, McpClientManager sessionMgr) {

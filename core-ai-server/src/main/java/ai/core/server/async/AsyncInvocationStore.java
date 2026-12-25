@@ -45,6 +45,14 @@ public interface AsyncInvocationStore {
 
     boolean finalizeWithEpoch(AsyncInvocation invocation);
 
+    boolean parkForApprovalWithEpoch(String id, long epoch, String traceId, ZonedDateTime updatedAt);
+
+    boolean requeueFromWaitingApproval(String id, long pauseSeconds, ZonedDateTime now);
+
+    boolean cancelWaitingApproval(String id, ZonedDateTime finishedAt);
+
+    boolean expireWaitingApproval(String id, String errorMessage, ZonedDateTime finishedAt);
+
     List<AsyncInvocation> findExpiredLeases(int limit);
 
     boolean requeueExpiredLeased(String id, long epoch);

@@ -16,6 +16,14 @@ public record PublicUrlConfiguration(String value) {
         return value + "/api/public/artifacts/" + shareToken + "/content";
     }
 
+    public String toolApprovalPageUrl(String approvalId) {
+        return value + "/approvals/" + approvalId;
+    }
+
+    public String toolApprovalCapabilityUrl(String approvalId, String rawToken) {
+        return value + "/approvals/" + approvalId + "#t=" + rawToken;
+    }
+
     private static String normalize(String value) {
         if (value == null || value.isBlank()) return "";
         return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;

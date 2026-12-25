@@ -166,9 +166,41 @@ public class PgAgentRunStore implements AgentRunStore {
     }
 
     @Override
+    public boolean markWaitingApproval(AgentRun run) {
+        var runJson = JsonSanitizer.json(JsonUtil.toJson(run));
+        return database.execute("UPDATE " + TABLE + " SET status = ?, trace_id = COALESCE(?, trace_id), "
+                + HARNESS_UPDATE + "data = ?::jsonb WHERE id = ? AND status = ?",
+            RunStatus.WAITING_APPROVAL.name(), run.traceId,
+            jsonColumn(run.outcomeEvaluation), jsonColumn(run.stageLatenciesMs),
+            run.tokenUsage == null ? null : run.tokenUsage.cached, run.costUsd, run.budgetExhausted,
+            runJson, run.id, RunStatus.RUNNING.name()) > 0;
+    }
+
+    @Override
+    public boolean markWaitingApproval(String id) {
+        return database.execute("UPDATE " + TABLE + " SET status = ? WHERE id = ? AND status = ?",
+            RunStatus.WAITING_APPROVAL.name(), id, RunStatus.RUNNING.name()) > 0;
+    }
+
+    @Override
+    public boolean claimRunningFromWaiting(String id) {
+        return database.execute("UPDATE " + TABLE + " SET status = ? WHERE id = ? AND status = ?",
+            RunStatus.RUNNING.name(), id, RunStatus.WAITING_APPROVAL.name()) > 0;
+    }
+
+    @Override
+    public boolean expireWaitingApproval(String id, String error, ZonedDateTime completedAt) {
+        return database.execute("UPDATE " + TABLE + " SET status = ?, error = ?, completed_at = ? "
+                + "WHERE id = ? AND status = ?",
+            RunStatus.TIMEOUT.name(), JsonSanitizer.text(error), completedAt,
+            id, RunStatus.WAITING_APPROVAL.name()) > 0;
+    }
+
+    @Override
     public boolean cancelIfUnfinished(String id, ZonedDateTime completedAt) {
-        return database.execute("UPDATE " + TABLE + " SET status = ?, completed_at = ? WHERE id = ? AND status IN (?, ?)",
-            RunStatus.CANCELLED.name(), completedAt, id, RunStatus.RUNNING.name(), RunStatus.PENDING.name()) > 0;
+        return database.execute("UPDATE " + TABLE + " SET status = ?, completed_at = ? WHERE id = ? AND status IN (?, ?, ?)",
+            RunStatus.CANCELLED.name(), completedAt, id,
+            RunStatus.RUNNING.name(), RunStatus.PENDING.name(), RunStatus.WAITING_APPROVAL.name()) > 0;
     }
 
     private String jsonColumn(Object value) {
@@ -228,8 +260,9 @@ public class PgAgentRunStore implements AgentRunStore {
     @Override
     public boolean failIfUnfinished(String id, String error, ZonedDateTime completedAt) {
         return database.execute("UPDATE " + TABLE + " SET status = ?, error = ?, completed_at = ? "
-                + "WHERE id = ? AND status IN (?, ?)",
-            RunStatus.FAILED.name(), error, completedAt, id, RunStatus.RUNNING.name(), RunStatus.PENDING.name()) > 0;
+                + "WHERE id = ? AND status IN (?, ?, ?)",
+            RunStatus.FAILED.name(), error, completedAt, id,
+            RunStatus.RUNNING.name(), RunStatus.PENDING.name(), RunStatus.WAITING_APPROVAL.name()) > 0;
     }
 
     @Override

@@ -44,6 +44,14 @@ public interface AgentRunStore {
 
     boolean markRunningIfPending(String id, ZonedDateTime startedAt);
 
+    boolean markWaitingApproval(AgentRun run);
+
+    boolean markWaitingApproval(String id);
+
+    boolean claimRunningFromWaiting(String id);
+
+    boolean expireWaitingApproval(String id, String error, ZonedDateTime completedAt);
+
     boolean cancelIfUnfinished(String id, ZonedDateTime completedAt);
 
     boolean replaceIfUnfinished(AgentRun run);

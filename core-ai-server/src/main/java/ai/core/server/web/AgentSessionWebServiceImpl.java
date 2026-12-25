@@ -34,7 +34,6 @@ import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
-import ai.core.server.domain.ToolSourceType;
 import ai.core.server.messaging.CommandPublisher;
 import ai.core.server.messaging.PgCommandQueue;
 import ai.core.server.messaging.RpcClient;
@@ -50,6 +49,7 @@ import ai.core.server.session.fork.SessionForkService;
 import ai.core.server.skill.SkillSdkAssignmentPlanService;
 import ai.core.server.skill.SkillService;
 import ai.core.server.tool.LoadedToolRefNames;
+import ai.core.server.tool.ToolRefMapper;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.util.IdLists;
 import ai.core.server.web.sse.SessionChannelService;
@@ -76,23 +76,12 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
     private static final String SESSION_STATE_KEY = "agent-session-state";
 
     private static ToolRefView toToolRefView(ToolRef ref) {
-        var view = new ToolRefView();
-        view.id = ref.id;
-        view.type = ref.type != null ? ref.type.name() : null;
-        view.source = ref.source;
-        return view;
+        return ToolRefMapper.toView(ref);
     }
 
     private static List<ToolRef> toToolRefs(List<ToolRefView> views) {
         if (views == null) return null;
-        return views.stream().map(v -> {
-            var ref = new ToolRef();
-            ref.id = v.id;
-            ref.type = v.type != null ? ToolSourceType.valueOf(v.type) : null;
-            ref.source = v.source;
-            if (ref.type == null) ref.inferTypeFromId();
-            return ref;
-        }).toList();
+        return views.stream().map(ToolRefMapper::toDomain).toList();
     }
 
     private static List<IdName> toIdNames(List<String> ids, List<String> names) {

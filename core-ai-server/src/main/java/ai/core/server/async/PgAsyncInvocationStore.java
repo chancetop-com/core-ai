@@ -274,6 +274,46 @@ public class PgAsyncInvocationStore implements AsyncInvocationStore {
     }
 
     @Override
+    public boolean parkForApprovalWithEpoch(String id, long epoch, String traceId, ZonedDateTime updatedAt) {
+        return database.execute("UPDATE " + TABLE + " SET state = ?, state_version = state_version + 1, "
+                        + "owner_instance = NULL, lease_until = NULL, trace_id = COALESCE(?, trace_id) "
+                        + "WHERE id = ? AND epoch = ? AND state IN (?, ?)",
+                AsyncInvocationStatus.WAITING_APPROVAL.name(), traceId, id, epoch,
+                AsyncInvocationStatus.LEASED.name(), AsyncInvocationStatus.RUNNING.name()) > 0;
+    }
+
+    @Override
+    public boolean requeueFromWaitingApproval(String id, long pauseSeconds, ZonedDateTime now) {
+        return database.execute("UPDATE " + TABLE + " SET state = ?, state_version = state_version + 1, "
+                        + "owner_instance = NULL, lease_until = NULL, available_at = ?, "
+                        + "deadline_at = CASE WHEN deadline_at IS NOT NULL THEN deadline_at + make_interval(secs => ?) ELSE NULL END "
+                        + "WHERE id = ? AND state = ?",
+                AsyncInvocationStatus.QUEUED.name(), now, pauseSeconds, id,
+                AsyncInvocationStatus.WAITING_APPROVAL.name()) > 0;
+    }
+
+    @Override
+    public boolean cancelWaitingApproval(String id, ZonedDateTime finishedAt) {
+        return database.execute("UPDATE " + TABLE + " SET state = ?, state_version = state_version + 1, "
+                        + "cancel_requested_at = COALESCE(cancel_requested_at, ?), finished_at = ?, "
+                        + "error_code = ?, error_message = ?, retryable = ?, dispatch_payload = NULL "
+                        + "WHERE id = ? AND state = ?",
+                AsyncInvocationStatus.CANCELLED.name(), finishedAt, finishedAt,
+                AsyncErrorCodes.CANCELLED, "cancelled while waiting for tool approval", Boolean.FALSE,
+                id, AsyncInvocationStatus.WAITING_APPROVAL.name()) > 0;
+    }
+
+    @Override
+    public boolean expireWaitingApproval(String id, String errorMessage, ZonedDateTime finishedAt) {
+        return database.execute("UPDATE " + TABLE + " SET state = ?, state_version = state_version + 1, "
+                        + "finished_at = ?, error_code = ?, error_message = ?, retryable = ?, dispatch_payload = NULL "
+                        + "WHERE id = ? AND state = ?",
+                AsyncInvocationStatus.TIMED_OUT.name(), finishedAt, AsyncErrorCodes.DEADLINE_EXCEEDED,
+                JsonSanitizer.text(errorMessage), Boolean.FALSE, id,
+                AsyncInvocationStatus.WAITING_APPROVAL.name()) > 0;
+    }
+
+    @Override
     public List<AsyncInvocation> findExpiredLeases(int limit) {
         return database.select(SELECT + " WHERE state IN (?, ?, ?) AND lease_until < now() "
                         + "ORDER BY lease_until ASC LIMIT ?",

@@ -41,6 +41,10 @@ public class InternalApiToolLoader {
         return toolId != null && (toolId.startsWith(API_APP_PREFIX) || toolId.startsWith(API_SERVICE_PREFIX) || toolId.startsWith(API_OPERATION_PREFIX));
     }
 
+    public static String functionCallName(String app, String serviceName, String operationName) {
+        return app.replaceAll("-", "_") + "_" + serviceName + "_" + operationName;
+    }
+
     @Inject
     ApiDefinitionService apiDefinitionService;
 
@@ -318,10 +322,6 @@ public class InternalApiToolLoader {
             params.addAll(toParamFromRequestType(operation.requestType, api));
         }
         return params;
-    }
-
-    private String functionCallName(String app, String serviceName, String operationName) {
-        return app.replaceAll("-", "_") + "_" + serviceName + "_" + operationName;
     }
 
     private Method findCallApiMethod() {
