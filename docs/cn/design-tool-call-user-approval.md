@@ -917,7 +917,7 @@ stateDiagram-v2
 | `ToolApprovalWebService` | **`POST /api/approvals/:approvalId/decision`**（唯一底层决策与恢复入口） | 通道 A（强制登录且本人）或 通道 B1/B2（API Key + `ownsApiUser`） | Body `{ "decision": "APPROVE"\|"REJECT", "reason": "...", "external_ref": "..." (可选，最长 256 字符，记录业务侧授权单号/商家 ID/工单号), "token": "cap_..." (可选), "expected_args_sha256": "..." (可选) }`；校验身份归属（管理员不可代批）→ 若带 `token` 则叠加校验并消费 → 原子 CAS 推进状态、落库 `decision_external_ref` 并吊销同单全部令牌 → 触发宿主恢复。 |
 | `ToolApprovalWebService` | `POST /api/approvals/:approvalId/resume`（可选语义别名，v0.5） | **同 `decision`**（绝非旁路！） | 仅作为业务方语义糖，内部严格固定委托至 `decision(APPROVE)`，接受 `{ "external_ref": "...", "reason": "...", "expected_args_sha256": "..." }`，走完全相同的 API Key 鉴权、归属校验、CAS 与审计。 |
 | `ToolApprovalWebService` | `POST /api/approvals/:approvalId/auth-url` | 发起人本人 / 归属 API Key（仅面向 core-ai 人类发起人） | Body `{ "rotate": false, "token_ttl_seconds": 86400 }`（`rotate=false` 幂等增签不作废旧有效链，已过期行不占 10 条配额；`rotate=true` 全量吊销重签）；返回 `{ "auth_url": "{publicUrl}/approvals/{id}#t=...", "approval_page_url": "...", "token_id": "...", "token_expires_at": "...", "wait_expires_at": null }`。**业务侧委托授权（商家授权）场景不需要也不应调用该接口。** |
-| `ToolApprovalWebService` | `GET /api/runs/:runId/approvals` & `GET /api/sessions/:sessionId/approvals` | 对应 Run / Session 归属者或管理员 | 按宿主查询全部审批历史（含 `decision_external_ref`、`decided_channel`、`decided_key_id`，跨天多审批点全记录可审计）。 |
+| `ToolApprovalWebService` | `GET /api/runs/:id/approvals` & `GET /api/sessions/:sessionId/approvals` | 对应 Run / Session 归属者或管理员 | 按宿主查询全部审批历史（含 `decision_external_ref`、`decided_channel`、`decided_key_id`，跨天多审批点全记录可审计）。 |
 
 #### 5.11.2 现有宿主接口兼容与 DTO 扩展
 
@@ -1202,7 +1202,7 @@ stateDiagram-v2
 #### 5.17.7 跨天多审批点长任务
 
 同一宿主（`AgentRun` 或 `Session`）可在数天内先后触发多次审批（例如第 1 天审批数据查询、第 3 天审批外部写操作、第 5 天审批发通知）：
-- 历史审批单已置终态（`APPROVED` / `REJECTED`），局部唯一索引 `tool_approvals_host_pending_uidx`（`WHERE status = 'PENDING'`）允许同一 `(host_type, host_id)` 顺序创建任意条新审批单且全历史可经 `GET /api/runs/:runId/approvals` 或 `GET /api/sessions/:sessionId/approvals` 审计追踪；
+- 历史审批单已置终态（`APPROVED` / `REJECTED`），局部唯一索引 `tool_approvals_host_pending_uidx`（`WHERE status = 'PENDING'`）允许同一 `(host_type, host_id)` 顺序创建任意条新审批单且全历史可经 `GET /api/runs/:id/approvals` 或 `GET /api/sessions/:sessionId/approvals` 审计追踪；
 - 每次新暂停将 `app.tool_approval_checkpoints` 原地更新（`checkpoint_version + 1`、更新 `approval_id`、`resume_state = 'WAITING'`、`active_elapsed_ms` 仅叠加刚结束的活跃段时长）；
 - 每张审批单的令牌在 `app.tool_approval_tokens` 按 `approval_id` 隔离，互不干扰；上一次审批决策时已作废旧单令牌，新审批单按需签发独立令牌。
 
