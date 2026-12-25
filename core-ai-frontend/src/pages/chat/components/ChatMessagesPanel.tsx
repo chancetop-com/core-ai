@@ -10,7 +10,7 @@ import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, Chevr
 import { useChristmasTheme } from '../../../hooks/useChristmasTheme';
 import { SantaHatBadge } from '../../../components/christmas/ChristmasDecorations';
 import type { SessionArtifact } from '../../../api/session';
-import type { CardSegment, ChatMessage, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
+import type { CardSegment, ChatMessage, ChatStatus, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
 import { formatMessageTime, formatMessageTimeFull, getMessageText } from '../utils';
 import { chatSanitizeSchema } from '../markdownSanitizeSchema';
 import { extractKnowledgeProposalRefs, linkifyKnowledgeCitations, parseKnowledgeCitationHref, type KnowledgeCitationRef } from './knowledgeCitations';
@@ -31,8 +31,31 @@ import './chatMarkdown.css';
 export const INITIAL_VISIBLE_MESSAGES = 40;
 export const MESSAGE_RENDER_BATCH = 40;
 
-type ChatStatus = 'idle' | 'running';
 type MarkdownComponents = ComponentProps<typeof ReactMarkdown>['components'];
+
+function resolveApprovalTarget(approvalPageUrl?: string, approvalId?: string): { inAppPath?: string; externalUrl?: string } {
+  if (approvalPageUrl) {
+    const trimmed = approvalPageUrl.trim();
+    if (trimmed.startsWith('/approvals/')) {
+      return { inAppPath: trimmed };
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        if (typeof window !== 'undefined' && parsed.origin === window.location.origin && parsed.pathname.startsWith('/approvals/')) {
+          return { inAppPath: `${parsed.pathname}${parsed.search}` };
+        }
+        return { externalUrl: trimmed };
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  }
+  if (approvalId) {
+    return { inAppPath: `/approvals/${encodeURIComponent(approvalId)}` };
+  }
+  return {};
+}
 
 interface VisibleMessage {
   msg: ChatMessage;
@@ -443,34 +466,64 @@ export const ChatMessageRow = memo(function ChatMessageRow({
             )}
           </div>
         )}
-        {!readOnly && msg.approval && (
-          <div className="mt-2 rounded-xl border px-4 py-3"
-            style={{ borderColor: 'var(--color-warning)', background: 'var(--color-bg-secondary)' }}>
-            <div className="text-sm font-medium mb-2" style={{ color: 'var(--color-warning)' }}>
-              Tool requires approval
+        {!readOnly && msg.approval && (() => {
+          const target = resolveApprovalTarget(msg.approval.approvalPageUrl, msg.approval.approvalId);
+          return (
+            <div
+              data-testid="chat-approval-card"
+              className="mt-2 rounded-xl border px-4 py-3"
+              style={{ borderColor: 'var(--color-warning)', background: 'var(--color-bg-secondary)' }}>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="text-sm font-medium" style={{ color: 'var(--color-warning)' }}>
+                  Tool requires approval
+                </div>
+                {msg.approval.waitExpiresAt && (
+                  <span className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                    Expires: {new Date(msg.approval.waitExpiresAt).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="text-xs font-mono mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+                <span className="font-bold">{msg.approval.tool}</span>
+                {msg.approval.arguments && (
+                  <pre className="mt-1 whitespace-pre-wrap opacity-70">
+                    {msg.approval.arguments.length > 200 ? msg.approval.arguments.slice(0, 200) + '...' : msg.approval.arguments}
+                  </pre>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {target.inAppPath && (
+                  <Link
+                    to={target.inAppPath}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+                    style={{ background: 'var(--color-primary)', color: 'white' }}>
+                    <ExternalLink size={13} /> Open Approval Page
+                  </Link>
+                )}
+                {!target.inAppPath && target.externalUrl && (
+                  <a
+                    href={target.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+                    style={{ background: 'var(--color-primary)', color: 'white' }}>
+                    <ExternalLink size={13} /> Open Approval Page
+                  </a>
+                )}
+                <button onClick={() => onApproval('APPROVE')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                  style={{ background: 'var(--color-success)', color: 'white' }}>
+                  <Shield size={14} /> Approve
+                </button>
+                <button onClick={() => onApproval('DENY')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                  style={{ background: 'var(--color-error)', color: 'white' }}>
+                  <ShieldOff size={14} /> Deny
+                </button>
+              </div>
             </div>
-            <div className="text-xs font-mono mb-3" style={{ color: 'var(--color-text-secondary)' }}>
-              <span className="font-bold">{msg.approval.tool}</span>
-              {msg.approval.arguments && (
-                <pre className="mt-1 whitespace-pre-wrap opacity-70">
-                  {msg.approval.arguments.length > 200 ? msg.approval.arguments.slice(0, 200) + '...' : msg.approval.arguments}
-                </pre>
-              )}
-            </div>
-            <div className="flex gap-2">
-              <button onClick={() => onApproval('APPROVE')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-                style={{ background: 'var(--color-success)', color: 'white' }}>
-                <Shield size={14} /> Approve
-              </button>
-              <button onClick={() => onApproval('DENY')}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-                style={{ background: 'var(--color-error)', color: 'white' }}>
-                <ShieldOff size={14} /> Deny
-              </button>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
       {msg.role === 'user' && (
         <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"

@@ -1,11 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
-import { Bot, Check, ChevronDown, HardDrive, Link2, Search, Share2, Star } from 'lucide-react';
+import { Bot, Check, ChevronDown, HardDrive, Link2, Search, Share2, ShieldAlert, Star } from 'lucide-react';
 import type { AgentDefinition } from '../../../api/client';
 import { api } from '../../../api/client';
 import { usageSummary } from '../../settings/workspaceHelpers';
-
-type ChatStatus = 'idle' | 'running';
+import type { ChatStatus } from '../types';
 
 export interface WorkspaceChipInfo {
   id: string;
@@ -254,6 +253,15 @@ const AgentSelector = memo(function AgentSelector({
           )}
         </div>
 
+        {status === 'waiting_approval' && (
+          <span
+            data-testid="chat-status-waiting-approval"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium"
+            style={{ background: '#fef3c7', color: '#b45309' }}>
+            <ShieldAlert size={12} />
+            Waiting for approval
+          </span>
+        )}
         {selectedAgent && (
           <span className="flex-1 min-w-0 text-xs truncate" style={{ color: 'var(--color-text-secondary)' }}>
             {selectedAgent.model || 'default model'}

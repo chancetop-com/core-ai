@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Unlink } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ExternalLink, Shield, ShieldAlert, ShieldOff, Unlink } from 'lucide-react';
 import { sessionApi, SessionHttpError } from '../../api/session';
+import type { PendingApprovalView } from '../../api/approvals';
 import { comparisonApi } from '../../api/comparison';
 import type { ComparisonSessionContext } from '../../api/comparison';
 import { useCapabilities } from '../../api/capabilities';
@@ -22,7 +23,7 @@ import type { ChatComposerHandle, ComposerAttachment } from './components/ChatCo
 import AgentSelector from './components/AgentSelector';
 import { useWorkspaceChip, type WorkspaceBinding } from './hooks/useWorkspaceChip';
 import { useSpeechRecognition } from './hooks/useSpeechRecognition';
-import type { AwaitInfo, ChatMessage, ToolEvent, PlanTodo, MessageSegment, ToolsSegment, SandboxSegment, TasksSegment, SandboxTerminalSpec } from './types';
+import type { AwaitInfo, ChatMessage, ChatStatus, ToolEvent, PlanTodo, MessageSegment, ToolsSegment, SandboxSegment, TasksSegment, SandboxTerminalSpec } from './types';
 import { historyToChatMessages, restoreCachedChatMessages, compressionSegment, customEventSegments, appendCustomSegments } from './utils';
 import { adoptCachedChat, chatCacheKeys } from './cache';
 import { clearActiveAgentBubble, ensureTrailingAgentBubble, hasReplySince, hasUnfinishedTools, needsReplySync, replyCursor, trackStrandedTurn, type ReplyCursor } from './streamRecovery';
@@ -75,6 +76,41 @@ function toToolRef(id: string, availableTools: ToolRegistryView[] = []): ToolRef
     return { id, type: 'LLM_CALL' };
   }
   return { id, type: 'BUILTIN' };
+}
+
+const WAITING_APPROVAL_SEND_NOTICE = 'Session is waiting for tool approval. Please approve or reject the pending tool call first.';
+
+function isSessionWaitingApprovalError(err: unknown): boolean {
+  if (err instanceof SessionHttpError) {
+    return err.status === 409
+      || err.errorCode === 'SESSION_WAITING_APPROVAL'
+      || err.message.includes('SESSION_WAITING_APPROVAL');
+  }
+  return false;
+}
+
+function resolvePendingApprovalLink(pending: PendingApprovalView): { inAppPath?: string; externalUrl?: string } {
+  const url = pending.approval_page_url?.trim();
+  if (url) {
+    if (url.startsWith('/approvals/')) {
+      return { inAppPath: url };
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        if (typeof window !== 'undefined' && parsed.origin === window.location.origin && parsed.pathname.startsWith('/approvals/')) {
+          return { inAppPath: `${parsed.pathname}${parsed.search}` };
+        }
+        return { externalUrl: url };
+      }
+    } catch {
+      // fall through to approval_id
+    }
+  }
+  if (pending.approval_id) {
+    return { inAppPath: `/approvals/${encodeURIComponent(pending.approval_id)}` };
+  }
+  return {};
 }
 
 function hasAnySegments(segments?: MessageSegment[]): boolean {
@@ -130,9 +166,29 @@ export default function Chat() {
   );
   const [optimisticSession, setOptimisticSession] = useState<ChatSessionSummary | null>(null);
   const [visibleMessageLimit, setVisibleMessageLimit] = useState(INITIAL_VISIBLE_MESSAGES);
-  const [status, setStatus] = useState<'idle' | 'running'>('idle');
+  const [status, setStatus] = useState<ChatStatus>('idle');
+  const statusRef = useRef<ChatStatus>('idle');
+  const updateStatus = useCallback((next: ChatStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
   const [isThinking, setIsThinking] = useState(false);
   const [awaitInfo, setAwaitInfo] = useState<AwaitInfo | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingApprovalView | null>(null);
+  const applyPendingApproval = useCallback((pending: PendingApprovalView | null) => {
+    setPendingApproval(pending);
+    if (pending) {
+      setAwaitInfo({
+        callId: pending.call_id,
+        tool: pending.tool_name,
+        arguments: pending.canonical_args_json || '',
+        approvalId: pending.approval_id,
+        approvalPageUrl: pending.approval_page_url,
+        argsSha256: pending.args_sha256,
+        waitExpiresAt: pending.wait_expires_at ?? undefined,
+      });
+    }
+  }, []);
   const [planTodos, setPlanTodos] = useState<PlanTodo[] | null>(null);
 
   // Agent selection
@@ -550,9 +606,10 @@ export default function Chat() {
     setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal(null);
     setAwaitInfo(null);
+    setPendingApproval(null);
     setPlanTodos(null);
     setIsThinking(false);
-    setStatus('idle');
+    updateStatus('idle');
     setVisibleMessageLimit(INITIAL_VISIBLE_MESSAGES);
     setLoadedToolIds(new Set());
     setLoadedSkillIds(new Set());
@@ -641,19 +698,29 @@ export default function Chat() {
       const lastMsg = hydrated[hydrated.length - 1];
       const mayHavePendingReply = lastMsg?.role === 'user';
       const locallyCancelled = cancelledSessionIdsRef.current.has(session.id);
-      const turnInProgress = sessionStatus?.status === 'running' && !locallyCancelled;
+      const waitingApproval = !locallyCancelled && (
+        sessionStatus?.status === 'waiting_approval' || Boolean(sessionInfo?.pending_approval)
+      );
+      const turnInProgress = !waitingApproval && sessionStatus?.status === 'running' && !locallyCancelled;
       setMessages(turnInProgress || mayHavePendingReply ? ensureTrailingAgentBubble(hydrated) : hydrated);
       setSessionArtifacts(res.artifacts || []);
       setWorkspaceBinding({ sessionId: session.id, workspaceId: sessionInfo?.workspace_id });
       if (sessionAgentId) {
         setSelectedAgentId(sessionAgentId);
       }
-      if (!locallyCancelled && (turnInProgress || mayHavePendingReply)) {
-        markTurnPending(session.id, hydrated, 'history');
-      }
-      if (turnInProgress) {
-        setStatus('running');
-        doConnectSSE(session.id);
+      if (waitingApproval) {
+        updateStatus('waiting_approval');
+        if (sessionInfo?.pending_approval) {
+          applyPendingApproval(sessionInfo.pending_approval);
+        }
+      } else {
+        if (!locallyCancelled && (turnInProgress || mayHavePendingReply)) {
+          markTurnPending(session.id, hydrated, 'history');
+        }
+        if (turnInProgress) {
+          updateStatus('running');
+          doConnectSSE(session.id);
+        }
       }
     } catch (e) {
       if (!isCurrentHydration()) return;
@@ -1145,6 +1212,10 @@ export default function Chat() {
           callId: approvalEvent.call_id,
           tool: approvalEvent.tool_name,
           arguments: approvalEvent.arguments || '',
+          approvalId: approvalEvent.approval_id,
+          approvalPageUrl: approvalEvent.approval_page_url,
+          argsSha256: approvalEvent.args_sha256,
+          waitExpiresAt: approvalEvent.wait_expires_at,
         };
         setAwaitInfo(info);
         setMessages(prev => {
@@ -1152,8 +1223,14 @@ export default function Chat() {
           for (let i = updated.length - 1; i >= 0; i--) {
             if (updated[i].role !== 'agent') continue;
             updated[i] = { ...updated[i], approval: info };
-            break;
+            return updated;
           }
+          updated.push({
+            role: 'agent',
+            segments: [],
+            approval: info,
+            timestamp: new Date().toISOString(),
+          });
           return updated;
         });
         break;
@@ -1168,8 +1245,9 @@ export default function Chat() {
         }
         clearTurnPending();
         setIsThinking(false);
-        setStatus('idle');
+        updateStatus('idle');
         setAwaitInfo(null);
+        setPendingApproval(null);
         setSidebarRefreshKey(k => k + 1);
         setMessages(prev => {
           const last = prev.at(-1);
@@ -1207,19 +1285,25 @@ export default function Chat() {
           updated[updated.length - 1] = { ...last, completed: true, segments };
           return updated;
         });
-        setStatus('idle');
+        updateStatus('idle');
         break;
       }
       case 'STATUS_CHANGE':
       case 'status_change': {
         const statusEvent = event as SseStatusChangeEvent;
-        if (statusEvent.status === 'idle' || statusEvent.status === 'waiting' || statusEvent.status === 'error') {
-          setStatus('idle');
+        if (statusEvent.status === 'waiting_approval') {
+          clearTurnPending();
+          updateStatus('waiting_approval');
+          setIsThinking(false);
+        } else if (statusEvent.status === 'idle' || statusEvent.status === 'waiting' || statusEvent.status === 'error') {
+          updateStatus('idle');
           setIsThinking(false);
           setAwaitInfo(null);
+          setPendingApproval(null);
         } else if (statusEvent.status === 'running') {
           if (statusEvent.sessionId && cancelledSessionIdsRef.current.has(statusEvent.sessionId)) break;
-          setStatus('running');
+          updateStatus('running');
+          setPendingApproval(null);
           // Turn-begin marker: reset the active bubble so replayed events after an
           // SSE reconnect rebuild it instead of duplicating thinking/tool entries.
           // Mirrors the server clearing its replay buffer on the RUNNING event.
@@ -1430,6 +1514,30 @@ export default function Chat() {
         if (sseConnectionSeqRef.current !== connectionSeq || activeSseSessionIdRef.current !== sid) return;
         console.error('SSE error:', err);
         const msg = err instanceof Error ? err.message : String(err);
+        if (isSessionWaitingApprovalError(err)) {
+          clearTurnPending();
+          setMessages(prev => {
+            const trimmed = [...prev];
+            const last = trimmed[trimmed.length - 1];
+            if (last?.role === 'agent' && !hasAnySegments(last.segments)) {
+              trimmed.pop();
+            }
+            const userIndex = trimmed.findLastIndex(m => m.role === 'user');
+            if (userIndex >= 0 && userIndex === trimmed.length - 1) {
+              trimmed.pop();
+            }
+            return trimmed;
+          });
+          updateStatus('waiting_approval');
+          setIsThinking(false);
+          showToast(WAITING_APPROVAL_SEND_NOTICE);
+          void sessionApi.getInfo(sid).then(info => {
+            if (sessionIdRef.current === sid && info?.pending_approval) {
+              applyPendingApproval(info.pending_approval);
+            }
+          }).catch(() => {});
+          return;
+        }
         const uncertain = err instanceof SessionHttpError && (err.status === 408 || err.status >= 500);
         if (msg.startsWith('SSE request rejected') && !uncertain) {
           // The server refused the request (auth/quota/bad request) — no turn is
@@ -1440,7 +1548,7 @@ export default function Chat() {
             return prev.map((m, i) => i >= userIndex ? { ...m, sendFailed: true } : m);
           });
           showToast(`Send failed: ${msg}`);
-          setStatus('idle');
+          updateStatus('idle');
           return;
         }
         if (pendingTurnRef.current?.sessionId === sid) {
@@ -1451,19 +1559,23 @@ export default function Chat() {
           return;
         }
         showToast(`Connection lost: ${msg}. Please retry.`);
-        setStatus('idle');
+        updateStatus('idle');
       },
       () => {
         if (sseConnectionSeqRef.current === connectionSeq && sseControllerRef.current === controller) {
           sseControllerRef.current = null;
           activeSseSessionIdRef.current = null;
+          if (statusRef.current === 'waiting_approval') {
+            setIsThinking(false);
+            return;
+          }
           if (pendingTurnRef.current?.sessionId === sid && sessionIdRef.current === sid) {
             // Connection ended before the turn's terminal event arrived — the
             // backend is still executing it (trace shows a normal run). Recover
             // instead of silently giving up.
             recoverTurnRef.current(sid);
           } else {
-            setStatus('idle');
+            updateStatus('idle');
             setIsThinking(false);
             setAwaitInfo(null);
           }
@@ -1471,7 +1583,7 @@ export default function Chat() {
       },
     );
     sseControllerRef.current = controller;
-  }, [abortSSE, clearTurnPending, handleSSEEvent, markTurnPending, showToast]);
+  }, [abortSSE, applyPendingApproval, clearTurnPending, handleSSEEvent, markTurnPending, showToast, updateStatus]);
 
   // Connect SSE only to resume an already-running turn.
   const doConnectSSE = useCallback((sid: string) => {
@@ -1499,7 +1611,7 @@ export default function Chat() {
           activeSseSessionIdRef.current = null;
         }
         showToast(`Connection lost: ${msg}. Please retry.`);
-        setStatus('idle');
+        updateStatus('idle');
         setMessages(prev => {
           if (prev.length === 0) return prev;
           const last = prev[prev.length - 1];
@@ -1515,6 +1627,10 @@ export default function Chat() {
         if (sseConnectionSeqRef.current === connectionSeq && sseControllerRef.current === controller) {
           sseControllerRef.current = null;
           activeSseSessionIdRef.current = null;
+          if (statusRef.current === 'waiting_approval') {
+            setIsThinking(false);
+            return;
+          }
           if (pendingTurnRef.current?.sessionId === sid && sessionIdRef.current === sid) {
             // This was a recovery connection and it died before the terminal
             // event arrived — retry the re-attach (capped); the status watchdog
@@ -1522,14 +1638,14 @@ export default function Chat() {
             recoverTurnRef.current(sid);
             return;
           }
-          setStatus('idle');
+          updateStatus('idle');
           setIsThinking(false);
           setAwaitInfo(null);
         }
       },
     );
     sseControllerRef.current = controller;
-  }, [abortSSE, handleSSEEvent, showToast]);
+  }, [abortSSE, handleSSEEvent, showToast, updateStatus]);
 
   // Re-attach the SSE stream for a turn whose connection dropped before its
   // terminal event arrived; the server replays buffered turn events and resumes
@@ -1540,9 +1656,9 @@ export default function Chat() {
     if (pendingTurnRef.current?.sessionId !== sid || pendingTurnRef.current.source === 'terminal') return;
     if (turnReconnectsRef.current >= MAX_TURN_RECONNECTS) return;
     turnReconnectsRef.current += 1;
-    setStatus('running');
+    updateStatus('running');
     doConnectSSE(sid);
-  }, [doConnectSSE]);
+  }, [doConnectSSE, updateStatus]);
   useEffect(() => { recoverTurnRef.current = recoverTurn; }, [recoverTurn]);
 
   useEffect(() => {
@@ -1556,13 +1672,19 @@ export default function Chat() {
     }
     let cancelled = false;
     const hydration = hydrateRequestSeqRef.current;
-    sessionApi.status(sid).then(res => {
+    sessionApi.status(sid).then(async res => {
       if (cancelled || hydrateRequestSeqRef.current !== hydration || sessionIdRef.current !== sid || pendingTurnRef.current) return;
       if (res.status === 'running') {
         setMessages(prev => ensureTrailingAgentBubble(prev));
-        setStatus('running');
+        updateStatus('running');
         markTurnPending(sid, snapshot, 'history');
         doConnectSSE(sid);
+      } else if (res.status === 'waiting_approval') {
+        updateStatus('waiting_approval');
+        const info = await sessionApi.getInfo(sid).catch(() => null);
+        if (!cancelled && hydrateRequestSeqRef.current === hydration && sessionIdRef.current === sid && info?.pending_approval) {
+          applyPendingApproval(info.pending_approval);
+        }
       }
     }).catch(e => console.warn('failed to check restored session status', e));
     return () => { cancelled = true; };
@@ -1595,6 +1717,22 @@ export default function Chat() {
       try {
         const remoteStatus = pendingTurn.source === 'terminal' ? 'idle' : (await sessionApi.status(sid)).status;
         if (!isCurrent()) return;
+        if (remoteStatus === 'waiting_approval') {
+          abortSSE();
+          clearTurnPending();
+          updateStatus('waiting_approval');
+          setIsThinking(false);
+          const [res, info] = await Promise.all([
+            sessionApi.history(sid).catch(() => null),
+            sessionApi.getInfo(sid).catch(() => null),
+          ]);
+          if (sessionIdRef.current === sid) {
+            if (res?.messages) setMessages(historyToChatMessages(res.messages));
+            if (res?.artifacts) setSessionArtifacts(res.artifacts);
+            if (info?.pending_approval) applyPendingApproval(info.pending_approval);
+          }
+          return;
+        }
         idlePolls = remoteStatus === 'running' ? 0 : idlePolls + 1;
         if (remoteStatus === 'running') {
           const stranded = trackStrandedTurn({
@@ -1630,12 +1768,13 @@ export default function Chat() {
           }
           setMessages(historyToChatMessages(history));
           setSessionArtifacts(res.artifacts || []);
-          setStatus('idle');
+          updateStatus('idle');
           setIsThinking(false);
           setAwaitInfo(null);
+          setPendingApproval(null);
           setSidebarRefreshKey(k => k + 1);
         } else if (idlePolls >= 2) {
-          setStatus('idle');
+          updateStatus('idle');
           setIsThinking(false);
         }
         failures = 0;
@@ -1644,9 +1783,10 @@ export default function Chat() {
         if (error instanceof SessionHttpError && [401, 403, 404].includes(error.status)) {
           abortSSE();
           clearTurnPending();
-          setStatus('idle');
+          updateStatus('idle');
           setIsThinking(false);
           setAwaitInfo(null);
+          setPendingApproval(null);
           showToast(`Unable to restore this chat: ${error.message}`);
           return;
         }
@@ -1673,7 +1813,7 @@ export default function Chat() {
       window.removeEventListener('focus', wake);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [pendingTurn, abortSSE, clearTurnPending, recoverTurn, showToast]);
+  }, [pendingTurn, abortSSE, applyPendingApproval, clearTurnPending, recoverTurn, showToast, updateStatus]);
 
   // Cleanup SSE on unmount. Session changes are handled explicitly by
   // doConnectSSE() and handleNewChat(); aborting from this effect can cancel
@@ -1774,6 +1914,11 @@ export default function Chat() {
       timestamp: new Date().toISOString(),
     };
 
+    if (status === 'waiting_approval') {
+      showToast(WAITING_APPROVAL_SEND_NOTICE);
+      return;
+    }
+
     // A message typed while the turn is running steers the current turn; it must not open a
     // second SSE stream (that would replace the stream carrying the running turn's events).
     if (status === 'running') {
@@ -1785,6 +1930,17 @@ export default function Chat() {
       try {
         await sessionApi.sendMessage(sessionId, text, variableValues, apiAttachments);
       } catch (err) {
+        if (isSessionWaitingApprovalError(err)) {
+          setMessages(prev => prev.filter(m => m !== userMessage));
+          updateStatus('waiting_approval');
+          showToast(WAITING_APPROVAL_SEND_NOTICE);
+          void sessionApi.getInfo(sessionId).then(info => {
+            if (sessionIdRef.current === sessionId && info?.pending_approval) {
+              applyPendingApproval(info.pending_approval);
+            }
+          }).catch(() => {});
+          return;
+        }
         setMessages(prev => prev.map(m => m === userMessage ? { ...m, sendFailed: true } : m));
         const msg = err instanceof Error ? err.message : String(err);
         showToast(`Send failed: ${msg}. Please retry.`);
@@ -1795,7 +1951,7 @@ export default function Chat() {
     hydrateRequestSeqRef.current += 1;
     if (sessionId) cancelledSessionIdsRef.current.delete(sessionId);
     setMessages(prev => [...prev, userMessage]);
-    setStatus('running');
+    updateStatus('running');
     streamingContentRef.current = '';
     streamingThinkingRef.current = '';
     setPlanTodos(null);
@@ -1812,6 +1968,20 @@ export default function Chat() {
       );
       setSidebarRefreshKey(k => k + 1);
     } catch (err) {
+      if (isSessionWaitingApprovalError(err)) {
+        setMessages(prev => {
+          const trimmed = prev.filter(m => m !== userMessage);
+          const last = trimmed[trimmed.length - 1];
+          if (last?.role === 'agent' && !hasAnySegments(last.segments)) {
+            trimmed.pop();
+          }
+          return trimmed;
+        });
+        updateStatus('waiting_approval');
+        setIsThinking(false);
+        showToast(WAITING_APPROVAL_SEND_NOTICE);
+        return;
+      }
       const msg = err instanceof Error ? err.message : String(err);
       setMessages(prev => {
         const updated = prev.map(m => m === userMessage ? { ...m, sendFailed: true } : m);
@@ -1821,21 +1991,24 @@ export default function Chat() {
         }
         return updated;
       });
-      setStatus('idle');
+      updateStatus('idle');
       setIsThinking(false);
       showToast(`Send failed: ${msg}. Please retry.`);
     }
-  }, [doStreamMessage, ensureSession, messages, selectedAgentId, sessionId, showToast, status, variableValues]);
+  }, [applyPendingApproval, doStreamMessage, ensureSession, messages, selectedAgentId, sessionId, showToast, status, updateStatus, variableValues]);
 
   const handleQuickReply = useCallback((value: string) => {
     void handleSend(value, []);
   }, [handleSend]);
 
   const handleApproval = useCallback(async (decision: 'APPROVE' | 'DENY') => {
-    if (!sessionId || !awaitInfo) return;
+    const callId = awaitInfo?.callId || pendingApproval?.call_id;
+    if (!sessionId || !callId) return;
+    const wasWaitingApproval = statusRef.current === 'waiting_approval';
     try {
-      await sessionApi.approve(sessionId, awaitInfo.callId, decision);
+      await sessionApi.approve(sessionId, callId, decision);
       setAwaitInfo(null);
+      setPendingApproval(null);
       setMessages(prev => {
         const updated = [...prev];
         for (let i = updated.length - 1; i >= 0; i--) {
@@ -1845,22 +2018,30 @@ export default function Chat() {
         }
         return updated;
       });
+      if (wasWaitingApproval) {
+        updateStatus('running');
+        markTurnPending(sessionId, messagesRef.current, 'stream');
+        doConnectSSE(sessionId);
+      }
     } catch (err) {
       console.error('approval failed:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(`Approval failed: ${msg}`);
     }
-  }, [sessionId, awaitInfo]);
+  }, [awaitInfo, doConnectSSE, markTurnPending, pendingApproval, sessionId, showToast, updateStatus]);
 
   const handleCancel = useCallback(() => {
     if (sessionId) cancelledSessionIdsRef.current.add(sessionId);
     abortSSE();
     // User-intentional stop: no recovery wanted for this turn.
     clearTurnPending();
-    setStatus('idle');
+    updateStatus('idle');
     setIsThinking(false);
     setAwaitInfo(null);
+    setPendingApproval(null);
     setPlanTodos(null);
     if (sessionId) sessionApi.cancel(sessionId).catch(() => {});
-  }, [abortSSE, clearTurnPending, sessionId]);
+  }, [abortSSE, clearTurnPending, sessionId, updateStatus]);
 
   const handleNewChat = useCallback(() => {
     hydrateRequestSeqRef.current += 1;
@@ -1884,9 +2065,10 @@ export default function Chat() {
     setActiveArtifact(null);
     setActiveKnowledgeCitation(null);
     setActiveSandboxTerminal(null);
-    setStatus('idle');
+    updateStatus('idle');
     setVisibleMessageLimit(INITIAL_VISIBLE_MESSAGES);
     setAwaitInfo(null);
+    setPendingApproval(null);
     setPlanTodos(null);
     setLoadedToolIds(new Set());
     setLoadedSkillIds(new Set());
@@ -2338,6 +2520,62 @@ export default function Chat() {
         </div>
       ) : (
         <>
+      {pendingApproval && (() => {
+        const target = resolvePendingApprovalLink(pendingApproval);
+        return (
+          <div
+            data-testid="session-pending-approval-banner"
+            className="mx-6 mt-4 flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3 text-sm"
+            style={{ borderColor: '#f59e0b', background: 'var(--color-bg-secondary)' }}>
+            <ShieldAlert size={18} style={{ color: '#f59e0b' }} className="shrink-0" />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium" style={{ color: 'var(--color-text)' }}>
+                Session waiting for tool approval: <span className="font-mono">{pendingApproval.tool_name}</span>
+              </div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                {pendingApproval.wait_expires_at
+                  ? `Expires ${new Date(pendingApproval.wait_expires_at).toLocaleString()}`
+                  : 'Waiting until approved, rejected, or cancelled'}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {target.inAppPath && (
+                <Link
+                  to={target.inAppPath}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
+                  style={{ background: 'var(--color-primary)', color: 'white' }}>
+                  <ExternalLink size={13} /> Open Approval Page
+                </Link>
+              )}
+              {!target.inAppPath && target.externalUrl && (
+                <a
+                  href={target.externalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
+                  style={{ background: 'var(--color-primary)', color: 'white' }}>
+                  <ExternalLink size={13} /> Open Approval Page
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleApproval('APPROVE')}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
+                style={{ background: 'var(--color-success)', color: 'white' }}>
+                <Shield size={13} /> Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleApproval('DENY')}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer"
+                style={{ background: 'var(--color-error)', color: 'white' }}>
+                <ShieldOff size={13} /> Deny
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Chat messages */}
       <ChatMessagesPanel
         messages={messages}

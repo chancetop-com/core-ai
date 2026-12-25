@@ -25,8 +25,7 @@ import type { NotifyToggleProps } from './NotifyToggle';
 import { applyMention, attachmentBadgeLabel, findMentionTrigger, imageOrdinals, mentionCandidates, pastedImageFileName } from './attachmentMentions';
 import type { MentionableAttachment, MentionTrigger } from './attachmentMentions';
 import { hasChristmasKeyword, triggerChristmasBurst, useChristmasTheme } from '../../../hooks/useChristmasTheme';
-
-type ChatStatus = 'idle' | 'running';
+import type { ChatStatus } from '../types';
 
 export interface ComposerAttachment {
   url: string;
@@ -730,7 +729,13 @@ const ChatComposer = memo(forwardRef<ChatComposerHandle, ChatComposerProps>(func
               onClick={event => updateMention(event.currentTarget)}
               onBlur={() => setMention(null)}
               onPaste={handlePaste}
-              placeholder={selectedAgentId ? 'Send a message...' : 'Select an agent first'}
+              placeholder={
+                !selectedAgentId
+                  ? 'Select an agent first'
+                  : status === 'waiting_approval'
+                    ? 'Waiting for tool approval...'
+                    : 'Send a message...'
+              }
               rows={isInputExpanded ? undefined : 1}
               className={`rounded-xl border px-4 py-3 text-sm resize-none focus:outline-none w-full ${isInputExpanded ? 'absolute bottom-0 left-0 right-0 z-10' : ''}`}
               style={{

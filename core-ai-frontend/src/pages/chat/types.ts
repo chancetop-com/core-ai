@@ -1,7 +1,13 @@
+export type ChatStatus = 'idle' | 'running' | 'waiting_approval';
+
 export interface AwaitInfo {
   callId: string;
   tool: string;
   arguments: string;
+  approvalId?: string;
+  approvalPageUrl?: string;
+  argsSha256?: string;
+  waitExpiresAt?: string;
 }
 
 export interface ToolEvent {
