@@ -85,7 +85,7 @@ public class PgSessionLlmMessageStore implements SessionLlmMessageStore {
 
     @Override
     public long nextSeq(String sessionId) {
-        return database.selectOne("SELECT COALESCE(max(seq), 0) + 1 AS val FROM " + TABLE + " WHERE session_id = ?",
+        return database.selectOne("SELECT CAST(COALESCE(max(seq), 0) + 1 AS BIGINT) AS val FROM " + TABLE + " WHERE session_id = ?",
                 PgSessionLongRow.class, sessionId).map(row -> row.val).orElse(1L);
     }
 

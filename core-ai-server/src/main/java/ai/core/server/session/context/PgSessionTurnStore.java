@@ -76,7 +76,7 @@ public class PgSessionTurnStore implements SessionTurnStore {
 
     @Override
     public long nextTurnSeq(String sessionId) {
-        return database.selectOne("SELECT COALESCE(max(turn_seq), 0) + 1 AS val FROM " + TABLE + " WHERE session_id = ?",
+        return database.selectOne("SELECT CAST(COALESCE(max(turn_seq), 0) + 1 AS BIGINT) AS val FROM " + TABLE + " WHERE session_id = ?",
                 PgSessionLongRow.class, sessionId).map(row -> row.val).orElse(1L);
     }
 
@@ -96,7 +96,7 @@ public class PgSessionTurnStore implements SessionTurnStore {
 
     @Override
     public boolean hasAnyTurns(String sessionId) {
-        return database.selectOne("SELECT 1 AS val FROM " + TABLE + " WHERE session_id = ? LIMIT 1",
+        return database.selectOne("SELECT CAST(1 AS BIGINT) AS val FROM " + TABLE + " WHERE session_id = ? LIMIT 1",
                 PgSessionLongRow.class, sessionId).isPresent();
     }
 

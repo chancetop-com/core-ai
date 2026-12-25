@@ -61,9 +61,9 @@ public class PgSessionShareStore implements SessionShareStore {
     @Override
     public boolean updateAllowFork(String sessionId, String shareId, boolean allowFork, ZonedDateTime now) {
         return database.execute("UPDATE " + TABLE
-                        + " SET data = jsonb_set(data, '{allowFork}', to_jsonb(?::boolean), true), updated_at = now()"
+                        + " SET data = jsonb_set(data, ARRAY[?]::text[], to_jsonb(?::boolean), true), updated_at = now()"
                         + " WHERE session_id = ? AND id = ? AND revoked_at IS NULL AND expires_at > ?",
-                allowFork, sessionId, shareId, now) > 0;
+                "allowFork", allowFork, sessionId, shareId, now) > 0;
     }
 
     @Override

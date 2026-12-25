@@ -49,7 +49,7 @@ public class PgSessionContextViewStore implements SessionContextViewStore {
 
     @Override
     public long nextViewSeq(String sessionId) {
-        return database.selectOne("SELECT COALESCE(max(view_seq), 0) + 1 AS val FROM " + TABLE + " WHERE session_id = ?",
+        return database.selectOne("SELECT CAST(COALESCE(max(view_seq), 0) + 1 AS BIGINT) AS val FROM " + TABLE + " WHERE session_id = ?",
                 PgSessionLongRow.class, sessionId).map(row -> row.val).orElse(1L);
     }
 

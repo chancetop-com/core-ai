@@ -2,6 +2,7 @@ package ai.core.server.session;
 
 import ai.core.server.agent.AgentDefinitionStore;
 
+import ai.core.agent.Agent;
 import ai.core.agent.ExecutionContext;
 import ai.core.api.server.session.SessionConfig;
 import ai.core.llm.domain.ReasoningEffort;
@@ -254,7 +255,7 @@ public class SessionRebuildManager {
             }
             return rebuildFromConfig(sessionId, state.config, state.userId, state);
         } catch (Exception e) {
-            logger.warn("failed to rebuild session, sessionId={}, error={}", sessionId, e.getMessage());
+            logger.warn("failed to rebuild session, sessionId={}, error={}", sessionId, e.getMessage(), e);
             return null;
         }
     }
@@ -357,6 +358,18 @@ public class SessionRebuildManager {
             SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         }
         var session = new InProcessAgentSession(params.sessionId, agent, true, new InMemoryToolPermissionStore());
+        try {
+            wireAndRestoreSession(params, sandbox, agent, session);
+            logger.info("doRebuild done, sessionId={}, elapsedMs={}", params.sessionId, System.currentTimeMillis() - start);
+            return session;
+        } catch (RuntimeException | Error e) {
+            session.close();
+            throw e;
+        }
+    }
+
+    private void wireAndRestoreSession(RebuildParams params, SessionRebuildSandboxHelper.SandboxSetup sandbox,
+                                       Agent agent, InProcessAgentSession session) {
         sandbox.sessionRef()[0] = session;
         session.setOnIdle(() -> renewSessionOwnership(params.sessionId));
         var contextRecorder = SessionEventListenerWiring.attach(session, params.sessionId, params.userId,
@@ -370,8 +383,6 @@ public class SessionRebuildManager {
                     ? params.state.agentConfig.skillIds : null);
             restoreHelper.restoreDynamicallyLoaded(params.state, params.sessionId, session, params.userId);
         }
-        logger.info("doRebuild done, sessionId={}, elapsedMs={}", params.sessionId, System.currentTimeMillis() - start);
-        return session;
     }
     private void logRebuildStart(RebuildParams params) {
         var baseToolRefCount = params.toolRefs != null ? params.toolRefs.size() : 0;
