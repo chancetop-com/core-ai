@@ -1,5 +1,5 @@
-// Time windows and number formats of the Usage page. Windows follow the calendar, so the DST cases
-// run in a zone that has them, whatever the machine is set to.
+// Time windows and number formats of the Usage page. Windows follow the calendar, so the DST cases ask
+// for a zone that has them; every case must hold in any zone, because not every platform honors TZ.
 process.env.TZ = 'America/New_York';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -44,8 +44,8 @@ test('all time grows from days to months and always starts at the first use', ()
 });
 
 test('the cloud window is counted in UTC days and gaps become zeroes', () => {
-  // 20:30 in New York is already the next day in UTC.
-  const { from, to, dates } = cloudWindow('7d', at(2026, 11, 25, 20, 30));
+  // An hour and a half into the UTC day, while most of the Americas is still on the day before.
+  const { from, to, dates } = cloudWindow('7d', Date.UTC(2026, 11, 26, 1, 30));
   assert.deepEqual([from, to, dates.length], ['2026-12-20', '2026-12-26', 7]);
   const filled = fillCloudDays(dates, [{ date: '2026-12-22', inputTokens: 5, outputTokens: 1, cachedTokens: 0, costUsd: 0.1 }]);
   assert.equal(filled.length, 7);

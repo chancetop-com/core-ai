@@ -145,7 +145,7 @@ export class UsageStore {
   }
 
   firstUsedAt(dir: string | null): number | null {
-    const row = this.db.prepare('SELECT MIN(started_at) AS first FROM usage_turns WHERE ?1 IS NULL OR dir = ?1')
+    const row = this.db.prepare('SELECT MIN(started_at) AS first FROM usage_turns WHERE dir = COALESCE(?, dir)')
       .get(dir) as Row | undefined;
     return typeof row?.first === 'number' ? row.first : null;
   }
@@ -154,7 +154,7 @@ export class UsageStore {
   turns(since: number | null, dir: string | null): StoredTurn[] {
     const rows = this.db.prepare(`
       SELECT *, LEAD(turn_id) OVER (PARTITION BY dir, session_id ORDER BY started_at, rowid) IS NOT NULL AS superseded
-      FROM usage_turns WHERE started_at >= ?1 AND (?2 IS NULL OR dir = ?2)
+      FROM usage_turns WHERE started_at >= ? AND dir = COALESCE(?, dir)
       ORDER BY started_at DESC, rowid DESC
     `).all(since ?? 0, dir) as Row[];
     return rows.map((row) => ({

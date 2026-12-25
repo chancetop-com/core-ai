@@ -94,7 +94,7 @@ class ForYouServiceTest {
         assertEquals(120, large.outputTokens);
         assertEquals(1320, large.totalTokens);
         assertEquals(600, large.cachedTokens);
-        assertEquals(0.12, large.costUsd);
+        assertEquals(0.12, large.costUsd, 0.00001);
         assertEquals(data.totalTokens, data.models.stream().mapToLong(item -> item.totalTokens).sum());
         assertEquals(data.totalCachedTokens, data.models.stream().mapToLong(item -> item.cachedTokens).sum());
     }
