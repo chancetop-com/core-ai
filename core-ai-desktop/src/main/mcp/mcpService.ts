@@ -364,6 +364,14 @@ export class McpService {
       this.onTurnEnded(workspace);
       return;
     }
+    if (method === 'session/event') {
+      const event = params.event && typeof params.event === 'object' ? params.event as Record<string, unknown> : null;
+      const type = typeof event?.type === 'string' ? event.type : '';
+      if (type === 'status_change' || type === 'turn_complete' || type === 'error') {
+        this.onTurnEnded(workspace);
+      }
+      return;
+    }
     if (method !== 'mcp/probe/result') return;
     const probeId = typeof params.probeId === 'string' ? params.probeId : '';
     const waiter = this.probes.get(probeId);

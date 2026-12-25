@@ -219,3 +219,60 @@ test('D4/T4: quiesce timeout exceeding 3 backoffs transitions to MCP_RELOAD_STUC
   assert.equal(recovered.appliedRevision, 1);
   assert.equal(recovered.lastReloadError, null);
 });
+
+test('session/event status_change envelope wakes waiting_turn MCP reload immediately', async () => {
+  const store = createInMemoryStore();
+  const appliedConfigs = [];
+  let running = 1;
+  const quiescePlan = [
+    { status: 'idle', hasActiveTurn: false },
+  ];
+  const supervisor = createFakeSupervisor(quiescePlan, store, appliedConfigs);
+  const service = new McpService(store, supervisor, (ws) => ws, () => 'ask', () => undefined, {
+    runningSessionCount: () => running,
+    turnWaitTimeoutMs: 5_000,
+    delay: async () => undefined,
+  });
+
+  await service.save('/ws-turn', {
+    server: { name: 'srv', enabled: true, config: { command: 'node', args: ['a.js'] } },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(service.reloadStatus('/ws-turn').reloadState, 'waiting_turn');
+
+  running = 0;
+  service.onEngineEvent('/ws-turn', 'session/event', {
+    sessionId: 's-1',
+    event: { type: 'status_change', status: 'idle' },
+  });
+  await service.waitForRevision('/ws-turn', 1, 1_000);
+  assert.equal(service.reloadStatus('/ws-turn').appliedRevision, 1);
+});
+
+test('session/event turn_complete envelope wakes quiesce-induced waiting_turn MCP reload', async () => {
+  const store = createInMemoryStore();
+  const appliedConfigs = [];
+  const quiescePlan = [
+    { status: 'busy', hasActiveTurn: true },
+    { status: 'idle', hasActiveTurn: false },
+  ];
+  const supervisor = createFakeSupervisor(quiescePlan, store, appliedConfigs);
+  const service = new McpService(store, supervisor, (ws) => ws, () => 'ask', () => undefined, {
+    runningSessionCount: () => 0,
+    turnWaitTimeoutMs: 5_000,
+    delay: async () => undefined,
+  });
+
+  await service.save('/ws-quiesce-turn', {
+    server: { name: 'srv', enabled: true, config: { command: 'node', args: ['a.js'] } },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(service.reloadStatus('/ws-quiesce-turn').reloadState, 'waiting_turn');
+
+  service.onEngineEvent('/ws-quiesce-turn', 'session/event', {
+    sessionId: 's-2',
+    event: { type: 'turn_complete' },
+  });
+  await service.waitForRevision('/ws-quiesce-turn', 1, 1_000);
+  assert.equal(service.reloadStatus('/ws-quiesce-turn').appliedRevision, 1);
+});

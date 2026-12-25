@@ -135,3 +135,37 @@ test('attachments upload through the session credential and ride the send payloa
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('SSE errorCode rejection closes the stream cleanly without reconnect storm and allows later re-subscribe', async () => {
+  let connects = 0;
+  const server = http.createServer((request, response) => {
+    if (request.method === 'PUT' && request.url?.startsWith('/api/sessions/events')) {
+      connects += 1;
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.end('data: {"type":"error","errorCode":"UNAUTHORIZED","message":"invalid api key"}\n\n');
+      return;
+    }
+    response.writeHead(404).end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const events = [];
+    const instance = new RemoteConversationClient({
+      loadEntries: () => [{ server_url: base, api_key: 'bad', active: true }],
+      onPush: (ev) => events.push(ev),
+    });
+    instance.subscribe(base, 's-auth');
+    await new Promise((resolve) => setTimeout(resolve, 750));
+    assert.equal(connects, 1, 'must not enter a 500ms reconnect storm after SSE errorCode rejection');
+    assert.ok(events.some((ev) => ev.type === 'state' && ev.phase === 'rejected' && /invalid api key/.test(ev.message)));
+
+    // Explicit re-subscribe (Reconnect button) must open a fresh stream.
+    instance.subscribe(base, 's-auth');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(connects, 2);
+    instance.close();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

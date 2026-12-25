@@ -3,7 +3,8 @@
 // (`~/.core-ai/app-server/staging/<sessionId>`) mirrors EngineSessionRegistry.stagingDir();
 // session/send reads attachment paths only inside the workspace or that directory.
 import { copyFile, mkdir, readdir, rm, unlink, writeFile } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 export type AttachmentKind = 'image' | 'file' | 'pdf';
@@ -86,7 +87,7 @@ export async function stageAttachments(stagingRoot: string, sessionId: string, s
     }
     try {
       await mkdir(dir, { recursive: true });
-      const target = uniqueTarget(dir, name, size);
+      const target = uniqueTarget(dir, name, size, () => hashFile(source));
       if (!existsSync(target)) await copyFile(source, target);
       attachments.push({ path: target, name, kind, size });
     } catch (error) {
@@ -120,8 +121,9 @@ export async function stageBuffers(stagingRoot: string, sessionId: string, input
     }
     try {
       await mkdir(dir, { recursive: true });
-      const target = uniqueTarget(dir, name, data.byteLength);
-      if (!existsSync(target)) await writeFile(target, Buffer.from(data));
+      const buf = Buffer.from(data);
+      const target = uniqueTarget(dir, name, data.byteLength, () => hashBuffer(buf));
+      if (!existsSync(target)) await writeFile(target, buf);
       attachments.push({ path: target, name, kind, size: data.byteLength });
     } catch (error) {
       skipped.push({ name, reason: `could not be staged (${messageOf(error)})` });
@@ -176,16 +178,36 @@ function sizeReasonOf(kind: AttachmentKind): string {
   return kind === 'pdf' ? 'larger than 16 MB' : 'larger than 50 MB';
 }
 
-/** Reuses an identical-size copy from an earlier pick; otherwise appends -2, -3… to the name. */
-function uniqueTarget(dir: string, name: string, size: number): string {
+/** Reuses an identical-content copy from an earlier pick; otherwise appends -2, -3… to the name. */
+function uniqueTarget(dir: string, name: string, size: number, getHash: () => string | null): string {
+  let sourceHash: string | null | undefined;
+  const matchesExisting = (candidate: string): boolean => {
+    if (!existsSync(candidate)) return true;
+    if (sizeOf(candidate) !== size) return false;
+    if (sourceHash === undefined) sourceHash = getHash();
+    const existingHash = hashFile(candidate);
+    return Boolean(sourceHash && existingHash && sourceHash === existingHash);
+  };
   const direct = path.join(dir, name);
-  if (!existsSync(direct) || sizeOf(direct) === size) return direct;
+  if (matchesExisting(direct)) return direct;
   const parsed = path.parse(name);
   for (let counter = 2; counter < 1000; counter += 1) {
     const candidate = path.join(dir, `${parsed.name}-${counter}${parsed.ext}`);
-    if (!existsSync(candidate) || sizeOf(candidate) === size) return candidate;
+    if (matchesExisting(candidate)) return candidate;
   }
   return direct;
+}
+
+function hashBuffer(data: Buffer): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+function hashFile(file: string): string | null {
+  try {
+    return hashBuffer(readFileSync(file));
+  } catch {
+    return null;
+  }
 }
 
 function sizeOf(file: string): number {

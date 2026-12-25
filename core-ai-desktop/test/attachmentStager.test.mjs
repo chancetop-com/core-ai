@@ -92,6 +92,13 @@ test('same file re-staged reuses the copy, changed size gets a suffixed name', a
   assert.notEqual(third.attachments[0].path, first.attachments[0].path);
   assert.match(third.attachments[0].path, /notes-2\.md$/);
   assert.equal(statSync(third.attachments[0].path).size, 9);
+
+  // Same byte length but modified content must not reuse the stale copy.
+  writeFileSync(source, 'v3-edited');
+  const fourth = await stageAttachments(staging, 's', [source]);
+  assert.notEqual(fourth.attachments[0].path, third.attachments[0].path);
+  assert.match(fourth.attachments[0].path, /notes-3\.md$/);
+  assert.equal(readFileSync(fourth.attachments[0].path, 'utf8'), 'v3-edited');
 });
 
 test('stageBuffers writes pasted bytes to disk and re-stages the copy', async () => {

@@ -44,8 +44,10 @@ function runCommand(file: string, args: string[], timeoutMs: number): Promise<Co
   const commandArgs = useShell
     ? ['/d', '/s', '/c', `""${file}" ${args.map(quoteShellArg).join(' ')}"`]
     : args;
+  const extraDirs = path.isAbsolute(file) ? [path.dirname(file)] : [];
   return new Promise((resolve) => {
     execFile(command, commandArgs, {
+      env: augmentedProcessEnv(extraDirs),
       timeout: timeoutMs,
       windowsHide: true,
       windowsVerbatimArguments: useShell,
@@ -163,19 +165,35 @@ function candidateNames(name: string): string[] {
   return [...preferred, ...rest].map((extension) => `${name}${extension}`);
 }
 
-/** PATH plus the install locations uv/pipx/npm use but the desktop process may not have inherited. */
-function searchDirs(): string[] {
+/** PATH plus the install locations uv/pipx/npm/Homebrew use that packaged GUI apps do not inherit. */
+export function runtimeSearchDirs(extraDirs: string[] = []): string[] {
   const home = os.homedir();
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
   const extra = process.platform === 'win32'
     ? [
+        ...extraDirs,
         path.join(home, '.local', 'bin'),
         path.join(process.env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'npm'),
         path.join(process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'Programs', 'cua', 'bin'),
       ]
-    : [path.join(home, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'];
-  for (const dir of extra) if (!dirs.includes(dir)) dirs.push(dir);
+    : [
+        ...extraDirs,
+        path.join(home, '.local', 'bin'),
+        path.join(home, '.core-ai', 'bin'),
+        '/opt/homebrew/bin',
+        '/opt/homebrew/sbin',
+        '/usr/local/bin',
+      ];
+  for (const dir of extra) if (dir && !dirs.includes(dir)) dirs.push(dir);
   return dirs;
+}
+
+export function augmentedProcessEnv(extraDirs: string[] = []): NodeJS.ProcessEnv {
+  return { ...process.env, PATH: runtimeSearchDirs(extraDirs).join(path.delimiter) };
+}
+
+function searchDirs(): string[] {
+  return runtimeSearchDirs();
 }
 
 function isFile(file: string): boolean {

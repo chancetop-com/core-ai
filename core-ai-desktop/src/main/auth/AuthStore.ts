@@ -88,13 +88,18 @@ export function authServersOf(entries: AuthEntry[]): AuthServerEntry[] {
     .sort((a, b) => Number(b.active) - Number(a.active) || (b.loginAt ?? '').localeCompare(a.loginAt ?? ''));
 }
 
+function normalizeUrl(url: string): string {
+  return url.trim().replace(/\/+$/, '');
+}
+
 /** The stored entry for a fresh login; the previous role survives, the TLS opt-in is the new one. */
 export function withSavedEntry(entries: AuthEntry[], serverUrl: string, apiKey: string, userId: string | null,
                                name: string | null, insecure: boolean): AuthEntry[] {
-  const previous = entries.find((entry) => entry.server_url === serverUrl);
-  const kept = entries.filter((entry) => entry.server_url !== serverUrl).map((entry) => ({ ...entry, active: false }));
+  const normalized = normalizeUrl(serverUrl);
+  const previous = entries.find((entry) => normalizeUrl(entry.server_url) === normalized);
+  const kept = entries.filter((entry) => normalizeUrl(entry.server_url) !== normalized).map((entry) => ({ ...entry, active: false }));
   kept.push({
-    server_url: serverUrl,
+    server_url: normalized,
     api_key: apiKey,
     user_id: userId,
     name,
@@ -107,13 +112,23 @@ export function withSavedEntry(entries: AuthEntry[], serverUrl: string, apiKey: 
 }
 
 export function withActive(entries: AuthEntry[], serverUrl: string): AuthEntry[] {
-  return entries.map((entry) => ({ ...entry, active: entry.server_url === serverUrl }));
+  const normalized = normalizeUrl(serverUrl);
+  return entries.map((entry) => ({ ...entry, active: normalizeUrl(entry.server_url) === normalized }));
 }
 
 export function withInsecure(entries: AuthEntry[], serverUrl: string, insecure: boolean): AuthEntry[] {
-  return entries.map((entry) => (entry.server_url === serverUrl ? { ...entry, insecure } : entry));
+  const normalized = normalizeUrl(serverUrl);
+  return entries.map((entry) => (normalizeUrl(entry.server_url) === normalized ? { ...entry, insecure } : entry));
 }
 
 export function without(entries: AuthEntry[], serverUrl: string): AuthEntry[] {
-  return entries.filter((entry) => entry.server_url !== serverUrl);
+  const normalized = normalizeUrl(serverUrl);
+  const remaining = entries.filter((entry) => normalizeUrl(entry.server_url) !== normalized);
+  if (remaining.length > 0 && !remaining.some((entry) => entry.active && entry.api_key)) {
+    const promoted = remaining.findIndex((entry) => Boolean(entry.api_key));
+    if (promoted >= 0) {
+      return remaining.map((entry, index) => ({ ...entry, active: index === promoted }));
+    }
+  }
+  return remaining;
 }

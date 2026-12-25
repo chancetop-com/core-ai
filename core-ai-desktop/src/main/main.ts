@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -61,7 +62,7 @@ import {
   type ProviderDraft,
 } from './providers/ProviderStore';
 import { BuiltinSkills } from './skills/BuiltinSkills';
-import { browserUseStatus, installBrowserUse, installOcg, isNewerVersion, latestCuaVersion, ocgStatus, resolveExecutable, runOcg, withExecutableOnPath } from './skills/RuntimeTools';
+import { browserUseStatus, installBrowserUse, installOcg, isNewerVersion, latestCuaVersion, ocgStatus, resolveExecutable, runOcg, runtimeSearchDirs, withExecutableOnPath } from './skills/RuntimeTools';
 import { EngineSupervisor } from './engine/EngineSupervisor';
 import { McpLogRedactor } from './mcp/mcpSanitizer';
 import { McpService } from './mcp/mcpService';
@@ -497,10 +498,26 @@ function usableProviderDefault(defaultConnection: string | null | undefined, has
 }
 
 function trackProviderTurnStatus(workspace: string, method: string, params: Record<string, unknown>): void {
-  if (method !== 'status_change') return;
-  const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+  let sessionId = '';
+  let status = '';
+  if (method === 'status_change') {
+    sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+    status = String(params.status ?? '').toLowerCase();
+  } else if (method === 'session/event') {
+    const event = params.event && typeof params.event === 'object' ? params.event as Record<string, unknown> : null;
+    const type = typeof event?.type === 'string' ? event.type : '';
+    sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+    if (type === 'status_change') {
+      status = String(event?.status ?? '').toLowerCase();
+    } else if (type === 'turn_complete' || type === 'error') {
+      status = 'idle';
+    } else {
+      return;
+    }
+  } else {
+    return;
+  }
   if (!sessionId) return;
-  const status = String(params.status ?? '').toLowerCase();
   const running = providerRunningSessions.get(workspace) ?? new Set<string>();
   if (status === 'running') running.add(sessionId);
   else running.delete(sessionId);
@@ -585,8 +602,11 @@ function saveAuthEntry(serverUrl: string, apiKey: string, userId: string | null,
 /** Flips the per-server TLS opt-in the CLI engine reads; the engine re-reads auth.json per request. */
 function setAuthInsecure(serverUrl: string, insecure: boolean): AuthStatus {
   const entries = loadAuthEntries();
-  if (!entries.some((entry) => entry.server_url === serverUrl)) throw new Error(`environment is not signed in: ${serverUrl}`);
+  if (!entries.some((entry) => normalizeServerUrl(entry.server_url) === serverUrl)) {
+    throw new Error(`environment is not signed in: ${serverUrl}`);
+  }
   writeAuthEntries(withInsecure(entries, serverUrl, insecure));
+  remoteConversations?.close();
   return authStatus();
 }
 function removeAuthEntries(serverUrl: string): void { writeAuthEntries(without(loadAuthEntries(), serverUrl)); }
@@ -704,6 +724,7 @@ async function loginViaBrowser(serverUrl: string, insecure: boolean): Promise<Au
   const key = await waitForBrowserCallback(serverUrl);
   const profile = await fetchUserProfile(serverUrl, key, insecure);
   saveAuthEntry(serverUrl, key, profile?.id ?? null, profile?.name ?? null, insecure);
+  remoteConversations?.close();
   providerRunningSessions.clear();
   providerPendingReload.clear();
   await supervisor?.shutdownAll();
@@ -719,6 +740,7 @@ async function loginWithApiKey(serverUrl: string, apiKey: string, insecure: bool
       : 'API key rejected by the server, or its certificate is not trusted — tick "Self-signed certificate" for a local server (GET /api/user/me failed)');
   }
   saveAuthEntry(serverUrl, apiKey, profile.id ?? null, profile.name ?? null, insecure);
+  remoteConversations?.close();
   providerRunningSessions.clear();
   providerPendingReload.clear();
   await supervisor?.shutdownAll();
@@ -829,6 +851,21 @@ function installConfiguredBuiltins(): void {
  * otherwise keep the version it was installed with. Runs once per bundled engine version and
  * never downgrades a CLI that is already newer.
  */
+function verifiedBundledEngineSha256(enginePath: string, manifestSha256: string | null): string | null {
+  // On macOS, electron-builder runs `codesign` on the bundled CLI after stage-engine wrote engine.json,
+  // changing its Mach-O bytes. Verify its signature with codesign before computing the runtime hash.
+  if (process.platform === 'darwin') {
+    const check = spawnSync('/usr/bin/codesign', ['--verify', '--strict', enginePath], {
+      stdio: 'ignore',
+      timeout: 10_000,
+    });
+    if (check.status === 0) {
+      return createHash('sha256').update(readFileSync(enginePath)).digest('hex');
+    }
+  }
+  return manifestSha256;
+}
+
 async function syncBundledCli(): Promise<void> {
   if (!app.isPackaged) return;
   const enginePath = resolveEnginePath();
@@ -836,13 +873,13 @@ async function syncBundledCli(): Promise<void> {
   if (!manifest || settings.cliSyncedEngineVersion === manifest.version) return;
   const targets = standaloneCliTargets({
     homeDir: os.homedir(),
-    searchPath: process.env.PATH ?? '',
+    searchPath: runtimeSearchDirs().join(path.delimiter),
     excludeDirs: [path.dirname(enginePath)],
   });
   const outcomes = await syncStandaloneClis({
     bundledBinary: enginePath,
     bundledVersion: manifest.version,
-    bundledSha256: manifest.sha256,
+    bundledSha256: verifiedBundledEngineSha256(enginePath, manifest.sha256),
     targets,
   });
   for (const outcome of outcomes) {
@@ -850,8 +887,10 @@ async function syncBundledCli(): Promise<void> {
     else if (outcome.status === 'failed') console.error(`[cli] could not update ${outcome.path}: ${outcome.reason}`);
     else if (outcome.status === 'skipped') console.log(`[cli] left ${outcome.path} alone: ${outcome.reason}`);
   }
-  // A locked binary (the CLI is still running) is retried on the next launch.
-  if (outcomes.some((outcome) => outcome.status === 'failed')) return;
+  // A locked binary or failed bundled checksum should retry on the next launch.
+  if (outcomes.some((outcome) => outcome.status === 'failed' || (outcome.status === 'skipped' && /checksum/i.test(outcome.reason ?? '')))) {
+    return;
+  }
   settings.cliSyncedEngineVersion = manifest.version;
   saveSettings();
 }
@@ -871,8 +910,7 @@ async function runDesktopInstaller(installerPath: string, version: string): Prom
     await stageAndQuitWithSquirrel(autoUpdater, installerPath, version, prepareForUpdateQuit);
     return;
   }
-  await browserManager?.stop();
-  await supervisor?.shutdownAll();
+  await prepareForUpdateQuit();
   await new Promise<void>((resolve, reject) => {
     const child = spawn(installerPath, installArgs(), { detached: true, stdio: 'ignore' });
     child.once('spawn', () => { child.unref(); resolve(); });
@@ -956,8 +994,10 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     mainWindow = null;
     pluginPageHost?.closeAll();
+    void browserManager?.stop();
     browserManager?.attachWindow(null);
   });
+  browserManager?.attachWindow(mainWindow);
 }
 
 function stagingRoot(): string {
@@ -1202,9 +1242,10 @@ function registerIpc(): void {
             if (wasRunning) await activeSupervisor.resumeIntake(workspace);
             throw error;
           }
-          // Dispose immediately so MCP child processes stop now; do not respawn a trusted engine.
+          // Dispose immediately so MCP child processes stop now, then refresh restricted trust state.
           await activeSupervisor.restart(workspace);
-          return { ok: true, trust: null };
+          const restricted = await activeSupervisor.ensureTrustState(workspace, settings.approvalPolicy ?? 'ask').catch(() => null);
+          return { ok: true, trust: restricted };
         }
         const current = activeSupervisor.trustState(workspace)
           ?? await activeSupervisor.ensureTrustState(workspace, settings.approvalPolicy ?? 'ask');
@@ -1330,8 +1371,11 @@ function registerIpc(): void {
     const normalized = normalizeServerUrl(serverUrl ?? '');
     if (!normalized) throw new Error('invalid server url');
     const entries = loadAuthEntries();
-    if (!entries.some((entry) => entry.server_url === normalized)) throw new Error(`environment is not signed in: ${normalized}`);
+    if (!entries.some((entry) => normalizeServerUrl(entry.server_url) === normalized)) {
+      throw new Error(`environment is not signed in: ${normalized}`);
+    }
     writeAuthEntries(withActive(entries, normalized));
+    remoteConversations?.close();
     providerRunningSessions.clear();
     providerPendingReload.clear();
     await supervisor?.shutdownAll();
@@ -1361,7 +1405,7 @@ function registerIpc(): void {
       type: 'question', buttons: ['Sign out', 'Cancel'], defaultId: 1, cancelId: 1,
       message: `Sign out of ${active.server_url}?`, detail: 'The saved credential will be deleted. The CLI and this app share the same sign-in.',
     });
-    if (confirm.response !== 0) return authStatus();
+    if (confirm.response !== 0) return { ...authStatus(), canceled: true };
     removeAuthEntries(active.server_url);
     remoteConversations?.close();
     providerRunningSessions.clear();
@@ -2068,6 +2112,11 @@ function isBounds(value: unknown): value is BoundsPayload {
   return ['x', 'y', 'width', 'height'].every((key) => typeof bounds[key] === 'number' && Number.isFinite(bounds[key]));
 }
 
+// Packaged macOS GUI launches inherit launchd's minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin),
+// causing Homebrew/npm/local binaries (`node`, `ocg`, `uv`) and plugin terminal commands to fail.
+if (app.isPackaged && process.platform === 'darwin') {
+  process.env.PATH = runtimeSearchDirs().join(path.delimiter);
+}
 // A dev/E2E instance must not share the packaged app's userData: the single-instance lock and
 // settings.json live there, and the second window would quit before it ever opened.
 if (process.env.CORE_AI_DESKTOP_USER_DATA) app.setPath('userData', path.resolve(process.env.CORE_AI_DESKTOP_USER_DATA));
@@ -2203,8 +2252,9 @@ else {
           CORE_AI_SDK_BROKER: settings.sdkBrokerEnabled === true ? 'true' : 'false',
         };
         env = withExecutableOnPath(env, path.dirname(enginePath));
-        // browser-use/ocg may live in ~/.local/bin or the npm global bin, which the app process
-        // did not necessarily inherit; the agent's shell needs the same directories on PATH.
+        for (const dir of runtimeSearchDirs()) {
+          env = withExecutableOnPath(env, dir);
+        }
         for (const tool of ['browser-use', 'ocg']) {
           const file = resolveExecutable(tool);
           if (file) env = withExecutableOnPath(env, path.dirname(file));
@@ -2252,6 +2302,7 @@ else {
     pluginPageHost = new PluginPageHost({
       pluginHost: () => pluginHost,
       supervisor: () => supervisor,
+      approvalPolicy: () => settings.approvalPolicy ?? 'ask',
       preloadPath: path.join(__dirname, 'pluginPagePreload.js'),
       onLog: (line) => console.log(`[plugins] ${line}`),
       home: () => homeDataClient(),

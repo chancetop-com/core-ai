@@ -482,13 +482,22 @@ export class RemoteConversationClient {
     }
   }
 
+  private rejectStream(key: string, serverUrl: string, sessionId: string, state: StreamState, message: string, status?: number): void {
+    state.closed = true;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+    state.request?.destroy();
+    if (this.streams.get(key) === state) this.streams.delete(key);
+    this.emitState(serverUrl, sessionId, status === undefined ? { phase: 'rejected', message } : { phase: 'rejected', status, message });
+  }
+
   private openStream(key: string, serverUrl: string, sessionId: string, state: StreamState): void {
     if (state.closed) return;
     let entry: AuthEntry;
     try {
       entry = this.entry(serverUrl);
     } catch (error) {
-      this.emitState(serverUrl, sessionId, { phase: 'rejected', message: error instanceof Error ? error.message : String(error) });
+      this.rejectStream(key, serverUrl, sessionId, state, error instanceof Error ? error.message : String(error));
       return;
     }
     const target = new URL(`/api/sessions/events?agent-session-id=${encodeURIComponent(sessionId)}`, normalizeServerUrl(serverUrl));
@@ -519,9 +528,14 @@ export class RemoteConversationClient {
         response.setEncoding('utf8');
         response.on('data', (chunk: string) => { body += chunk; });
         response.on('end', () => {
+          if (state.closed) return;
           const parsed = errorMessageOf(body);
-          this.emitState(serverUrl, sessionId, { phase: 'rejected', status, message: parsed.message });
-          if (status >= 500) this.scheduleReconnect(key, serverUrl, sessionId, state);
+          if (status >= 500) {
+            this.emitState(serverUrl, sessionId, { phase: 'rejected', status, message: parsed.message });
+            this.scheduleReconnect(key, serverUrl, sessionId, state);
+          } else {
+            this.rejectStream(key, serverUrl, sessionId, state, parsed.message, status);
+          }
         });
         return;
       }
@@ -530,10 +544,11 @@ export class RemoteConversationClient {
       const parser = new SseFrameParser();
       response.setEncoding('utf8');
       response.on('data', (chunk: string) => {
+        if (state.closed) return;
         for (const raw of parser.push(chunk)) {
           if (typeof raw.errorCode === 'string') {
-            this.emitState(serverUrl, sessionId, { phase: 'rejected', message: String(raw.message ?? raw.errorCode) });
-            continue;
+            this.rejectStream(key, serverUrl, sessionId, state, String(raw.message ?? raw.errorCode));
+            return;
           }
           this.push({ type: 'event', serverUrl: normalizeServerUrl(serverUrl), sessionId, event: raw });
         }

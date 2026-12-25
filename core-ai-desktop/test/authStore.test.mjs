@@ -104,3 +104,19 @@ test('entries round-trip through auth.json and single-object files still load', 
   writeAuthEntries(without(loaded, 'https://localhost:8443'), file);
   assert.equal(loadAuthEntries(file).length, 0);
 });
+
+test('without promotes a remaining saved environment and normalizes trailing slashes', () => {
+  const entries = [
+    { server_url: 'https://uat/', api_key: 'k-uat', active: true },
+    { server_url: 'https://dev/', api_key: 'k-dev', active: false },
+  ];
+  const afterSignOut = without(entries, 'https://uat');
+  assert.equal(afterSignOut.length, 1);
+  assert.equal(afterSignOut[0].server_url, 'https://dev/');
+  assert.equal(afterSignOut[0].active, true);
+  assert.equal(activeAuthEntry(afterSignOut)?.api_key, 'k-dev');
+
+  const switched = withActive(entries, 'https://dev');
+  assert.equal(switched[0].active, false);
+  assert.equal(switched[1].active, true);
+});

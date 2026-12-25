@@ -203,7 +203,10 @@ export class CdpBridge {
     const ws = acceptWebSocket(request, socket, head);
     const connection = new BridgeConnection(this, ws, pageTargetId);
     this.connections.add(connection);
-    ws.onclose = () => this.connections.delete(connection);
+    ws.onclose = () => {
+      connection.dropAllSessions();
+      this.connections.delete(connection);
+    };
     if (pageTargetId) this.attachImplicitSession(connection, pageTargetId);
   }
 
@@ -479,7 +482,7 @@ class BridgeConnection {
     }
   }
 
-  private dropAllSessions(): void {
+  dropAllSessions(): void {
     for (const session of this.sessions.values()) {
       try {
         session.unsubscribe();

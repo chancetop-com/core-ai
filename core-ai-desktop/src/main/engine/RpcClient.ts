@@ -196,6 +196,16 @@ export class RpcClient {
       }
       return;
     }
+    if (id === null && frame.error) {
+      const err = new RpcCallError(frame.error as RpcErrorShape);
+      if (this.pending.size === 1) {
+        const [onlyId, onlyEntry] = [...this.pending.entries()][0];
+        this.pending.delete(onlyId);
+        clearTimeout(onlyEntry.timer);
+        onlyEntry.reject(err);
+      }
+      return;
+    }
     if (typeof frame.method === 'string') {
       const params = (frame.params ?? {}) as Record<string, unknown>;
       for (const handler of this.handlers) {

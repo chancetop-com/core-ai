@@ -29,6 +29,7 @@ export interface PluginPageBounds {
 export interface PluginPageHostOptions {
   pluginHost: () => PluginHost | null;
   supervisor: () => EngineSupervisor | null;
+  approvalPolicy?: () => string;
   preloadPath: string;
   onLog?: (line: string) => void;
   notify?: (text: string) => Promise<{ ok: boolean; error?: string }>;
@@ -567,7 +568,7 @@ export class PluginPageHost {
     if (!commands.some((command) => command.commandId === commandId)) {
       throw new PluginPageError('not_found', `terminal command is not granted: ${commandId}`);
     }
-    const trust = await this.requireSupervisor().ensureTrustState(instance.workspace);
+    const trust = await this.requireSupervisor().ensureTrustState(instance.workspace, this.approvalPolicy());
     if (trust?.state !== 'trusted') {
       throw new PluginPageError('TRUST_REQUIRED', 'this workspace is restricted; trust it before running plugin commands');
     }
@@ -802,17 +803,22 @@ export class PluginPageHost {
     }
   }
 
+  private approvalPolicy(): string {
+    return this.options.approvalPolicy?.() ?? 'ask';
+  }
+
   private async trustedEngine(instance: PageInstance, method: string, params: Record<string, unknown>): Promise<unknown> {
     const supervisor = this.requireSupervisor();
-    const trust = await supervisor.ensureTrustState(instance.workspace);
+    const policy = this.approvalPolicy();
+    const trust = await supervisor.ensureTrustState(instance.workspace, policy);
     if (trust?.state !== 'trusted') {
       throw new PluginPageError('TRUST_REQUIRED', 'this workspace is restricted; trust it before generating media');
     }
-    return supervisor.call(instance.workspace, method, params);
+    return supervisor.call(instance.workspace, method, params, policy);
   }
 
   private async engine(instance: PageInstance, method: string, params: Record<string, unknown>): Promise<unknown> {
-    return this.requireSupervisor().call(instance.workspace, method, params);
+    return this.requireSupervisor().call(instance.workspace, method, params, this.approvalPolicy());
   }
 
   private requireSupervisor(): EngineSupervisor {
