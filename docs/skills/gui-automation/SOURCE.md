@@ -4,9 +4,13 @@ Vendored from [trycua/cua](https://github.com/trycua/cua) `skills/gui-automation
 [`0f921000ba7721ffc7be8b563dbb96ef8b3d543c`](https://github.com/trycua/cua/tree/0f921000ba7721ffc7be8b563dbb96ef8b3d543c/skills/gui-automation).
 
 The desktop app installs this copy into `~/.core-ai/skills/gui-automation` when Computer use is
-enabled (see `core-ai-desktop/src/main/computer/`). Keep the skill files byte-identical to upstream;
-desktop context (host target already selected, setup done by the app) is injected by the CLI's
-computer-use prompt section instead of editing the skill.
+enabled (see `core-ai-desktop/src/main/computer/`). Desktop context (host target already selected,
+setup done by the app) is injected by the CLI's computer-use prompt section.
+
+core-ai additions on top of the pinned upstream revision:
+
+- `SKILL.md`: the accessibility-tree (UIA/AX) section and the `cua do a11y` quick-reference rows.
+- `references/command-reference.md`: argument syntax for `cua do a11y tree`, `find` and `act`.
 
 ## License
 

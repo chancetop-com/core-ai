@@ -316,6 +316,60 @@ Commands:
 Options:
 ```
 
+## cua do a11y tree
+
+```text
+Print the accessibility tree (JSON)
+
+Usage: cua do a11y tree [OPTIONS]
+
+Options:
+      --window <WINDOW>              Only this window (default: the focused one)
+      --depth <DEPTH>                Maximum depth (0: unlimited) [default: 0]
+
+Examples:
+  cua do a11y tree
+  cua do a11y tree --window <window-id> --depth 4
+```
+
+## cua do a11y find
+
+```text
+Find elements by name (and role)
+
+Usage: cua do a11y find [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  Element name (substring)
+
+Options:
+      --role <ROLE>                  Only elements with this role [default: ""]
+      --window <WINDOW>              Only this window (default: the focused one)
+
+Examples:
+  cua do a11y find Save --role button
+```
+
+## cua do a11y act
+
+```text
+Act on an element: press, focus, set-value, increment, ...
+
+Usage: cua do a11y act [OPTIONS] <ELEMENT> [ACTION] [VALUE]
+
+Arguments:
+  <ELEMENT>  Element id from `tree` or `find`
+  [ACTION]   Action [default: press]
+  [VALUE]    Value for `set-value` [default: ""]
+
+Options:
+      --snapshot <SNAPSHOT>          Snapshot id from `tree`/`find` (default: the latest) [default: ""]
+
+Examples:
+  cua do a11y act <element-id>
+  cua do a11y act <element-id> set-value 'hello'
+```
+
 ## cua do cursor
 
 ```text

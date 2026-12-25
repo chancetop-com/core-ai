@@ -28,12 +28,12 @@
     {
       "name": "gui-automation",
       "title": "Computer use",
-      "description": "Operate native applications through the CUA CLI: look at the screen, click, type, drag and verify the result.",
+      "description": "Operate native applications through the CUA CLI: read the accessibility tree for native controls, look at the screen, click, type, drag and verify the result.",
       "capability": "computer",
       "default": "when-enabled",
       "runtime": "cua",
-      "version": "0f92100",
-      "source": "trycua/cua@0f921000ba7721ffc7be8b563dbb96ef8b3d543c",
+      "version": "0f92100+core-ai.1",
+      "source": "trycua/cua@0f921000ba7721ffc7be8b563dbb96ef8b3d543c + core-ai additions",
       "license": "MIT",
       "docsUrl": "https://chancetop-com.github.io/core-ai/skills/gui-automation/SKILL"
     },

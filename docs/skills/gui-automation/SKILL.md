@@ -5,7 +5,8 @@ description: >-
   verify visual layouts, fuzz web pages, automate user flows, take screenshots,
   or perform end-to-end QA on any application. Works on cloud VMs, Docker
   containers, local machines, and sandboxes. Needs the `cua` CLI
-  (curl -fsSL https://cua.ai/install.sh | sh).
+  (curl -fsSL https://cua.ai/install.sh | sh). For standard native controls,
+  prefer the accessibility tree (`cua do a11y`) over pixel coordinates.
 ---
 
 # GUI Automation
@@ -43,6 +44,47 @@ cua trajectory view        # open the replay for the user
 ```
 
 > Re-screenshot after every UI change: coordinates go stale when the screen changes.
+
+## Accessibility tree (native controls)
+
+Standard native controls (Win32, UWP, WPF, and macOS AX) are also exposed as an
+accessibility tree (UI Automation on Windows). When the target app has one,
+prefer it over pixel coordinates: nodes carry a role, a name and an element id,
+and can be acted on directly without a screenshot.
+
+```bash
+cua do window ls                                   # find the window id (target-...)
+cua do a11y tree --window <window-id> --depth 6    # JSON: nodes + snapshot_id
+cua do a11y find "Save" --role button --window <window-id>
+cua do a11y act <element-id>                       # default action: press
+cua do a11y act <element-id> set-value "hello"
+cua do a11y act <element-id> focus
+```
+
+`tree` and `find` return JSON like:
+
+```json
+{
+  "nodes": [
+    { "id": "16", "parent": "14", "depth": 2, "role": "button",
+      "name": "Save", "value": "", "bounds": [0, 0, 80, 24] }
+  ],
+  "snapshot_id": "ax-25dd78b026fea45dfb7ce43f",
+  "truncated": false
+}
+```
+
+- `--window` defaults to the focused window; `--depth 0` (the default) is unlimited.
+- Element ids belong to one snapshot. Re-run `tree` or `find` after the UI
+  changes; `act` uses the latest snapshot unless you pass `--snapshot <id>`.
+- `act` actions include `press` (default), `focus`, `set-value <text>` and
+  `increment`; run `cua do a11y act --help` for the current list.
+- The tree is only as good as the app's accessibility provider. Electron apps,
+  terminals, games, canvas/custom-drawn UIs and web content often return an
+  empty or shell-only tree (window frame, a few buttons). If `nodes` is empty
+  or lacks the control you need, fall back to `screenshot` and coordinates.
+- On Windows, window enumeration has a 2-second UIA budget and falls back to a
+  Win32-only window list when the provider is slow.
 
 ## Scenarios
 
@@ -132,6 +174,9 @@ Tell the user where the trajectory is (`cua trajectory ls` prints the path).
 | Connect to target   | `cua do switch <sandbox>`                    |
 | Screenshot          | `cua do screenshot`                          |
 | AI-annotated screen | `cua do snapshot ["instructions"]`           |
+| Accessibility tree  | `cua do a11y tree [--window <id>] [--depth <n>]` |
+| Find element        | `cua do a11y find "<name>" [--role <role>]`  |
+| Act on element      | `cua do a11y act <element-id> [action] [value]` |
 | Click               | `cua do click <x> <y> [left\|right\|middle]` |
 | Double-click        | `cua do dclick <x> <y>`                      |
 | Type text           | `cua do type "text"`                         |
