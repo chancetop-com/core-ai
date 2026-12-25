@@ -129,6 +129,10 @@ interface DesktopSettings {
   chatBackgroundOpacity?: number;
   /** Message bubble opacity over the background image, 0-100 (default 80). */
   chatMessageOpacity?: number;
+  /** Enable translucent frosted-glass blur on headers, menus, command palette, and wallpaper cards (default true). */
+  frostedGlass?: boolean;
+  /** Seasonal Christmas theme preference: 'auto' (Dec 15 – Jan 3), 'on', or 'off'. */
+  christmasTheme?: string;
   /** Version stamp of the chat background default values a settings file has been migrated to. */
   chatBackgroundDefaultsVersion?: number;
   /** Bundled engine version whose standalone CLI copies this install has already refreshed. */
@@ -927,8 +931,10 @@ async function prepareForUpdateQuit(): Promise<void> {
   scheduleWaker?.stop();
   channelBridge?.stop();
   subscriptionService?.stop();
-  watchStore?.close();
   await supervisor?.shutdownAll();
+  watchStore?.close();
+  watchStore = null;
+  subscriptionService = null;
 }
 
 async function runDesktopInstaller(installerPath: string, version: string): Promise<void> {
@@ -2321,7 +2327,7 @@ else {
         completionNotifier?.onEngineEvent(workspace, method, params);
         mcpService?.onEngineEvent(workspace, method, params);
         if (method === 'host/request') void handleHostRequest(workspace, params);
-        if (method === 'session/lifecycle') subscriptionService?.onEngineEvent(workspace, method, params);
+        if (method === 'session/lifecycle' && !quitting) subscriptionService?.onEngineEvent(workspace, method, params);
         send('engine:event', { workspace, method, params });
       },
       onLog: (workspace, line) => {
@@ -2498,10 +2504,15 @@ else {
     scheduleWaker?.stop();
     channelBridge?.stop();
     subscriptionService?.stop();
-    watchStore?.close();
-    const failsafe = setTimeout(() => app.exit(0), 8_000);
+    const failsafe = setTimeout(() => {
+      watchStore?.close();
+      app.exit(0);
+    }, 8_000);
     void supervisor.shutdownAll().finally(() => {
       clearTimeout(failsafe);
+      watchStore?.close();
+      watchStore = null;
+      subscriptionService = null;
       app.exit(0);
     });
   });

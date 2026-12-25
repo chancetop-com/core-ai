@@ -65,6 +65,8 @@ export class WatchStore {
     return store;
   }
 
+  private closed = false;
+
   private constructor(private readonly db: DatabaseSync) {}
 
   private migrate(): void {
@@ -283,6 +285,8 @@ export class WatchStore {
   }
 
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.db.close();
   }
 }

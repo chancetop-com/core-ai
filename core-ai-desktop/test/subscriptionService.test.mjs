@@ -194,3 +194,16 @@ test('a host request without an inbound origin is rejected', async (t) => {
     (error) => error.code === 'NO_ORIGIN',
   );
 });
+
+test('late engine lifecycle events after stop and store close do not throw', (t) => {
+  const { service, store } = harness(t, async () => ({ status: 'bound' }));
+  service.start();
+  service.stop();
+  store.close();
+  assert.doesNotThrow(() => {
+    service.onEngineEvent('ws-1', 'session/lifecycle', {
+      sessionId: 'source',
+      event: { type: 'task_run.ended', task_run_id: 'run-1', run_generation: 1, outcome: 'cancelled' },
+    });
+  });
+});

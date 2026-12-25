@@ -187,14 +187,20 @@ export class SubscriptionService {
 
   /** Called for every engine notification; only a matching terminal run creates a delivery. */
   onEngineEvent(workspace: string, method: string, params: Record<string, unknown>): void {
-    if (method !== 'session/lifecycle') return;
+    if (!this.running || method !== 'session/lifecycle') return;
     const event = (params.event ?? {}) as Record<string, unknown>;
     if (String(event.type ?? '') !== 'task_run.ended') return;
     const sourceSessionId = String(params.sessionId ?? '');
     const taskRunId = String(event.task_run_id ?? '');
     const runGeneration = Number(event.run_generation ?? 0);
     if (!sourceSessionId || !taskRunId || !runGeneration) return;
-    const watches = this.options.store.findActiveWatchesForEnded(workspace, sourceSessionId, taskRunId, runGeneration);
+    let watches: WatchRecord[];
+    try {
+      watches = this.options.store.findActiveWatchesForEnded(workspace, sourceSessionId, taskRunId, runGeneration);
+    } catch (error) {
+      this.options.log(`watch lookup skipped: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
     if (watches.length === 0) return;
     const now = this.options.now?.() ?? Date.now();
     for (const watch of watches) {
@@ -221,8 +227,10 @@ export class SubscriptionService {
 
   /** Catches watches whose ended event was emitted while the host process was not running. */
   private async reconcile(): Promise<void> {
+    if (!this.running) return;
     const now = this.options.now?.() ?? Date.now();
     for (const watch of this.options.store.listActiveWatches(50)) {
+      if (!this.running) return;
       if (watch.expiresAt + RECOVERY_WINDOW_MS < now) continue;
       try {
         const bind = await this.options.callEngine(watch.sourceWorkspace, 'lifecycle/bind', {
@@ -232,6 +240,7 @@ export class SubscriptionService {
           runGeneration: watch.runGeneration,
           ttlMillis: Math.max(0, watch.expiresAt - now),
         }) as Record<string, unknown>;
+        if (!this.running) return;
         if (String(bind.status ?? '') !== 'already_ended') continue;
         const ended = endedOf(bind);
         const eventId = `recovered:${watch.taskRunId}:${watch.runGeneration}`;
@@ -258,9 +267,11 @@ export class SubscriptionService {
     this.draining = true;
     try {
       for (;;) {
+        if (!this.running) break;
         const queued = this.options.store.listQueuedDeliveries(50);
         if (queued.length === 0) break;
         for (const delivery of queued) {
+          if (!this.running) break;
           if (!this.options.store.claimDelivery(delivery.deliveryId)) continue;
           let result: { ok: boolean; error?: string; code?: string };
           try {
@@ -273,18 +284,24 @@ export class SubscriptionService {
           } catch (error) {
             result = { ok: false, error: error instanceof Error ? error.message : String(error) };
           }
-          if (result.ok) {
-            this.options.store.finishDelivery(delivery.deliveryId, 'accepted', null);
-            this.options.log(`delivery ${delivery.deliveryId} accepted by gateway`);
-            this.options.onDelivery?.({ watchId: delivery.watchId, state: 'accepted' });
-          } else {
-            // The gateway accepted the request but its outcome is unknown, or it may have sent
-            // before failing. Never auto-retry: a duplicate is worse than a visible unknown.
-            const state = result.code === 'PREFLIGHT_FAILED' ? 'failed' : 'unknown';
-            this.options.store.finishDelivery(delivery.deliveryId, state, result.error ?? 'send failed');
-            this.options.log(`delivery ${delivery.deliveryId} ${state}: ${result.error ?? 'send failed'}`);
-            this.options.onDelivery?.({ watchId: delivery.watchId, state, error: result.error });
+          try {
+            if (result.ok) {
+              this.options.store.finishDelivery(delivery.deliveryId, 'accepted', null);
+              this.options.log(`delivery ${delivery.deliveryId} accepted by gateway`);
+              this.options.onDelivery?.({ watchId: delivery.watchId, state: 'accepted' });
+            } else {
+              // The gateway accepted the request but its outcome is unknown, or it may have sent
+              // before failing. Never auto-retry: a duplicate is worse than a visible unknown.
+              const state = result.code === 'PREFLIGHT_FAILED' ? 'failed' : 'unknown';
+              this.options.store.finishDelivery(delivery.deliveryId, state, result.error ?? 'send failed');
+              this.options.log(`delivery ${delivery.deliveryId} ${state}: ${result.error ?? 'send failed'}`);
+              this.options.onDelivery?.({ watchId: delivery.watchId, state, error: result.error });
+            }
+          } catch (error) {
+            this.options.log(`delivery ${delivery.deliveryId} state update skipped: ${error instanceof Error ? error.message : String(error)}`);
+            break;
           }
+          if (!this.running) break;
         }
       }
     } finally {
