@@ -132,6 +132,8 @@ interface RemoteChatState {
   sendError: string | null;
   historyHasMore: boolean;
   oldestSeq: number | null;
+  preTurnMaxSeq: number;
+  savedScrollTop: number | null;
 }
 
 let host: RemoteChatHost | null = null;
@@ -139,6 +141,7 @@ let active: RemoteChatState | null = null;
 let mounted: HTMLElement | null = null;
 let mountedKey = '';
 let statusEl: HTMLElement | null = null;
+let composerWrapEl: HTMLElement | null = null;
 let composerEl: HTMLTextAreaElement | null = null;
 let composerCollapse: ComposerCollapseController | null = null;
 let sendButton: HTMLButtonElement | null = null;
@@ -147,12 +150,14 @@ let attachTrayEl: HTMLElement | null = null;
 let bannerEl: HTMLElement | null = null;
 let loadToken = 0;
 let pickerEl: HTMLElement | null = null;
+let pickerOpening = false;
 
 let cachedServers: RemoteServer[] | null = null;
 let cachedSessions: RemoteSessionRow[] = [];
 let cachedServerUrl = '';
 let sessionsLoading = false;
 let sessionsLoaded = false;
+let sessionsError: string | null = null;
 let pickerAgents: RemoteAgent[] = [];
 let pickerAgentFilter = '';
 const capabilityCache = new Map<string, Record<string, unknown>>();
@@ -162,10 +167,10 @@ async function attachmentUploadSupported(serverUrl: string): Promise<boolean> {
   if (!capabilities) {
     try {
       capabilities = await window.coreai.remoteCapabilities(serverUrl);
+      if (capabilities) capabilityCache.set(serverUrl, capabilities);
     } catch {
-      capabilities = {};
+      return false;
     }
-    capabilityCache.set(serverUrl, capabilities);
   }
   return capabilities?.attachment_upload === true;
 }
@@ -240,18 +245,24 @@ async function loadSessions(force = false): Promise<void> {
     cachedSessions = [];
     cachedServerUrl = '';
     sessionsLoaded = true;
+    sessionsError = null;
     return;
   }
   if (sessionsLoading) return;
   if (sessionsLoaded && !force && cachedServerUrl === server.serverUrl) return;
   sessionsLoading = true;
+  sessionsError = null;
   try {
     const result = await window.coreai.remoteSessions(server.serverUrl, 0, 20);
     cachedSessions = (result?.sessions ?? []) as RemoteSessionRow[];
     cachedServerUrl = server.serverUrl;
     sessionsLoaded = true;
-  } catch {
+    sessionsError = null;
+  } catch (error) {
     cachedSessions = [];
+    cachedServerUrl = server.serverUrl;
+    sessionsLoaded = true;
+    sessionsError = cleanError(error);
   } finally {
     sessionsLoading = false;
   }
@@ -265,7 +276,9 @@ export function resetRemoteChatCache(): void {
   cachedServers = null;
   cachedSessions = [];
   sessionsLoaded = false;
+  sessionsError = null;
   cachedServerUrl = '';
+  capabilityCache.clear();
   if (active) deactivateRemoteSession();
 }
 
@@ -281,6 +294,7 @@ export function deactivateRemoteSession(): void {
   active = null;
   mounted = null;
   mountedKey = '';
+  composerWrapEl = null;
   composerEl = null;
   composerCollapse = null;
   sendButton = null;
@@ -298,7 +312,6 @@ export function openRemoteConversation(serverUrl: string, sessionId: string, age
     return;
   }
   deactivateRemoteSession();
-  host?.selectSessionsTab('server');
   active = {
     serverUrl,
     sessionId,
@@ -318,9 +331,26 @@ export function openRemoteConversation(serverUrl: string, sessionId: string, age
     sendError: null,
     historyHasMore: false,
     oldestSeq: null,
+    preTurnMaxSeq: 0,
+    savedScrollTop: null,
   };
+  host?.selectSessionsTab('server');
   host?.requestRenderContent();
   void subscribeAndLoad();
+}
+
+async function reconnectRemoteSession(): Promise<void> {
+  const current = active;
+  if (!current) return;
+  current.subscribing = false;
+  current.connection = 'connecting';
+  current.connectionMessage = '';
+  current.sendError = null;
+  paintBanner();
+  paintStatus();
+  await window.coreai.remoteUnsubscribe(current.serverUrl, current.sessionId).catch(() => undefined);
+  if (active !== current) return;
+  await subscribeAndLoad();
 }
 
 async function subscribeAndLoad(): Promise<void> {
@@ -413,9 +443,19 @@ function cleanError(error: unknown): string {
 function loadEarlierButton(current: RemoteChatState): HTMLElement {
   const more = el('button', 'remote-more', 'Load earlier messages');
   more.onclick = async () => {
+    if (current.turnActive) {
+      toast('Wait for the current response to finish before loading earlier messages');
+      return;
+    }
     more.disabled = true;
     const ok = await loadHistoryPage(current, current.oldestSeq);
-    if (ok && active === current) renderRemoteMessages(current, 'preserve');
+    if (active !== current) return;
+    if (ok) {
+      if (!current.turnActive) renderRemoteMessages(current, 'preserve');
+    } else {
+      more.disabled = false;
+      paintBanner();
+    }
   };
   return more;
 }
@@ -475,6 +515,11 @@ export function mountRemoteContent(container: HTMLElement): void {
   }
   if (mounted && chatKey() === mountedKey) {
     container.replaceChildren(mounted);
+    const scroller = active.transcript?.root.querySelector('.transcript') as HTMLElement | null;
+    if (scroller) {
+      if (active.savedScrollTop != null) scroller.scrollTop = active.savedScrollTop;
+      else active.transcript?.scrollToBottom(true);
+    }
     composerCollapse?.syncWithFocus();
     return;
   }
@@ -529,11 +574,13 @@ export function mountRemoteContent(container: HTMLElement): void {
   composerEl.rows = 1;
   composerEl.placeholder = collapsedPlaceholder;
   composerEl.onkeydown = (event) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    const imeEnter = event.isComposing || event.keyCode === 229;
+    if (event.key === 'Enter' && !event.shiftKey && !imeEnter) {
       event.preventDefault();
       void sendRemoteMessage();
     }
   };
+  composerWrapEl = composer;
   composerEl.oninput = () => {
     if (composerEl) fitComposerInput(composer, composerEl);
   };
@@ -560,7 +607,14 @@ export function mountRemoteContent(container: HTMLElement): void {
   composerCollapse = attachComposerCollapse(composer, composerEl, { expandedPlaceholder, collapsedPlaceholder });
 
   main.append(header, bannerEl);
-  if (active.transcript) main.append(active.transcript.root);
+  if (active.transcript) {
+    const scroller = active.transcript.root.querySelector('.transcript') as HTMLElement | null;
+    const tracked = active;
+    scroller?.addEventListener('scroll', () => {
+      if (active === tracked) tracked.savedScrollTop = scroller.scrollTop;
+    });
+    main.append(active.transcript.root);
+  }
   main.append(composer);
   root.append(main);
   mounted = root;
@@ -591,7 +645,20 @@ function updateHeader(): void {
 function paintBanner(): void {
   if (!bannerEl || !active) return;
   if (active.connection === 'connected') {
-    bannerEl.hidden = true;
+    if (!active.sendError) {
+      bannerEl.hidden = true;
+      return;
+    }
+    bannerEl.hidden = false;
+    bannerEl.replaceChildren();
+    bannerEl.append(el('span', undefined, active.sendError));
+    const dismiss = el('button', 'remote-banner-action', 'Dismiss');
+    dismiss.onclick = () => {
+      if (!active) return;
+      active.sendError = null;
+      paintBanner();
+    };
+    bannerEl.append(dismiss);
     return;
   }
   bannerEl.hidden = false;
@@ -603,9 +670,9 @@ function paintBanner(): void {
       : `Cannot reach this conversation: ${active.connectionMessage || 'unknown error'}`;
   bannerEl.append(el('span', undefined, text));
   if (active.connection === 'rejected' || active.connection === 'closed') {
-    const login = el('button', 'remote-banner-action', 'Reconnect');
-    login.onclick = () => void subscribeAndLoad();
-    bannerEl.append(login);
+    const reconnect = el('button', 'remote-banner-action', 'Reconnect');
+    reconnect.onclick = () => void reconnectRemoteSession();
+    bannerEl.append(reconnect);
   }
 }
 
@@ -797,7 +864,9 @@ async function sendRemoteMessage(): Promise<void> {
   }
   current.sending = true;
   current.sendError = null;
+  current.preTurnMaxSeq = maxSeqOf(current.messages);
   composerEl.value = '';
+  if (composerWrapEl) fitComposerInput(composerWrapEl, composerEl);
   current.attachments = [];
   current.messages.push({ role: 'user', content: text, timestamp: new Date().toISOString(), attachments: ready });
   current.turnActive = true;
@@ -813,7 +882,10 @@ async function sendRemoteMessage(): Promise<void> {
     const message = cleanError(error);
     if (/SESSION_BUSY/i.test(message)) {
       toast('Another turn is already running on this session');
+      current.messages.pop();
+      current.turnActive = false;
       current.status = 'running';
+      renderRemoteMessages(current);
     } else if (/REQUEST_IN_PROGRESS/i.test(message)) {
       current.sendError = 'The previous request is still being confirmed. Check the conversation before sending again.';
       current.status = 'idle';
@@ -828,6 +900,11 @@ async function sendRemoteMessage(): Promise<void> {
       current.status = 'idle';
       current.turnActive = false;
       current.messages.pop();
+      if (active === current && composerEl) {
+        if (!composerEl.value.trim()) composerEl.value = text;
+        if (composerWrapEl) fitComposerInput(composerWrapEl, composerEl);
+        if (ready.length > 0 && current.attachments.length === 0) current.attachments = ready;
+      }
       renderRemoteMessages(current);
     }
   } finally {
@@ -837,13 +914,29 @@ async function sendRemoteMessage(): Promise<void> {
 }
 
 async function stopRemoteTurn(): Promise<void> {
-  if (!active) return;
+  const current = active;
+  if (!current) return;
   try {
-    const result = await window.coreai.remoteCancel(active.serverUrl, active.sessionId);
-    if (!result?.cancelled) toast('No running turn on the server');
+    const result = await window.coreai.remoteCancel(current.serverUrl, current.sessionId);
+    if (!result?.cancelled && active === current) {
+      toast('No running turn on the server');
+      current.status = 'idle';
+      current.turnActive = false;
+      updateHeader();
+      paintStatus();
+      void refreshAfterTurn(12);
+    }
   } catch (error) {
     toast(`Stop failed: ${cleanError(error)}`, 'error');
   }
+}
+
+function maxSeqOf(messages: RemoteMessage[]): number {
+  let max = 0;
+  for (const message of messages) {
+    if (typeof message.seq === 'number' && message.seq > max) max = message.seq;
+  }
+  return max;
 }
 
 async function refreshAfterTurn(attempt = 0): Promise<void> {
@@ -854,11 +947,12 @@ async function refreshAfterTurn(attempt = 0): Promise<void> {
     const history = await window.coreai.remoteHistory(current.serverUrl, current.sessionId, null, 50);
     if (token !== loadToken || active !== current) return;
     const rows = normalizeRemoteMessages(history?.messages);
-    if (current.turnActive && !historyHasAnswer(rows)) {
-      // Persistence can land a few hundred milliseconds after turn_complete. Dropping the live
-      // projection first would erase thinking/tool cards when the history snapshot wins the race.
-      if (attempt < 12) setTimeout(() => void refreshAfterTurn(attempt + 1), 250);
-      return;
+    if (current.turnActive && !historyHasAnswer(rows, current.preTurnMaxSeq)) {
+      if (attempt < 12) {
+        setTimeout(() => void refreshAfterTurn(attempt + 1), 250);
+        return;
+      }
+      current.turnActive = false;
     }
     mergeLocalAttachments(rows, current.messages);
     current.messages = rows;
@@ -870,13 +964,17 @@ async function refreshAfterTurn(attempt = 0): Promise<void> {
     sessionsLoaded = false;
     host?.requestRenderSidebar();
   } catch {
-    // The terminal event already updated the UI; a failed history refresh is retried on reconnect.
+    if (attempt >= 12 && active === current) current.turnActive = false;
   }
 }
 
-function historyHasAnswer(messages: RemoteMessage[]): boolean {
-  const lastUser = messages.map((message) => message.role).lastIndexOf('user');
-  return messages.some((message, index) => index > lastUser && message.role !== 'user');
+function historyHasAnswer(messages: RemoteMessage[], minSeq: number): boolean {
+  const fresh = minSeq > 0
+    ? messages.filter((message) => typeof message.seq === 'number' && message.seq > minSeq)
+    : messages;
+  const lastUser = fresh.map((message) => message.role).lastIndexOf('user');
+  if (lastUser < 0) return false;
+  return fresh.some((message, index) => index > lastUser && message.role !== 'user');
 }
 
 export function handleRemotePush(payload: unknown): void {
@@ -886,11 +984,11 @@ export function handleRemotePush(payload: unknown): void {
   if (push.type === 'state') {
     const phase = String(push.phase ?? '');
     if (phase === 'connected') {
-      const wasConnected = active.connection === 'connected';
+      const prev = active.connection;
       active.connection = 'connected';
       active.connectionMessage = '';
-      if (!wasConnected) {
-        // Re-attaching: the server replays the current turn, so replace the local projection.
+      if (prev === 'reconnecting' || prev === 'rejected' || prev === 'closed') {
+        // Re-attaching after a drop: refresh server snapshot and history.
         active.turnActive = false;
         renderRemoteMessages(active, 'preserve');
         void subscribeAndLoad();
@@ -904,9 +1002,11 @@ export function handleRemotePush(payload: unknown): void {
       active.connectionMessage = '';
     } else if (phase === 'rejected') {
       active.connection = 'rejected';
+      active.subscribing = false;
       active.connectionMessage = String(push.message ?? 'connection rejected');
     } else if (phase === 'closed') {
       active.connection = 'closed';
+      active.subscribing = false;
     }
     paintBanner();
     paintStatus();
@@ -944,11 +1044,18 @@ function handleRemoteEvent(raw: Record<string, unknown>): void {
     case 'error':
       active.transcript.applyEvent(event);
       active.status = 'error';
+      active.turnActive = false;
       active.sendError = String(event.message ?? 'The server agent reported an error');
+      updateHeader();
+      paintBanner();
       paintStatus();
-      paintChat();
       break;
     default:
+      if (!active.turnActive) {
+        active.turnActive = true;
+        active.status = 'running';
+        active.transcript.beginTurn();
+      }
       active.transcript.applyEvent(event);
       break;
   }
@@ -956,7 +1063,7 @@ function handleRemoteEvent(raw: Record<string, unknown>): void {
 
 // ---------- sidebar ----------
 
-export function renderRemoteSidebar(nav: HTMLElement): void {
+export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true): void {
   const section = el('div', 'remote-sidebar');
   const server = preferredServer();
   if (server) {
@@ -986,12 +1093,21 @@ export function renderRemoteSidebar(nav: HTMLElement): void {
     nav.append(section);
     return;
   }
+  if (sessionsError) {
+    section.append(el('div', 'remote-sidebar-empty', `Could not load conversations: ${sessionsError}`));
+    const retry = el('button', 'remote-banner-action', 'Retry');
+    retry.onclick = () => void refreshRemoteSessions();
+    section.append(retry);
+    nav.append(section);
+    return;
+  }
   if (!cachedSessions.length) {
     section.append(el('div', 'remote-sidebar-empty', 'No server conversations yet.'));
     section.append(el('div', 'remote-sidebar-empty', 'Only agents enabled for direct chat by the server can be started here.'));
   } else {
     for (const row of cachedSessions.slice(0, 8)) {
-      const button = el('button', `remote-sidebar-row${active?.sessionId === row.id ? ' active' : ''}`);
+      const selected = isSessionsView && active?.sessionId === row.id;
+      const button = el('button', `remote-sidebar-row${selected ? ' active' : ''}`);
       button.append(el('span', 'remote-sidebar-row-title', row.title || row.agentName || 'Conversation'));
       button.append(el('span', 'remote-sidebar-row-agent', row.agentName || 'Server agent'));
       button.title = `${row.agentName ?? ''} · ${formatTime(row.lastMessageAt)}`;
@@ -1008,68 +1124,79 @@ export function renderRemoteSidebar(nav: HTMLElement): void {
 
 export async function refreshRemoteSessions(): Promise<void> {
   sessionsLoaded = false;
+  sessionsError = null;
   await loadSessions(true);
   host?.requestRenderSidebar();
 }
 
 export async function startRemoteConversation(): Promise<void> {
-  if (pickerEl) return;
-  const servers = await loadServers(true);
-  if (!servers.length) {
-    toast('Sign in to a server first (bottom-left profile)');
-    return;
-  }
-  const server = preferredServer();
-  if (!server) {
-    toast('Sign in to a server first (bottom-left profile)');
-    return;
-  }
+  if (pickerEl || pickerOpening) return;
+  pickerOpening = true;
+  let server: RemoteServer | null = null;
   try {
-    const capabilities = await window.coreai.remoteCapabilities(server.serverUrl);
-    if (capabilities?.direct_conversation !== true) {
-      toast('Direct server conversations are not enabled on this server yet');
+    const servers = await loadServers(true);
+    if (!servers.length) {
+      toast('Sign in to a server first (bottom-left profile)');
       return;
     }
-  } catch (error) {
-    toast(`Could not check server capabilities: ${cleanError(error)}`, 'error');
-    return;
-  }
-  const overlay = el('div', 'remote-picker-overlay');
-  pickerEl = overlay;
-  const modal = el('div', 'remote-picker');
-  const head = el('div', 'remote-picker-head');
-  head.append(el('h2', undefined, 'Chat with a server agent'));
-  const close = el('button', 'remote-picker-close', '×');
-  close.onclick = () => closePicker();
-  head.append(close);
-  modal.append(head);
-  modal.append(el('div', 'remote-picker-server', `${server.name ?? ''} · ${serverHost(server.serverUrl)} · ${server.userId ?? ''}`.trim()));
-  const search = el('input', 'remote-picker-search') as HTMLInputElement;
-  search.placeholder = 'Search agents…';
-  search.oninput = () => {
-    pickerAgentFilter = search.value.toLowerCase();
+    server = preferredServer();
+    if (!server) {
+      toast('Sign in to a server first (bottom-left profile)');
+      return;
+    }
+    try {
+      const capabilities = await window.coreai.remoteCapabilities(server.serverUrl);
+      if (capabilities?.direct_conversation !== true) {
+        toast('Direct server conversations are not enabled on this server yet');
+        return;
+      }
+    } catch (error) {
+      toast(`Could not check server capabilities: ${cleanError(error)}`, 'error');
+      return;
+    }
+    const overlay = el('div', 'remote-picker-overlay');
+    const dismissOverlay = () => {
+      overlay.remove();
+      if (pickerEl === overlay) closePicker();
+    };
+    pickerEl = overlay;
+    const modal = el('div', 'remote-picker');
+    const head = el('div', 'remote-picker-head');
+    head.append(el('h2', undefined, 'Chat with a server agent'));
+    const close = el('button', 'remote-picker-close', '×');
+    close.onclick = dismissOverlay;
+    head.append(close);
+    modal.append(head);
+    modal.append(el('div', 'remote-picker-server', `${server.name ?? ''} · ${serverHost(server.serverUrl)} · ${server.userId ?? ''}`.trim()));
+    const search = el('input', 'remote-picker-search') as HTMLInputElement;
+    search.placeholder = 'Search agents…';
+    search.oninput = () => {
+      pickerAgentFilter = search.value.toLowerCase();
+      paintPickerList(list, server!.serverUrl);
+    };
+    modal.append(search);
+    const list = el('div', 'remote-picker-list');
+    modal.append(list);
+    modal.append(el('div', 'remote-picker-note',
+      'Only agents enabled for direct conversations by the server are listed. Messages go to this server; the agent cannot access this computer’s workspace, browser or credentials.'));
+    overlay.append(modal);
+    overlay.onclick = (event) => {
+      if (event.target === overlay) dismissOverlay();
+    };
+    document.body.append(overlay);
+    search.focus();
+    list.append(el('div', 'remote-sidebar-empty', 'Loading agents…'));
+    try {
+      pickerAgents = (await window.coreai.remoteAgents(server.serverUrl, '', 100)) as RemoteAgent[];
+    } catch (error) {
+      pickerAgents = [];
+      list.replaceChildren(el('div', 'remote-picker-error', `Could not load agents: ${cleanError(error)}`));
+      return;
+    }
     paintPickerList(list, server.serverUrl);
-  };
-  modal.append(search);
-  const list = el('div', 'remote-picker-list');
-  modal.append(list);
-  modal.append(el('div', 'remote-picker-note',
-    'Only agents enabled for direct conversations by the server are listed. Messages go to this server; the agent cannot access this computer’s workspace, browser or credentials.'));
-  overlay.append(modal);
-  overlay.onclick = (event) => {
-    if (event.target === overlay) closePicker();
-  };
-  document.body.append(overlay);
-  search.focus();
-  list.append(el('div', 'remote-sidebar-empty', 'Loading agents…'));
-  try {
-    pickerAgents = (await window.coreai.remoteAgents(server.serverUrl, '', 100)) as RemoteAgent[];
-  } catch (error) {
-    pickerAgents = [];
-    list.replaceChildren(el('div', 'remote-picker-error', `Could not load agents: ${cleanError(error)}`));
-    return;
+  } finally {
+    pickerOpening = false;
   }
-  paintPickerList(list, server.serverUrl);
 }
 
 function paintPickerList(list: HTMLElement, serverUrl: string): void {

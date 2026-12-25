@@ -1550,7 +1550,7 @@ function renderSidebar(): void {
         nav.append(buildSessionsTabs());
         nav.append(buildSessionsActions());
         if (state.sessionsTab === 'server') {
-          renderRemoteSidebar(nav);
+          renderRemoteSidebar(nav, state.nav === 'sessions');
         } else {
           const sub = el('div', 'session-sub');
           sessionItemsEl = sub;
@@ -1559,7 +1559,8 @@ function renderSidebar(): void {
         }
       }
     } else {
-      const button = el('button', `nav-item${state.nav === item.key ? ' active' : ''}`);
+      const isActive = state.nav === item.key && !(item.key === 'plugins' && state.pluginPage);
+      const button = el('button', `nav-item${isActive ? ' active' : ''}`);
       button.append(icon(item.icon), el('span', 'nav-text', item.label));
       button.title = item.label;
       if (item.key === 'settings') settingsNavEl = button;
@@ -1599,6 +1600,7 @@ function closeConnectionPopover(): void {
 function openProviderSettings(): void {
   closeConnectionPopover();
   closeProfileMenu();
+  dismissPluginPage();
   state.nav = 'settings';
   renderSidebar();
   void renderContent();
@@ -1927,10 +1929,7 @@ async function refreshAuth(): Promise<void> {
     next = null;
   }
   if (JSON.stringify(next) !== JSON.stringify(state.auth)) {
-    state.auth = next;
-    hubSnapshot = null;
-    resetRemoteChatCache();
-    renderSidebar();
+    applyAuth(next);
   }
 }
 
@@ -1939,6 +1938,9 @@ function applyAuth(next: AuthStatus | null): void {
   hubSnapshot = null;
   resetRemoteChatCache();
   renderSidebar();
+  if (state.nav === 'hub' || (state.nav === 'sessions' && state.sessionsTab === 'server')) {
+    void renderContent();
+  }
 }
 
 function cleanIpcError(error: unknown): string {
@@ -1953,8 +1955,10 @@ function formatWhen(iso: string): string {
 
 let profileMenu: HTMLElement | null = null;
 let disposeProfileMenu: (() => void) | null = null;
+let profileMenuToken = 0;
 
 function closeProfileMenu(): void {
+  profileMenuToken += 1;
   profileMenu?.remove();
   profileMenu = null;
   disposeProfileMenu?.();
@@ -2041,6 +2045,7 @@ async function pickColorScheme(value: string, items: SchemeItem[]): Promise<void
 
 async function openProfileMenu(anchor: HTMLElement): Promise<void> {
   closeProfileMenu();
+  const token = ++profileMenuToken;
   const auth = state.auth;
   const menu = el('div', 'profile-menu');
   menu.append(el('div', 'profile-menu-title', auth?.name ?? auth?.userId ?? '(authenticated)'));
@@ -2052,6 +2057,7 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
   menu.append(el('div', 'profile-menu-sep'));
 
   const servers = await window.coreai.authServers().catch(() => [] as AuthServerEntry[]);
+  if (token !== profileMenuToken) return;
   if (servers.length > 1) {
     menu.append(el('div', 'profile-menu-sub', 'Environments'));
     for (const entry of servers) {
@@ -2096,7 +2102,9 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
   logout.onclick = async () => {
     closeProfileMenu();
     try {
-      applyAuth(await window.coreai.authLogout());
+      const result = await window.coreai.authLogout() as AuthStatus & { canceled?: boolean };
+      if (result?.canceled) return;
+      applyAuth(result);
       toast('Signed out');
     } catch (error) {
       toast(`Sign-out failed: ${cleanIpcError(error)}`);
@@ -2307,7 +2315,9 @@ function buildSessionsActions(): HTMLElement {
 }
 
 function selectSessionsTab(tab: SessionsTab): void {
-  if (state.sessionsTab === tab) return;
+  if (state.nav === 'sessions' && state.sessionsTab === tab) return;
+  dismissPluginPage();
+  state.nav = 'sessions';
   state.sessionsTab = tab;
   localStorage.setItem(SESSIONS_TAB_KEY, tab);
   renderSidebar();
@@ -2576,7 +2586,7 @@ function sessionStateLabel(state?: string): string {
 }
 
 function buildSessionRow(session: SessionRow): HTMLElement {
-  const active = session.sessionId === state.sessionId;
+  const active = state.nav === 'sessions' && session.sessionId === state.sessionId;
   const row = el('div', `session-sub-row${active ? ' active' : ''}`);
   if (sessionRename?.sessionId === session.sessionId) {
     const input = el('input', 'session-rename-input');
@@ -2897,6 +2907,8 @@ function renderComposerControls(): void {
           : 'Set up a notification channel first';
         notifyLabel.title = notifyCheckbox.title;
         toast('Notifications off for this session');
+      } else {
+        notifyCheckbox.checked = true;
       }
       return;
     }
@@ -3020,7 +3032,7 @@ function renderComposerControls(): void {
       return;
     }
     if (value === 'default') {
-      if (state.workspace && isDatedDefaultWorkspace(state.workspace)) return;
+      if (state.workspace && state.workspace === state.info?.defaultWorkspacePath) return;
       if (state.defaultExists) {
         await connect(state.info.defaultWorkspacePath);
       } else if (state.workspace) {
@@ -3267,10 +3279,18 @@ function renderComposerControls(): void {
   composerControlsEl.append(statusChip);
 }
 
+let connectToken = 0;
+let defaultWorkspaceInFlight: Promise<void> | null = null;
+
 async function connect(workspace: string, keepDraftView: SessionView | null = null): Promise<void> {
+  const token = ++connectToken;
+  dismissPluginPage();
+  for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
   state.workspace = workspace;
   state.capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
+  if (token !== connectToken) return;
   state.workspaceTrust = await window.coreai.workspaceTrust(workspace).catch(() => null);
+  if (token !== connectToken) return;
   renderSidebar();
   if (workspace === state.info?.defaultWorkspacePath) state.defaultExists = true;
   state.sessionId = null;
@@ -3309,6 +3329,7 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
     state.workspaces = [workspace, ...state.workspaces].slice(0, 8);
   }
   const settings = await window.coreai.getSettings();
+  if (token !== connectToken) return;
   state.info.backgroundScheduling = settings?.backgroundScheduling === true;
   state.workspaces = settings?.workspaces ?? state.workspaces;
   state.notifyTarget = normalizeNotifyTargetView(settings?.notifyTarget);
@@ -3316,11 +3337,15 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   renderSidebar();
   renderComposerControls();
   await loadSummaries();
+  if (token !== connectToken) return;
   await loadSessions(true);
+  if (token !== connectToken) return;
   await refreshModelState();
+  if (token !== connectToken) return;
   state.artifacts = [];
   sessionArtifacts.clear();
   await refreshArtifactBase();
+  if (token !== connectToken) return;
   void refreshArtifactBaseline();
   renderContent();
   renderWorkspaceTrust();
@@ -3364,9 +3389,21 @@ async function enterDefaultMode(): Promise<void> {
 
 /** The dated default workspace is created here — on first use: a first message, or opening a panel. */
 async function materializeDefaultWorkspace(keepDraftView: SessionView | null = null): Promise<void> {
-  const workspace = await window.coreai.defaultWorkspace();
-  state.defaultExists = true;
-  await connect(workspace, keepDraftView);
+  if (defaultWorkspaceInFlight && !keepDraftView) {
+    await defaultWorkspaceInFlight;
+    return;
+  }
+  const run = (async () => {
+    const workspace = await window.coreai.defaultWorkspace();
+    state.defaultExists = true;
+    await connect(workspace, keepDraftView);
+  })();
+  if (!keepDraftView) {
+    defaultWorkspaceInFlight = run.finally(() => {
+      if (defaultWorkspaceInFlight === run) defaultWorkspaceInFlight = null;
+    });
+  }
+  await run;
 }
 
 // ---------- sessions ----------
@@ -3578,9 +3615,11 @@ async function createNewSession(firstMessage: string): Promise<string | null> {
 
 /** A sidebar session action means "show the conversation" — a panel must give the chat view back. */
 async function showConversationView(): Promise<void> {
-  if (state.nav === 'sessions') return;
+  dismissPluginPage();
+  const alreadyShowingLocalChat = state.nav === 'sessions' && state.sessionsTab === 'local' && Boolean(chatView?.isConnected);
   state.nav = 'sessions';
   renderSidebar();
+  if (alreadyShowingLocalChat) return;
   await renderContent();
 }
 
@@ -3620,8 +3659,6 @@ async function openSession(sessionId: string): Promise<void> {
     const transcriptCapable = state.capabilities.includes('transcript');
     const transcriptLoaded = transcriptCapable ? await loadTranscript(view, target) : false;
     if (findSessionView(target) !== view) return;
-    view.historyLoading = false;
-    view.historyLoaded = true;
     if (!transcriptLoaded) {
       const history = await call('session/history', { sessionId: target, limit: 300 });
       if (findSessionView(target) !== view) return;
@@ -3631,6 +3668,8 @@ async function openSession(sessionId: string): Promise<void> {
     } else {
       for (const record of view.pendingRecords.splice(0)) applyTranscriptRecord(view, record);
     }
+    view.historyLoading = false;
+    view.historyLoaded = true;
     // Events that arrived during the load apply after the history they belong behind.
     for (const buffered of view.pendingEvents.splice(0)) applySessionEvent(view, buffered);
     if (view === mountedView) scrollTranscript(view, true);
@@ -4992,7 +5031,7 @@ function scheduleBrowserBounds(): void {
     const running = Boolean(state.browserStatus?.running);
     // The pane lives on the session page: any other page (skills, settings, …) hides the view
     // exactly like a collapsed dock does.
-    const onSessionPage = state.nav === 'sessions' && surface.dock === 'browser';
+    const onSessionPage = state.nav === 'sessions' && state.sessionsTab === 'local' && surface.dock === 'browser';
     const rect = onSessionPage && running && frame ? frame.getBoundingClientRect() : null;
     // A detached or hidden placeholder reports a degenerate rect — hide instead of leaving the
     // view floating at its stale rect.
@@ -5761,6 +5800,7 @@ function remoteHistoryModel(messages: RemoteHistoryMessage[]): TranscriptModel {
 
 function renderRemoteHistory(view: SessionView, messages: RemoteMessage[], before?: HTMLElement | null): void {
   resetStreaming(view);
+  stopTurnClock(view);
   view.toolMap.clear();
   view.taskMap.clear();
   view.pendingTaskStatus.clear();
@@ -7419,6 +7459,18 @@ async function openScheduleDetail(task: ScheduledTaskView): Promise<void> {
     drawer.append(list);
   }
   for (const existing of document.querySelectorAll('.schedule-drawer')) existing.remove();
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      drawer.remove();
+      document.removeEventListener('keydown', onKey);
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  const originalRemove = drawer.remove.bind(drawer);
+  drawer.remove = () => {
+    document.removeEventListener('keydown', onKey);
+    originalRemove();
+  };
   document.body.append(drawer);
 }
 
@@ -7708,6 +7760,7 @@ async function installHubPlugin(
   await loadPlugins();
   mount.installed.add(row.refId);
   mount.onInstalled(row.refId);
+  button.textContent = 'Installed';
   if (!actions.querySelector('.hub-installed')) actions.prepend(el('span', 'hub-installed', 'installed'));
   toast(`Installed ${row.name} — review its permissions on the Plugins page`);
   hubSnapshot = null;
@@ -8006,6 +8059,7 @@ async function renderHubPanel(): Promise<HTMLElement> {
     };
     const helpersHost = el('div');
     const refreshHelpers = async (): Promise<void> => {
+      hubSnapshot = null;
       const list = await callEnvelope('helpers/list');
       const data = normalizeHelpers(list.ok ? list.result : null);
       loadedIds.clear();
@@ -8380,7 +8434,7 @@ async function renderSkillsPanel(): Promise<HTMLElement> {
         }
         toast(`Deleted ${skill.name}`);
         hubSnapshot = null;
-        await Promise.all([refresh(), refreshBuiltins()]);
+        await refresh();
       };
       actionsCell.append(remove);
       row.append(actionsCell);
@@ -8410,17 +8464,29 @@ async function renderSkillsPanel(): Promise<HTMLElement> {
    * Two passes: the local inventory paints immediately, then the hub check fills in the freshness
    * column. The first pass never waits on the network, which is what made the page feel stuck.
    */
+  let skillsRefreshToken = 0;
+
   const refresh = async (): Promise<void> => {
+    const token = ++skillsRefreshToken;
     listHost.replaceChildren(loadingLine('Loading skills…'));
     await refreshBuiltins();
+    if (token !== skillsRefreshToken) return;
     const local = await call('skills/list', { localOnly: true });
-    if (!local) return;
+    if (token !== skillsRefreshToken) return;
+    if (!local) {
+      listHost.replaceChildren(el('div', 'notice error', 'Could not load skills from the workspace engine.'));
+      return;
+    }
     // An engine without the signedIn field already answered with server digests (no two-phase).
     const twoPhase = local.signedIn === true;
     renderRows(local, twoPhase);
     if (!twoPhase) return;
     const verified = await call('skills/list', {});
-    if (!verified) return;
+    if (token !== skillsRefreshToken) return;
+    if (!verified) {
+      renderRows(local, false);
+      return;
+    }
     renderRows(verified, false);
   };
 
@@ -8547,8 +8613,9 @@ function collapsibleSettingsSection(title: string, hint: string): { root: HTMLEl
  * Settings sections that probe external tools (CLI versions, daemon state, version lookups) take
  * seconds; the rest of the panel paints immediately and each section fills its slot when ready.
  */
-function settingsAsyncSection(load: () => Promise<HTMLElement>): HTMLElement {
+function settingsAsyncSection(load: () => Promise<HTMLElement>, sectionId?: string): HTMLElement {
   const slot = el('div', 'settings-async-slot');
+  if (sectionId) slot.dataset.settingsSection = sectionId;
   slot.append(loadingLine('Loading…'));
   void load().then(
     (section) => {
@@ -8843,6 +8910,7 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   policy.onchange = async () => {
     state.approvalPolicy = policy.value;
     await window.coreai.setSettings({ approvalPolicy: policy.value });
+    renderComposerControls();
     toast(state.workspace
       ? `Approval policy set to ${policy.value} (the engine restarts to apply it)`
       : `Approval policy set to ${policy.value} (applies once a workspace engine starts)`);
@@ -8961,7 +9029,7 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   if (state.workspace) body.append(await renderMediaGenerationSection());
   body.append(await renderBuiltinSkillsSection());
   body.append(settingsAsyncSection(renderBrowserAutomationSection));
-  body.append(settingsAsyncSection(renderChannelsSection));
+  body.append(settingsAsyncSection(renderChannelsSection, 'im-channels'));
   body.append(await renderWatchesSection());
   body.append(settingsAsyncSection(renderComputerUseSection));
   body.append(renderWorkspaceTrustSection());
@@ -9286,9 +9354,24 @@ function openMcpEditor(host: HTMLElement, workspace: string, existing: McpServer
       return;
     }
     const secrets: Record<string, string | null> = {};
-    for (const [key, value] of Object.entries(parseLinePairs(secretInput.value))) {
-      if (key.startsWith('-')) secrets[key.slice(1)] = null;
-      else secrets[key] = value;
+    for (const raw of secretInput.value.split('\n')) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (line.startsWith('-') && eq < 0) {
+        const key = line.slice(1).trim();
+        if (key) secrets[key] = null;
+        continue;
+      }
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (key.startsWith('-')) {
+        const stripped = key.slice(1).trim();
+        if (stripped) secrets[stripped] = null;
+      } else if (key) {
+        secrets[key] = value;
+      }
     }
     save.disabled = true;
     save.textContent = 'Saving…';
@@ -9796,7 +9879,7 @@ async function renderProvidersSection(): Promise<HTMLElement> {
       toast(result.ok
         ? `Default connection: ${choice.label}${reloadToastSuffix(result.reloadState)}`
         : `Could not change default: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
-      if (result.ok) void renderContent();
+      void renderContent();
     };
     row.append(radio, document.createTextNode(` ${choice.label}`));
     connection.append(row);
@@ -10465,6 +10548,7 @@ async function renderBrowserAutomationSection(): Promise<HTMLElement> {
 let notifyDialogOpen = false;
 
 async function openImChannelSettings(): Promise<void> {
+  dismissPluginPage();
   state.nav = 'settings';
   renderSidebar();
   await renderContent();
@@ -10952,7 +11036,10 @@ async function renderChannelsSection(): Promise<HTMLElement> {
   const notifyActions = el('div', 'notify-actions');
   const configureNotify = el('button', 'btn small primary', 'Configure…');
   configureNotify.onclick = async () => {
-    if (await openNotifySetupDialog(true)) await rerender();
+    if (await openNotifySetupDialog(true)) {
+      renderComposerControls();
+      await rerender();
+    }
   };
   const testNotify = el('button', 'btn small', 'Send test');
   testNotify.onclick = async () => {
@@ -11810,9 +11897,13 @@ async function openPluginPage(pluginId: string, pageId: string, title: string, a
     ...(artifactPath ? { artifactPath } : {}),
   });
   if (!result.ok) {
-    dismissPluginPage();
+    const stillSame = state.pluginPage?.pluginId === pluginId && state.pluginPage?.pageId === pageId;
     toast(`Plugin page failed: ${result.message}`);
-    await renderContent();
+    if (stillSame) {
+      dismissPluginPage();
+      renderSidebar();
+      await renderContent();
+    }
     return;
   }
   if (state.pluginPage?.pluginId !== pluginId || state.pluginPage?.pageId !== pageId) {
@@ -11843,6 +11934,12 @@ function renderPluginPagePanel(): HTMLElement {
  * effect immediately — a detached frame reports no rect, which hides the view.
  */
 function mountContent(content: HTMLElement, node?: Node): void {
+  if (!(state.nav === 'sessions' && state.sessionsTab === 'local')) {
+    setDockFullscreen(false);
+  }
+  if (state.nav !== 'schedules') {
+    for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
+  }
   if (node) content.replaceChildren(node);
   else content.replaceChildren();
   scheduleBrowserBounds();
@@ -11858,10 +11955,19 @@ async function mountPanelWhenReady(content: HTMLElement, token: number, title: s
     if (token !== contentRenderToken) return;
     mountContent(content, loadingPanel(title));
   }, 150);
-  const panel = await pending;
-  window.clearTimeout(timer);
-  if (token !== contentRenderToken) return;
-  mountContent(content, panel);
+  try {
+    const panel = await pending;
+    if (token !== contentRenderToken) return;
+    mountContent(content, panel);
+  } catch (error) {
+    if (token !== contentRenderToken) return;
+    const panel = el('div', 'panel');
+    panel.append(el('h1', undefined, title));
+    panel.append(el('div', 'notice error', cleanIpcError(error)));
+    mountContent(content, panel);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 async function renderContent(): Promise<void> {
@@ -11874,8 +11980,12 @@ async function renderContent(): Promise<void> {
 
   // The Server tab owns the content area: an active remote conversation, or a picker landing.
   if (state.nav === 'sessions' && state.sessionsTab === 'server') {
+    dismissPluginPage();
+    setDockFullscreen(false);
+    for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
     if (remoteSessionActive()) mountRemoteContent(content);
     else mountRemoteHome(content);
+    scheduleBrowserBounds();
     return;
   }
 
@@ -11913,6 +12023,7 @@ async function renderContent(): Promise<void> {
     // The other panels are engine-backed but not about one specific workspace (hub, skills,
     // memory, scheduled tasks): stand up the default workspace on first use instead
     // of asking the user to pick a folder — connect() re-renders this same panel against it.
+    mountContent(content, loadingPanel(PANEL_TITLES[state.nav] ?? 'Loading'));
     await materializeDefaultWorkspace();
     return;
   }
@@ -11978,6 +12089,7 @@ async function bootstrap(): Promise<void> {
         applyEvent: (event) => applySessionEvent(view, event),
         beginTurn: () => {
           if (view.streaming) return;
+          stopTurnClock(view);
           view.turnClock = { startedAt: Date.now(), tick: null, chip: null, waitingMs: 0 };
           ensureStreaming(view);
         },
@@ -12059,6 +12171,8 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('coreai-nav-go', (event) => {
     const nav = (event as CustomEvent<string>).detail;
     if (nav !== 'sessions' && nav !== 'schedules') return;
+    dismissPluginPage();
+    setDockFullscreen(false);
     state.nav = nav;
     renderSidebar();
     void renderContent();
