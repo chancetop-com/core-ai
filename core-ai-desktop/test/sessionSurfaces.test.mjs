@@ -27,6 +27,7 @@ test('a surface starts blank, empty-docked and unflagged', () => {
     artifactSource: false,
     artifactUnread: false,
     artifactDismissedForTurn: false,
+    browserDismissedForTurn: false,
   });
 });
 

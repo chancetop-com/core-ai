@@ -66,6 +66,7 @@ const targets = [
   { entryPoints: ['src/shared/protocolSchemes.ts'], outfile: 'dist/test/protocolSchemes.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/chatBackground.ts'], outfile: 'dist/test/chatBackground.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/themes.ts'], outfile: 'dist/test/themes.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/christmas.ts'], outfile: 'dist/test/christmas.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/chat/chatBackgroundStore.ts'], outfile: 'dist/test/chatBackgroundStore.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/zip.ts'], outfile: 'dist/test/pluginZip.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/pluginStore.ts'], outfile: 'dist/test/pluginStore.js', platform: 'node', target: 'node20', format: 'cjs' },
@@ -93,6 +94,8 @@ copyFileSync('src/renderer/index.html', 'dist/renderer/index.html');
 copyFileSync('src/renderer/styles.css', 'dist/renderer/styles.css');
 copyFileSync('src/assets/logo.svg', 'dist/renderer/logo.svg');
 copyFileSync('src/assets/logo-light.svg', 'dist/renderer/logo-light.svg');
+copyFileSync('src/assets/logo-christmas.svg', 'dist/renderer/logo-christmas.svg');
+copyFileSync('src/assets/logo-light-christmas.svg', 'dist/renderer/logo-light-christmas.svg');
 copyFileSync('src/assets/logo.png', 'dist/logo.png');
 copyFileSync('src/assets/trayTemplate.png', 'dist/trayTemplate.png');
 copyFileSync('src/assets/trayTemplate@2x.png', 'dist/trayTemplate@2x.png');

@@ -168,7 +168,7 @@ function buildThemeThumb(spec: ThemeSpec): HTMLElement {
   composer.style.background = spec.surfaceBg;
   composer.style.borderColor = spec.border;
   const send = el('span', 'theme-thumb-send');
-  send.style.background = spec.accent;
+  send.style.background = spec.text;
   composer.append(send);
 
   main.append(userBubble, lines, composer);
@@ -182,16 +182,51 @@ export function renderAppearanceGallery(
 ): HTMLElement {
   const root = el('div', 'appearance-gallery');
   const cards = new Map<ThemeId, HTMLButtonElement>();
+  const modeButtons = new Map<'system' | 'light' | 'dark', HTMLButtonElement>();
 
   const refreshActive = (): void => {
     for (const [id, card] of cards) {
       card.classList.toggle('active', activeSpec.id === id);
       card.setAttribute('aria-pressed', String(activeSpec.id === id));
     }
-    sysInput.checked = current.colorScheme === 'system';
+    for (const [mode, btn] of modeButtons) {
+      btn.classList.toggle('active', current.colorScheme === mode);
+      btn.setAttribute('aria-pressed', String(current.colorScheme === mode));
+    }
   };
 
-  for (const [heading, mode] of [['Light themes', 'light'], ['Dark themes', 'dark']] as const) {
+  const modeRow = el('div', 'appearance-mode-row');
+  const modeMeta = el('div', 'form-row-meta');
+  modeMeta.append(
+    el('div', 'form-row-label', 'Color mode'),
+    el('div', 'form-row-desc', 'Follow your OS appearance or pin a light or dark theme.'),
+  );
+  const seg = el('div', 'segmented');
+  for (const [mode, label] of [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const) {
+    const btn = el('button', current.colorScheme === mode ? 'active' : undefined, label) as HTMLButtonElement;
+    btn.type = 'button';
+    btn.onclick = async () => {
+      try {
+        if (mode === 'system') {
+          await setFollowSystemTheme(true, persist);
+          onNotify?.('Following system appearance');
+        } else {
+          const targetId = mode === 'light' ? current.lastLightTheme : current.lastDarkTheme;
+          const spec = await selectStudioTheme(targetId, persist);
+          onNotify?.(`Theme: ${spec.name}`);
+        }
+        refreshActive();
+      } catch {
+        onNotify?.('Could not update color mode');
+      }
+    };
+    modeButtons.set(mode, btn);
+    seg.append(btn);
+  }
+  modeRow.append(modeMeta, seg);
+  root.append(modeRow);
+
+  for (const [heading, mode] of [['Light', 'light'], ['Dark', 'dark']] as const) {
     root.append(el('div', 'theme-group-label', heading));
     const grid = el('div', 'theme-grid');
     for (const spec of STUDIO_THEMES.filter((t) => t.mode === mode)) {
@@ -217,25 +252,6 @@ export function renderAppearanceGallery(
     }
     root.append(grid);
   }
-
-  const sysRow = el('label', 'theme-system-row');
-  const sysInput = el('input') as HTMLInputElement;
-  sysInput.type = 'checkbox';
-  sysInput.checked = current.colorScheme === 'system';
-  sysInput.onchange = async () => {
-    try {
-      await setFollowSystemTheme(sysInput.checked, persist);
-      refreshActive();
-      onNotify?.(sysInput.checked ? 'Following system light/dark appearance' : `Pinned to ${activeSpec.name}`);
-    } catch {
-      sysInput.checked = current.colorScheme === 'system';
-    }
-  };
-  const sysText = el('div');
-  sysText.append(el('div', 'theme-system-title', 'Match system appearance'));
-  sysText.append(el('div', 'hint', 'Automatically switch between your last-used light and dark studio themes with macOS / Windows.'));
-  sysRow.append(sysInput, sysText);
-  root.append(sysRow);
 
   return root;
 }

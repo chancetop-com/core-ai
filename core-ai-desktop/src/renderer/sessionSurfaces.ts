@@ -26,6 +26,8 @@ export interface SessionSurface {
   artifactUnread: boolean;
   /** The user closed the artifact pane during this turn; auto-expand stays off until the next one. */
   artifactDismissedForTurn: boolean;
+  /** The user closed the browser pane during this turn; auto-open stays off until the next one. */
+  browserDismissedForTurn: boolean;
 }
 
 export function createSurface(): SessionSurface {
@@ -38,6 +40,7 @@ export function createSurface(): SessionSurface {
     artifactSource: false,
     artifactUnread: false,
     artifactDismissedForTurn: false,
+    browserDismissedForTurn: false,
   };
 }
 

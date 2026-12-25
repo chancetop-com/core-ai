@@ -2,6 +2,7 @@
 // It owns no agent loop and no local workspace; messages and events are routed by the main process.
 // The transcript itself is the local chat view, hosted through RemoteChatHost.createTranscript.
 import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
+import { hasChristmasKeyword, isChristmasEnabled, triggerChristmasBurst } from './christmas';
 import { normalizeRemoteEvent, normalizeRemoteMessages, type RemoteEvent, type RemoteMessage } from './remoteProtocol';
 
 export interface RemoteTranscriptHandle {
@@ -17,6 +18,7 @@ export interface RemoteChatHost {
   requestRenderContent(): void;
   requestRenderSidebar(): void;
   selectSessionsTab(tab: 'local' | 'server'): void;
+  openSignIn(onSuccess?: () => void): void;
   toast(text: string, kind?: string): void;
   /** The local chat transcript, hosted for a server conversation; the remote view owns no renderer. */
   createTranscript(sessionId: string, agentName: string): RemoteTranscriptHandle;
@@ -333,6 +335,10 @@ export function remoteSessionActive(): boolean {
   return active != null;
 }
 
+export function activeRemoteSessionId(): string | null {
+  return active?.sessionId ?? null;
+}
+
 export function deactivateRemoteSession(): void {
   if (active) {
     void window.coreai.remoteUnsubscribe(active.serverUrl, active.sessionId).catch(() => undefined);
@@ -543,14 +549,44 @@ export function mountRemoteHome(container: HTMLElement): void {
   container.replaceChildren();
   const root = el('div', 'chat remote-chat remote-home-chat');
   const main = el('div', 'chat-main');
+  const header = el('div', 'chat-header remote-chat-header');
+  const titleWrap = el('div', 'remote-chat-title');
+  const server = preferredServer();
+  titleWrap.append(el('span', 'chat-title', 'Cloud'));
+  if (server) {
+    titleWrap.append(el('span', 'remote-meta', serverHost(server.serverUrl)));
+  }
+  header.append(titleWrap);
+  main.append(header);
+
   const empty = el('div', 'remote-empty remote-home');
-  empty.append(el('div', 'remote-empty-title', 'Talk to a cloud agent'));
-  const hostLabel = preferredServer() ? serverHost(preferredServer()!.serverUrl) : 'your connected server';
-  empty.append(el('div', 'remote-empty-body',
-    `Cloud conversations run on ${hostLabel} and stay synced with Web. Cloud agents cannot access this computer’s local workspace, browser or credentials.`));
-  const choose = el('button', 'remote-home-action', 'Chat with a cloud agent…');
-  choose.onclick = () => void startRemoteConversation();
-  empty.append(choose);
+  if (!cachedServers) {
+    empty.append(el('div', 'remote-empty-title', 'Cloud'));
+    empty.append(el('div', 'remote-empty-body', 'Checking sign-in…'));
+    void loadServers()
+      .then(() => loadSessions())
+      .then(() => {
+        host?.requestRenderSidebar();
+        host?.requestRenderContent();
+      });
+  } else if (!server) {
+    empty.append(el('div', 'remote-empty-title', 'Sign in to use Cloud'));
+    empty.append(el('div', 'remote-empty-body',
+      'Cloud agents run on your core-ai server and can’t access files on this computer.'));
+    const signIn = el('button', 'remote-home-action', 'Sign in') as HTMLButtonElement;
+    signIn.type = 'button';
+    signIn.onclick = () => host?.openSignIn();
+    empty.append(signIn);
+    empty.append(el('div', 'remote-home-note', 'Local chats work without signing in.'));
+  } else {
+    empty.append(el('div', 'remote-empty-title', 'Start a cloud chat'));
+    empty.append(el('div', 'remote-empty-body',
+      `Conversations on ${serverHost(server.serverUrl)} stay synced with Web and stay isolated from this computer’s local workspace and files.`));
+    const choose = el('button', 'remote-home-action', 'Choose an agent') as HTMLButtonElement;
+    choose.type = 'button';
+    choose.onclick = () => void startRemoteConversation();
+    empty.append(choose);
+  }
   main.append(empty);
   root.append(main);
   container.replaceChildren(root);
@@ -618,13 +654,9 @@ export function mountRemoteContent(container: HTMLElement): void {
   const composer = el('div', 'composer remote-composer');
   const card = el('div', 'composer-card');
   const inputRow = el('div', 'composer-input-row');
-  attachButton = el('button', 'composer-attach-btn') as HTMLButtonElement;
-  attachButton.append(remoteIcon('paperclip'));
-  attachButton.title = 'Attach a file — uploads to the cloud conversation';
-  attachButton.onclick = () => void chooseRemoteAttachments();
   composerEl = el('textarea');
   const collapsedPlaceholder = 'Message the cloud agent…';
-  const expandedPlaceholder = 'Message the cloud agent — Enter to send, Shift+Enter for a new line';
+  const expandedPlaceholder = 'Message the cloud agent…';
   composerEl.rows = 1;
   composerEl.placeholder = collapsedPlaceholder;
   composerEl.onkeydown = (event) => {
@@ -637,26 +669,33 @@ export function mountRemoteContent(container: HTMLElement): void {
   composerWrapEl = composer;
   composerEl.oninput = () => {
     if (composerEl) fitComposerInput(composer, composerEl);
+    paintStatus();
   };
+  attachButton = el('button', 'composer-attach-btn') as HTMLButtonElement;
+  attachButton.type = 'button';
+  attachButton.append(remoteIcon('paperclip'));
+  attachButton.title = 'Attach a file — uploads to the cloud conversation';
+  attachButton.onclick = () => void chooseRemoteAttachments();
   statusEl = el('div', 'composer-controls remote-composer-controls');
-  const controls = el('div', 'remote-controls');
-  controls.append(el('span', 'remote-control-label', 'Runs in the cloud · isolated from local files'));
-  sendButton = el('button', 'remote-send', 'Send') as HTMLButtonElement;
+  const controlsLeft = el('div', 'composer-controls-left');
+  controlsLeft.append(attachButton, el('span', 'remote-control-label', 'Cloud · isolated from local files'));
+  const controlsRight = el('div', 'composer-controls-right');
+  const statusSpan = el('span', 'remote-status');
+  statusSpan.dataset.role = 'status';
+  sendButton = el('button', 'composer-send-btn remote-send') as HTMLButtonElement;
+  sendButton.type = 'button';
+  sendButton.setAttribute('aria-label', 'Send message');
+  sendButton.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
   sendButton.onclick = () => {
     if (active?.status === 'running') void stopRemoteTurn();
     else void sendRemoteMessage();
   };
-  controls.append(sendButton);
-  statusEl.append(el('span', 'remote-status'), controls);
-  (statusEl.querySelector('.remote-status') as HTMLElement).dataset.role = 'status';
+  controlsRight.append(statusSpan, sendButton);
+  statusEl.append(controlsLeft, controlsRight);
   attachTrayEl = el('div', 'composer-attachments');
   attachTrayEl.hidden = true;
-  inputRow.append(attachButton, composerEl);
-  const controlsCollapse = el('div', 'composer-controls-collapse');
-  const controlsClip = el('div', 'composer-controls-clip');
-  controlsClip.append(statusEl);
-  controlsCollapse.append(controlsClip);
-  card.append(inputRow, attachTrayEl, controlsCollapse);
+  inputRow.append(composerEl);
+  card.append(attachTrayEl, inputRow, statusEl);
   composer.append(card);
   composerCollapse = attachComposerCollapse(composer, composerEl, { expandedPlaceholder, collapsedPlaceholder });
 
@@ -681,13 +720,19 @@ export function mountRemoteContent(container: HTMLElement): void {
 
 function updateHeader(): void {
   if (!mounted || !active) return;
+  const titleText = active.title || active.agentName || 'Cloud agent';
   const title = mounted.querySelector('[data-role="title"]') as HTMLElement | null;
-  if (title) title.textContent = active.title || active.agentName || 'Cloud agent';
+  if (title) title.textContent = titleText;
+  const server = findServer(active.serverUrl);
+  const account = server?.userId ?? server?.name ?? '';
+  const fullTooltip = `${active.agentName} · ${serverHost(active.serverUrl)}${account ? ` · ${account}` : ''}`;
+  const titleWrap = mounted.querySelector('.remote-chat-title') as HTMLElement | null;
+  if (titleWrap) titleWrap.title = fullTooltip;
   const meta = mounted.querySelector('[data-role="meta"]') as HTMLElement | null;
   if (meta) {
-    const server = findServer(active.serverUrl);
-    const account = server?.userId ?? server?.name ?? '';
-    meta.textContent = `${active.agentName} · ${serverHost(active.serverUrl)}${account ? ` · ${account}` : ''}`;
+    const showAgent = Boolean(active.agentName && active.agentName !== titleText);
+    meta.textContent = showAgent ? active.agentName : '';
+    meta.hidden = !showAgent;
   }
   const run = mounted.querySelector('[data-role="run"]') as HTMLElement | null;
   if (run) {
@@ -876,7 +921,7 @@ async function uploadRemoteAttachment(current: RemoteChatState, attachment: Pend
 function removeRemoteAttachment(id: string): void {
   if (!active) return;
   active.attachments = active.attachments.filter((entry) => entry.id !== id);
-  paintComposerAttachments();
+  paintStatus();
 }
 
 function paintStatus(): void {
@@ -884,16 +929,25 @@ function paintStatus(): void {
   const status = statusEl?.querySelector('[data-role="status"]') as HTMLElement | null;
   if (status) {
     status.textContent = active.status === 'running'
-      ? 'Agent is running on the server'
-      : active.connection === 'connected' ? 'Connected' : active.connection === 'connecting' ? 'Connecting…' : 'Disconnected';
+      ? 'Running…'
+      : active.connection === 'connecting' ? 'Connecting…' : active.connection === 'connected' ? '' : 'Disconnected';
     status.classList.toggle('running', active.status === 'running');
   }
   if (sendButton) {
     const uploading = active.attachments.some((attachment) => attachment.status === 'uploading');
-    sendButton.textContent = active.status === 'running' ? 'Stop' : 'Send';
-    sendButton.disabled = active.status === 'running'
+    const running = active.status === 'running';
+    const hasContent = Boolean((composerEl?.value ?? '').trim()) || active.attachments.some((a) => a.status === 'ready');
+    const festive = !running && isChristmasEnabled() && hasChristmasKeyword(composerEl?.value ?? '');
+    sendButton.classList.toggle('is-stop', running);
+    sendButton.classList.toggle('christmas-send-glow', festive);
+    sendButton.title = running ? 'Stop cloud run' : 'Send message';
+    sendButton.setAttribute('aria-label', running ? 'Stop cloud run' : 'Send message');
+    sendButton.innerHTML = running
+      ? '<svg class="ic" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>'
+      : '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+    sendButton.disabled = running
       ? active.connection !== 'connected'
-      : active.connection !== 'connected' || active.sending || uploading;
+      : active.connection !== 'connected' || active.sending || uploading || !hasContent;
   }
   paintComposerAttachments();
 }
@@ -908,6 +962,9 @@ async function sendRemoteMessage(): Promise<void> {
   const text = composerEl.value.trim();
   const ready = current.attachments.filter((attachment) => attachment.status === 'ready' && attachment.descriptor);
   if (!text && ready.length === 0) return;
+  if (isChristmasEnabled() && hasChristmasKeyword(text)) {
+    triggerChristmasBurst('Merry Christmas! Wishing you a magical holiday!');
+  }
   if (current.status === 'running') {
     toast('The server agent is still running; stop it before sending another message');
     return;
@@ -965,6 +1022,12 @@ async function sendRemoteMessage(): Promise<void> {
     if (active === current) current.sending = false;
     paintChat();
   }
+}
+
+export async function cancelActiveRemoteTurn(): Promise<boolean> {
+  if (!active || active.status !== 'running') return false;
+  await stopRemoteTurn();
+  return true;
 }
 
 async function stopRemoteTurn(): Promise<void> {
@@ -1150,20 +1213,23 @@ function pinIconSvg(): SVGElement {
 
 export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true, filterQuery = ''): void {
   const section = el('div', 'remote-sidebar');
-  const server = preferredServer();
-  if (server) {
-    const head = el('div', 'remote-sidebar-host', `${serverHost(server.serverUrl)}${server.userId ? ` · ${server.userId}` : ''}`);
-    section.append(head);
-  }
 
   if (!cachedServers) {
     section.append(el('div', 'remote-sidebar-empty', 'Checking sign-in…'));
-    void loadServers().then(() => loadSessions()).then(() => host?.requestRenderSidebar());
+    void loadServers()
+      .then(() => loadSessions())
+      .then(() => {
+        host?.requestRenderSidebar();
+        host?.requestRenderContent();
+      });
     nav.append(section);
     return;
   }
   if (!activeServers().length) {
-    section.append(el('div', 'remote-sidebar-empty', 'Sign in to a server to chat with cloud agents.'));
+    const signInBtn = el('button', 'remote-sidebar-signin', 'Sign in to view cloud agents…') as HTMLButtonElement;
+    signInBtn.type = 'button';
+    signInBtn.onclick = () => host?.openSignIn();
+    section.append(signInBtn);
     nav.append(section);
     return;
   }
@@ -1292,13 +1358,11 @@ export async function startRemoteConversation(): Promise<void> {
   let server: RemoteServer | null = null;
   try {
     const servers = await loadServers(true);
-    if (!servers.length) {
-      toast('Sign in to a server first (bottom-left profile)');
-      return;
-    }
     server = preferredServer();
-    if (!server) {
-      toast('Sign in to a server first (bottom-left profile)');
+    if (!servers.length || !server) {
+      host?.selectSessionsTab('server');
+      host?.requestRenderContent();
+      host?.openSignIn(() => void startRemoteConversation());
       return;
     }
     try {

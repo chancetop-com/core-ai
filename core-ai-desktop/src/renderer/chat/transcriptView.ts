@@ -43,6 +43,19 @@ export function createEl<K extends keyof HTMLElementTagNameMap>(tag: K, classNam
 
 export function createAssistToggle(label: string): AssistToggle {
   const chip = createEl('button', 'assist-chip') as HTMLButtonElement;
+  chip.type = 'button';
+  const labelSpan = createEl('span', 'assist-chip-label');
+  const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  chevron.setAttribute('viewBox', '0 0 24 24');
+  chevron.setAttribute('fill', 'none');
+  chevron.setAttribute('stroke', 'currentColor');
+  chevron.setAttribute('stroke-width', '2');
+  chevron.setAttribute('stroke-linecap', 'round');
+  chevron.setAttribute('stroke-linejoin', 'round');
+  chevron.setAttribute('aria-hidden', 'true');
+  chevron.classList.add('assist-chip-chevron');
+  chevron.innerHTML = '<polyline points="9 18 15 12 9 6"/>';
+  chip.append(labelSpan, chevron);
   const group = createEl('div', 'assist-panel');
   const body = createEl('div', 'assist-panel-body');
   const collapse = createEl('button', 'assist-collapse', 'Collapse') as HTMLButtonElement;
@@ -52,8 +65,9 @@ export function createAssistToggle(label: string): AssistToggle {
   let openListener: (() => void) | null = null;
   const render = () => {
     group.hidden = !open;
-    chip.textContent = `${open ? '▾' : '▸'} ${base}`;
+    labelSpan.textContent = base;
     chip.classList.toggle('active', open);
+    chip.setAttribute('aria-expanded', String(open));
   };
   const close = () => {
     if (!open) return;

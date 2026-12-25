@@ -1,7 +1,8 @@
-// Electron smoke for the collapsed sidebar (icon rail): loads the real styles.css against the
-// sidebar DOM the renderer builds and checks that only the section icons survive in the 52px rail —
-// the Local/Server switch, the New/refresh row and the session lists must leave no clipped text.
-// Run with: .\node_modules\.bin\electron.cmd test\sidebarRail.smoke.cjs
+// Electron smoke for the collapsible sidebar: loads the real styles.css against the sidebar DOM
+// the renderer builds and verifies the 256px expanded sidebar (with top-pinned #sidebar-scope),
+// true 0px collapse (visibility: hidden, zero focus/layout bleed) + floating top-left controls
+// (including the compact Local/Cloud toggle), and clean restoration.
+// Run with: ./node_modules/.bin/electron test/sidebarRail.smoke.cjs
 const { app, BrowserWindow } = require('electron');
 const assert = require('node:assert/strict');
 const { mkdtempSync, writeFileSync } = require('node:fs');
@@ -24,41 +25,37 @@ const html = `<!doctype html>
     <div class="brand">
       <img class="brand-logo brand-logo-dark" alt="core-ai" />
       <img class="brand-logo brand-logo-light" alt="core-ai" />
-      <svg class="brand-mark" viewBox="0 0 140 202"></svg>
-      <span class="brand-chip">local</span>
       <button class="sidebar-toggle" type="button">${ic}</button>
     </div>
+    <div id="sidebar-scope">
+      <div class="sessions-tabs segmented" id="scope-tabs">
+        <button class="sessions-tab active" data-realm="local" type="button">Local</button>
+        <button class="sessions-tab" data-realm="server" type="button">Cloud</button>
+      </div>
+      <button class="nav-item nav-item-new" id="scope-new-chat" type="button">${ic}<span class="nav-text">New chat</span><span class="nav-kbd">⌘N</span></button>
+    </div>
     <nav id="nav">
-      <div class="nav-sessions-row active" id="sessions-row">
-        <button class="nav-label active" id="sessions-label" type="button">${ic}<span class="nav-text">Sessions</span></button>
-        <button class="collapse-toggle" type="button">${ic}</button>
+      <div class="projects-tree" id="projects-tree">
+        <div class="project-session-row"><button class="project-session-btn" type="button"><span class="project-session-title">A local session</span></button></div>
       </div>
-      <div class="sessions-tabs" id="sessions-tabs">
-        <button class="sessions-tab active" type="button">Local</button>
-        <button class="sessions-tab" type="button">Server</button>
-      </div>
-      <div class="sessions-actions" id="sessions-actions">
-        <button class="sessions-action sessions-action-new" id="new-action" type="button">${ic}<span>New</span></button>
-        <button class="sessions-action sessions-action-refresh" type="button">${ic}</button>
-      </div>
-      <div class="remote-sidebar" id="remote-sidebar">
-        <div class="remote-sidebar-host">dev.example.com · stephen</div>
-        <button class="remote-sidebar-new" type="button">Chat with a server agent…</button>
-        <button class="remote-sidebar-row active" type="button"><span class="remote-sidebar-row-title">Server conversation</span></button>
-      </div>
-      <div class="session-sub" id="session-sub">
-        <div class="session-sub-row"><button class="session-sub-item" type="button"><span class="session-title">A local session</span></button></div>
-      </div>
-      <button class="nav-item" id="artifacts-nav" type="button">${ic}<span class="nav-text">Artifacts</span></button>
-      <button class="nav-item" id="settings-nav" type="button">${ic}<span class="nav-text">Settings</span></button>
     </nav>
     <div id="sidebar-footer">
-      <div class="footer-workspace">D:\\core-ai</div>
-      <div class="connection-row"><span class="conn-dot server"></span><span class="connection-box"><span class="connection-name">Server</span></span></div>
-      <div class="profile-row"><span class="conn-dot"></span><span class="profile-box"><span class="connection-name">Stephen</span></span></div>
+      <button class="nav-item library-trigger" type="button">${ic}<span class="nav-text">Library</span></button>
+      <div class="footer-account-bar">
+        <button class="profile-row" type="button"><span class="avatar">X</span><span class="profile-box"><span class="profile-name">Xander</span></span></button>
+        <button class="footer-settings-btn" type="button">${ic}</button>
+      </div>
     </div>
   </aside>
-  <main id="main"><section id="content"></section></main>
+  <div class="window-collapsed-controls" id="collapsed-controls">
+    <button class="collapsed-ctrl-btn" type="button">${ic}</button>
+    <button class="collapsed-ctrl-btn" type="button">${ic}</button>
+    <div class="sessions-tabs segmented compact" id="compact-tabs">
+      <button class="sessions-tab active" data-realm="local" type="button">${ic}</button>
+      <button class="sessions-tab" data-realm="server" type="button">${ic}</button>
+    </div>
+  </div>
+  <main id="main"><section id="content"><div class="chat-header"><span class="chat-title">New chat</span></div></section></main>
 </div>
 </body></html>`;
 writeFileSync(page, html);
@@ -78,54 +75,22 @@ const measure = `(() => {
     const rect = el.getBoundingClientRect();
     return {
       display: style.display,
-      rendered: el.checkVisibility(),
+      visibility: style.visibility,
       width: rect.width,
       height: rect.height,
+      top: rect.top,
+      bottom: rect.bottom,
       left: rect.left,
       right: rect.right,
     };
   };
-  const railWidth = document.getElementById('sidebar').getBoundingClientRect().width;
-  const nav = document.getElementById('nav');
-  const visible = [...nav.children].filter((child) => getComputedStyle(child).display !== 'none');
-  const bleeding = [];
-  for (const child of visible) {
-    for (const node of [child, ...child.querySelectorAll('*')]) {
-      if (getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden') continue;
-      const rect = node.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      if (rect.right > railWidth + 0.5 || rect.left < -0.5) {
-        bleeding.push({ cls: node.className || node.tagName, tag: node.tagName, text: (node.textContent || '').trim().slice(0, 24), left: Math.round(rect.left), right: Math.round(rect.right) });
-      }
-    }
-  }
-  const footer = document.getElementById('sidebar-footer');
-  const footerBleed = [...footer.querySelectorAll('*')].filter((node) => {
-    if (getComputedStyle(node).display === 'none' || getComputedStyle(node).visibility === 'hidden') return false;
-    const rect = node.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return false;
-    return rect.right > railWidth + 0.5 || rect.left < -0.5;
-  }).map((node) => ({ cls: node.className, text: (node.textContent || '').trim().slice(0, 24) }));
   return {
-    sidebar: { width: railWidth },
-    navChildren: [...nav.children].map((child) => ({ cls: child.className, display: getComputedStyle(child).display })),
-    navScrollWidth: nav.scrollWidth,
-    navClientWidth: nav.clientWidth,
-    bleeding,
-    footerBleed,
-    sessionsLabel: shown('#sessions-label'),
-    sessionsText: shown('#sessions-label .nav-text'),
-    sessionsTabs: shown('#sessions-tabs'),
-    sessionsActions: shown('#sessions-actions'),
-    newAction: shown('#new-action'),
-    sessionSub: shown('#session-sub'),
-    remoteSidebar: shown('#remote-sidebar'),
-    settingsNav: shown('#settings-nav'),
-    settingsText: shown('#settings-nav .nav-text'),
-    sidebarFooter: shown('#sidebar-footer'),
-    footerWorkspace: shown('.footer-workspace'),
-    connectionBox: shown('.connection-box'),
-    profileBox: shown('.profile-box'),
+    sidebar: shown('#sidebar'),
+    scopeTabs: shown('#scope-tabs'),
+    scopeNewChat: shown('#scope-new-chat'),
+    collapsedControls: shown('#collapsed-controls'),
+    compactTabs: shown('#compact-tabs'),
+    chatTitle: shown('.chat-title'),
   };
 })()`;
 
@@ -144,15 +109,12 @@ async function main() {
   const js = (code) => win.webContents.executeJavaScript(code);
 
   const expanded = await js(measure);
-  assert.equal(expanded.sidebar.width, 216, 'expanded sidebar is 216px wide');
-  assert.notEqual(expanded.sessionsTabs.display, 'none', 'expanded: Local/Server switch is shown');
-  assert.notEqual(expanded.sessionsActions.display, 'none', 'expanded: New + refresh are shown');
-  assert.notEqual(expanded.newAction.display, 'none', 'expanded: New button is shown');
-  assert.notEqual(expanded.sessionSub.display, 'none', 'expanded: local session list is shown');
-  assert.notEqual(expanded.sessionsText.display, 'none', 'expanded: Sessions label is written out');
+  assert.equal(expanded.sidebar.width, 256, 'expanded sidebar is 256px wide');
+  assert.notEqual(expanded.scopeTabs.display, 'none', 'expanded: top-level Local/Cloud switch is shown');
+  assert.ok(expanded.scopeTabs.bottom <= expanded.scopeNewChat.top + 1, 'expanded: Local/Cloud switch sits above New chat');
+  assert.equal(expanded.collapsedControls.display, 'none', 'expanded: floating collapsed controls are hidden');
 
-  // The grid column animates over 160ms, and a hidden window can start that animation late.
-  const waitForRail = async (width) => {
+  const waitForWidth = async (width) => {
     for (let i = 0; i < 60; i += 1) {
       if (Math.abs((await js(`document.getElementById('sidebar').getBoundingClientRect().width`)) - width) < 0.5) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -161,32 +123,27 @@ async function main() {
   };
 
   await js(`document.getElementById('app').classList.add('sidebar-collapsed')`);
-  await waitForRail(52);
+  await waitForWidth(0);
   const collapsed = await js(measure);
-  assert.equal(collapsed.sidebar.width, 52, 'rail is 52px wide');
-  assert.equal(collapsed.sessionsTabs.display, 'none', 'rail: Local/Server switch is hidden');
-  assert.equal(collapsed.sessionsActions.display, 'none', 'rail: New + refresh row is hidden');
-  assert.equal(collapsed.newAction.rendered, false, 'rail: New button is not rendered');
-  assert.equal(collapsed.sessionSub.display, 'none', 'rail: local session list is hidden');
-  assert.equal(collapsed.remoteSidebar.display, 'none', 'rail: server conversation list is hidden');
-  assert.equal(collapsed.sessionsText.display, 'none', 'rail: Sessions label keeps only its icon');
-  assert.equal(collapsed.settingsText.display, 'none', 'rail: other sections keep only their icon');
-  assert.notEqual(collapsed.sessionsLabel.display, 'none', 'rail: the Sessions icon itself stays');
-  assert.ok(collapsed.sessionsLabel.width > 30, `rail: Sessions icon keeps a full click target (${collapsed.sessionsLabel.width}px)`);
-  assert.equal(collapsed.footerWorkspace.display, 'none', 'rail: footer workspace text is hidden');
-  assert.equal(collapsed.connectionBox.display, 'none', 'rail: footer connection text is hidden');
-  assert.equal(collapsed.profileBox.display, 'none', 'rail: footer profile text is hidden');
-  assert.deepEqual(collapsed.bleeding, [], `rail: no visible sidebar element is clipped by the 52px rail (${JSON.stringify(collapsed.bleeding)})`);
-  assert.deepEqual(collapsed.footerBleed, [], `rail: no footer element is clipped (${JSON.stringify(collapsed.footerBleed)})`);
-  assert.ok(collapsed.navScrollWidth <= collapsed.navClientWidth + 1, `rail: nav does not overflow (${collapsed.navScrollWidth} vs ${collapsed.navClientWidth})`);
+  assert.ok(collapsed.sidebar.width <= 0.5, `collapsed sidebar shrinks to 0px (${collapsed.sidebar.width})`);
+  assert.equal(collapsed.sidebar.visibility, 'hidden', 'collapsed sidebar is hidden from focus/visibility');
+  assert.equal(collapsed.collapsedControls.display, 'flex', 'collapsed: floating top-left controls are shown');
+  assert.notEqual(collapsed.compactTabs.display, 'none', 'collapsed: compact Local/Cloud mini toggle stays visible');
+  assert.ok(collapsed.chatTitle.left >= collapsed.collapsedControls.right + 4,
+    `collapsed: chat title clears floating controls (${collapsed.chatTitle.left} vs ${collapsed.collapsedControls.right})`);
+
+  // Entering exclusive Settings while sidebar is collapsed must hide floating controls.
+  await js(`document.getElementById('app').classList.add('settings-mode')`);
+  const inSettings = await js(measure);
+  assert.equal(inSettings.collapsedControls.display, 'none', 'settings-mode hides floating collapsed controls even when collapsed');
+  await js(`document.getElementById('app').classList.remove('settings-mode')`);
 
   await js(`document.getElementById('app').classList.remove('sidebar-collapsed')`);
-  await waitForRail(216);
+  await waitForWidth(256);
   const restored = await js(measure);
-  assert.equal(restored.sidebar.width, 216, 'expanding restores the full sidebar');
-  assert.notEqual(restored.sessionsTabs.display, 'none', 'expanded again: Local/Server switch returns');
-  assert.notEqual(restored.sessionsActions.display, 'none', 'expanded again: New + refresh return');
-  assert.notEqual(restored.sessionsText.display, 'none', 'expanded again: Sessions label returns');
+  assert.equal(restored.sidebar.width, 256, 'expanding restores the 256px sidebar');
+  assert.notEqual(restored.scopeTabs.display, 'none', 'expanded again: Local/Cloud switch returns');
+  assert.equal(restored.collapsedControls.display, 'none', 'expanded again: floating controls hide');
 
   win.destroy();
   console.log('sidebar rail smoke passed');

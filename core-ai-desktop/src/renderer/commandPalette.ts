@@ -17,6 +17,8 @@ let listEl: HTMLElement | null = null;
 let allItems: CommandPaletteItem[] = [];
 let filteredItems: CommandPaletteItem[] = [];
 let selectedIndex = 0;
+let closeHook: (() => void) | null = null;
+let disposeGlobalKey: (() => void) | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -30,6 +32,10 @@ export function isCommandPaletteOpen(): boolean {
 }
 
 export function closeCommandPalette(): void {
+  const hook = closeHook;
+  closeHook = null;
+  disposeGlobalKey?.();
+  disposeGlobalKey = null;
   overlayEl?.remove();
   overlayEl = null;
   inputEl = null;
@@ -37,6 +43,7 @@ export function closeCommandPalette(): void {
   allItems = [];
   filteredItems = [];
   selectedIndex = 0;
+  hook?.();
 }
 
 function executeSelected(): void {
@@ -91,13 +98,18 @@ function renderList(): void {
   active?.scrollIntoView({ block: 'nearest' });
 }
 
-export function openCommandPalette(items: CommandPaletteItem[]): void {
+export function openCommandPalette(
+  items: CommandPaletteItem[],
+  hooks?: { onOpen?: () => void; onClose?: () => void },
+): void {
   if (overlayEl) {
     closeCommandPalette();
     return;
   }
   allItems = items;
   selectedIndex = 0;
+  closeHook = hooks?.onClose ?? null;
+  hooks?.onOpen?.();
 
   const overlay = el('div', 'cmdk-overlay');
   const dialog = el('div', 'cmdk-dialog');
@@ -147,6 +159,14 @@ export function openCommandPalette(items: CommandPaletteItem[]): void {
   overlayEl = overlay;
   inputEl = input;
   listEl = list;
+  const onDocKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeCommandPalette();
+    }
+  };
+  document.addEventListener('keydown', onDocKey);
+  disposeGlobalKey = () => document.removeEventListener('keydown', onDocKey);
   document.body.append(overlay);
   renderList();
   input.focus();
