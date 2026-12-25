@@ -86,6 +86,19 @@ class SessionToolApprovalTest {
                 : Optional.empty();
     }
 
+    private static Agent buildSessionAgent(String sessionId, RecordingTool tool, ScriptedLLMProvider provider) {
+        var context = ExecutionContext.builder().sessionId(sessionId).userId("u-1").build();
+        context.setToolApprovalPolicy(requirePolicy(tool.getName()));
+        var agent = Agent.builder()
+                .name("chat-agent")
+                .llmProvider(provider)
+                .toolCalls(List.of(tool))
+                .executionContext(context)
+                .build();
+        agent.setAuthenticated(true);
+        return agent;
+    }
+
     @Test
     void sessionPausesNonBlockinglyEvenWhenAutoApproveAllAndResumesExactlyOnce() throws Exception {
         var executions = new AtomicInteger();
@@ -95,16 +108,7 @@ class SessionToolApprovalTest {
                 toolCallChoice(FunctionCall.of("call_s1", "function", "issue_refund", "{\"order_id\":\"ORD-9\"}")),
                 textChoice("Refund completed for ORD-9")
         ));
-        var context = ExecutionContext.builder().sessionId("sess-1").userId("u-1").build();
-        context.setToolApprovalPolicy(requirePolicy("issue_refund"));
-        var agent = Agent.builder()
-                .name("chat-agent")
-                .llmProvider(provider)
-                .toolCalls(List.of(tool))
-                .executionContext(context)
-                .build();
-        agent.setAuthenticated(true);
-
+        var agent = buildSessionAgent("sess-1", tool, provider);
         var pausedStateRef = new AtomicReference<AgentPauseState>();
         var tracker = new SessionEventTracker();
 
@@ -138,6 +142,7 @@ class SessionToolApprovalTest {
                     pausedStateRef.get().getRemainingCalls(), pausedStateRef.get().getHarnessSnapshot(), null, null);
             assertTrue(session.enqueueApprovalResume(resumeInput, "turn-1"));
             assertTrue(tracker.resumedLatch.await(5, TimeUnit.SECONDS));
+            assertTrue(tracker.idleLatch.await(5, TimeUnit.SECONDS));
 
             assertEquals(1, executions.get());
             assertEquals("{\"order_id\":\"ORD-9\"}", capturedArgs.get());
@@ -158,20 +163,9 @@ class SessionToolApprovalTest {
                 toolCallChoice(FunctionCall.of("call_s2", "function", "issue_refund", "{\"order_id\":\"ORD-2\"}")),
                 textChoice("Understood, refund cancelled.")
         ));
-        var context = ExecutionContext.builder().sessionId("sess-2").userId("u-1").build();
-        context.setToolApprovalPolicy(requirePolicy("issue_refund"));
-        var agent = Agent.builder()
-                .name("chat-agent")
-                .llmProvider(provider)
-                .toolCalls(List.of(tool))
-                .executionContext(context)
-                .build();
-        agent.setAuthenticated(true);
-
+        var agent = buildSessionAgent("sess-2", tool, provider);
         var pausedStateRef = new AtomicReference<AgentPauseState>();
-        var pausedLatch = new CountDownLatch(1);
-        var resumedLatch = new CountDownLatch(1);
-        var turnCompleteRef = new AtomicReference<TurnCompleteEvent>();
+        var tracker = new SessionEventTracker();
 
         var session = new InProcessAgentSession("sess-2", agent, true, new InMemoryToolPermissionStore());
         try {
@@ -179,31 +173,22 @@ class SessionToolApprovalTest {
                 pausedStateRef.set(state);
                 return new ToolApprovalPauseHandler.ApprovalPauseAck("apr_sess_2", "/approvals/apr_sess_2", null);
             });
-            session.onEvent(new AgentEventListener() {
-                @Override
-                public void onStatusChange(StatusChangeEvent event) {
-                    if (event.status == SessionStatus.WAITING_APPROVAL) pausedLatch.countDown();
-                }
-
-                @Override
-                public void onTurnComplete(TurnCompleteEvent event) {
-                    turnCompleteRef.set(event);
-                    resumedLatch.countDown();
-                }
-            });
+            session.onEvent(tracker);
 
             session.sendTrackedMessage("refund ORD-2", null, null, "turn-2");
-            assertTrue(pausedLatch.await(5, TimeUnit.SECONDS));
+            assertTrue(tracker.pausedLatch.await(5, TimeUnit.SECONDS));
 
             var resumeInput = new ApprovalResumeInput(
                     "apr_sess_2", false, "user rejected refund", pausedStateRef.get().getPendingCall(), null,
                     pausedStateRef.get().getRemainingCalls(), pausedStateRef.get().getHarnessSnapshot(), null, null);
             assertTrue(session.enqueueApprovalResume(resumeInput, "turn-2"));
-            assertTrue(resumedLatch.await(5, TimeUnit.SECONDS));
+            assertTrue(tracker.resumedLatch.await(5, TimeUnit.SECONDS));
+            assertTrue(tracker.idleLatch.await(5, TimeUnit.SECONDS));
 
             assertEquals(0, executions.get());
-            assertNotNull(turnCompleteRef.get());
-            assertEquals("Understood, refund cancelled.", turnCompleteRef.get().output);
+            assertNotNull(tracker.turnComplete.get());
+            assertEquals("Understood, refund cancelled.", tracker.turnComplete.get().output);
+            assertEquals(SessionStatus.IDLE, tracker.statuses.getLast());
         } finally {
             session.close();
         }
@@ -289,6 +274,7 @@ class SessionToolApprovalTest {
         final AtomicReference<TurnCompleteEvent> turnComplete = new AtomicReference<>();
         final CountDownLatch pausedLatch = new CountDownLatch(1);
         final CountDownLatch resumedLatch = new CountDownLatch(1);
+        final CountDownLatch idleLatch = new CountDownLatch(1);
 
         @Override
         public void onToolApprovalRequest(ToolApprovalRequestEvent event) {
@@ -299,6 +285,7 @@ class SessionToolApprovalTest {
         public void onStatusChange(StatusChangeEvent event) {
             statuses.add(event.status);
             if (event.status == SessionStatus.WAITING_APPROVAL) pausedLatch.countDown();
+            if (event.status == SessionStatus.IDLE) idleLatch.countDown();
         }
 
         @Override
