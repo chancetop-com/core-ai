@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="240" viewBox="0 0 180 240" role="img" aria-label="core-ai Christmas icon">
+  <g transform="translate(16 24)">
+    <g id="core-ai-c-mark" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M120 24 C56 12 14 51 14 100 C14 149 56 188 120 176" stroke="#151311" stroke-width="26"/>
+      <path d="M118 66 C87 60 65 76 65 100 C65 124 87 140 118 134" stroke="#151311" stroke-width="17"/>
+      <path d="M126 95 C128 83, 138 77, 144 80 C142 89, 135 95, 126 95 Z" fill="#16A34A" stroke="none"/>
+      <path d="M126 105 C128 117, 138 123, 144 120 C142 111, 135 105, 126 105 Z" fill="#15803D" stroke="none"/>
+      <circle cx="127" cy="100" r="12" fill="#C81E3A" stroke="none"/>
+      <circle cx="123" cy="96" r="3.4" fill="#FCA5A5" opacity="0.85" stroke="none"/>
+    </g>
+    <g id="santa-hat" transform="translate(56 22) rotate(-14)">
+      <path d="M-31 0 C-25 -24, -2 -36, 20 -30 C32 -26, 40 -16, 42 -10 C32 -14, 24 -8, 28 0 Z" fill="#C81E3A"/>
+      <rect x="-36" y="-4" width="68" height="15" rx="7.5" fill="#FFFFFF" stroke="#E2D5CF" stroke-width="2.5"/>
+      <circle cx="44" cy="-9" r="9.5" fill="#FFFFFF" stroke="#E2D5CF" stroke-width="2.5"/>
+    </g>
+  </g>
+</svg>

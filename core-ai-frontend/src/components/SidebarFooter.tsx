@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { ArrowUpRight, Bell, ChevronsUpDown, LogOut, MonitorDown, Moon, Settings, ShieldCheck, Sun, User } from 'lucide-react';
+import { ArrowUpRight, Bell, ChevronsUpDown, LogOut, MonitorDown, Moon, Settings, ShieldCheck, Snowflake, Sun, User } from 'lucide-react';
 import { useAuth } from '../api/auth';
 import { hasPermission } from '../api/permissions';
 import './sidebar-footer.css';
@@ -10,9 +10,11 @@ interface SidebarFooterProps {
   canSeeAdmin: boolean;
   dark: boolean;
   onToggleTheme: () => void;
+  christmas?: boolean;
+  onToggleChristmas?: () => void;
 }
 
-export default function SidebarFooter({ collapsed, canSeeAdmin, dark, onToggleTheme }: SidebarFooterProps) {
+export default function SidebarFooter({ collapsed, canSeeAdmin, dark, onToggleTheme, christmas = false, onToggleChristmas }: SidebarFooterProps) {
   const { user, logout } = useAuth();
   const name = user?.name?.trim() || user?.userId;
   const [open, setOpen] = useState(false);
@@ -87,6 +89,12 @@ export default function SidebarFooter({ collapsed, canSeeAdmin, dark, onToggleTh
                 {dark ? <Sun size={16} /> : <Moon size={16} />}
                 {dark ? 'Light Mode' : 'Dark Mode'}
               </button>
+              {onToggleChristmas && (
+                <button type="button" onClick={() => { onToggleChristmas(); close(); }}>
+                  <Snowflake size={16} style={christmas ? { color: 'var(--christmas-red)' } : undefined} />
+                  {christmas ? 'Christmas Mode: On' : 'Christmas Mode: Off'}
+                </button>
+              )}
               <button type="button" onClick={() => { setOpen(false); logout(); }}>
                 <LogOut size={16} />
                 Sign Out

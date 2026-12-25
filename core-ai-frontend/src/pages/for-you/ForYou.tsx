@@ -27,6 +27,8 @@ import { api } from '../../api/client';
 import type { ForYouDashboard, ForYouFile, ForYouReport, ForYouTodo, ForYouTokenUsage } from '../../api/client';
 import { useAuth } from '../../api/auth';
 import { useCapabilities } from '../../api/capabilities';
+import { useChristmasTheme } from '../../hooks/useChristmasTheme';
+import { ChristmasGreetingBanner, ChristmasUsageGift } from '../../components/christmas/ChristmasForYouWidgets';
 import PinnedReportsSection from '../reports/PinnedReportsSection';
 import type { ArtifactSpec } from '../chat/components/artifactTypes';
 
@@ -37,6 +39,7 @@ const ArtifactDrawer = lazy(() => import('../chat/components/ArtifactDrawer'));
 export default function ForYou() {
   const { user } = useAuth();
   const caps = useCapabilities();
+  const { enabled: christmas } = useChristmasTheme();
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState<ForYouDashboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -169,14 +172,18 @@ export default function ForYou() {
       <div className="flex-1 min-w-0 overflow-auto">
         <div className="p-6 max-w-5xl mx-auto">
           {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-2xl font-semibold">
-          For You{user ? `, ${user.name || user.userId}` : ''}
-        </h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-          Your work, files, and tasks — all in one place
-        </p>
-      </div>
+      {christmas ? (
+        <ChristmasGreetingBanner displayName={user ? (user.name || user.userId) : undefined} />
+      ) : (
+        <div className="mb-8">
+          <h1 className="text-2xl font-semibold">
+            For You{user ? `, ${user.name || user.userId}` : ''}
+          </h1>
+          <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+            Your work, files, and tasks — all in one place
+          </p>
+        </div>
+      )}
 
       {caps.datasetReports && <PinnedReportsSection />}
 
@@ -511,6 +518,8 @@ function TokenUsageSection({ tokenUsage, tokenRange, onRangeChange,
         <StatCard label="Output" value={formatLargeNum(tokenUsage.total_output_tokens)} color="#8b5cf6" />
         <StatCard label="Cost" value={formatCost(tokenUsage.total_cost_usd)} color="#f59e0b" />
       </div>
+
+      <ChristmasUsageGift tokenUsage={tokenUsage} />
 
       {/* Chart */}
       {chartData.length > 0 && (

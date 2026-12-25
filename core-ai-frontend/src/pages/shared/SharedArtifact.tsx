@@ -10,6 +10,7 @@ import { publicArtifactApi, type SharedArtifactResponse } from '../../api/files'
 import CodeMirrorEditor from '../../components/CodeMirrorEditor';
 import JsonTreeView from '../../components/JsonTreeView';
 import { useTheme } from '../../hooks/useTheme';
+import { ChristmasLogo } from '../../components/christmas/ChristmasDecorations';
 import { useAuth } from '../../api/auth';
 import { chatSanitizeSchema } from '../chat/markdownSanitizeSchema';
 
@@ -206,7 +207,7 @@ export default function SharedArtifact() {
       <header className="h-16 px-4 md:px-6 flex items-center justify-between border-b"
         style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
         <a href="/" className="flex items-center" aria-label="core-ai">
-          <img src={dark ? '/logo-lockup-dark.svg' : '/logo-lockup.svg'} alt="core-ai" className="h-9" />
+          <ChristmasLogo dark={dark} className="h-9" />
         </a>
         <div className="flex items-center gap-2">
           <button onClick={handleClose}

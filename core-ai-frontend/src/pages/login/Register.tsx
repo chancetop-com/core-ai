@@ -3,6 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
 import { authApi } from '../../api/client';
 import { useTheme } from '../../hooks/useTheme';
+import { useChristmasTheme } from '../../hooks/useChristmasTheme';
+import ChristmasLightsBar from '../../components/christmas/ChristmasLightsBar';
+import ChristmasSnowfall from '../../components/christmas/ChristmasSnowfall';
+import { ChristmasAuthControls, ChristmasLoginBackdrop, ChristmasLogo, ChristmasSnowCap } from '../../components/christmas/ChristmasDecorations';
 
 export default function Register() {
   const [name, setName] = useState('');
@@ -11,7 +15,8 @@ export default function Register() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { dark } = useTheme();
+  const { dark, toggle } = useTheme();
+  const { enabled: christmas } = useChristmasTheme();
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -44,21 +49,24 @@ export default function Register() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--color-bg)' }}>
-      <div className="w-full max-w-sm">
+    <div className="min-h-screen flex items-center justify-center relative overflow-hidden px-4 py-10" style={{ background: 'var(--color-bg)' }}>
+      <ChristmasLightsBar className="fixed top-0 left-0 right-0 z-30" />
+      <ChristmasLoginBackdrop dark={dark} />
+      <ChristmasSnowfall density="rich" />
+      <ChristmasAuthControls dark={dark} onToggleDark={toggle} />
+      <div className="w-full max-w-sm relative z-10">
         <div className="text-center mb-8">
-          <img
-            src={dark ? '/logo-lockup-dark.svg' : '/logo-lockup.svg'}
-            alt="core-ai"
-            className="h-14 mx-auto mb-3"
-          />
+          <ChristmasLogo dark={dark} className="h-14 mx-auto mb-3" enableEasterEgg />
           <h1 className="text-xl font-semibold">Create Account</h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>Sign up to get started</p>
+          <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+            {christmas ? 'Happy Holidays! Sign up to get started' : 'Sign up to get started'}
+          </p>
         </div>
 
         <form onSubmit={handleSubmit}
-          className="rounded-xl border p-6 space-y-4"
+          className={`rounded-xl border p-6 space-y-4 ${christmas ? 'christmas-login-card' : ''}`}
           style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
+          <ChristmasSnowCap />
 
           {error && (
             <div className="px-3 py-2 rounded-lg text-sm" style={{ background: '#ef444420', color: 'var(--color-error)' }}>

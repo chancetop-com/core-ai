@@ -2,11 +2,15 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { Activity, Brain, ChevronRight, ClipboardCheck, Cpu, Files, FlaskConical, FolderKanban, Gauge, GitCompare, Library, MessageCircle, PanelLeft, Play, PlugZap, RotateCcw, Star, Terminal } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
+import { useChristmasTheme } from '../hooks/useChristmasTheme';
 import { useCapabilities } from '../api/capabilities';
 import { useAuth } from '../api/auth';
 import { getSystemSettingsAccess, hasPermission } from '../api/permissions';
 import QuickActionDialog from './QuickActionDialog';
 import SidebarFooter from './SidebarFooter';
+import ChristmasLightsBar from './christmas/ChristmasLightsBar';
+import ChristmasSnowfall from './christmas/ChristmasSnowfall';
+import { ChristmasLogo, ChristmasSidebarCard } from './christmas/ChristmasDecorations';
 
 interface NavItem {
   to: string;
@@ -26,6 +30,7 @@ function isRegistryPath(pathname: string): boolean {
 
 export default function Layout() {
   const { dark, toggle } = useTheme();
+  const { enabled: christmas, toggle: toggleChristmas } = useChristmasTheme();
   const caps = useCapabilities();
   const { user } = useAuth();
   const location = useLocation();
@@ -156,7 +161,7 @@ export default function Layout() {
     <div className="flex h-screen max-sm:pl-[60px]">
       {narrow && !collapsed && <button type="button" aria-label="Dismiss menu" onClick={() => setMobileMenu(null)}
         className="fixed inset-0 z-40 bg-black/30" />}
-      <aside className="flex flex-col shrink-0 border-r transition-[width] duration-200 motion-reduce:transition-none max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-50"
+      <aside className={`flex flex-col shrink-0 border-r transition-[width] duration-200 motion-reduce:transition-none max-sm:fixed max-sm:inset-y-0 max-sm:left-0 max-sm:z-50 ${christmas ? 'christmas-sidebar' : ''}`}
         style={{
           width: collapsed ? '60px' : '224px',
           background: 'var(--color-bg-secondary)',
@@ -174,11 +179,7 @@ export default function Layout() {
           </button>
           {!collapsed && (
             <NavLink to="/" className="cursor-pointer flex items-center" aria-label="core-ai">
-              <img
-                src={dark ? '/logo-lockup-dark.svg' : '/logo-lockup.svg'}
-                alt="core-ai"
-                className="h-9"
-              />
+              <ChristmasLogo dark={dark} className="h-9" enableEasterEgg />
             </NavLink>
           )}
         </div>
@@ -254,11 +255,23 @@ export default function Layout() {
           })}
         </nav>
 
-        <SidebarFooter collapsed={collapsed} canSeeAdmin={canSeeAdmin} dark={dark} onToggleTheme={toggle} />
+        <ChristmasSidebarCard collapsed={collapsed} />
+        <SidebarFooter
+          collapsed={collapsed}
+          canSeeAdmin={canSeeAdmin}
+          dark={dark}
+          onToggleTheme={toggle}
+          christmas={christmas}
+          onToggleChristmas={toggleChristmas}
+        />
       </aside>
-      <main className="flex-1 overflow-auto" style={{ background: 'var(--color-bg)' }}>
-        <Outlet />
-      </main>
+      <div className="flex-1 relative min-w-0 flex flex-col overflow-hidden">
+        <ChristmasLightsBar className="absolute top-0 left-0 right-0 z-20" />
+        <main className="flex-1 overflow-auto" style={{ background: 'var(--color-bg)' }}>
+          <Outlet />
+        </main>
+      </div>
+      <ChristmasSnowfall density="normal" />
       <QuickActionDialog />
     </div>
   );

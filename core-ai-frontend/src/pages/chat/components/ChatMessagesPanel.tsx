@@ -6,7 +6,9 @@ import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import type { PluggableList } from 'unified';
-import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, GitBranch, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, User } from 'lucide-react';
+import { AlertCircle, BarChart3, BookOpen, Bot, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, GitBranch, Loader2, MessageSquareHeart, Paperclip, Shield, ShieldOff, Sparkles, User } from 'lucide-react';
+import { useChristmasTheme } from '../../../hooks/useChristmasTheme';
+import { SantaHatBadge } from '../../../components/christmas/ChristmasDecorations';
 import type { SessionArtifact } from '../../../api/session';
 import type { CardSegment, ChatMessage, CompressionSegment, MessageSegment, PlanTodo, QuickRepliesSegment, ReportLinkSegment, SandboxSegment, SandboxTerminalSpec, SkillAttachNoticeSegment, TasksSegment, ToolsSegment } from '../types';
 import { formatMessageTime, formatMessageTimeFull, getMessageText } from '../utils';
@@ -244,9 +246,10 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <div className={`group flex gap-3 ${msg.role === 'user' ? 'justify-end' : ''}`} style={messageStyle}>
       {msg.role === 'agent' && (
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+        <div className="relative w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
           style={{ background: 'var(--color-primary)', color: 'white' }}>
           <Bot size={18} />
+          <SantaHatBadge size="sm" />
         </div>
       )}
       <div className={`max-w-[80%] ${msg.role === 'user' ? 'order-first' : ''}`}>
@@ -540,6 +543,7 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
   onQuickReply,
   onForkFromMessage,
 }: ChatMessagesPanelProps) {
+  const { enabled: christmas } = useChristmasTheme();
   const renderableMessages = useMemo<VisibleMessage[]>(() => (
     messages
       .map((msg, index) => ({ msg, index }))
@@ -691,9 +695,25 @@ const ChatMessagesPanel = memo(function ChatMessagesPanel({
       {messages.length === 0 && (
         <div className="flex flex-col items-center justify-center h-full gap-4"
           style={{ color: 'var(--color-text-secondary)' }}>
-          <Bot size={48} strokeWidth={1.5} />
+          <div className={`relative ${christmas ? 'christmas-float' : ''}`}>
+            <Bot size={48} strokeWidth={1.5} style={christmas ? { color: 'var(--color-primary)' } : undefined} />
+            <SantaHatBadge size="lg" />
+          </div>
           <div className="text-lg font-medium">{selectedAgentName || 'AI Assistant'}</div>
           <div className="text-sm">Send a message to start</div>
+          {christmas && (
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border"
+              style={{
+                background: 'var(--christmas-banner-bg)',
+                borderColor: 'color-mix(in srgb, var(--christmas-gold) 35%, var(--color-border))',
+                color: 'var(--color-text-secondary)',
+              }}
+            >
+              <Sparkles size={12} style={{ color: 'var(--christmas-gold)' }} aria-hidden="true" />
+              <span>Merry Christmas! Send a holiday greeting for a snow surprise</span>
+            </div>
+          )}
         </div>
       )}
       <div className="max-w-4xl mx-auto flex flex-col gap-4">

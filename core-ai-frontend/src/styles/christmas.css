@@ -1,0 +1,212 @@
+html.christmas {
+  --color-bg: #fdf8f5;
+  --color-bg-secondary: #ffffff;
+  --color-bg-tertiary: #f7ece8;
+  --color-text: #1c1412;
+  --color-text-secondary: #6b5752;
+  --color-text-muted: #9c8680;
+  --color-border: #ead7cf;
+  --color-primary: #c81e3a;
+  --color-primary-bg: rgba(200, 30, 58, 0.11);
+  --color-primary-hover: #a6152e;
+  --color-success: #15803d;
+  --color-success-bg: rgba(21, 128, 61, 0.12);
+  --color-warning: #d97706;
+  --color-warning-bg: rgba(217, 119, 6, 0.14);
+
+  --christmas-red: #c81e3a;
+  --christmas-pine: #15803d;
+  --christmas-gold: #d97706;
+  --christmas-ice: #0284c7;
+  --christmas-glow-red: rgba(200, 30, 58, 0.28);
+  --christmas-glow-gold: rgba(217, 119, 6, 0.34);
+  --christmas-glow-pine: rgba(21, 128, 61, 0.24);
+  --christmas-banner-bg: linear-gradient(
+    135deg,
+    rgba(200, 30, 58, 0.09) 0%,
+    rgba(21, 128, 61, 0.09) 52%,
+    rgba(217, 119, 6, 0.12) 100%
+  );
+  --christmas-sidebar-bg: linear-gradient(
+    180deg,
+    #fffcfa 0%,
+    #fdf6f3 55%,
+    #f6f9f6 100%
+  );
+}
+
+html.christmas.dark {
+  --color-bg: #0b1615;
+  --color-bg-secondary: #122422;
+  --color-bg-tertiary: #1c3532;
+  --color-text: #f8f4ef;
+  --color-text-secondary: #a8bbb5;
+  --color-text-muted: #6e8780;
+  --color-border: #284741;
+  --color-primary: #f43f5e;
+  --color-primary-bg: rgba(244, 63, 94, 0.18);
+  --color-primary-hover: #e11d48;
+  --color-success: #34d399;
+  --color-success-bg: rgba(52, 211, 153, 0.16);
+  --color-warning: #fbbf24;
+  --color-warning-bg: rgba(251, 191, 36, 0.16);
+
+  --christmas-red: #fb7185;
+  --christmas-pine: #34d399;
+  --christmas-gold: #fbbf24;
+  --christmas-ice: #38bdf8;
+  --christmas-glow-red: rgba(244, 63, 94, 0.38);
+  --christmas-glow-gold: rgba(251, 191, 36, 0.42);
+  --christmas-glow-pine: rgba(52, 211, 153, 0.3);
+  --christmas-banner-bg: linear-gradient(
+    135deg,
+    rgba(225, 29, 72, 0.22) 0%,
+    rgba(16, 185, 129, 0.17) 52%,
+    rgba(251, 191, 36, 0.18) 100%
+  );
+  --christmas-sidebar-bg: linear-gradient(
+    180deg,
+    #142725 0%,
+    #11211f 60%,
+    #171f23 100%
+  );
+}
+
+html.christmas ::-webkit-scrollbar-thumb {
+  background: #d8bcb2;
+}
+
+html.christmas ::-webkit-scrollbar-thumb:hover {
+  background: #c81e3a88;
+}
+
+html.christmas.dark ::-webkit-scrollbar-thumb {
+  background: #2f544d;
+}
+
+html.christmas.dark ::-webkit-scrollbar-thumb:hover {
+  background: #f43f5e88;
+}
+
+.christmas-candy-stripe {
+  height: 3px;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--christmas-red),
+    var(--christmas-red) 10px,
+    #ffffff 10px,
+    #ffffff 16px,
+    var(--christmas-pine) 16px,
+    var(--christmas-pine) 26px,
+    var(--christmas-gold) 26px,
+    var(--christmas-gold) 30px
+  );
+}
+
+.christmas-sidebar {
+  background: var(--christmas-sidebar-bg) !important;
+}
+
+.christmas-bulb {
+  animation: christmas-bulb-twinkle var(--bulb-duration, 2.8s) ease-in-out var(--bulb-delay, 0s) infinite;
+}
+
+.christmas-spin-slow {
+  animation: christmas-spin-slow 5.5s linear infinite;
+}
+
+.christmas-float {
+  animation: christmas-float 3.4s ease-in-out infinite;
+}
+
+.christmas-send-glow {
+  background: linear-gradient(135deg, #c81e3a 0%, #d97706 100%) !important;
+  box-shadow: 0 0 0 2px var(--christmas-glow-gold), 0 6px 18px var(--christmas-glow-red);
+}
+
+.christmas-toast-enter {
+  animation: christmas-toast-in 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.christmas-banner-card {
+  position: relative;
+  overflow: hidden;
+  background: var(--christmas-banner-bg);
+  border-color: color-mix(in srgb, var(--christmas-gold) 34%, var(--color-border));
+}
+
+.christmas-login-card {
+  position: relative;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.14), 0 0 0 1px color-mix(in srgb, var(--christmas-gold) 26%, transparent);
+}
+
+html.christmas.dark .christmas-login-card {
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.45), 0 0 36px rgba(251, 191, 36, 0.08);
+}
+
+.christmas-snow-cap {
+  position: absolute;
+  top: -8px;
+  left: 14px;
+  right: 14px;
+  height: 16px;
+  pointer-events: none;
+}
+
+.christmas-ornament-btn {
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.christmas-ornament-btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 4px 14px var(--christmas-glow-gold);
+}
+
+@keyframes christmas-bulb-twinkle {
+  0%, 100% {
+    opacity: 0.72;
+    filter: drop-shadow(0 0 2px var(--bulb-glow));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 8px var(--bulb-glow));
+  }
+}
+
+@keyframes christmas-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes christmas-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes christmas-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-bulb,
+  .christmas-spin-slow,
+  .christmas-float,
+  .christmas-toast-enter {
+    animation: none !important;
+  }
+}
