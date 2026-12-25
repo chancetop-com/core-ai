@@ -68,6 +68,9 @@ export class RpcClient {
         options.onStderr?.(text);
       }
     });
+    // Writing to an engine that just died also emits the EPIPE here. The write callback already
+    // rejects the call, and without a listener Node would raise it as an uncaught exception.
+    this.child.stdin.on('error', () => undefined);
     this.child.on('exit', (code, signal) => this.onExit(code, signal));
     this.child.on('error', (error) => {
       this.exited = true;

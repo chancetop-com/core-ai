@@ -168,6 +168,8 @@ let channelKeepAwakeId: number | null = null;
 let tray: Tray | null = null;
 let settings: DesktopSettings = {};
 let quitting = false;
+/** Teardown before an update is handed over: 'running' until every service and engine has stopped. */
+let updateTeardown: 'none' | 'running' | 'done' = 'none';
 // Direct-provider edits reload engines that are idle; engines with a running turn are marked and
 // reloaded only after their last turn terminates. Tracking lives here, not in the renderer: a
 // background workspace or a channel/schedule turn must not be killed by a Settings save.
@@ -926,28 +928,60 @@ async function syncBundledCli(): Promise<void> {
 }
 async function prepareForUpdateQuit(): Promise<void> {
   quitting = true;
-  mcpService?.notifyShutdown();
-  await browserManager?.stop();
-  scheduleWaker?.stop();
-  channelBridge?.stop();
-  subscriptionService?.stop();
-  await supervisor?.shutdownAll();
-  watchStore?.close();
-  watchStore = null;
-  subscriptionService = null;
+  updateTeardown = 'running';
+  try {
+    mcpService?.notifyShutdown();
+    await browserManager?.stop();
+    scheduleWaker?.stop();
+    channelBridge?.stop();
+    subscriptionService?.stop();
+    await supervisor?.shutdownAll();
+    watchStore?.close();
+    watchStore = null;
+    subscriptionService = null;
+  } finally {
+    updateTeardown = 'done';
+  }
 }
 
 async function runDesktopInstaller(installerPath: string, version: string): Promise<void> {
-  if (process.platform === 'darwin') {
-    await stageAndQuitWithSquirrel(autoUpdater, installerPath, version, prepareForUpdateQuit);
-    return;
+  try {
+    if (process.platform === 'darwin') {
+      await stageAndQuitWithSquirrel(autoUpdater, installerPath, version, async () => {
+        await prepareForUpdateQuit();
+        // quitAndInstall() returns before Squirrel relaunches the app and reports a failure only here.
+        autoUpdater.once('error', (error) => void restartAfterFailedUpdate(error));
+      });
+      return;
+    }
+    await prepareForUpdateQuit();
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(installerPath, installArgs(), { detached: true, stdio: 'ignore' });
+      child.once('spawn', () => { child.unref(); resolve(); });
+      child.once('error', reject);
+    });
+  } catch (error) {
+    // Before the teardown nothing has been stopped, so the caller only has to report the failure.
+    if (updateTeardown !== 'none') await restartAfterFailedUpdate(error);
+    throw error;
   }
-  await prepareForUpdateQuit();
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(installerPath, installArgs(), { detached: true, stdio: 'ignore' });
-    child.once('spawn', () => { child.unref(); resolve(); });
-    child.once('error', reject);
-  });
+  app.exit(0);
+}
+
+/** The teardown cannot be undone in place; a fresh start is what brings every service back. */
+async function restartAfterFailedUpdate(error: unknown): Promise<void> {
+  const reason = error instanceof Error ? error.message : String(error);
+  console.error(`[update] installer did not start: ${reason}`);
+  const options = {
+    type: 'error' as const,
+    title: 'core-ai-desktop',
+    message: 'The update could not be installed',
+    detail: `${reason}\n\ncore-ai-desktop has to restart to keep working.`,
+    buttons: ['Restart'],
+  };
+  if (mainWindow?.isVisible()) await dialog.showMessageBox(mainWindow, options);
+  else await dialog.showMessageBox(options);
+  app.relaunch();
   app.exit(0);
 }
 function send(channel: string, payload: unknown): void { mainWindow?.webContents.send(channel, payload); }
@@ -2496,6 +2530,11 @@ else {
     app.quit();
   });
   app.on('before-quit', (event) => {
+    // Quitting now would drop the update: the app exits by itself once the installer has started.
+    if (updateTeardown === 'running') {
+      event.preventDefault();
+      return;
+    }
     if (quitting || !supervisor) return;
     event.preventDefault();
     quitting = true;

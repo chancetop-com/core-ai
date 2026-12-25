@@ -87,3 +87,23 @@ test('calls after exit are rejected instead of hanging', async () => {
   await sleep(100);
   await assert.rejects(() => client.call('echo', {}), /engine is not running|engine exited/);
 });
+
+test('writing to an engine that just died rejects the call without an uncaught exception', async () => {
+  const uncaught = [];
+  const onUncaught = (error) => uncaught.push(error);
+  process.on('uncaughtException', onUncaught);
+  try {
+    const client = spawnClient();
+    await client.call('echo', {});
+    process.kill(client.pid, 'SIGKILL');
+    // Hold the event loop so the write happens after the pipe closed but before 'exit' is delivered.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    assert.equal(client.isRunning, true);
+    await assert.rejects(client.call('echo', {}));
+    await client.shutdown();
+    await sleep(50);
+    assert.deepEqual(uncaught, []);
+  } finally {
+    process.off('uncaughtException', onUncaught);
+  }
+});
