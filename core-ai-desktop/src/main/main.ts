@@ -980,7 +980,7 @@ function createWindow(): void {
     backgroundColor: windowBackground(),
     title: 'core-ai-desktop',
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } }
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 15 } }
       : {}),
     icon: existsSync(windowIcon) ? windowIcon : undefined,
     webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false, plugins: true },
@@ -1059,11 +1059,35 @@ async function attachPreviews(attachments: StagedAttachment[]): Promise<void> {
   }));
 }
 
+function ensureWindowOnVisibleDisplay(win: BrowserWindow): void {
+  if (win.isDestroyed() || win.isFullScreen()) return;
+  const bounds = win.getBounds();
+  const displays = screen.getAllDisplays();
+  if (!displays.length) return;
+  const visible = displays.some(({ workArea }) => (
+    bounds.x + bounds.width > workArea.x + 80
+    && bounds.x < workArea.x + workArea.width - 80
+    && bounds.y + bounds.height > workArea.y + 48
+    && bounds.y < workArea.y + workArea.height - 48
+  ));
+  if (visible) return;
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(Math.max(bounds.width, WINDOW_MIN.width), workArea.width);
+  const height = Math.min(Math.max(bounds.height, WINDOW_MIN.height), workArea.height);
+  const x = Math.round(workArea.x + Math.max(0, (workArea.width - width) / 2));
+  const y = Math.round(workArea.y + Math.max(0, (workArea.height - height) / 2));
+  win.setBounds({ x, y, width, height });
+}
+
 function showMainWindow(): void {
-  if (!mainWindow) createWindow();
-  if (mainWindow?.isMinimized()) mainWindow.restore();
-  mainWindow?.show();
-  mainWindow?.focus();
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  if (!mainWindow) return;
+  if (process.platform === 'darwin') app.show();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  ensureWindowOnVisibleDisplay(mainWindow);
+  mainWindow.show();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  mainWindow.focus();
 }
 /** The tray outlives the window: closing the window only hides it, so the icon must always exist. */
 function ensureTray(): void {

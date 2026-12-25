@@ -947,6 +947,7 @@ let sidebarToggleEl: HTMLButtonElement | null = null;
 let settingsNavEl: HTMLButtonElement | null = null;
 let settingsBadgeEl: HTMLElement | null = null;
 let rightDockEl: HTMLElement | null = null;
+let rightDockCloseEl: HTMLButtonElement | null = null;
 let dockResizerEl: HTMLElement | null = null;
 let rightDockWasOpen = false;
 /** The window-level fullscreen class follows the mounted surface but is applied once. */
@@ -1726,6 +1727,7 @@ function renderSidebar(): void {
     const isActive = state.nav === item.key && !(item.key === 'plugins' && state.pluginPage);
     const button = el('button', `nav-item${isActive ? ' active' : ''}`) as HTMLButtonElement;
     button.type = 'button';
+    button.dataset.nav = item.key;
     button.append(icon(item.icon), el('span', 'nav-text', item.label));
     button.title = item.label;
     button.onclick = () => {
@@ -1753,6 +1755,7 @@ function renderSidebar(): void {
     const moreList = el('div', 'sidebar-more-list');
     const schedBtn = el('button', `nav-item nav-sub-item${state.nav === 'schedules' ? ' active' : ''}`) as HTMLButtonElement;
     schedBtn.type = 'button';
+    schedBtn.dataset.nav = 'schedules';
     schedBtn.append(icon('schedules'), el('span', 'nav-text', 'Scheduled tasks'));
     schedBtn.title = 'Scheduled tasks';
     schedBtn.onclick = () => {
@@ -1925,7 +1928,7 @@ function ensureSidebarResizer(): void {
     const appEl = document.getElementById('app');
     appEl?.classList.add('resizing');
     const onMove = (moveEvent: MouseEvent) => {
-      const width = Math.max(210, Math.min(360, Math.round(moveEvent.clientX)));
+      const width = Math.max(228, Math.min(360, Math.round(moveEvent.clientX)));
       document.documentElement.style.setProperty('--sidebar-width', `${width}px`);
       scheduleBrowserBounds();
     };
@@ -4790,11 +4793,12 @@ function buildBrowserPanel(): HTMLElement {
     if (url && /^https?:/i.test(url)) void window.coreai.openExternal(url);
   });
   browserFullscreenEl = browserToolButton('maximize', 'Full screen', () => toggleDockFullscreen());
-  browserDotEl = el('span', 'browser-dot');
-  const stop = el('button', 'btn small', 'Stop');
+  browserDotEl = null;
+  const stop = el('button', 'browser-stop-btn', 'Stop') as HTMLButtonElement;
+  stop.type = 'button';
   stop.title = 'Stop the embedded browser (closes every tab)';
   stop.onclick = () => void stopBrowser();
-  toolbar.append(browserBackEl, browserForwardEl, browserReloadEl, browserAddressEl, browserOpenExternalEl, browserFullscreenEl, browserDotEl, stop);
+  toolbar.append(browserBackEl, browserForwardEl, browserReloadEl, browserAddressEl, browserOpenExternalEl, browserFullscreenEl, stop);
 
   browserTabsEl = el('div', 'browser-tabs');
 
@@ -4808,7 +4812,7 @@ function buildBrowserPanel(): HTMLElement {
   browserHintEl = hint;
   body.append(frame, hint);
 
-  panel.append(toolbar, browserTabsEl, body);
+  panel.append(browserTabsEl, toolbar, body);
   browserResizeObserver?.disconnect();
   browserResizeObserver = new ResizeObserver(() => scheduleBrowserBounds());
   browserResizeObserver.observe(frame);
@@ -4852,7 +4856,17 @@ function buildRightDock(): HTMLElement {
   artifactsTabEl = artifactsTab.button;
   artifactsTabDotEl = artifactsTab.dot;
   artifactsTabEl.onclick = () => toggleArtifactsDock();
-  tabs.append(browserTabEl, artifactsTabEl);
+  const closeBtn = el('button', 'right-dock-close') as HTMLButtonElement;
+  closeBtn.type = 'button';
+  closeBtn.title = 'Close panel';
+  closeBtn.setAttribute('aria-label', 'Close panel');
+  closeBtn.append(icon('x'));
+  closeBtn.onclick = () => {
+    if (surface.dock === 'artifacts') surface.artifactDismissedForTurn = true;
+    setRightDock('none');
+  };
+  rightDockCloseEl = closeBtn;
+  tabs.append(browserTabEl, artifactsTabEl, closeBtn);
   pluginDockPanelsEl = el('div', 'right-dock-plugin-panels');
   dock.append(tabs, buildBrowserPanel(), buildArtifactPane(), pluginDockPanelsEl);
   renderDock();
@@ -4896,7 +4910,11 @@ function renderPluginDock(): void {
   for (const tab of dockTabs(state.plugins)) {
     const button = el('button', 'right-dock-tab', tab.title) as HTMLButtonElement;
     button.onclick = () => setRightDock(surface.dock === tab.key ? 'none' : (tab.key as DockKind));
-    rightDockTabsEl.append(button);
+    if (rightDockCloseEl && rightDockCloseEl.parentElement === rightDockTabsEl) {
+      rightDockTabsEl.insertBefore(button, rightDockCloseEl);
+    } else {
+      rightDockTabsEl.append(button);
+    }
     const panel = el('div', 'plugin-dock-panel');
     panel.append(pluginDockPanel(tab.pluginId, tab.title, tab.blocks));
     pluginDockPanelsEl.append(panel);
@@ -5143,9 +5161,7 @@ function renderArtifactHead(): void {
   artifactFullscreenEl = maximize;
   maximize.onclick = () => toggleDockFullscreen();
   renderArtifactFullscreenButton();
-  const close = el('button', 'btn small', 'Close');
-  close.onclick = () => { surface.artifactDismissedForTurn = true; setRightDock('none'); };
-  actions.append(copy, reveal, maximize, close);
+  actions.append(copy, reveal, maximize);
   artifactHeadEl.append(actions);
 }
 
@@ -5701,10 +5717,44 @@ function setSidebarCollapsed(collapsed: boolean, options: { manual?: boolean } =
   state.sidebarCollapsed = collapsed;
   document.getElementById('app')?.classList.toggle('sidebar-collapsed', collapsed);
   updateSidebarToggle();
+  scheduleBrowserBounds();
+  window.setTimeout(() => scheduleBrowserBounds(), 190);
 }
 
-/** The collapse control lives in the sidebar brand row; in rail mode it is the only way back. */
+function ensureCollapsedControls(): void {
+  const appEl = document.getElementById('app');
+  if (!appEl || appEl.querySelector('.window-collapsed-controls')) return;
+  const bar = el('div', 'window-collapsed-controls');
+
+  const expandBtn = el('button', 'collapsed-ctrl-btn') as HTMLButtonElement;
+  expandBtn.type = 'button';
+  expandBtn.dataset.role = 'expand-sidebar';
+  expandBtn.title = 'Expand sidebar (⌘B)';
+  expandBtn.setAttribute('aria-label', 'Expand sidebar');
+  expandBtn.append(icon('panel-left'));
+  expandBtn.onclick = () => setSidebarCollapsed(false, { manual: true });
+
+  const newBtn = el('button', 'collapsed-ctrl-btn') as HTMLButtonElement;
+  newBtn.type = 'button';
+  newBtn.dataset.role = 'collapsed-new-chat';
+  newBtn.title = 'New chat (⌘N)';
+  newBtn.setAttribute('aria-label', 'New chat');
+  newBtn.append(icon('compose'));
+  newBtn.onclick = () => {
+    if (state.sessionsTab === 'server') void startRemoteConversation();
+    else {
+      selectSessionsTab('local');
+      void startNewConversation();
+    }
+  };
+
+  bar.append(expandBtn, newBtn);
+  appEl.append(bar);
+}
+
+/** The collapse control lives in the sidebar brand row; when collapsed, top-left window controls bring it back. */
 function ensureSidebarToggle(): void {
+  ensureCollapsedControls();
   if (sidebarToggleEl) return;
   const brand = document.querySelector('#sidebar .brand');
   if (!(brand instanceof HTMLElement)) return;
@@ -12800,7 +12850,11 @@ function setupGlobalShortcuts(): void {
 async function bootstrap(): Promise<void> {
   initThemeRuntime();
   const savedSidebarWidth = localStorage.getItem('coreai.sidebarWidth');
-  if (savedSidebarWidth) document.documentElement.style.setProperty('--sidebar-width', savedSidebarWidth);
+  const parsedSidebarWidth = savedSidebarWidth ? Number.parseInt(savedSidebarWidth, 10) : NaN;
+  if (Number.isFinite(parsedSidebarWidth)) {
+    const clamped = Math.max(228, Math.min(360, parsedSidebarWidth));
+    document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+  }
   const savedDockWidth = localStorage.getItem('coreai.dockWidth');
   if (savedDockWidth) document.documentElement.style.setProperty('--dock-width', savedDockWidth);
   setupGlobalShortcuts();
