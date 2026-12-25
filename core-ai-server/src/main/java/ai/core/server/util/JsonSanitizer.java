@@ -25,7 +25,7 @@ public final class JsonSanitizer {
      * the source is serialized as "\\u0000", and a blind replace would leave a dangling backslash.
      */
     public static String json(String json) {
-        if (json.indexOf("\\u0000") < 0) return json;
+        if (json == null || json.indexOf("\\u0000") < 0) return json;
         try {
             var node = JsonUtil.OBJECT_MAPPER.readTree(json);
             return JsonUtil.OBJECT_MAPPER.writeValueAsString(stripNul(node));

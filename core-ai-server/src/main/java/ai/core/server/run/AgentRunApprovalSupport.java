@@ -73,8 +73,14 @@ final class AgentRunApprovalSupport {
                 records.approval().waitExpiresAt);
         AgentHarnessAssembler.populateRunTelemetry(req.runEntity(), req.agent());
         var pageUrl = approvalService.approvalPageUrl(records.approval().approvalId);
-        boolean parked = runner.transitions().parkForApprovalInTransaction(
-                req.runEntity(), records.approval(), records.checkpoint(), pageUrl, approvalService);
+        boolean parked;
+        try {
+            parked = runner.transitions().parkForApprovalInTransaction(
+                    req.runEntity(), records.approval(), records.checkpoint(), pageUrl, approvalService);
+        } catch (RuntimeException e) {
+            LOGGER.error("failed to park run for approval, runId={}", req.runEntity().id, e);
+            return false;
+        }
         if (!parked) {
             LOGGER.warn("failed to park run for approval, runId={}", req.runEntity().id);
             return false;
