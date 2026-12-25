@@ -18,6 +18,12 @@ const engineDir = path.join(__dirname, 'engine');
 // Vendored agent skills the app installs itself (e.g. gui-automation for computer use).
 const skillsDir = path.join(__dirname, 'skills');
 
+const hasMacSigning = Boolean(process.env.CSC_NAME || process.env.CSC_LINK);
+const hasMacNotarize = Boolean(
+  (process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER)
+  || (process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID),
+);
+
 module.exports = {
   // appId is the install identity (NSIS uninstall GUID, shortcut AppUserModelID, mac bundle id) and
   // stays stable across renames; productName is the displayed name (installer, shortcut, exe, taskbar).
@@ -46,6 +52,16 @@ module.exports = {
     identity: process.env.CSC_NAME || (process.env.CSC_LINK ? undefined : '-'),
     forceCodeSigning: true,
     hardenedRuntime: true,
+    gatekeeperAssess: false,
+    entitlements: 'scripts/entitlements.mac.plist',
+    entitlementsInherit: 'scripts/entitlements.mac.plist',
+    notarize: hasMacSigning && hasMacNotarize,
+    extendInfo: {
+      NSMicrophoneUsageDescription: 'Core AI Desktop uses the microphone for voice input in chat.',
+      NSAppTransportSecurity: {
+        NSAllowsLocalNetworking: true,
+      },
+    },
     // The CLI ships a single darwin (arm64) engine today, so the mac package is arm64 only.
     target: [
       { target: 'dmg', arch: ['arm64'] },

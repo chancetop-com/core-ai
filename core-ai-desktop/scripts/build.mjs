@@ -52,6 +52,7 @@ const targets = [
   { entryPoints: ['src/main/remote/RemoteConversationClient.ts'], outfile: 'dist/test/remoteConversation.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/home/HomeDataClient.ts'], outfile: 'dist/test/homeData.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/UpdateService.ts'], outfile: 'dist/test/updateService.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/update/MacAutoUpdate.ts'], outfile: 'dist/test/macAutoUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/CliUpdate.ts'], outfile: 'dist/test/cliUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/composerCollapse.ts'], outfile: 'dist/test/composerCollapse.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/scrollFollow.ts'], outfile: 'dist/test/scrollFollow.js', platform: 'node', target: 'node20', format: 'cjs' },

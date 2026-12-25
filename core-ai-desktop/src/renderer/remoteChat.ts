@@ -293,6 +293,7 @@ export function deactivateRemoteSession(): void {
 export function openRemoteConversation(serverUrl: string, sessionId: string, agentName?: string | null, title?: string | null): void {
   if (!serverUrl || !sessionId) return;
   if (active && active.serverUrl === serverUrl && active.sessionId === sessionId) {
+    host?.selectSessionsTab('server');
     host?.requestRenderContent();
     return;
   }

@@ -25,7 +25,7 @@ const PLATFORM_FEED_ASSET: Partial<Record<NodeJS.Platform, string>> = { win32: '
 
 export type UpdatePhase = 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'ready' | 'error';
 
-/** install = silent NSIS install + relaunch (Windows); download = fetch and open the artifact (macOS dmg). */
+/** install = silent in-place install + relaunch (Windows NSIS or signed macOS Squirrel); download = open macOS dmg. */
 export type UpdateInstallMode = 'install' | 'download' | 'manual';
 
 export interface UpdateState {
@@ -100,13 +100,20 @@ export function pickLatestDesktopRelease(payload: unknown): DesktopRelease | nul
 }
 
 /** The installer for this platform, preferring the exact arch (e.g. core-ai-desktop-win-x64.exe). */
-export function pickReleaseAsset(release: DesktopRelease, platform: NodeJS.Platform, arch: string): ReleaseAsset | null {
+export function pickReleaseAsset(
+  release: DesktopRelease,
+  platform: NodeJS.Platform,
+  arch: string,
+  preferMacZip = false,
+): ReleaseAsset | null {
   const key = PLATFORM_ASSET_KEY[platform];
   if (!key) return null;
   const prefix = `core-ai-desktop-${key}-`;
   if (platform === 'darwin') {
-    return release.assets.find((asset) => asset.name === `${prefix}${arch}.dmg`)
-      ?? release.assets.find((asset) => asset.name === `${prefix}${arch}.zip`)
+    const primary = preferMacZip ? `${prefix}${arch}.zip` : `${prefix}${arch}.dmg`;
+    const fallback = preferMacZip ? `${prefix}${arch}.dmg` : `${prefix}${arch}.zip`;
+    return release.assets.find((asset) => asset.name === primary)
+      ?? release.assets.find((asset) => asset.name === fallback)
       ?? null;
   }
   return release.assets.find((asset) => asset.name.startsWith(`${prefix}${arch}.`))
@@ -167,10 +174,15 @@ export function installArgs(): string[] {
   return ['--updated', '/S', '--force-run'];
 }
 
-export function installModeFor(platform: NodeJS.Platform, packaged: boolean, hasAsset: boolean): UpdateInstallMode {
+export function installModeFor(
+  platform: NodeJS.Platform,
+  packaged: boolean,
+  hasAsset: boolean,
+  macInPlaceInstall = false,
+): UpdateInstallMode {
   if (!packaged || !hasAsset) return 'manual';
   if (platform === 'win32') return 'install';
-  if (platform === 'darwin') return 'download';
+  if (platform === 'darwin') return macInPlaceInstall ? 'install' : 'download';
   return 'manual';
 }
 
@@ -181,13 +193,15 @@ export interface UpdateServiceOptions {
   downloadDir: string;
   platform?: NodeJS.Platform;
   arch?: string;
+  /** True when the running macOS app carries a Developer ID signature and can use Squirrel in-place updates. */
+  macInPlaceInstall?: boolean;
   fetchImpl?: typeof fetch;
   onState?: (state: UpdateState) => void;
   /** Download a release as soon as a check finds it; installing still waits for the user. */
   autoDownload?: boolean;
-  /** Windows: run the verified installer (main shuts down engines, spawns it and exits). */
-  install?: (installerPath: string) => Promise<void>;
-  /** macOS: open the downloaded dmg (mounts it; the user finishes the drag). */
+  /** Windows NSIS or signed macOS Squirrel: install the verified artifact and relaunch. */
+  install?: (installerPath: string, version: string) => Promise<void>;
+  /** Unsigned/ad-hoc macOS fallback: open the downloaded dmg (mounts it; the user finishes the drag). */
   openFile?: (filePath: string) => Promise<void> | void;
 }
 
@@ -261,7 +275,7 @@ export class UpdateService {
    */
   setAutoDownload(enabled: boolean): void {
     this.autoDownload = enabled;
-    if (enabled && this.state.phase === 'available') void this.download();
+    if (enabled && this.state.phase === 'available' && this.state.installMode === 'install') void this.download();
   }
 
   /**
@@ -322,6 +336,10 @@ export class UpdateService {
     return this.options.arch ?? process.arch;
   }
 
+  private macInPlaceInstall(): boolean {
+    return this.platform() === 'darwin' && this.options.macInPlaceInstall === true;
+  }
+
   private setState(patch: Partial<UpdateState>): void {
     this.state = { ...this.state, ...patch };
     this.options.onState?.(this.snapshot());
@@ -357,23 +375,24 @@ export class UpdateService {
         this.setState({ phase: 'error', latestVersion: null, error: 'No desktop release found on GitHub' });
         return this.snapshot();
       }
-      const asset = pickReleaseAsset(release, this.platform(), this.arch());
+      const asset = pickReleaseAsset(release, this.platform(), this.arch(), this.macInPlaceInstall());
       const hasUpdate = compareVersions(release.version, this.state.currentVersion) > 0;
       // A re-check must not hide an installer the user already downloaded: the update is still
       // pending, so keep the ready-to-install state for the same release.
       const keepDownloaded = hasUpdate && wasDownloaded && this.downloaded?.version === release.version;
       if (!keepDownloaded) this.downloaded = null;
+      const canMacInPlace = this.macInPlaceInstall() && Boolean(asset?.name.endsWith('.zip'));
       this.setState({
         phase: downloading ? 'downloading' : !hasUpdate ? 'up-to-date' : keepDownloaded ? 'downloaded' : 'available',
         latestVersion: release.version,
         releaseUrl: release.url,
         assetName: asset?.name ?? null,
-        installMode: installModeFor(this.platform(), this.options.isPackaged, Boolean(asset)),
+        installMode: installModeFor(this.platform(), this.options.isPackaged, Boolean(asset), canMacInPlace),
       });
       // Only the pending release's installer is worth keeping: a cached artifact of another
       // version can never be installed, and once this version is latest the cache is empty.
       if (!downloading) this.cleanupDownloads(hasUpdate ? release.version : null);
-      if (this.state.phase === 'available' && this.autoDownload) void this.download();
+      if (this.state.phase === 'available' && this.autoDownload && this.state.installMode === 'install') void this.download();
     } catch (error) {
       // A failed re-check keeps the downloaded installer usable, and never interrupts a download —
       // the downloader owns the state and reports its own outcome.
@@ -397,7 +416,7 @@ export class UpdateService {
 
   private async runDownload(): Promise<UpdateState> {
     const release = this.release;
-    const asset = release ? pickReleaseAsset(release, this.platform(), this.arch()) : null;
+    const asset = release ? pickReleaseAsset(release, this.platform(), this.arch(), this.macInPlaceInstall()) : null;
     if ((this.state.phase !== 'available' && this.state.phase !== 'downloaded')
       || !release || !asset || this.state.installMode === 'manual') {
       return this.snapshot();
@@ -439,7 +458,7 @@ export class UpdateService {
         return this.snapshot();
       }
       this.setState({ phase: 'installing' });
-      await this.options.install?.(downloaded.path);
+      await this.options.install?.(downloaded.path, downloaded.version);
     } catch (error) {
       this.setState({ phase: 'error', error: `Update failed: ${errorMessage(error)}` });
     }

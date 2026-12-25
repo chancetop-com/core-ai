@@ -1,6 +1,6 @@
 // Electron main: window + IPC + engine supervision. Agent work (loops, file IO, compression)
 // stays in the engine child process; this process only routes.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray } from 'electron';
 import QRCode from 'qrcode';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -76,6 +76,7 @@ import { ScheduleWaker } from './schedule/ScheduleWaker';
 import { listWorkspaceSessions, readFirstUserTextFromLlmLog, sessionExistsInDir, sessionsDirOf } from './sessions/sessionDirs';
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
 import { installArgs, UpdateService } from './update/UpdateService';
+import { isMacAppSignedForAutoUpdate, stageAndQuitWithSquirrel } from './update/MacAutoUpdate';
 
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => undefined);
 for (const method of ['log', 'info', 'warn', 'error'] as const) {
@@ -854,7 +855,22 @@ async function syncBundledCli(): Promise<void> {
   settings.cliSyncedEngineVersion = manifest.version;
   saveSettings();
 }
-async function runDesktopInstaller(installerPath: string): Promise<void> {
+async function prepareForUpdateQuit(): Promise<void> {
+  quitting = true;
+  mcpService?.notifyShutdown();
+  await browserManager?.stop();
+  scheduleWaker?.stop();
+  channelBridge?.stop();
+  subscriptionService?.stop();
+  watchStore?.close();
+  await supervisor?.shutdownAll();
+}
+
+async function runDesktopInstaller(installerPath: string, version: string): Promise<void> {
+  if (process.platform === 'darwin') {
+    await stageAndQuitWithSquirrel(autoUpdater, installerPath, version, prepareForUpdateQuit);
+    return;
+  }
   await browserManager?.stop();
   await supervisor?.shutdownAll();
   await new Promise<void>((resolve, reject) => {
@@ -2115,13 +2131,15 @@ else {
       },
     });
     workspaceTrustStore = new WorkspaceTrustStore(path.join(os.homedir(), '.core-ai', 'plugin-store'));
+    const macInPlaceInstall = process.platform === 'darwin' && app.isPackaged && isMacAppSignedForAutoUpdate();
     updateService = new UpdateService({
       currentVersion: clientVersion,
       isPackaged: app.isPackaged,
       downloadDir: path.join(app.getPath('temp'), 'core-ai-desktop-updates'),
+      macInPlaceInstall,
       autoDownload: settings.autoUpdate !== false,
       onState: (state) => send('update:state', state),
-      install: (installerPath) => runDesktopInstaller(installerPath),
+      install: (installerPath, version) => runDesktopInstaller(installerPath, version),
       openFile: async (filePath) => {
         await shell.openPath(filePath);
       },

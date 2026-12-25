@@ -11960,6 +11960,8 @@ async function bootstrap(): Promise<void> {
     requestRenderContent: () => void renderContent(),
     requestRenderSidebar: () => renderSidebar(),
     selectSessionsTab: (tab) => {
+      dismissPluginPage();
+      state.nav = 'sessions';
       state.sessionsTab = tab;
       localStorage.setItem(SESSIONS_TAB_KEY, tab);
       renderSidebar();

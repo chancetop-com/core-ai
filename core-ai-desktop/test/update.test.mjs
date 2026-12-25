@@ -7,10 +7,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
 import updateModule from '../dist/test/updateService.js';
+import macAutoUpdateModule from '../dist/test/macAutoUpdate.js';
 
 const { UpdateService, compareVersions, pickLatestDesktopRelease, parseLatestYml, installArgs, installModeFor,
   versionedDownloadName, versionFromDownloadName } = updateModule;
+const { hasDeveloperIdSignature, resolveMacAppBundle, startLoopbackZipFeed, stageAndQuitWithSquirrel } = macAutoUpdateModule;
 
 const INSTALLER_BYTES = Buffer.alloc(64 * 1024, 7);
 const INSTALLER_SHA = createHash('sha512').update(INSTALLER_BYTES).digest('base64');
@@ -401,4 +404,107 @@ test('a pending installer survives a restart and is reused without a second down
   assert.equal(checked.phase, 'available');
   const state = await service.download();
   assert.equal(state.phase, 'downloaded');
+});
+
+test('signed macOS uses ZIP in-place install mode, auto-downloads silently, and hands ZIP + version to install()', async () => {
+  const installedCalls = [];
+  const { service, opened, dir } = makeService({
+    platform: 'darwin',
+    arch: 'arm64',
+    macInPlaceInstall: true,
+    autoDownload: true,
+    install: async (installerPath, version) => {
+      installedCalls.push({ installerPath, version });
+    },
+  });
+  const checked = await service.check();
+  assert.equal(checked.installMode, 'install');
+  assert.equal(checked.assetName, ZIP);
+  const downloaded = await service.download();
+  assert.equal(downloaded.phase, 'downloaded');
+  assert.equal(opened.length, 0);
+  assert.equal(readFileSync(path.join(dir, 'core-ai-desktop-mac-arm64-0.1.3.zip'), 'utf8'), 'zip');
+
+  const rechecked = await service.check();
+  assert.equal(rechecked.phase, 'downloaded');
+
+  const installed = await service.install();
+  assert.equal(installed.phase, 'installing');
+  assert.deepEqual(installedCalls, [{
+    installerPath: path.join(dir, 'core-ai-desktop-mac-arm64-0.1.3.zip'),
+    version: '0.1.3',
+  }]);
+});
+
+test('ad-hoc macOS does not auto-open DMG during background check or re-check', async () => {
+  const { service, opened } = makeService({
+    platform: 'darwin',
+    arch: 'arm64',
+    macInPlaceInstall: false,
+    autoDownload: true,
+  });
+  const checked = await service.check();
+  assert.equal(checked.installMode, 'download');
+  assert.equal(checked.phase, 'available');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(opened.length, 0);
+});
+
+test('hasDeveloperIdSignature and resolveMacAppBundle distinguish Developer ID apps from ad-hoc builds', () => {
+  assert.equal(resolveMacAppBundle('/Applications/core-ai-desktop.app/Contents/MacOS/core-ai-desktop'), '/Applications/core-ai-desktop.app');
+  assert.equal(resolveMacAppBundle('/usr/local/bin/electron'), null);
+  assert.equal(hasDeveloperIdSignature('Authority=Developer ID Application: Canqiang Xu (QURMUHMD8B)\nAuthority=Developer ID Certification Authority\n'), true);
+  assert.equal(hasDeveloperIdSignature('Signature=adhoc\n'), false);
+});
+
+test('startLoopbackZipFeed serves feed JSON and ZIP bytes on 127.0.0.1 and rejects unknown paths', async () => {
+  const dir = tempDir();
+  const zipPath = path.join(dir, 'update.zip');
+  writeFileSync(zipPath, 'fake-zip-payload');
+  const feed = await startLoopbackZipFeed(zipPath, '0.1.125');
+  try {
+    const feedRes = await fetch(feed.feedUrl);
+    assert.equal(feedRes.status, 200);
+    const json = await feedRes.json();
+    assert.equal(json.name, '0.1.125');
+    assert.equal(json.url, feed.zipUrl);
+
+    const zipRes = await fetch(json.url);
+    assert.equal(zipRes.status, 200);
+    assert.equal(await zipRes.text(), 'fake-zip-payload');
+
+    const badUrl = new URL('/other.zip', feed.feedUrl).toString();
+    const badRes = await fetch(badUrl);
+    assert.equal(badRes.status, 404);
+  } finally {
+    await feed.close();
+  }
+});
+
+test('stageAndQuitWithSquirrel feeds ZIP to updater, runs shutdown hook, and calls quitAndInstall', async () => {
+  const dir = tempDir();
+  const zipPath = path.join(dir, 'update.zip');
+  writeFileSync(zipPath, 'signed-zip');
+
+  const events = [];
+  const fakeUpdater = new EventEmitter();
+  let configuredUrl = '';
+  fakeUpdater.setFeedURL = ({ url }) => { configuredUrl = url; events.push('setFeedURL'); };
+  fakeUpdater.checkForUpdates = () => {
+    events.push('checkForUpdates');
+    void (async () => {
+      const feedRes = await fetch(configuredUrl);
+      const feedJson = await feedRes.json();
+      const zipRes = await fetch(feedJson.url);
+      assert.equal(await zipRes.text(), 'signed-zip');
+      fakeUpdater.emit('update-downloaded');
+    })();
+  };
+  fakeUpdater.quitAndInstall = () => { events.push('quitAndInstall'); };
+
+  await stageAndQuitWithSquirrel(fakeUpdater, zipPath, '0.1.125', async () => {
+    events.push('beforeQuit');
+  });
+
+  assert.deepEqual(events, ['setFeedURL', 'checkForUpdates', 'beforeQuit', 'quitAndInstall']);
 });

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
@@ -26,6 +26,19 @@ function verify() {
 
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath]);
   console.log('App bundle signature verified.');
+
+  const signatureDetails = runWithStderr('/usr/bin/codesign', ['-dvv', appPath]);
+  const developerIdSigned = /^Authority=Developer ID Application:/m.test(signatureDetails)
+    && !/^Signature=adhoc$/m.test(signatureDetails);
+  if (process.env.REQUIRE_MAC_NOTARIZATION === '1' && !developerIdSigned) {
+    throw new Error('Expected a Developer ID Application signature when REQUIRE_MAC_NOTARIZATION=1.');
+  }
+  if (developerIdSigned) {
+    run('/usr/bin/xcrun', ['stapler', 'validate', appPath]);
+    console.log('Apple notarization ticket validated.');
+    run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', appPath]);
+    console.log('macOS Gatekeeper assessment passed.');
+  }
 
   const engineDir = path.join(appPath, 'Contents', 'Resources', 'engine');
   const enginePath = path.join(engineDir, 'core-ai-cli');
@@ -65,6 +78,23 @@ function verify() {
 function assertExecutable(filePath) {
   if (!statSync(filePath).isFile()) throw new Error(`Expected an executable file: ${filePath}`);
   accessSync(filePath, constants.X_OK);
+}
+
+function runWithStderr(executable, args, env = process.env) {
+  const result = spawnSync(executable, args, {
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
+    maxBuffer: 1024 * 1024,
+  });
+  if (result.error) throw new Error(`${executable} failed: ${result.error.message}`);
+  if (result.status !== 0) {
+    const details = [result.stderr, result.stdout].filter(Boolean).join('\n').trim();
+    throw new Error(`${executable} ${args.map((arg) => JSON.stringify(arg)).join(' ')} failed (${result.signal || result.status})${details ? `:\n${details}` : '.'}`);
+  }
+  return [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
 }
 
 function run(executable, args, env = process.env) {
