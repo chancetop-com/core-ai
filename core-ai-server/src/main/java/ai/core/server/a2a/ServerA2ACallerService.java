@@ -88,7 +88,7 @@ public class ServerA2ACallerService {
         if (state != null) {
             sessionManager.requireSessionOwner(state.contextId, userId);
             if (state.getState() == TaskState.INPUT_REQUIRED) {
-                a2aService.resumeLocalTask(state, approvalMessage(decision, message, state.getAwaitCallId()), null, null);
+                a2aService.resumeLocalTask(state, approvalMessage(decision, message, state.getAwaitCallId()), null, null, userId);
                 return awaitTerminal(taskId, userId, waitTimeout);
             }
             if (!state.isTerminal()) throw new ConflictException("task is still running");

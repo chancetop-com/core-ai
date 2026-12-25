@@ -14,6 +14,7 @@ import ai.core.api.server.session.ApprovalDecision;
 import ai.core.server.agent.AgentCallAccessPolicy;
 import ai.core.server.agent.AgentDefinitionService;
 import ai.core.server.agent.PersonalAssistantService;
+import ai.core.server.approval.ToolApprovalService;
 import ai.core.server.messaging.RpcClient;
 import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.session.AgentSessionManager;
@@ -110,6 +111,28 @@ public class ServerA2AService {
     @Inject
     A2AMessageAttachments messageAttachments;
     private final ConcurrentMap<String, A2ATaskState> tasks = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, String> activeTaskBySession = new ConcurrentHashMap<>();
+    private volatile ToolApprovalService toolApprovalService;
+
+    public void setToolApprovalService(ToolApprovalService toolApprovalService) {
+        this.toolApprovalService = toolApprovalService;
+    }
+
+    private ServerA2AApprovalBridge approvalBridge() {
+        return new ServerA2AApprovalBridge(this, toolApprovalService);
+    }
+
+    public String activeTaskIdForSession(String sessionId) {
+        if (sessionId == null) return null;
+        var taskId = activeTaskBySession.get(sessionId);
+        if (taskId == null) return null;
+        var state = tasks.get(taskId);
+        if (state == null || state.isTerminal()) {
+            activeTaskBySession.remove(sessionId, taskId);
+            return null;
+        }
+        return taskId;
+    }
 
     A2ARemoteTaskGateway remote() {
         return new A2ARemoteTaskGateway(this);
@@ -219,6 +242,7 @@ public class ServerA2AService {
         var state = new A2ATaskState(resolvedTaskId, session.id(), session);
         state.setState(TaskState.WORKING);
         tasks.put(resolvedTaskId, state);
+        activeTaskBySession.put(session.id(), resolvedTaskId);
         saveTask(state);
 
         var adapter = new ServerA2AEventAdapter(state, options, taskRegistry, eventRelay, sessionManager);
@@ -261,7 +285,7 @@ public class ServerA2AService {
         var state = tasks.get(message.taskId);
         if (state != null) {
             sessionManager.requireSessionOwner(state.contextId, userId);
-            return resumeLocalTask(state, message, null, null).toTask();
+            return resumeLocalTask(state, message, null, null, userId).toTask();
         }
         return remote().resume(remote().require(message.taskId), message, userId);
     }
@@ -271,7 +295,7 @@ public class ServerA2AService {
         var state = tasks.get(message.taskId);
         if (state != null) {
             sessionManager.requireSessionOwner(state.contextId, userId);
-            return resumeLocalTask(state, message, streamSender, closeStream);
+            return resumeLocalTask(state, message, streamSender, closeStream, userId);
         }
         var snapshot = snapshot(message.taskId);
         return streamResumeRemotely(snapshot, message, userId, streamSender, closeStream);
@@ -280,6 +304,12 @@ public class ServerA2AService {
     @SuppressFBWarnings("CFS_CONFUSING_FUNCTION_SEMANTICS")
     A2ATaskState resumeLocalTask(A2ATaskState state, Message message,
                                          Consumer<StreamResponse> streamSender, Runnable closeStream) {
+        return resumeLocalTask(state, message, streamSender, closeStream, null);
+    }
+
+    @SuppressFBWarnings("CFS_CONFUSING_FUNCTION_SEMANTICS")
+    A2ATaskState resumeLocalTask(A2ATaskState state, Message message,
+                                         Consumer<StreamResponse> streamSender, Runnable closeStream, String userId) {
         if (state == null) {
             throw new NotFoundException("task not found");
         }
@@ -295,7 +325,18 @@ public class ServerA2AService {
         if (resolvedCallId == null) {
             throw new BadRequestException("callId required");
         }
-        var approvalDecision = "deny".equalsIgnoreCase(decision) ? ApprovalDecision.DENY : ApprovalDecision.APPROVE;
+        boolean approve = !"deny".equalsIgnoreCase(decision);
+        if (approvalBridge().tryDecidePendingApproval(state, resolvedCallId, approve, userId)) {
+            state.setState(TaskState.WORKING);
+            state.clearAwait();
+            saveTask(state);
+            if (streamSender != null) {
+                state.resumeStream(streamSender, closeStream);
+                streamSender.accept(StreamResponse.ofTask(state.toTask()));
+            }
+            return state;
+        }
+        var approvalDecision = approve ? ApprovalDecision.APPROVE : ApprovalDecision.DENY;
         state.setState(TaskState.WORKING);
         state.clearAwait();
         saveTask(state);
@@ -305,6 +346,14 @@ public class ServerA2AService {
         }
         state.session.approveToolCall(resolvedCallId, approvalDecision);
         return state;
+    }
+
+    public void prepareTaskForApprovalResume(String taskId, InProcessAgentSession session) {
+        approvalBridge().prepareTaskForApprovalResume(taskId, session, tasks, activeTaskBySession);
+    }
+
+    public void failTaskForApproval(String taskId, String errorMessage) {
+        approvalBridge().failTaskForApproval(taskId, errorMessage, tasks, activeTaskBySession);
     }
 
     public Task startTaskOnOwner(A2AStartTaskCommandPayload payload, String userId) {
@@ -326,15 +375,17 @@ public class ServerA2AService {
         var state = tasks.get(message.taskId);
         if (state == null) throw new NotFoundException("task not found");
         sessionManager.requireSessionOwner(state.contextId, userId);
-        return resumeLocalTask(state, message, null, null).toTask();
+        return resumeLocalTask(state, message, null, null, userId).toTask();
     }
 
     private Task cancelLocalTask(A2ATaskState task) {
         if (task.isTerminal()) return task.toTask();
+        approvalBridge().cancelPendingSessionApproval(task.contextId);
         task.session.cancelTurn();
         task.setState(TaskState.CANCELED);
         task.clearAwait();
         task.detachEventListener();
+        activeTaskBySession.remove(task.contextId, task.taskId);
         saveTask(task);
         return task.toTask();
     }

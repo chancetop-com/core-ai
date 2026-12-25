@@ -26,6 +26,10 @@ public class A2ATaskSnapshot {
         snapshot.awaitCallId = state.getAwaitCallId();
         snapshot.awaitTool = state.getAwaitTool();
         snapshot.awaitArguments = state.getAwaitArguments();
+        snapshot.awaitApprovalId = state.getAwaitApprovalId();
+        snapshot.awaitApprovalPageUrl = state.getAwaitApprovalPageUrl();
+        snapshot.awaitArgsSha256 = state.getAwaitArgsSha256();
+        snapshot.awaitExpiresAt = state.getAwaitExpiresAt();
         snapshot.errorMessage = state.errorMessage;
         snapshot.inputTokens = state.inputTokens;
         snapshot.outputTokens = state.outputTokens;
@@ -56,6 +60,18 @@ public class A2ATaskSnapshot {
 
     @Property(name = "awaitArguments")
     public String awaitArguments;
+
+    @Property(name = "awaitApprovalId")
+    public String awaitApprovalId;
+
+    @Property(name = "awaitApprovalPageUrl")
+    public String awaitApprovalPageUrl;
+
+    @Property(name = "awaitArgsSha256")
+    public String awaitArgsSha256;
+
+    @Property(name = "awaitExpiresAt")
+    public String awaitExpiresAt;
 
     @Property(name = "errorMessage")
     public String errorMessage;

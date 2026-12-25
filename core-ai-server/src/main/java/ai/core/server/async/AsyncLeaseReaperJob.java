@@ -1,6 +1,11 @@
 package ai.core.server.async;
 
 import ai.core.api.server.async.AsyncInvocationStatus;
+import ai.core.server.approval.ApprovalHostType;
+import ai.core.server.approval.CheckpointResumeState;
+import ai.core.server.approval.ToolApprovalRecord;
+import ai.core.server.approval.ToolApprovalStore;
+import ai.core.server.approval.ToolExecutionState;
 import ai.core.server.run.AgentRunStore;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.domain.Trace;
@@ -33,6 +38,11 @@ public class AsyncLeaseReaperJob implements Job {
     TraceStore traceStore;
     @Inject
     AsyncInvocationFinalizer finalizer;
+    private volatile ToolApprovalStore toolApprovalStore;
+
+    public void setToolApprovalStore(ToolApprovalStore toolApprovalStore) {
+        this.toolApprovalStore = toolApprovalStore;
+    }
 
     @Override
     public void execute(JobContext context) {
@@ -62,6 +72,13 @@ public class AsyncLeaseReaperJob implements Job {
     private int reapExpiredLeases() {
         int count = 0;
         for (var invocation : invocationStore.findExpiredLeases(BATCH_SIZE)) {
+            var executingApproval = findExecutingApproval(invocation);
+            if (executingApproval != null) {
+                if (failClosedExecutingApproval(invocation, executingApproval)) {
+                    count++;
+                }
+                continue;
+            }
             if (invocation.state == AsyncInvocationStatus.LEASED) {
                 if (invocationStore.requeueExpiredLeased(invocation.id, invocation.epoch)) {
                     LOGGER.info("requeued expired leased invocation, invocationId={}, epoch={}",
@@ -73,6 +90,31 @@ public class AsyncLeaseReaperJob implements Job {
             }
         }
         return count;
+    }
+
+    private ToolApprovalRecord findExecutingApproval(AsyncInvocation invocation) {
+        if (toolApprovalStore == null || invocation.runId == null || invocation.runId.isBlank()) return null;
+        return toolApprovalStore.findByHost(ApprovalHostType.AGENT_RUN, invocation.runId).stream()
+                .filter(r -> r.executionState == ToolExecutionState.EXECUTING)
+                .findFirst()
+                .orElse(null);
+    }
+
+    private boolean failClosedExecutingApproval(AsyncInvocation invocation, ToolApprovalRecord approval) {
+        var now = ZonedDateTime.now();
+        var err = "EXECUTION_UNKNOWN: async worker lease expired while approved tool '" + approval.toolName + "' was executing";
+        toolApprovalStore.markExecutionUnknown(approval.approvalId, err, now);
+        toolApprovalStore.markCheckpointTerminal(ApprovalHostType.AGENT_RUN, invocation.runId,
+                CheckpointResumeState.FAILED, err, now);
+        var data = new AsyncInvocationFinalizer.FinalizationData(
+                AsyncInvocationStatus.UNKNOWN, null, AsyncErrorCodes.EXECUTION_OUTCOME_UNKNOWN,
+                err, Boolean.FALSE, true, null, null, null, resolveTraceId(invocation), now);
+        boolean finalized = finalizer.finalizeWithEpoch(invocation, data);
+        if (finalized) {
+            LOGGER.error("fail-closed EXECUTION_UNKNOWN after async worker lease expired, invocationId={}, runId={}, approvalId={}",
+                    invocation.id, invocation.runId, approval.approvalId);
+        }
+        return finalized;
     }
 
     private boolean reconcileOrMarkUnknown(AsyncInvocation invocation) {
