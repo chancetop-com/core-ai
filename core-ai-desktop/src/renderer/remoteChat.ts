@@ -20,6 +20,8 @@ export interface RemoteChatHost {
   toast(text: string, kind?: string): void;
   /** The local chat transcript, hosted for a server conversation; the remote view owns no renderer. */
   createTranscript(sessionId: string, agentName: string): RemoteTranscriptHandle;
+  isPinnedRemote?(sessionId: string): boolean;
+  togglePinRemote?(row: { serverUrl: string; sessionId: string; title: string; agentName: string }): void;
 }
 
 interface RemoteServer {
@@ -1115,6 +1117,37 @@ function handleRemoteEvent(raw: Record<string, unknown>): void {
 
 // ---------- sidebar ----------
 
+const expandedRemoteAgents = new Set<string>();
+const collapsedRemoteAgents = new Set<string>();
+
+function cloudIconSvg(): SVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('ic');
+  svg.innerHTML = '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>';
+  return svg;
+}
+
+function pinIconSvg(): SVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('ic');
+  svg.innerHTML = '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>';
+  return svg;
+}
+
 export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true, filterQuery = ''): void {
   const section = el('div', 'remote-sidebar');
   const server = preferredServer();
@@ -1164,18 +1197,79 @@ export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true, fil
     }
   } else {
     const slice = query ? matching : matching.slice(0, visibleSessionCount);
+    const byAgent = new Map<string, RemoteSessionRow[]>();
     for (const row of slice) {
-      const selected = isSessionsView && active?.sessionId === row.id;
-      const button = el('button', `remote-sidebar-row${selected ? ' active' : ''}`);
-      button.append(el('span', 'remote-sidebar-row-title', row.title || row.agentName || 'Conversation'));
-      button.append(el('span', 'remote-sidebar-row-agent', row.agentName || 'Cloud agent'));
-      button.title = `${row.agentName ?? ''} · ${formatTime(row.lastMessageAt)}`;
-      button.onclick = () => openRemoteConversation(cachedServerUrl, row.id, row.agentName, row.title);
-      section.append(button);
+      const groupKey = row.agentName || 'Cloud agent';
+      let bucket = byAgent.get(groupKey);
+      if (!bucket) {
+        bucket = [];
+        byAgent.set(groupKey, bucket);
+      }
+      bucket.push(row);
     }
+
+    for (const [agentName, rows] of byAgent) {
+      const collapsed = !query && collapsedRemoteAgents.has(agentName);
+      const group = el('div', 'project-group');
+      const header = el('button', 'project-folder-row') as HTMLButtonElement;
+      header.type = 'button';
+      header.append(cloudIconSvg(), el('span', 'project-folder-name', agentName));
+      header.onclick = () => {
+        if (collapsedRemoteAgents.has(agentName)) collapsedRemoteAgents.delete(agentName);
+        else collapsedRemoteAgents.add(agentName);
+        host?.requestRenderSidebar();
+      };
+      group.append(header);
+
+      if (!collapsed) {
+        const expanded = Boolean(query) || expandedRemoteAgents.has(agentName);
+        const shown = expanded ? rows : rows.slice(0, 5);
+        for (const row of shown) {
+          const selected = isSessionsView && active?.sessionId === row.id;
+          const wrap = el('div', `project-session-row remote-sidebar-row${selected ? ' active' : ''}`);
+          const button = el('button', 'project-session-btn') as HTMLButtonElement;
+          button.type = 'button';
+          const label = row.title || row.agentName || 'Conversation';
+          button.append(el('span', 'project-session-title', label));
+          button.title = `${agentName} · ${formatTime(row.lastMessageAt)}`;
+          button.onclick = () => openRemoteConversation(cachedServerUrl, row.id, row.agentName, row.title);
+          wrap.append(button);
+
+          if (host?.togglePinRemote) {
+            const pinned = host.isPinnedRemote?.(row.id) === true;
+            const pinBtn = el('button', `project-row-action${pinned ? ' pinned' : ''}`) as HTMLButtonElement;
+            pinBtn.type = 'button';
+            pinBtn.title = pinned ? 'Unpin conversation' : 'Pin conversation';
+            pinBtn.append(pinIconSvg());
+            pinBtn.onclick = (event) => {
+              event.stopPropagation();
+              host?.togglePinRemote?.({
+                serverUrl: cachedServerUrl,
+                sessionId: row.id,
+                title: label,
+                agentName,
+              });
+            };
+            wrap.append(pinBtn);
+          }
+          group.append(wrap);
+        }
+        if (!expanded && rows.length > 5) {
+          const showMore = el('button', 'project-show-more', 'Show more') as HTMLButtonElement;
+          showMore.type = 'button';
+          showMore.onclick = () => {
+            expandedRemoteAgents.add(agentName);
+            host?.requestRenderSidebar();
+          };
+          group.append(showMore);
+        }
+      }
+      section.append(group);
+    }
+
     const remaining = Math.max(0, Math.max(cachedTotal, cachedSessions.length) - slice.length);
     if (!query && remaining > 0) {
-      const more = el('button', 'remote-load-more', loadingMoreSessions ? 'Loading…' : `Load more (${remaining} remaining)`) as HTMLButtonElement;
+      const more = el('button', 'project-show-more remote-load-more', loadingMoreSessions ? 'Loading…' : `Load more (${remaining} more)`) as HTMLButtonElement;
       more.type = 'button';
       more.disabled = loadingMoreSessions;
       more.onclick = () => void loadMoreRemoteSessions();

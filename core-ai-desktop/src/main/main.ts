@@ -135,7 +135,8 @@ interface DesktopSettings {
   cliSyncedEngineVersion?: string;
 }
 interface CallEnvelope { ok: boolean; result?: unknown; error?: { code: number; message: string; data?: Record<string, unknown> } }
-interface WorkspaceSessionSummary { path: string; count: number; latestSessionId: string | null; latestTitle: string | null; latestUpdatedAt: number }
+interface WorkspaceRecentSession { sessionId: string; title: string | null; updatedAt: number }
+interface WorkspaceSessionSummary { path: string; count: number; latestSessionId: string | null; latestTitle: string | null; latestUpdatedAt: number; recentSessions?: WorkspaceRecentSession[] }
 declare const __APP_VERSION__: string;
 
 const clientVersion = __APP_VERSION__;
@@ -468,20 +469,23 @@ function readSessionTitle(workspace: string, sessionId: string): string | null {
   return readRenamedSessionTitle(workspace, sessionId) ?? readFirstUserText(workspace, sessionId);
 }
 function summarizeWorkspace(workspace: string): WorkspaceSessionSummary {
-  const summary: WorkspaceSessionSummary = { path: workspace, count: 0, latestSessionId: null, latestTitle: null, latestUpdatedAt: 0 };
+  const summary: WorkspaceSessionSummary = { path: workspace, count: 0, latestSessionId: null, latestTitle: null, latestUpdatedAt: 0, recentSessions: [] };
   if (!existsSync(workspace)) return summary;
   try {
     const sessionsDir = sessionsDirOf(workspace);
-    for (const entry of listWorkspaceSessions(sessionsDir)) {
-      summary.count += 1;
-      if (entry.updatedAt > summary.latestUpdatedAt) {
-        summary.latestUpdatedAt = entry.updatedAt;
-        summary.latestSessionId = entry.id;
-      }
+    const entries = listWorkspaceSessions(sessionsDir);
+    summary.count = entries.length;
+    const sorted = [...entries].sort((a, b) => b.updatedAt - a.updatedAt);
+    if (sorted[0]) {
+      summary.latestUpdatedAt = sorted[0].updatedAt;
+      summary.latestSessionId = sorted[0].id;
+      summary.latestTitle = readSessionTitle(workspace, sorted[0].id);
     }
-    if (summary.latestSessionId) {
-      summary.latestTitle = readSessionTitle(workspace, summary.latestSessionId);
-    }
+    summary.recentSessions = sorted.slice(0, 15).map((entry, idx) => ({
+      sessionId: entry.id,
+      title: idx === 0 ? summary.latestTitle : readSessionTitle(workspace, entry.id),
+      updatedAt: entry.updatedAt,
+    }));
   } catch {
     // no sessions directory yet
   }

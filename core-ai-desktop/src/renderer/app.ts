@@ -177,6 +177,7 @@ interface WorkspaceSummary {
   latestSessionId: string | null;
   latestTitle: string | null;
   latestUpdatedAt: number;
+  recentSessions?: Array<{ sessionId: string; title: string | null; updatedAt: number }>;
 }
 
 interface AuthStatus {
@@ -1477,6 +1478,11 @@ const ICONS = {
   schedules: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>',
   plugins: '<path d="M19.4 7.9a1.1 1.1 0 0 0 .3.9l1.5 1.5a2.4 2.4 0 0 1 0 3.4l-1.5 1.5a1 1 0 0 1-.9.3c-.5-.1-.8-.5-1-.9a2.4 2.4 0 1 0-3.2 3.2c.4.2.8.5.9 1a1 1 0 0 1-.3.9l-1.5 1.5a2.4 2.4 0 0 1-3.4 0l-1.5-1.5a1 1 0 0 0-.9-.3c-.5.1-.8.5-1 .9a2.4 2.4 0 1 1-3.2-3.2c.5-.2.9-.5 1-1a1 1 0 0 0-.3-.9L2.8 13.7a2.4 2.4 0 0 1 0-3.4l1.5-1.5a1 1 0 0 1 .9-.3c.5.1.8.5 1 1a2.4 2.4 0 1 0 3.2-3.2c-.5-.2-.9-.5-1-1a1 1 0 0 1 .3-.9L10.3 2.8a2.4 2.4 0 0 1 3.4 0l1.5 1.5a1 1 0 0 0 .9.3c.5-.1.8-.5 1-.9a2.4 2.4 0 1 1 3.2 3.2c-.5.2-.9.5-1 1z"/>',
   search: '<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/>',
+  compose: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
+  filter: '<line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/>',
+  grid: '<circle cx="8" cy="8" r="2.2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/><circle cx="16" cy="16" r="2.2"/>',
+  pin: '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>',
+  'panel-left': '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>',
   memory: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
@@ -1592,8 +1598,101 @@ function toast(text: string, kind = ''): void {
 
 // ---------- shell ----------
 
+interface PinnedEntry {
+  kind: 'local' | 'cloud';
+  id: string;
+  title: string;
+  workspace?: string;
+  serverUrl?: string;
+  agentName?: string;
+}
+
+const PINNED_KEY = 'coreai.pinnedSessions';
 let sidebarSearchQuery = '';
+let sidebarFilterOpen = false;
+let sidebarMoreOpen = false;
 let activeSettingsTab: SettingsTabKey = 'general';
+const collapsedProjects = new Set<string>();
+const expandedProjects = new Set<string>();
+
+function loadPinnedSessions(): PinnedEntry[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PINNED_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((e): e is PinnedEntry => e && typeof e.id === 'string' && (e.kind === 'local' || e.kind === 'cloud')) : [];
+  } catch {
+    return [];
+  }
+}
+
+let pinnedSessions: PinnedEntry[] = loadPinnedSessions();
+
+function savePinnedSessions(): void {
+  try {
+    localStorage.setItem(PINNED_KEY, JSON.stringify(pinnedSessions.slice(0, 20)));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+function isPinnedSession(kind: 'local' | 'cloud', id: string): boolean {
+  return pinnedSessions.some((entry) => entry.kind === kind && entry.id === id);
+}
+
+function togglePinSession(entry: PinnedEntry): void {
+  const exists = isPinnedSession(entry.kind, entry.id);
+  if (exists) {
+    pinnedSessions = pinnedSessions.filter((item) => !(item.kind === entry.kind && item.id === entry.id));
+    toast('Unpinned conversation');
+  } else {
+    pinnedSessions = [entry, ...pinnedSessions.filter((item) => !(item.kind === entry.kind && item.id === entry.id))].slice(0, 20);
+    toast('Pinned to top of sidebar');
+  }
+  savePinnedSessions();
+  renderSidebar();
+}
+
+function projectDisplayName(workspace: string): string {
+  if (isDatedDefaultWorkspace(workspace)) return workspaceLabel(workspace);
+  const trimmed = workspace.replace(/[\\/]+$/, '');
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || workspaceLabel(workspace);
+}
+
+function ensureBrandActions(): void {
+  const brand = document.querySelector('#sidebar .brand');
+  if (!(brand instanceof HTMLElement)) return;
+  let actions = brand.querySelector('.brand-actions') as HTMLElement | null;
+  if (!actions) {
+    actions = el('div', 'brand-actions');
+    const filterBtn = el('button', 'brand-icon-btn') as HTMLButtonElement;
+    filterBtn.type = 'button';
+    filterBtn.dataset.role = 'filter';
+    filterBtn.title = 'Filter conversations';
+    filterBtn.setAttribute('aria-label', 'Filter conversations');
+    filterBtn.append(icon('filter'));
+    filterBtn.onclick = () => {
+      sidebarFilterOpen = !sidebarFilterOpen;
+      if (!sidebarFilterOpen && sidebarSearchQuery) sidebarSearchQuery = '';
+      renderSidebar();
+      if (sidebarFilterOpen) {
+        document.querySelector<HTMLInputElement>('.sidebar-search-input')?.focus();
+      }
+    };
+
+    const searchBtn = el('button', 'brand-icon-btn') as HTMLButtonElement;
+    searchBtn.type = 'button';
+    searchBtn.dataset.role = 'cmdk';
+    searchBtn.title = 'Search & Command palette (⌘K)';
+    searchBtn.setAttribute('aria-label', 'Command palette');
+    searchBtn.append(icon('search'));
+    searchBtn.onclick = () => openAppCommandPalette();
+
+    actions.append(filterBtn, searchBtn);
+    brand.append(actions);
+  }
+  const filterBtn = actions.querySelector('[data-role="filter"]');
+  filterBtn?.classList.toggle('active', sidebarFilterOpen || Boolean(sidebarSearchQuery));
+}
 
 function renderSidebar(): void {
   const nav = document.getElementById('nav') as HTMLElement;
@@ -1605,49 +1704,179 @@ function renderSidebar(): void {
   nav.replaceChildren();
   sessionItemsEl = null;
 
-  for (const item of NAV) {
-    if (item.key === 'sessions') {
-      nav.append(buildSessionsNavRow());
-      if (!state.sessionsCollapsed) {
-        nav.append(buildSessionsTabs());
-        nav.append(buildSessionsActions());
-        nav.append(buildSessionsSearch());
-        if (state.sessionsTab === 'server') {
-          renderRemoteSidebar(nav, state.nav === 'sessions', sidebarSearchQuery);
-        } else {
-          const sub = el('div', 'session-sub');
-          sessionItemsEl = sub;
-          nav.append(sub);
-          renderSessionItems();
-        }
-      }
-      const sep = el('div', 'nav-section-divider');
-      sep.append(el('span', 'nav-section-label', 'Workspace'));
-      nav.append(sep);
-    } else {
-      const isActive = state.nav === item.key && !(item.key === 'plugins' && state.pluginPage);
-      const button = el('button', `nav-item${isActive ? ' active' : ''}`);
-      button.append(icon(item.icon), el('span', 'nav-text', item.label));
-      button.title = item.label;
-      if (item.key === 'settings') settingsNavEl = button;
-      button.onclick = () => {
-        dismissPluginPage();
-        state.nav = item.key;
-        renderSidebar();
-        renderContent();
-      };
-      nav.append(button);
+  const primaryGroup = el('div', 'sidebar-primary-nav');
+
+  const newChatBtn = el('button', 'nav-item nav-item-new') as HTMLButtonElement;
+  newChatBtn.type = 'button';
+  newChatBtn.append(icon('compose'), el('span', 'nav-text', state.sessionsTab === 'server' ? 'New cloud chat' : 'New chat'));
+  newChatBtn.title = state.sessionsTab === 'server' ? 'Chat with a cloud agent (⌘N)' : 'New local chat (⌘N)';
+  newChatBtn.onclick = () => {
+    if (state.sessionsTab === 'server') void startRemoteConversation();
+    else {
+      selectSessionsTab('local');
+      void startNewConversation();
     }
+  };
+  primaryGroup.append(newChatBtn);
+
+  const topKeys: NavKey[] = ['skills', 'memory', 'hub', 'plugins'];
+  for (const key of topKeys) {
+    const item = NAV.find((n) => n.key === key);
+    if (!item) continue;
+    const isActive = state.nav === item.key && !(item.key === 'plugins' && state.pluginPage);
+    const button = el('button', `nav-item${isActive ? ' active' : ''}`) as HTMLButtonElement;
+    button.type = 'button';
+    button.append(icon(item.icon), el('span', 'nav-text', item.label));
+    button.title = item.label;
+    button.onclick = () => {
+      dismissPluginPage();
+      state.nav = item.key;
+      renderSidebar();
+      void renderContent();
+    };
+    primaryGroup.append(button);
   }
 
-  for (const row of pluginPageRows()) {
-    const button = el('button', `nav-item plugin-page-nav${state.pluginPage?.pluginId === row.pluginId && state.pluginPage?.pageId === row.page.id ? ' active' : ''}`);
-    button.append(icon('artifacts'), el('span', 'nav-text', row.page.title));
-    button.title = `${row.pluginName}: ${row.page.title}`;
-    button.onclick = () => void openPluginPage(row.pluginId, row.page.id, row.page.title);
-    nav.append(button);
+  const pluginPages = pluginPageRows();
+  const moreActive = state.nav === 'schedules' || Boolean(state.pluginPage);
+  const moreBtn = el('button', `nav-item${moreActive && !sidebarMoreOpen ? ' active' : ''}`) as HTMLButtonElement;
+  moreBtn.type = 'button';
+  moreBtn.append(icon('grid'), el('span', 'nav-text', 'More'));
+  moreBtn.title = 'Scheduled tasks & more';
+  moreBtn.onclick = () => {
+    sidebarMoreOpen = !sidebarMoreOpen;
+    renderSidebar();
+  };
+  primaryGroup.append(moreBtn);
+
+  if (sidebarMoreOpen || moreActive) {
+    const moreList = el('div', 'sidebar-more-list');
+    const schedBtn = el('button', `nav-item nav-sub-item${state.nav === 'schedules' ? ' active' : ''}`) as HTMLButtonElement;
+    schedBtn.type = 'button';
+    schedBtn.append(icon('schedules'), el('span', 'nav-text', 'Scheduled tasks'));
+    schedBtn.title = 'Scheduled tasks';
+    schedBtn.onclick = () => {
+      dismissPluginPage();
+      state.nav = 'schedules';
+      renderSidebar();
+      void renderContent();
+    };
+    moreList.append(schedBtn);
+
+    for (const row of pluginPages) {
+      const pBtn = el('button', `nav-item nav-sub-item plugin-page-nav${state.pluginPage?.pluginId === row.pluginId && state.pluginPage?.pageId === row.page.id ? ' active' : ''}`) as HTMLButtonElement;
+      pBtn.type = 'button';
+      pBtn.append(icon('artifacts'), el('span', 'nav-text', row.page.title));
+      pBtn.title = `${row.pluginName}: ${row.page.title}`;
+      pBtn.onclick = () => void openPluginPage(row.pluginId, row.page.id, row.page.title);
+      moreList.append(pBtn);
+    }
+    primaryGroup.append(moreList);
   }
 
+  nav.append(primaryGroup);
+
+  if (sidebarFilterOpen || sidebarSearchQuery) {
+    nav.append(buildSessionsSearch());
+  }
+
+  nav.append(buildSessionsTabs());
+
+  const modePinned = pinnedSessions.filter((entry) =>
+    (state.sessionsTab === 'server' ? entry.kind === 'cloud' : entry.kind === 'local')
+    && (!sidebarSearchQuery.trim() || entry.title.toLowerCase().includes(sidebarSearchQuery.trim().toLowerCase())),
+  );
+  if (modePinned.length > 0) {
+    const pinBlock = el('div', 'sidebar-section-block');
+    pinBlock.append(el('div', 'sidebar-section-title', 'Pinned'));
+    for (const entry of modePinned) {
+      const active = state.nav === 'sessions'
+        && (entry.kind === 'local' ? state.sessionsTab === 'local' && state.sessionId === entry.id : false);
+      const wrap = el('div', `project-session-row pinned-row${active ? ' active' : ''}`);
+      const btn = el('button', 'project-session-btn') as HTMLButtonElement;
+      btn.type = 'button';
+      btn.append(el('span', 'project-session-title', entry.title));
+      btn.title = entry.workspace ? `${entry.title} · ${projectDisplayName(entry.workspace)}` : entry.title;
+      btn.onclick = () => {
+        if (entry.kind === 'cloud' && entry.serverUrl) {
+          openRemoteConversation(entry.serverUrl, entry.id, entry.agentName ?? null, entry.title);
+        } else if (entry.workspace && entry.workspace !== state.workspace) {
+          void (async () => {
+            await connect(entry.workspace!);
+            await openSession(entry.id);
+          })();
+        } else {
+          selectSessionsTab('local');
+          if (entry.id !== state.sessionId) void openSession(entry.id);
+          else void showConversationView();
+        }
+      };
+      const unpin = el('button', 'project-row-action pinned') as HTMLButtonElement;
+      unpin.type = 'button';
+      unpin.title = 'Unpin';
+      unpin.append(icon('pin'));
+      unpin.onclick = (event) => {
+        event.stopPropagation();
+        togglePinSession(entry);
+      };
+      wrap.append(btn, unpin);
+      pinBlock.append(wrap);
+    }
+    nav.append(pinBlock);
+  }
+
+  if (state.sessionsTab === 'server') {
+    const cloudHeader = el('div', 'sidebar-section-head');
+    cloudHeader.append(el('span', 'sidebar-section-title', 'Cloud'));
+    const cloudActs = el('div', 'sidebar-section-actions');
+    const newCloud = el('button', 'section-icon-btn') as HTMLButtonElement;
+    newCloud.type = 'button';
+    newCloud.title = 'Chat with a cloud agent';
+    newCloud.append(icon('plus'));
+    newCloud.onclick = () => void startRemoteConversation();
+    const reloadCloud = el('button', 'section-icon-btn') as HTMLButtonElement;
+    reloadCloud.type = 'button';
+    reloadCloud.title = 'Reload cloud conversations';
+    reloadCloud.setAttribute('aria-label', 'Reload cloud conversations');
+    reloadCloud.append(icon('refresh'));
+    reloadCloud.onclick = () => void refreshRemoteSessions();
+    cloudActs.append(newCloud, reloadCloud);
+    cloudHeader.append(cloudActs);
+    nav.append(cloudHeader);
+    renderRemoteSidebar(nav, state.nav === 'sessions', sidebarSearchQuery);
+  } else {
+    const projHeader = el('div', 'sidebar-section-head');
+    projHeader.append(el('span', 'sidebar-section-title', 'Projects'));
+    const projActs = el('div', 'sidebar-section-actions');
+    const addWs = el('button', 'section-icon-btn') as HTMLButtonElement;
+    addWs.type = 'button';
+    addWs.title = 'Open workspace folder…';
+    addWs.append(icon('plus'));
+    addWs.onclick = async () => {
+      const picked = await window.coreai.chooseWorkspace();
+      if (picked) {
+        await connect(picked);
+        await loadSummaries();
+        renderSidebar();
+      }
+    };
+    const reloadLocal = el('button', 'section-icon-btn') as HTMLButtonElement;
+    reloadLocal.type = 'button';
+    reloadLocal.title = 'Reload session list';
+    reloadLocal.setAttribute('aria-label', 'Reload session list');
+    reloadLocal.append(icon('refresh'));
+    reloadLocal.onclick = () => void reloadSessionList(reloadLocal);
+    projActs.append(addWs, reloadLocal);
+    projHeader.append(projActs);
+    nav.append(projHeader);
+
+    const sub = el('div', 'projects-tree');
+    sessionItemsEl = sub;
+    nav.append(sub);
+    renderSessionItems();
+  }
+
+  ensureBrandActions();
   ensureSidebarToggle();
   ensureSidebarResizer();
   renderSidebarFooter();
@@ -1673,6 +1902,13 @@ function buildSessionsSearch(): HTMLElement {
     sidebarSearchQuery = input.value;
     if (state.sessionsTab === 'server') renderSidebar();
     else renderSessionItems();
+  };
+  input.onkeydown = (event) => {
+    if (event.key === 'Escape') {
+      sidebarSearchQuery = '';
+      sidebarFilterOpen = false;
+      renderSidebar();
+    }
   };
   wrap.append(input);
   return wrap;
@@ -1941,9 +2177,6 @@ function openConnectionPopover(anchor: HTMLElement): void {
 function renderSidebarFooter(): void {
   const footer = document.getElementById('sidebar-footer') as HTMLElement;
   footer.replaceChildren();
-  const workspace = el('div', 'footer-workspace', state.workspace ? workspaceLabel(state.workspace) : 'default');
-  workspace.title = state.workspace ?? (state.info?.defaultWorkspacePath ?? '');
-  footer.append(workspace);
 
   for (const action of slotActions(state.plugins, 'sidebar.footer.action')) {
     const button = el('button', 'footer-plugin-action') as HTMLButtonElement;
@@ -1979,7 +2212,7 @@ function renderSidebarFooter(): void {
       : `Gateway · ${effective.endpointHost || hostOf(state.auth?.serverUrl) || 'core-ai'}`;
     const sub = isDirect
       ? `${effective.endpointHost ?? ''}${serverSignedOutFallback ? `${effective.endpointHost ? ' · ' : ''}server signed out` : ''}`
-      : `LLM Gateway${effective.defaultModel ? ` · ${effective.defaultModel}` : ''}`;
+      : `${effective.defaultModel || 'LLM Gateway'}`;
     const topLine = el('span', 'connection-head');
     topLine.append(el('span', 'connection-name', primary));
     if (pendingReload) topLine.append(el('span', 'conn-pending', 'Reload pending'));
@@ -1999,27 +2232,43 @@ function renderSidebarFooter(): void {
   const loggedIn = Boolean(auth?.loggedIn);
   const directDefault = effective.kind === 'direct';
   const display = loggedIn ? (auth?.name ?? auth?.userId ?? '?') : '?';
+
+  const accountBar = el('div', 'footer-account-bar');
   const row = el('button', `profile-row${directDefault ? ' muted-account' : ''}`) as HTMLButtonElement;
   row.type = 'button';
   row.append(el('span', loggedIn ? (directDefault ? 'avatar muted' : 'avatar') : 'avatar off', display.trim().charAt(0).toUpperCase() || '?'));
   const box = el('span', 'profile-box');
   box.append(el('span', 'profile-name', loggedIn ? (auth?.name ?? auth?.userId ?? '(authenticated)') : 'Not signed in'));
   box.append(el('span', 'profile-server', loggedIn
-    ? `Account · ${hostOf(auth?.serverUrl)}`
-    : (directDefault ? 'Platform account (optional)' : 'Sign in to core-ai-server')));
+    ? `${hostOf(auth?.serverUrl)}`
+    : (directDefault ? 'Platform account (optional)' : 'Sign in to server')));
   row.append(box);
   row.title = loggedIn
-    ? (directDefault
-      ? `Platform account (${auth?.userId ?? ''} @ ${auth?.serverUrl ?? ''}) for Hub, Remote, Media and Server models. Chat default is Direct · ${effective.label ?? effective.connectionId}.`
-      : `Platform account (${auth?.userId ?? ''} @ ${auth?.serverUrl ?? ''})`)
-    : 'Sign in to core-ai-server (shared with the CLI; optional when using direct providers)';
+    ? `Account (${auth?.userId ?? ''} @ ${auth?.serverUrl ?? ''})`
+    : 'Sign in to core-ai-server';
   row.onclick = (event) => {
     event.stopPropagation();
     closeConnectionPopover();
     if (state.auth?.loggedIn) openProfileMenu(row);
     else openLoginDialog();
   };
-  footer.append(row);
+
+  const settingsBtn = el('button', `footer-settings-btn${state.nav === 'settings' ? ' active' : ''}`) as HTMLButtonElement;
+  settingsBtn.type = 'button';
+  settingsBtn.title = 'Settings (⌘,)';
+  settingsBtn.setAttribute('aria-label', 'Settings');
+  settingsBtn.dataset.nav = 'settings';
+  settingsBtn.append(icon('settings'));
+  settingsNavEl = settingsBtn;
+  settingsBtn.onclick = () => {
+    dismissPluginPage();
+    state.nav = 'settings';
+    renderSidebar();
+    void renderContent();
+  };
+
+  accountBar.append(row, settingsBtn);
+  footer.append(accountBar);
 }
 
 function hostOf(url: string | null | undefined): string {
@@ -2684,39 +2933,101 @@ function renderSessionItems(): void {
   if (!sessionItemsEl) return;
   closeSessionMenu();
   sessionItemsEl.replaceChildren();
-  if (state.sessions.length === 0) {
-    sessionItemsEl.append(el('div', 'session-sub-empty', 'No sessions in this workspace'));
-    const resume = resumeTarget();
-    if (resume) {
-      const title = resume.latestTitle ? `“${resume.latestTitle}”` : 'last session';
-      const button = el('button', 'session-sub-resume', `▶ Resume last: ${title} · ${workspaceLabel(resume.path)}`);
-      button.title = `${resume.path} (${resume.latestSessionId})`;
-      button.onclick = () => void resumeLastSession(resume);
-      sessionItemsEl.append(button);
-    }
-    const others = otherWorkspacesWithSessions().slice(0, 3);
-    if (others.length) {
-      const row = el('div', 'session-sub-ws');
-      row.append(el('span', undefined, 'Other workspaces: '));
-      for (const summary of others) {
-        const chip = el('button', undefined, `${workspaceLabel(summary.path)} · ${summary.count}`);
-        chip.title = summary.path;
-        chip.onclick = () => void connect(summary.path);
-        row.append(chip);
-      }
-      sessionItemsEl.append(row);
-    }
-  }
+
   const query = sidebarSearchQuery.trim().toLowerCase();
-  const visibleSessions = query
-    ? state.sessions.filter((session) => `${session.title ?? ''} ${session.sessionId}`.toLowerCase().includes(query))
-    : state.sessions;
-  if (query && visibleSessions.length === 0 && state.sessions.length > 0) {
-    sessionItemsEl.append(el('div', 'session-sub-empty', 'No matching local sessions'));
+  const activeWs = state.workspace;
+
+  const orderedWorkspaces: string[] = [];
+  if (activeWs) orderedWorkspaces.push(activeWs);
+  for (const summary of state.summaries) {
+    if (summary.path && !orderedWorkspaces.includes(summary.path) && (summary.count > 0 || summary.path === state.info?.defaultWorkspacePath)) {
+      orderedWorkspaces.push(summary.path);
+    }
   }
-  for (const session of visibleSessions) {
-    sessionItemsEl.append(buildSessionRow(session));
+  if (!orderedWorkspaces.length && state.info?.defaultWorkspacePath) {
+    orderedWorkspaces.push(state.info.defaultWorkspacePath);
   }
+
+  let anyVisible = false;
+  for (const wsPath of orderedWorkspaces) {
+    const isActiveWs = wsPath === activeWs;
+    const summary = state.summaries.find((s) => s.path === wsPath);
+    const allRows: Array<{ activeRow?: SessionRow; recent?: { sessionId: string; title: string | null; updatedAt: number } }> = isActiveWs
+      ? state.sessions.map((s) => ({ activeRow: s }))
+      : (summary?.recentSessions ?? []).map((r) => ({ recent: r }));
+
+    const filtered = query
+      ? allRows.filter((item) => {
+          const title = item.activeRow ? (item.activeRow.title || item.activeRow.sessionId) : (item.recent?.title || item.recent?.sessionId || '');
+          return `${title} ${projectDisplayName(wsPath)}`.toLowerCase().includes(query);
+        })
+      : allRows;
+
+    if (query && filtered.length === 0) continue;
+    anyVisible = true;
+
+    const group = el('div', `project-group${isActiveWs ? ' current' : ''}`);
+    const collapsed = !query && collapsedProjects.has(wsPath);
+    const folderRow = el('button', `project-folder-row${isActiveWs ? ' current' : ''}`) as HTMLButtonElement;
+    folderRow.type = 'button';
+    folderRow.title = wsPath;
+    folderRow.append(icon('folder'), el('span', 'project-folder-name', projectDisplayName(wsPath)));
+    folderRow.onclick = () => {
+      if (collapsedProjects.has(wsPath)) collapsedProjects.delete(wsPath);
+      else collapsedProjects.add(wsPath);
+      renderSessionItems();
+    };
+    group.append(folderRow);
+
+    if (!collapsed) {
+      if (filtered.length === 0) {
+        group.append(el('div', 'project-empty-hint', 'No conversations yet'));
+      } else {
+        const expanded = Boolean(query) || expandedProjects.has(wsPath);
+        const shown = expanded ? filtered : filtered.slice(0, 5);
+        for (const item of shown) {
+          if (item.activeRow) {
+            group.append(buildSessionRow(item.activeRow));
+          } else if (item.recent) {
+            const r = item.recent;
+            const row = el('div', 'project-session-row');
+            const btn = el('button', 'project-session-btn') as HTMLButtonElement;
+            btn.type = 'button';
+            btn.append(el('span', 'project-session-title', r.title || r.sessionId));
+            btn.title = `${r.title || r.sessionId}\n${wsPath}`;
+            btn.onclick = () => {
+              void (async () => {
+                await connect(wsPath);
+                await openSession(r.sessionId);
+              })();
+            };
+            row.append(btn);
+            group.append(row);
+          }
+        }
+        if (!expanded && filtered.length > 5) {
+          const showMore = el('button', 'project-show-more', 'Show more') as HTMLButtonElement;
+          showMore.type = 'button';
+          showMore.onclick = () => {
+            expandedProjects.add(wsPath);
+            renderSessionItems();
+          };
+          group.append(showMore);
+        } else if (isActiveWs && expanded && state.hasMoreSessions && !query) {
+          const loadMore = el('button', 'project-show-more', 'Load more…') as HTMLButtonElement;
+          loadMore.type = 'button';
+          loadMore.onclick = () => void loadMoreSessions();
+          group.append(loadMore);
+        }
+      }
+    }
+    sessionItemsEl.append(group);
+  }
+
+  if (!anyVisible && query) {
+    sessionItemsEl.append(el('div', 'session-sub-empty', 'No matching conversations'));
+  }
+
   if (sessionRename) {
     const input = sessionItemsEl.querySelector<HTMLInputElement>('.session-rename-input');
     input?.focus();
@@ -2724,11 +3035,6 @@ function renderSessionItems(): void {
       input.select();
       sessionRename.select = false;
     }
-  }
-  if (state.hasMoreSessions) {
-    const more = el('button', 'session-sub-more', 'More…');
-    more.onclick = () => void loadMoreSessions();
-    sessionItemsEl.append(more);
   }
 }
 
@@ -2828,6 +3134,18 @@ function closeSessionMenu(): void {
 function openSessionMenu(anchor: HTMLElement, session: SessionRow): void {
   closeSessionMenu();
   const menu = el('div', 'session-menu');
+  const pinned = isPinnedSession('local', session.sessionId);
+  const pinItem = el('button', 'session-menu-item');
+  pinItem.append(icon('pin'), el('span', undefined, pinned ? 'Unpin' : 'Pin'));
+  pinItem.onclick = () => {
+    closeSessionMenu();
+    togglePinSession({
+      kind: 'local',
+      id: session.sessionId,
+      title: session.title || session.sessionId,
+      workspace: state.workspace ?? undefined,
+    });
+  };
   const rename = el('button', 'session-menu-item');
   rename.append(icon('pencil'), el('span', undefined, 'Rename'));
   rename.onclick = () => {
@@ -2852,7 +3170,7 @@ function openSessionMenu(anchor: HTMLElement, session: SessionRow): void {
   if (session.state && session.state !== 'ok') {
     menu.append(remove);
   } else {
-    menu.append(rename, remove);
+    menu.append(pinItem, rename, remove);
   }
   document.body.append(menu);
   const rect = anchor.getBoundingClientRect();
@@ -5399,8 +5717,8 @@ function ensureSidebarToggle(): void {
 function updateSidebarToggle(): void {
   if (!sidebarToggleEl) return;
   const collapsed = state.sidebarCollapsed;
-  sidebarToggleEl.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-  sidebarToggleEl.replaceChildren(icon(collapsed ? 'chevron-right' : 'chevron-left'));
+  sidebarToggleEl.title = collapsed ? 'Expand sidebar (⌘B)' : 'Collapse sidebar (⌘B)';
+  sidebarToggleEl.replaceChildren(icon('panel-left'));
 }
 
 function applyBrowserStatus(status: BrowserStatus | null): void {
@@ -12497,6 +12815,14 @@ async function bootstrap(): Promise<void> {
       renderSidebar();
     },
     toast: (text, kind) => toast(text, kind),
+    isPinnedRemote: (sessionId) => isPinnedSession('cloud', sessionId),
+    togglePinRemote: (row) => togglePinSession({
+      kind: 'cloud',
+      id: row.sessionId,
+      title: row.title,
+      serverUrl: row.serverUrl,
+      agentName: row.agentName,
+    }),
     createTranscript: (sessionId, agentName) => {
       // The remote conversation is a normal transcript view (same streaming, chips, reasoning,
       // tools and history renderer); only its event source and composer differ.
