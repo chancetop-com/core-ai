@@ -41,20 +41,20 @@ export default function ChristmasLightsBar({ className = '' }: { className?: str
   return (
     <div
       aria-hidden="true"
-      className={`pointer-events-none select-none w-full overflow-hidden ${className}`}
-      style={{ height: '28px' }}
+      className={`pointer-events-none select-none w-full overflow-hidden border-b ${className}`}
+      style={{ height: '24px', borderColor: 'var(--color-border)' }}
     >
       <div className="christmas-candy-stripe w-full" />
       <svg
-        viewBox="0 0 1200 26"
+        viewBox="0 0 1200 22"
         preserveAspectRatio="none"
-        className="w-full h-[25px] block"
+        className="w-full h-[21px] block"
       >
         <path
-          d="M0 3 Q100 17 200 3 T400 3 T600 3 T800 3 T1000 3 T1200 3"
+          d="M0 2 Q100 14 200 2 T400 2 T600 2 T800 2 T1000 2 T1200 2"
           fill="none"
           stroke="var(--color-border)"
-          strokeWidth="1.6"
+          strokeWidth="1.5"
           opacity="0.85"
         />
         {BULBS.map(bulb => {
@@ -63,18 +63,19 @@ export default function ChristmasLightsBar({ className = '' }: { className?: str
             '--bulb-delay': bulb.delay,
             '--bulb-duration': bulb.duration,
           } as CSSProperties;
+          const cy = bulb.cy - 2;
           return (
             <g key={bulb.cx} className="christmas-bulb" style={style}>
               <rect
-                x={bulb.cx - 2.3}
-                y={bulb.cy - 5}
-                width="4.6"
-                height="3.4"
+                x={bulb.cx - 2.1}
+                y={cy - 4.4}
+                width="4.2"
+                height="3"
                 rx="1"
                 fill="#475569"
               />
-              <ellipse cx={bulb.cx} cy={bulb.cy + 2.4} rx="4.2" ry="6.2" fill={bulb.fill} />
-              <ellipse cx={bulb.cx - 1.3} cy={bulb.cy + 0.5} rx="1.1" ry="2" fill="#ffffff" opacity="0.65" />
+              <ellipse cx={bulb.cx} cy={cy + 2} rx="3.8" ry="5.4" fill={bulb.fill} />
+              <ellipse cx={bulb.cx - 1.2} cy={cy + 0.3} rx="1" ry="1.8" fill="#ffffff" opacity="0.65" />
             </g>
           );
         })}

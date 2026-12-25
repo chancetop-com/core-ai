@@ -9,7 +9,8 @@ import {
   useChristmasTheme,
 } from './useChristmasTheme';
 import ChristmasSnowfall from '../components/christmas/ChristmasSnowfall';
-import { ChristmasUsageGift } from '../components/christmas/ChristmasForYouWidgets';
+import { ChristmasGreetingBanner, ChristmasUsageGift } from '../components/christmas/ChristmasForYouWidgets';
+import { ChristmasSidebarCard } from '../components/christmas/ChristmasDecorations';
 
 function createMemoryStorage() {
   const store = new Map<string, string>();
@@ -117,5 +118,20 @@ describe('useChristmasTheme', () => {
     expect(screen.getByText('Holiday Usage Wrapped')).toBeTruthy();
     expect(screen.getByText('Letters to Santa')).toBeTruthy();
     expect(screen.getByText('Elves’ Hot Cocoas')).toBeTruthy();
+  });
+
+  it('allows turning off Christmas mode directly from the sidebar card and greeting banner', () => {
+    setChristmasEnabled(true);
+    const sidebar = render(<ChristmasSidebarCard collapsed={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Use normal theme' }));
+    expect(localStorage.getItem(CHRISTMAS_STORAGE_KEY)).toBe('off');
+    expect(document.documentElement.classList.contains('christmas')).toBe(false);
+    sidebar.unmount();
+
+    setChristmasEnabled(true);
+    render(<ChristmasGreetingBanner displayName="Admin" />);
+    fireEvent.click(screen.getByRole('button', { name: /Use Normal Theme/i }));
+    expect(localStorage.getItem(CHRISTMAS_STORAGE_KEY)).toBe('off');
+    expect(document.documentElement.classList.contains('christmas')).toBe(false);
   });
 });

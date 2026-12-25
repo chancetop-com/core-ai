@@ -4,7 +4,7 @@ import type { ForYouTokenUsage } from '../../api/client';
 import { triggerChristmasBurst, useChristmasTheme } from '../../hooks/useChristmasTheme';
 
 export function ChristmasGreetingBanner({ displayName }: { displayName?: string }) {
-  const { enabled } = useChristmasTheme();
+  const { enabled, setEnabled } = useChristmasTheme();
   if (!enabled) return null;
 
   return (
@@ -42,17 +42,33 @@ export function ChristmasGreetingBanner({ displayName }: { displayName?: string 
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={() => triggerChristmasBurst(`Merry Christmas${displayName ? `, ${displayName}` : ''}! May all your agents shine bright!`)}
-        className="christmas-ornament-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer shrink-0 text-white"
-        style={{
-          background: 'linear-gradient(135deg, var(--christmas-red) 0%, var(--christmas-gold) 100%)',
-        }}
-      >
-        <Snowflake size={14} aria-hidden="true" />
-        Let it Snow
-      </button>
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => triggerChristmasBurst(`Merry Christmas${displayName ? `, ${displayName}` : ''}! May all your agents shine bright!`)}
+          className="christmas-ornament-btn inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer shrink-0 text-white"
+          style={{
+            background: 'linear-gradient(135deg, var(--christmas-red) 0%, var(--christmas-gold) 100%)',
+          }}
+        >
+          <Snowflake size={14} aria-hidden="true" />
+          Let it Snow
+        </button>
+        <button
+          type="button"
+          onClick={() => setEnabled(false)}
+          className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border text-xs font-medium cursor-pointer shrink-0 transition-colors hover:opacity-90"
+          style={{
+            background: 'var(--color-bg-secondary)',
+            borderColor: 'var(--color-border)',
+            color: 'var(--color-text-secondary)',
+          }}
+          title="Switch back to the normal theme"
+        >
+          <X size={13} aria-hidden="true" />
+          Use Normal Theme
+        </button>
+      </div>
     </div>
   );
 }

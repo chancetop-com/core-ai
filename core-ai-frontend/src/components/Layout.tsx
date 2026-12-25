@@ -265,8 +265,8 @@ export default function Layout() {
           onToggleChristmas={toggleChristmas}
         />
       </aside>
-      <div className="flex-1 relative min-w-0 flex flex-col overflow-hidden">
-        <ChristmasLightsBar className="absolute top-0 left-0 right-0 z-20" />
+      <div className="flex-1 relative min-w-0 flex flex-col overflow-hidden" style={{ background: 'var(--color-bg)' }}>
+        <ChristmasLightsBar className="shrink-0" />
         <main className="flex-1 overflow-auto" style={{ background: 'var(--color-bg)' }}>
           <Outlet />
         </main>

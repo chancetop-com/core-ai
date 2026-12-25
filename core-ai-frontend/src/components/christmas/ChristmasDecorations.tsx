@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Moon, Snowflake, Sparkles, Sun, TreePine } from 'lucide-react';
+import { Moon, Snowflake, Sparkles, Sun, TreePine, X } from 'lucide-react';
 import { triggerChristmasBurst, useChristmasTheme } from '../../hooks/useChristmasTheme';
 
 export function ChristmasLogo({
@@ -41,12 +41,12 @@ export function ChristmasLogo({
 }
 
 export function ChristmasSidebarCard({ collapsed }: { collapsed: boolean }) {
-  const { enabled } = useChristmasTheme();
+  const { enabled, setEnabled } = useChristmasTheme();
   if (!enabled) return null;
 
   if (collapsed) {
     return (
-      <div className="px-2 pb-1 flex justify-center">
+      <div className="px-2 pb-1 flex flex-col items-center gap-1">
         <button
           type="button"
           onClick={() => triggerChristmasBurst()}
@@ -61,35 +61,67 @@ export function ChristmasSidebarCard({ collapsed }: { collapsed: boolean }) {
         >
           <TreePine size={17} aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          onClick={() => setEnabled(false)}
+          aria-label="Use normal theme"
+          title="Turn off Christmas theme"
+          className="w-9 h-6 rounded-md flex items-center justify-center border cursor-pointer transition-colors hover:opacity-90"
+          style={{
+            background: 'var(--color-bg-tertiary)',
+            borderColor: 'var(--color-border)',
+            color: 'var(--color-text-secondary)',
+          }}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
       </div>
     );
   }
 
   return (
     <div className="px-2 pb-1">
-      <button
-        type="button"
-        onClick={() => triggerChristmasBurst()}
-        aria-label="Celebrate Christmas"
-        className="christmas-ornament-btn christmas-banner-card w-full rounded-xl border px-3 py-2 flex items-center gap-2.5 text-left cursor-pointer"
-      >
-        <span
-          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-          style={{ background: 'var(--color-primary)', color: '#ffffff' }}
-          aria-hidden="true"
+      <div className="christmas-banner-card w-full rounded-xl border px-2.5 py-2 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => triggerChristmasBurst()}
+          aria-label="Celebrate Christmas"
+          title="Click for holiday snow"
+          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
         >
-          <TreePine size={15} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-xs font-semibold truncate" style={{ color: 'var(--color-text)' }}>
-            Merry Christmas!
+          <span
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+            style={{ background: 'var(--color-primary)', color: '#ffffff' }}
+            aria-hidden="true"
+          >
+            <TreePine size={15} />
           </span>
-          <span className="block text-[11px] truncate" style={{ color: 'var(--color-text-secondary)' }}>
-            Click for holiday snow
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1 text-xs font-semibold truncate" style={{ color: 'var(--color-text)' }}>
+              <span className="truncate">Merry Christmas</span>
+              <Sparkles size={11} className="shrink-0" style={{ color: 'var(--christmas-gold)' }} aria-hidden="true" />
+            </span>
+            <span className="block text-[11px] truncate" style={{ color: 'var(--color-text-secondary)' }}>
+              Click for snow
+            </span>
           </span>
-        </span>
-        <Sparkles size={14} className="shrink-0" style={{ color: 'var(--christmas-gold)' }} aria-hidden="true" />
-      </button>
+        </button>
+        <button
+          type="button"
+          onClick={() => setEnabled(false)}
+          aria-label="Use normal theme"
+          title="Turn off Christmas theme and use normal theme"
+          className="shrink-0 inline-flex items-center gap-0.5 px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors hover:opacity-90"
+          style={{
+            background: 'var(--color-bg-secondary)',
+            borderColor: 'var(--color-border)',
+            color: 'var(--color-text-secondary)',
+          }}
+        >
+          <X size={11} aria-hidden="true" />
+          <span>Off</span>
+        </button>
+      </div>
     </div>
   );
 }
