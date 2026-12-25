@@ -78,6 +78,7 @@ const targets = [
   { entryPoints: ['src/shared/themes.ts'], outfile: 'dist/test/themes.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/christmas.ts'], outfile: 'dist/test/christmas.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/sidebarPolicy.ts'], outfile: 'dist/test/sidebarPolicy.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/remoteMedia.ts'], outfile: 'dist/test/remoteMedia.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/chat/chatBackgroundStore.ts'], outfile: 'dist/test/chatBackgroundStore.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/zip.ts'], outfile: 'dist/test/pluginZip.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/pluginStore.ts'], outfile: 'dist/test/pluginStore.js', platform: 'node', target: 'node20', format: 'cjs' },

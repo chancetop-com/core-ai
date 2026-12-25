@@ -339,6 +339,10 @@ export function activeRemoteSessionId(): string | null {
   return active?.sessionId ?? null;
 }
 
+export function activeRemoteServerUrl(): string | null {
+  return active?.serverUrl ?? null;
+}
+
 export function deactivateRemoteSession(): void {
   if (active) {
     void window.coreai.remoteUnsubscribe(active.serverUrl, active.sessionId).catch(() => undefined);

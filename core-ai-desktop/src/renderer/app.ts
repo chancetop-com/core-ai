@@ -37,6 +37,7 @@ import { chatBackgroundImageValue, chatBackgroundUrl, DEFAULT_CHAT_BACKGROUND_OP
 import type { PluginOperationResult, PluginView } from '../shared/pluginManifest';
 import type { WorkspaceTrustState } from '../shared/workspaceTrust';
 import {
+  activeRemoteServerUrl,
   activeRemoteSessionId,
   cancelActiveRemoteTurn,
   configureRemoteChat,
@@ -72,6 +73,7 @@ import {
   triggerChristmasBurst,
 } from './christmas';
 import { resolveSidebarLayout } from './sidebarPolicy';
+import { isRemoteVideoLink, resolveRemoteUrl } from './remoteMedia';
 import { createUpdateUi, type UpdateUiController } from './updateCard';
 import {
   closeCommandPalette,
@@ -166,7 +168,7 @@ function wrapTables(body: HTMLElement): void {
 }
 
 /** Renders sanitized markdown, syntax-highlights fenced code blocks, and adds copy controls. */
-function renderMarkdownInto(body: HTMLElement, text: string): void {
+function renderMarkdownInto(body: HTMLElement, text: string, options: { streaming?: boolean } = {}): void {
   body.innerHTML = sanitizeMarkdown(text);
   wrapTables(body);
   for (const block of body.querySelectorAll('pre code')) {
@@ -206,6 +208,7 @@ function renderMarkdownInto(body: HTMLElement, text: string): void {
   }
   rewriteLocalImageSources(body);
   rewriteLocalVideoLinks(body);
+  rewriteRemoteMedia(body, Boolean(options.streaming));
 }
 
 interface Envelope {
@@ -1074,6 +1077,8 @@ interface StreamingState {
   text: string;
   /** Text already handed to the markdown renderer; a flush only pays for what changed. */
   renderedText: string;
+  /** Whether the last markdown paint ran in streaming mode (deferring remote `<video>` mount). */
+  renderedStreaming?: boolean;
   /** Coalesces streaming renders on a timer, never a frame: occluded windows produce no frames. */
   renderTimer: ReturnType<typeof setTimeout> | null;
   bubble: HTMLElement;
@@ -1213,7 +1218,9 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
     const anchor = (event.target as HTMLElement).closest('a');
     if (!anchor) return;
     event.preventDefault();
-    void window.coreai.openExternal(anchor.href);
+    const rawHref = anchor.getAttribute('href');
+    const resolved = resolveRemoteUrl(rawHref, activeRemoteServerUrl() ?? state.auth?.serverUrl) ?? anchor.href;
+    if (/^https?:\/\//i.test(resolved)) void window.coreai.openExternal(resolved);
   });
   // A message's line count depends on the transcript width (window or sidebar resize), and a view
   // can be built off-screen; re-fold long messages whenever the mounted box gets laid out.
@@ -1345,7 +1352,7 @@ function resetStreaming(view: SessionView): void {
     sealActiveReasoning(current);
     // The turn is over: paint whatever the last chunks added before the state is dropped. A frame may
     // never come for this window (occluded/backgrounded), so the final render cannot be left queued.
-    flushStreamingMarkdown(current);
+    flushStreamingMarkdown(current, true);
     if (current.reasoningToggle && !current.reasoningToggle.userToggled()) current.reasoningToggle.setOpen(false);
   }
   view.streaming = null;
@@ -6320,11 +6327,71 @@ function rewriteLocalVideoLinks(root: HTMLElement): void {
     const video = el('video') as HTMLVideoElement;
     video.controls = true;
     video.preload = 'metadata';
-    video.src = artifactUrl(relative);
+    video.playsInline = true;
+    const localSrc = artifactUrl(relative);
+    video.src = localSrc.includes('#') ? localSrc : `${localSrc}#t=0.001`;
     const open = el('button', 'btn small', 'Open in Artifacts');
     open.onclick = () => openArtifactInDock(artifactEntryFromPath(relative));
     wrapper.append(video, open);
     anchor.replaceWith(wrapper);
+  }
+}
+
+/**
+ * Resolves relative Cloud server URLs (`/api/...`, `/shared/...`) on `<img>` and `<a>` elements and
+ * upgrades remote/Cloud generated video links into inline HTML5 `<video>` players (deduplicated per
+ * message so repeated links to the same video stay compact links). Deferred until streaming ends so
+ * 50ms streaming flushes never recreate the `<video>` element or spam redirect fetches.
+ */
+function rewriteRemoteMedia(root: HTMLElement, streaming: boolean): void {
+  const serverBase = activeRemoteServerUrl() ?? state.auth?.serverUrl ?? null;
+  for (const img of Array.from(root.querySelectorAll('img'))) {
+    const raw = img.getAttribute('src');
+    if (!raw || !raw.startsWith('/')) continue;
+    const resolved = resolveRemoteUrl(raw, serverBase);
+    if (resolved) img.src = resolved;
+  }
+
+  const seenVideos = new Set<string>();
+  for (const anchor of Array.from(root.querySelectorAll('a'))) {
+    const rawHref = anchor.getAttribute('href');
+    const resolved = resolveRemoteUrl(rawHref, serverBase);
+    if (!resolved) continue;
+    if (rawHref !== resolved) anchor.setAttribute('href', resolved);
+    if (streaming) continue;
+
+    const label = (anchor.textContent ?? '').trim();
+    if (!isRemoteVideoLink(resolved, label)) continue;
+    if (seenVideos.has(resolved)) continue;
+    seenVideos.add(resolved);
+
+    const wrapper = el('div', 'inline-video remote-video');
+    const video = el('video') as HTMLVideoElement;
+    video.controls = true;
+    video.preload = 'metadata';
+    video.playsInline = true;
+    video.src = resolved.includes('#') ? resolved : `${resolved}#t=0.001`;
+
+    const errNotice = el('div', 'inline-video-error', 'Unable to play video inline. Click below to open it in your browser.');
+    errNotice.hidden = true;
+    video.onerror = () => {
+      errNotice.hidden = false;
+    };
+
+    const bar = el('div', 'inline-video-bar');
+    const openBtn = el('button', 'inline-video-link', label || 'Open video in browser') as HTMLButtonElement;
+    openBtn.type = 'button';
+    openBtn.title = resolved;
+    openBtn.onclick = () => void window.coreai.openExternal(resolved);
+    bar.append(openBtn);
+
+    wrapper.append(video, errNotice, bar);
+    const parent = anchor.parentElement;
+    if (parent && parent.tagName === 'P' && parent.childNodes.length === 1) {
+      parent.replaceWith(wrapper);
+    } else {
+      anchor.replaceWith(wrapper);
+    }
   }
 }
 
@@ -7689,14 +7756,15 @@ function renderStreamingMarkdown(current: StreamingState): void {
 }
 
 /** Paints all accumulated text now; also the end-of-turn path, so the last chunks can never be lost. */
-function flushStreamingMarkdown(current: StreamingState): void {
+function flushStreamingMarkdown(current: StreamingState, final = false): void {
   if (current.renderTimer != null) {
     clearTimeout(current.renderTimer);
     current.renderTimer = null;
   }
-  if (current.renderedText === current.text) return;
-  renderMarkdownInto(current.body, current.text);
+  if (current.renderedText === current.text && (!final || !current.renderedStreaming)) return;
+  renderMarkdownInto(current.body, current.text, { streaming: !final });
   current.renderedText = current.text;
+  current.renderedStreaming = !final;
   const wrapper = current.bubble.parentElement;
   if (wrapper && current.text.trim()) attachMessageCopy(wrapper, () => current.text);
   scrollTranscript(current.view);

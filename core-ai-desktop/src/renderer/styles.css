@@ -1701,8 +1701,13 @@ html.os-mac #app.dock-fullscreen .right-dock-tabs { padding-left: 88px; }
 .artifact-preview .artifact-frame { flex: 1; width: 100%; min-height: 320px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
 .artifact-preview .artifact-source { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }
 img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; border: 1px solid var(--border); border-radius: 6px; cursor: zoom-in; }
-.inline-video { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 8px 0; }
-.inline-video video { max-width: min(640px, 100%); border: 1px solid var(--border); border-radius: 6px; background: #000; }
+.inline-video { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 10px 0; }
+.inline-video video { display: block; max-width: min(560px, 100%); max-height: 440px; width: auto; height: auto; border: 1px solid var(--border); border-radius: 10px; background: #000; box-shadow: var(--shadow-card); }
+.inline-video-error { font-size: 12px; color: var(--red); }
+.inline-video-error[hidden] { display: none; }
+.inline-video-bar { display: flex; align-items: center; gap: 8px; }
+.inline-video-link { padding: 0; border: 0; background: transparent; color: var(--muted); font: 400 12px/18px var(--font-sans); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.inline-video-link:hover { color: var(--text); }
 .tool-artifact-thumb { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; cursor: zoom-in; max-width: 220px; }
 .tool-artifact-thumb img { max-width: 200px; max-height: 140px; border-radius: 4px; display: block; }
 .tool-artifact-icon { font-size: 16px; }
