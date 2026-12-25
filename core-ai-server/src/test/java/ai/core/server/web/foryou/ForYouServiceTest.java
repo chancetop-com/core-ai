@@ -1,0 +1,119 @@
+package ai.core.server.web.foryou;
+
+import ai.core.server.trace.AnalyticsStatsStore;
+import ai.core.server.trace.TraceDailyStatsStore;
+import ai.core.server.trace.TraceDailyUsageRow;
+import ai.core.server.trace.TraceStatsRow;
+import ai.core.server.trace.TraceStore;
+import ai.core.server.trace.domain.Trace;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * @author xander
+ */
+class ForYouServiceTest {
+    private static final LocalDate TODAY = LocalDate.now(ZoneOffset.UTC);
+
+    private static ZonedDateTime utc(LocalDate date) {
+        return date.atStartOfDay(ZoneId.of("UTC"));
+    }
+
+    private static Trace trace(String model, long input, long output, double cost) {
+        var trace = new Trace();
+        trace.startedAt = utc(TODAY).plusSeconds(1);
+        trace.model = model;
+        trace.inputTokens = input;
+        trace.outputTokens = output;
+        trace.cachedTokens = input / 2;
+        trace.costUsd = cost;
+        return trace;
+    }
+
+    private static TraceStatsRow stats(String model, long calls, long input, long output, double cost) {
+        var row = new TraceStatsRow();
+        row.key = model;
+        row.callCount = calls;
+        row.inputTokens = input;
+        row.outputTokens = output;
+        row.cachedTokens = input / 2;
+        row.costUsd = cost;
+        return row;
+    }
+
+    private static TraceDailyUsageRow day(LocalDate date, long input, long output, double cost) {
+        var row = new TraceDailyUsageRow();
+        row.date = utc(date);
+        row.inputTokens = input;
+        row.outputTokens = output;
+        row.totalTokens = input + output;
+        row.cachedTokens = input / 2;
+        row.costUsd = cost;
+        return row;
+    }
+
+    private final ForYouService service = new ForYouService();
+
+    @BeforeEach
+    void setUp() {
+        service.traceStore = mock(TraceStore.class);
+        service.dailyStatsStore = mock(TraceDailyStatsStore.class);
+        service.analyticsStatsStore = mock(AnalyticsStatsStore.class);
+    }
+
+    @Test
+    void mergesStoredDaysWithTodayPerModelAndMatchesTheTotals() {
+        var from = TODAY.minusDays(6);
+        when(service.dailyStatsStore.dailyUsage(eq("u1"), any(), any())).thenReturn(List.of(day(from, 1300, 130, 0.13)));
+        when(service.analyticsStatsStore.modelUsage("u1", utc(from), utc(TODAY.minusDays(1))))
+            .thenReturn(List.of(stats("small", 1, 300, 30, 0.03), stats("large", 4, 1000, 100, 0.1)));
+        when(service.traceStore.list(any())).thenReturn(List.of(
+            trace("large", 200, 20, 0.02), trace("small", 5000, 10, 0.5), trace(null, 40, 4, 0)));
+
+        var data = service.tokenUsage("u1", null, from.toString(), TODAY.toString());
+
+        assertEquals(List.of("small", "large", "unknown"), data.models.stream().map(item -> item.model).toList());
+        var large = data.models.get(1);
+        assertEquals(5, large.callCount);
+        assertEquals(1200, large.inputTokens);
+        assertEquals(120, large.outputTokens);
+        assertEquals(1320, large.totalTokens);
+        assertEquals(600, large.cachedTokens);
+        assertEquals(0.12, large.costUsd);
+        assertEquals(data.totalTokens, data.models.stream().mapToLong(item -> item.totalTokens).sum());
+        assertEquals(data.totalCachedTokens, data.models.stream().mapToLong(item -> item.cachedTokens).sum());
+    }
+
+    @Test
+    void aPastRangeNeverReadsLiveTraces() {
+        var day = TODAY.minusDays(3);
+        when(service.dailyStatsStore.dailyUsage(any(), any(), any())).thenReturn(List.of());
+        when(service.analyticsStatsStore.modelUsage("u1", utc(day), utc(day))).thenReturn(List.of(stats("m", 1, 10, 1, 0)));
+
+        assertEquals(1, service.tokenUsage("u1", null, day.toString(), day.toString()).models.size());
+        verify(service.traceStore, never()).list(any());
+    }
+
+    @Test
+    void modelsWithoutAnyUsageAreLeftOut() {
+        when(service.traceStore.list(any())).thenReturn(List.of(trace("failed", 0, 0, 0)));
+
+        assertTrue(service.tokenUsage("u1", null, TODAY.toString(), TODAY.toString()).models.isEmpty());
+        verify(service.analyticsStatsStore, never()).modelUsage(any(), any(), any());
+    }
+}

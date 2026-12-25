@@ -91,6 +91,18 @@ export interface CloudUsageDay {
   costUsd: number;
 }
 
+export interface CloudModelUsage extends Omit<CloudUsageDay, 'date'> {
+  /** Null for calls the server recorded without a model. */
+  model: string | null;
+  requests: number;
+}
+
+export interface CloudUsage {
+  days: CloudUsageDay[];
+  /** Null when the server is too old to report models. */
+  models: CloudModelUsage[] | null;
+}
+
 export type UsageEnvelope<T> = { ok: true; result: T } | { ok: false; code: string; message: string };
 
 const DAY_BUCKET_LIMIT = 62;

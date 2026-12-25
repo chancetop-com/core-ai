@@ -19,6 +19,11 @@ public interface AnalyticsStatsStore {
      */
     List<TraceStatsRow> stats(ZonedDateTime from, ZonedDateTime to, TraceDimension dimension);
 
+    /**
+     * One user's totals per model, over whole days with both ends included.
+     */
+    List<TraceStatsRow> modelUsage(String userId, ZonedDateTime from, ZonedDateTime to);
+
     List<TraceTrendRow> trend(ZonedDateTime from, ZonedDateTime to, boolean hourly);
 
     List<TraceDimensionTrendRow> dimensionTrend(TraceDimension dimension, ZonedDateTime from, ZonedDateTime to,

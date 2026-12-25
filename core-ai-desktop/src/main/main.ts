@@ -51,7 +51,7 @@ import { ToolUsageClient, type WorkerHandle } from './toolUsage/ToolUsageClient'
 import { UsageStore } from './usage/UsageStore';
 import { UsageTracker } from './usage/UsageTracker';
 import type { ToolUsageReport } from '../shared/toolUsage';
-import { cloudWindow, fillCloudDays, normalizeRange, rangeStart, type CloudUsageDay, type UsageEnvelope, type UsageQuery, type UsageReport } from '../shared/usage';
+import { cloudWindow, fillCloudDays, normalizeRange, rangeStart, type CloudUsage, type UsageEnvelope, type UsageQuery, type UsageReport } from '../shared/usage';
 import { CompletionNotifier, normalizeNotifySessions, normalizeNotifyTarget, notifyHandshakeText, notifySessionKey, type NotifyTarget } from './notifications/CompletionNotifier';
 import { probeModels } from './providers/ProviderProbe';
 import {
@@ -1999,11 +1999,12 @@ function registerIpc(): void {
       return { ok: false, code: 'failed', message: error instanceof Error ? error.message : String(error) };
     }
   });
-  ipcMain.handle('usage:cloud', async (event, range: unknown): Promise<UsageEnvelope<CloudUsageDay[]>> => {
+  ipcMain.handle('usage:cloud', async (event, range: unknown): Promise<UsageEnvelope<CloudUsage>> => {
     if (!isMainFrameSender(event)) return { ok: false, code: 'forbidden', message: 'usage is only available from the app window' };
     try {
       const { from, to, dates } = cloudWindow(normalizeRange(range), Date.now());
-      return { ok: true, result: fillCloudDays(dates, await homeDataClient().tokenUsage(from, to)) };
+      const usage = await homeDataClient().tokenUsage(from, to);
+      return { ok: true, result: { ...usage, days: fillCloudDays(dates, usage.days) } };
     } catch (error) {
       const code = error instanceof HomeDataError ? error.code : 'failed';
       return { ok: false, code, message: error instanceof Error ? error.message : String(error) };

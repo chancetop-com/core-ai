@@ -23,6 +23,8 @@ export interface ColumnChart {
 }
 
 const MAX_AXIS_LABELS = 8;
+/** Beyond this many columns a label is wider than its column. */
+const DENSE_COLUMNS = 14;
 
 export function columnChart(chart: ColumnChart): HTMLElement {
   const columns = chart.names.map((_, index) => chart.series.reduce((sum, series) => sum + series.values[index], 0));
@@ -65,7 +67,7 @@ export function columnChart(chart: ColumnChart): HTMLElement {
   plot.append(bars);
 
   const every = Math.ceil(chart.labels.length / MAX_AXIS_LABELS);
-  const footer = box('div', 'usage-chart-labels');
+  const footer = box('div', `usage-chart-labels${chart.labels.length > DENSE_COLUMNS ? ' dense' : ''}`);
   chart.labels.forEach((text, index) => {
     // Count back from the last column: the newest one is the one people look for.
     const shown = (chart.labels.length - 1 - index) % every === 0;

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 第 1–7 节已实现；第 8 节待定 |
+| 状态 | 第 1–8 节已实现；第 9 节待定 |
 | 创建日期 | 2026-12-25 |
 | 范围 | Desktop 的 Usage 页面、本地用量账本、Cloud 用量读取 |
 
@@ -16,7 +16,7 @@
 |---|---|---|
 | 来源 | `~/.core-ai/sessions/*/<session>.events.jsonl` | `GET /api/for-you/token-usage` |
 | 覆盖 | 本机所有工作区，含 CLI 会话 | 当前登录账号 |
-| 粒度 | 每个 turn：模型、连接、项目、状态、耗时、token、费用 | 每天：token、费用 |
+| 粒度 | 每个 turn：模型、连接、项目、状态、耗时、token、费用 | 每天、每个模型：token、费用；模型另有请求数 |
 | 时区 | 本地 | UTC |
 
 本地会话使用 Server 模型时，CLI 会把 trace 上报给 Server，因此同一次请求两边都有。页面一次只显示一个来源，不做合计。
@@ -92,9 +92,17 @@
 - 选了某个项目时不显示这三家，因为它们没有按 core-ai 的项目拆分。
 - 代码在 `core-ai-desktop/src/main/toolUsage/` 和 `src/renderer/usage/sourcesCard.ts`。
 
-## 8. 后续
+## 8. Cloud 按模型拆分
 
-- **Cloud 按模型拆分**：`/api/for-you/token-usage` 只返回每日总量。服务端的 `analytics_daily_stats` 已有用户 + 模型维度，需要在接口上加字段并部署。
+`GET /api/for-you/token-usage` 的返回增加 `models`：`model`、`call_count`、`input_tokens`、`output_tokens`、`total_tokens`、`cached_tokens`、`cost_usd`，按总 token 从多到少排序。
+
+- 历史天数取自 `analytics_daily_stats`（走已有的 `(user_id, date)` 索引，不需要迁移），当天的从实时 trace 累加，与每日总量的划分方式相同。
+- 没有模型名的 trace 记为 `unknown`，和每日汇总任务写入的值一致。没有产生任何用量的模型不返回。
+- `analytics_daily_stats` 只在配置了 gateway 模型时才由每日任务写入，没有写入的日期会让各模型之和小于总量。
+- 旧版服务端没有这个字段，桌面端会提示需要更新版本，其余内容照常显示。
+
+## 9. 后续
+
 - **API key 类套餐**（GLM、Kimi、MiniMax、阿里云百炼）：现有直连服务商即可接入，用量已按连接拆分；额度查询接口需逐家确认。
 - **用订阅跑任务**：像 Orca 那样启动官方 CLI 作为 agent，等于新增一种运行时，需要单独设计，并核对当时的订阅条款。
 - **同一工具的多账号切换**：未做。

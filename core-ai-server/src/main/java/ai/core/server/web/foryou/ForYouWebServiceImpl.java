@@ -4,6 +4,7 @@ import ai.core.api.server.foryou.DeleteForYouItemResponse;
 import ai.core.api.server.foryou.ForYouDailyUsageView;
 import ai.core.api.server.foryou.ForYouDashboardView;
 import ai.core.api.server.foryou.ForYouFileView;
+import ai.core.api.server.foryou.ForYouModelUsageView;
 import ai.core.api.server.foryou.ForYouReportRequest;
 import ai.core.api.server.foryou.ForYouReportView;
 import ai.core.api.server.foryou.ForYouTodoDigestRequest;
@@ -26,6 +27,7 @@ import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.web.foryou.ForYouService.DailyUsageItem;
+import ai.core.server.web.foryou.ForYouService.ModelUsageItem;
 import ai.core.server.web.foryou.ForYouService.TokenUsageData;
 import ai.core.server.web.foryou.ForYouService.UpdateTodoRequest;
 import core.framework.inject.Inject;
@@ -228,6 +230,19 @@ public class ForYouWebServiceImpl implements ForYouWebService {
         view.totalCachedTokens = data.totalCachedTokens;
         view.totalCostUsd = data.totalCostUsd;
         view.daily = data.daily.stream().map(this::toDailyUsageView).toList();
+        view.models = data.models.stream().map(this::toModelUsageView).toList();
+        return view;
+    }
+
+    private ForYouModelUsageView toModelUsageView(ModelUsageItem item) {
+        var view = new ForYouModelUsageView();
+        view.model = item.model;
+        view.callCount = item.callCount;
+        view.inputTokens = item.inputTokens;
+        view.outputTokens = item.outputTokens;
+        view.totalTokens = item.totalTokens;
+        view.cachedTokens = item.cachedTokens;
+        view.costUsd = item.costUsd;
         return view;
     }
 

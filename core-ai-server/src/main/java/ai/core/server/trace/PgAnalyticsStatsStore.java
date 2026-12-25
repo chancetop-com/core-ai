@@ -78,6 +78,14 @@ public class PgAnalyticsStatsStore implements AnalyticsStatsStore {
     }
 
     @Override
+    public List<TraceStatsRow> modelUsage(String userId, ZonedDateTime from, ZonedDateTime to) {
+        var sql = "SELECT model AS group_value, min(agent_name) AS agent_name, "
+            + "min(provider_name) AS provider_name" + STATS_METRICS
+            + " FROM " + TABLE + " WHERE user_id = ? AND date >= ? AND date <= ? GROUP BY 1";
+        return database.select(sql, PgTraceStatsRow.class, userId, from, to).stream().map(this::statsRow).toList();
+    }
+
+    @Override
     public List<TraceTrendRow> trend(ZonedDateTime from, ZonedDateTime to, boolean hourly) {
         var sql = "SELECT date_trunc(?, date) AS bucket" + TREND_METRICS
             + " FROM " + TABLE + " WHERE date >= ? AND date < ? GROUP BY 1 ORDER BY 1";

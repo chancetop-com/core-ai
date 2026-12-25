@@ -2,7 +2,7 @@
 // process, with the stored login. A plugin page never sees the API key or chooses the server URL.
 import * as http from 'node:http';
 import * as https from 'node:https';
-import type { CloudUsageDay } from '../../shared/usage';
+import type { CloudUsage, CloudUsageDay } from '../../shared/usage';
 import { activeAuthEntry, loadAuthEntries, type AuthEntry } from '../auth/AuthStore';
 
 export class HomeDataError extends Error {
@@ -147,6 +147,19 @@ export function normalizeReportRows(value: unknown, columnCount: number): Array<
     rows.push(row);
   }
   return rows;
+}
+
+function recordList(value: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(value) ? value.filter((row) => row && typeof row === 'object') as Array<Record<string, unknown>> : [];
+}
+
+function tokenCounts(row: Record<string, unknown>): Omit<CloudUsageDay, 'date'> {
+  return {
+    inputTokens: numberOf(row.input_tokens) ?? 0,
+    outputTokens: numberOf(row.output_tokens) ?? 0,
+    cachedTokens: numberOf(row.cached_tokens) ?? 0,
+    costUsd: numberOf(row.cost_usd) ?? 0,
+  };
 }
 
 function parseJsonArray(value: unknown): unknown[] {
@@ -316,20 +329,21 @@ export class HomeDataClient {
     };
   }
 
-  /** Daily token totals of the signed-in user, for an inclusive range of UTC dates (YYYY-MM-DD). */
-  async tokenUsage(from: string, to: string): Promise<CloudUsageDay[]> {
+  /** Token usage of the signed-in user per day and per model, for an inclusive range of UTC dates (YYYY-MM-DD). */
+  async tokenUsage(from: string, to: string): Promise<CloudUsage> {
     if (!DATE_PATTERN.test(from) || !DATE_PATTERN.test(to)) throw new HomeDataError('invalid_request', 'dates must be YYYY-MM-DD');
     const body = await this.request('GET', `/api/for-you/token-usage?from=${from}&to=${to}`);
-    if (!Array.isArray(body.daily)) return [];
-    return (body.daily as Array<Record<string, unknown>>)
-      .filter((row) => typeof row?.date === 'string' && DATE_PATTERN.test(row.date))
-      .map((row) => ({
-        date: row.date as string,
-        inputTokens: numberOf(row.input_tokens) ?? 0,
-        outputTokens: numberOf(row.output_tokens) ?? 0,
-        cachedTokens: numberOf(row.cached_tokens) ?? 0,
-        costUsd: numberOf(row.cost_usd) ?? 0,
-      }));
+    return {
+      days: recordList(body.daily)
+        .filter((row) => typeof row.date === 'string' && DATE_PATTERN.test(row.date))
+        .map((row) => ({ date: row.date as string, ...tokenCounts(row) })),
+      models: Array.isArray(body.models)
+        ? recordList(body.models).map((row) => {
+          const model = text(row.model);
+          return { model: model === 'unknown' ? null : model, requests: numberOf(row.call_count) ?? 0, ...tokenCounts(row) };
+        })
+        : null,
+    };
   }
 
   private entry(): AuthEntry | null {

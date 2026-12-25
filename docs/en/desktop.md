@@ -98,7 +98,7 @@ Open **Library → Usage** to see the tokens, requests, success rate and estimat
 
 - **This computer**: every session on this machine, including the ones you ran with the CLI. Split it by project. The latest requests show their status and duration; click one to open its session.
   **Models by source** lists every model under the source that served it: each core-ai connection, plus Claude Code, Codex and Antigravity on this machine. Those three are read from their local session records, model names and token counts only.
-- **Cloud account**: the daily usage Server recorded for your account. Requires signing in.
+- **Cloud account**: the usage Server recorded for your account, per day and per model. Requires signing in.
 
 **Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool installed on this machine. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials, and its chats don't use these subscriptions.
 

@@ -8,6 +8,8 @@ import {
   formatUsd,
   successRate,
   totalTokens,
+  type CloudModelUsage,
+  type CloudUsage,
   type CloudUsageDay,
   type UsageBreakdownRow,
   type UsageBucketUnit,
@@ -29,7 +31,7 @@ import { refreshSourcesCard, sourcesCard } from './sourcesCard';
 export interface UsageBridge extends PlanBridge {
   usageTools(range: UsageRange): Promise<UsageEnvelope<ToolUsageReport>>;
   usageReport(query: UsageQuery): Promise<UsageEnvelope<UsageReport>>;
-  usageCloud(range: UsageRange): Promise<UsageEnvelope<CloudUsageDay[]>>;
+  usageCloud(range: UsageRange): Promise<UsageEnvelope<CloudUsage>>;
 }
 
 export interface UsageHost extends UsageBridge {
@@ -334,7 +336,7 @@ function footnote(): HTMLElement {
 
 // ---------- cloud ----------
 
-function cloudContent(days: CloudUsageDay[]): HTMLElement[] {
+function cloudContent({ days, models }: CloudUsage): HTMLElement[] {
   const sum = (pick: (day: CloudUsageDay) => number): number => days.reduce((total, day) => total + pick(day), 0);
   const totals = {
     inputTokens: sum((day) => day.inputTokens),
@@ -364,10 +366,26 @@ function cloudContent(days: CloudUsageDay[]): HTMLElement[] {
         : tokenSeries(days),
     ));
   }
+  if (models?.length) content.push(cloudModelsCard(models));
   content.push(el('p', 'usage-footnote',
-    'Days are in UTC. The server reports daily totals only, without models, requests or status. '
+    `Days are in UTC. ${models ? '' : 'This server does not report models yet; that needs a newer version. '}`
     + 'Local chats that run on this server\'s models are included here as well, so don\'t add the two views together.'));
   return content;
+}
+
+function cloudModelsCard(models: CloudModelUsage[]): HTMLElement {
+  const total = models.reduce((sum, model) => sum + totalTokens(model), 0);
+  const card = el('section', 'usage-card');
+  const head = el('div', 'usage-card-head');
+  head.append(el('h3', undefined, 'Models'));
+  card.append(head, dataTable(
+    ['Model', 'Requests', 'Input', 'Cached', 'Output', 'Cost'],
+    models.map((model) => [
+      shareCell(model.model ?? 'Model not recorded', totalTokens(model), total),
+      formatCount(model.requests), formatCount(model.inputTokens), cachedShare(model), formatCount(model.outputTokens), costText(model),
+    ]),
+  ));
+  return card;
 }
 
 function failure(error: { code: string; message: string }, host: UsageHost, reload: () => Promise<void>): HTMLElement {

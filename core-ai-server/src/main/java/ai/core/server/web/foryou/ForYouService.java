@@ -7,6 +7,7 @@ import ai.core.server.domain.UserReport;
 import ai.core.server.domain.UserTodo;
 import ai.core.server.home.HomeTodoDigestStore;
 import ai.core.server.session.ChatMessageService;
+import ai.core.server.trace.AnalyticsStatsStore;
 import ai.core.server.trace.TraceDailyStatsStore;
 import ai.core.server.trace.TraceQuery;
 import ai.core.server.trace.TraceStore;
@@ -16,6 +17,8 @@ import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -23,6 +26,8 @@ import java.util.UUID;
 
 public class ForYouService {
     private static final ZoneId UTC = ZoneId.of("UTC");
+    /** The name the daily rollup stores for traces without a model; live traces must match it. */
+    private static final String UNKNOWN_MODEL = "unknown";
 
     @Inject
     UserReportStore reportStore;
@@ -41,6 +46,9 @@ public class ForYouService {
 
     @Inject
     TraceDailyStatsStore dailyStatsStore;
+
+    @Inject
+    AnalyticsStatsStore analyticsStatsStore;
 
     @Inject
     ChatMessageService chatMessageService;
@@ -172,12 +180,13 @@ public class ForYouService {
         ZonedDateTime end = dateRange.end;
 
         Map<LocalDate, DailyUsage> dailyMap = new TreeMap<>();
+        Map<String, ModelUsageItem> models = new HashMap<>();
 
         // Today: live traces (not yet aggregated into trace_daily_stats)
         boolean includeToday = end.isAfter(today.atStartOfDay(UTC))
             && !start.isAfter(today.atStartOfDay(UTC));
         if (includeToday) {
-            accumulateFromTraces(dailyMap, userId, today.atStartOfDay(UTC), end);
+            accumulateFromTraces(dailyMap, models, userId, today.atStartOfDay(UTC), end);
         }
 
         // Historical: trace_daily_stats (pre-aggregated, dates strictly before today)
@@ -188,13 +197,16 @@ public class ForYouService {
         boolean includeHistorical = !start.toLocalDate().isAfter(historicalEnd);
         if (includeHistorical) {
             accumulateFromStats(dailyMap, userId, start.toLocalDate(), historicalEnd);
+            accumulateModelsFromStats(models, userId, start.toLocalDate(), historicalEnd);
         }
 
-        return buildResult(dailyMap);
+        var data = buildResult(dailyMap);
+        data.models = rankModels(models);
+        return data;
     }
 
-    private void accumulateFromTraces(Map<LocalDate, DailyUsage> dailyMap, String userId,
-                                       ZonedDateTime start, ZonedDateTime end) {
+    private void accumulateFromTraces(Map<LocalDate, DailyUsage> dailyMap, Map<String, ModelUsageItem> models,
+                                       String userId, ZonedDateTime start, ZonedDateTime end) {
         var query = new TraceQuery();
         query.userId = userId;
         query.startFrom = start;
@@ -215,7 +227,46 @@ public class ForYouService {
             daily.totalTokens += trace.totalTokens != null ? trace.totalTokens : (input + output);
             daily.cachedTokens += cached;
             daily.costUsd += cost;
+
+            var model = modelUsage(models, trace.model);
+            model.callCount++;
+            model.inputTokens += input;
+            model.outputTokens += output;
+            model.cachedTokens += cached;
+            model.costUsd += cost;
         }
+    }
+
+    private void accumulateModelsFromStats(Map<String, ModelUsageItem> models, String userId, LocalDate from, LocalDate to) {
+        for (var row : analyticsStatsStore.modelUsage(userId, from.atStartOfDay(UTC), to.atStartOfDay(UTC))) {
+            var model = modelUsage(models, row.key);
+            model.callCount += row.callCount != null ? row.callCount : 0L;
+            model.inputTokens += row.inputTokens != null ? row.inputTokens : 0L;
+            model.outputTokens += row.outputTokens != null ? row.outputTokens : 0L;
+            model.cachedTokens += row.cachedTokens != null ? row.cachedTokens : 0L;
+            model.costUsd += row.costUsd != null ? row.costUsd : 0.0;
+        }
+    }
+
+    private ModelUsageItem modelUsage(Map<String, ModelUsageItem> models, String name) {
+        return models.computeIfAbsent(name == null || name.isBlank() ? UNKNOWN_MODEL : name, key -> {
+            var item = new ModelUsageItem();
+            item.model = key;
+            return item;
+        });
+    }
+
+    /** Heaviest first; a model whose calls spent nothing (all failed) is not usage. */
+    private List<ModelUsageItem> rankModels(Map<String, ModelUsageItem> models) {
+        var ranked = new ArrayList<ModelUsageItem>(models.size());
+        for (var item : models.values()) {
+            item.totalTokens = item.inputTokens + item.outputTokens;
+            item.costUsd = Math.round(item.costUsd * 10000.0) / 10000.0;
+            if (item.totalTokens > 0 || item.costUsd > 0) ranked.add(item);
+        }
+        ranked.sort(Comparator.comparingLong((ModelUsageItem item) -> item.totalTokens).reversed()
+            .thenComparing(item -> item.model));
+        return ranked;
     }
 
     private DateRange resolveDateRange(String range, String fromDate, String toDate) {
@@ -306,6 +357,17 @@ public class ForYouService {
         public long totalCachedTokens;
         public double totalCostUsd;
         public List<DailyUsageItem> daily;
+        public List<ModelUsageItem> models;
+    }
+
+    public static class ModelUsageItem {
+        public String model;
+        public long callCount;
+        public long inputTokens;
+        public long outputTokens;
+        public long totalTokens;
+        public long cachedTokens;
+        public double costUsd;
     }
 
     public static class DailyUsageItem {

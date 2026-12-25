@@ -3307,7 +3307,7 @@ html[data-mode="light"] { --usage-cached: #00b894; --usage-input: #257de0; --usa
 .usage-chart-labels { grid-column: 2; display: flex; font-size: 11px; line-height: 16px; color: var(--muted); }
 .usage-chart-labels span { flex: 1 1 0; min-width: 0; display: flex; justify-content: center; white-space: nowrap; }
 /* The newest column is always labelled; its text must grow inwards, not out of the card. */
-.usage-chart-labels span:last-child { justify-content: flex-end; }
+.usage-chart-labels.dense span:last-child { justify-content: flex-end; }
 .usage-chart-tip { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 5; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-elev); box-shadow: var(--shadow-float); font-size: 12px; line-height: 18px; white-space: nowrap; pointer-events: none; }
 .usage-chart-tip[hidden] { display: none; }
 .usage-tip-name { color: var(--muted); }

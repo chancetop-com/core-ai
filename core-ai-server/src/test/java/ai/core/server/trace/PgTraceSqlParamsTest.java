@@ -201,9 +201,10 @@ class PgTraceSqlParamsTest {
             store.dimensionTrend(dimension, from, to, List.of("k1", "k2"));
         }
         store.trend(from, to, true);
+        store.modelUsage("u1", from, to);
         store.upsert(new AnalyticsDailyStats());
 
-        assertEquals(13, database.statementCount());
+        assertEquals(14, database.statementCount());
     }
 
     @Test
