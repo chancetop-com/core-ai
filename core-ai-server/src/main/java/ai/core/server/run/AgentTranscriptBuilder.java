@@ -34,6 +34,24 @@ public final class AgentTranscriptBuilder {
         return transcript;
     }
 
+    public static List<TranscriptEntry> fromPausedAgent(Agent agent, String approvalId, ZonedDateTime waitExpiresAt) {
+        var transcript = fromAgent(agent);
+        var pause = agent.getExecutionContext() != null ? agent.getExecutionContext().getPauseState() : null;
+        if (pause != null && pause.getPendingApproval() != null) {
+            var pending = pause.getPendingApproval();
+            var entry = new TranscriptEntry();
+            entry.timestamp = ZonedDateTime.now();
+            entry.role = "tool";
+            entry.name = pending.toolName();
+            entry.args = pending.canonicalArgsJson();
+            entry.status = "WAIT_USER_APPROVAL";
+            entry.result = "approvalId=" + approvalId + ", waitExpiresAt=" + (waitExpiresAt == null ? "never" : waitExpiresAt);
+            entry.content = entry.result;
+            transcript.add(entry);
+        }
+        return transcript;
+    }
+
     private static void appendGraderEvents(List<TranscriptEntry> transcript, ExecutionContext context) {
         var state = RunHarnessState.of(context);
         if (state == null) return;

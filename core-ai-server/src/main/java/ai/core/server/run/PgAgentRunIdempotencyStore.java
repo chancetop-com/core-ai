@@ -14,6 +14,9 @@ public class PgAgentRunIdempotencyStore implements AgentRunIdempotencyStore {
     private static final String COLUMNS = "id, caller_user_id, agent_id, idempotency_key, payload_hash, run_id, created_at, expires_at";
     private static final String SCOPE = " WHERE caller_user_id = ? AND agent_id = ? AND idempotency_key = ?";
 
+    private static final String NOT_WAITING_APPROVAL = " AND NOT EXISTS (SELECT 1 FROM app.agent_runs r "
+            + "WHERE r.id = app.agent_run_requests.run_id AND r.status = 'WAITING_APPROVAL')";
+
     @Inject
     public Database database;
 
@@ -34,7 +37,7 @@ public class PgAgentRunIdempotencyStore implements AgentRunIdempotencyStore {
     @Override
     public boolean replaceIfExpired(AgentRunRequestRecord request, ZonedDateTime now) {
         return database.execute("UPDATE app.agent_run_requests SET id = ?, payload_hash = ?, run_id = ?, created_at = ?, expires_at = ?"
-                + SCOPE + " AND expires_at <= ?",
+                + SCOPE + " AND expires_at <= ?" + NOT_WAITING_APPROVAL,
             request.id, request.payloadHash, request.runId, request.createdAt, request.expiresAt,
             request.callerUserId, request.agentId, request.idempotencyKey, now) > 0;
     }
@@ -47,7 +50,7 @@ public class PgAgentRunIdempotencyStore implements AgentRunIdempotencyStore {
 
     @Override
     public int deleteExpired(ZonedDateTime now) {
-        return database.execute("DELETE FROM app.agent_run_requests WHERE expires_at <= ?", now);
+        return database.execute("DELETE FROM app.agent_run_requests WHERE expires_at <= ?" + NOT_WAITING_APPROVAL, now);
     }
 
     private AgentRunRequestRecord toRecord(PgAgentRunIdempotencyRow row) {

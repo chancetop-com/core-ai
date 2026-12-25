@@ -149,7 +149,10 @@ public final class SandboxLifecycle extends AbstractLifecycle {
     public void beforeAgentRun(Node<?> node, AtomicReference<String> query,
                                 ExecutionContext context) {
         if (!(node instanceof Agent agent)) return;
+        ensureAttachedForResume(agent, context);
+    }
 
+    public void ensureAttachedForResume(Agent agent, ExecutionContext context) {
         var sandbox = context.getSandbox();
         if (sandbox == null) return;
 

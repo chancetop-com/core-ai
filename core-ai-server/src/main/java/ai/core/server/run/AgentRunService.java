@@ -17,6 +17,9 @@ import ai.core.server.agent.AgentDependencyAccessPolicy;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
+import ai.core.server.approval.ApprovalHostType;
+import ai.core.server.approval.ToolApprovalService;
+import ai.core.server.approval.ToolApprovalViewMapper;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.DefinitionType;
@@ -52,6 +55,7 @@ public class AgentRunService {
     int callWaitGraceSeconds = CALL_WAIT_GRACE_SECONDS;
     long callPollIntervalMillis = CALL_POLL_INTERVAL_MILLIS;
     private volatile Predicate<String> managedRunCancelHandler;
+    private volatile ToolApprovalService toolApprovalService;
 
     @Inject
     AgentRunner agentRunner;
@@ -214,7 +218,7 @@ public class AgentRunService {
         while (true) {
             var local = completions.future(runId);
             run = agentRunStore.get(runId).orElse(run);
-            if (run != null && !isUnfinished(run.status)) break;
+            if (run != null && !isAwaitingCallReturn(run.status)) break;
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) break;
             try {
@@ -233,11 +237,24 @@ public class AgentRunService {
                 throw new IllegalStateException("Run completion signal failed", e);
             }
         }
-        return AgentRunViewMapper.toCallResponse(runId, run);
+        var response = AgentRunViewMapper.toCallResponse(runId, run);
+        if (run != null && run.status == RunStatus.WAITING_APPROVAL && toolApprovalService != null) {
+            toolApprovalService.findPendingByHost(ApprovalHostType.AGENT_RUN, runId).ifPresent(pending -> {
+                var issued = toolApprovalService.issueSyncCallCapabilityUrl(pending);
+                response.pendingApproval = ToolApprovalViewMapper.toPendingView(
+                        pending, publicUrlConfiguration, issued.authUrl());
+            });
+        }
+        return response;
     }
 
-    private boolean isUnfinished(RunStatus status) {
+    private boolean isAwaitingCallReturn(RunStatus status) {
         return status == RunStatus.PENDING || status == RunStatus.RUNNING || status == RunStatus.PAUSED;
+    }
+
+    private boolean isCancellable(RunStatus status) {
+        return status == RunStatus.PENDING || status == RunStatus.RUNNING
+                || status == RunStatus.PAUSED || status == RunStatus.WAITING_APPROVAL;
     }
 
     private AgentRun requireRun(String id) {
@@ -271,6 +288,10 @@ public class AgentRunService {
         this.managedRunCancelHandler = handler;
     }
 
+    public void setToolApprovalService(ToolApprovalService toolApprovalService) {
+        this.toolApprovalService = toolApprovalService;
+    }
+
     public void cancel(String id, String callerUserId) {
         requireReadable(id, callerUserId);
         cancelRun(id);
@@ -294,7 +315,7 @@ public class AgentRunService {
         if (run.traceId != null && !run.traceId.isBlank() && !run.traceId.equals(traceId)) {
             throw new BadRequestException("run does not belong to trace, runId=" + runId, "RUN_TRACE_MISMATCH");
         }
-        if (!isUnfinished(run.status)) return;
+        if (!isCancellable(run.status)) return;
         cancelRun(runId);
     }
 
@@ -359,6 +380,7 @@ public class AgentRunService {
         view.completedAt = entity.completedAt;
         view.tokenUsage = AgentRunViewMapper.tokenUsage(entity);
         AgentRunViewMapper.fillDetails(view, entity);
+        attachPendingApproval(view, entity);
         if (entity.transcript != null) {
             view.transcript = entity.transcript.stream().map(t -> {
                 var entry = new AgentRunDetailView.TranscriptEntryView();
@@ -391,6 +413,12 @@ public class AgentRunService {
             }).toList();
         }
         return view;
+    }
+
+    private void attachPendingApproval(AgentRunDetailView view, AgentRun entity) {
+        if (entity.status != RunStatus.WAITING_APPROVAL || toolApprovalService == null) return;
+        toolApprovalService.findPendingByHost(ApprovalHostType.AGENT_RUN, entity.id).ifPresent(pending ->
+                view.pendingApproval = ToolApprovalViewMapper.toPendingView(pending, publicUrlConfiguration, null));
     }
 }
 

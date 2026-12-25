@@ -20,7 +20,9 @@ import ai.core.agent.guard.OutcomeRubricGuard;
 import ai.core.agent.guard.OutcomeRubricGuardConfig;
 import ai.core.agent.guard.RunHarnessState;
 import ai.core.agent.guard.TieredOutcomeGrader;
+import ai.core.llm.domain.Usage;
 import ai.core.telemetry.Tracer;
+import ai.core.tool.approval.AgentHarnessSnapshot;
 import ai.core.server.agent.AgentExecutableConfigFactory;
 import ai.core.server.agent.AgentHarnessConfigValidator;
 import ai.core.server.domain.AgentBudgetConfig;
@@ -53,6 +55,16 @@ public final class AgentHarnessAssembler {
     }
 
     public static void apply(AgentBuilder builder, AgentDefinition definition, ExecutionContext context, SkillService skills, Tracer tracer) {
+        applyInternal(builder, definition, context, skills, tracer, null);
+    }
+
+    public static void applyForResume(AgentBuilder builder, AgentDefinition definition, ExecutionContext context,
+                                      SkillService skills, Tracer tracer, AgentHarnessSnapshot snapshot) {
+        applyInternal(builder, definition, context, skills, tracer, snapshot);
+    }
+
+    private static void applyInternal(AgentBuilder builder, AgentDefinition definition, ExecutionContext context,
+                                      SkillService skills, Tracer tracer, AgentHarnessSnapshot snapshot) {
         if (definition == null) return;
         var config = definition.publishedConfig;
         if (config == null) {
@@ -69,7 +81,7 @@ public final class AgentHarnessAssembler {
             builder.completionGuard(new OutcomeRubricGuard(guardConfig, new TieredOutcomeGrader(guardConfig), tracer));
         }
         configureDoomLoop(builder, config.doomLoopConfig);
-        configureOptions(builder, context, config.budgetConfig, Boolean.TRUE.equals(config.decideFailClosed));
+        configureOptions(builder, context, config.budgetConfig, Boolean.TRUE.equals(config.decideFailClosed), snapshot);
     }
 
     private static boolean configured(AgentDefinition definition) {
@@ -112,9 +124,10 @@ public final class AgentHarnessAssembler {
         if (config.threshold != null) builder.doomLoopThreshold(config.threshold);
     }
 
-    private static void configureOptions(AgentBuilder builder, ExecutionContext context, AgentBudgetConfig config, boolean failClosed) {
+    private static void configureOptions(AgentBuilder builder, ExecutionContext context, AgentBudgetConfig config,
+                                         boolean failClosed, AgentHarnessSnapshot snapshot) {
         if (config == null && !failClosed) return;
-        Supplier<RunBudget> factory = config == null ? null : () -> budget(config);
+        Supplier<RunBudget> factory = config == null ? null : () -> budget(config, snapshot);
         builder.harnessOptions(new AgentHarnessOptions(failClosed, factory));
         if (context != null) {
             RunHarnessState.attach(context).setDecideFailClosed(failClosed);
@@ -122,13 +135,28 @@ public final class AgentHarnessAssembler {
         }
     }
 
-    private static RunBudget budget(AgentBudgetConfig config) {
-        var time = config.maxTimeSeconds == null ? null : TimeBudget.ofSeconds(config.maxTimeSeconds, 0L,
-            System.nanoTime(), Instant.now(), System::nanoTime);
+    private static RunBudget budget(AgentBudgetConfig config, AgentHarnessSnapshot snapshot) {
+        TimeBudget time = null;
+        if (config.maxTimeSeconds != null) {
+            long elapsedMs = snapshot != null ? Math.max(0L, snapshot.activeElapsedMs()) : 0L;
+            long remainingMs = Math.max(30_000L, config.maxTimeSeconds * 1000L - elapsedMs);
+            time = TimeBudget.ofMillis(remainingMs, 0L, System.nanoTime(), Instant.now(), System::nanoTime);
+        }
         long total = config.maxTokens == null ? 0L : config.maxTokens;
         long output = config.maxOutputTokens == null ? 0L : config.maxOutputTokens;
         var tokens = total == 0 && output == 0 ? null : TokenBudget.of(total == 0 ? Long.MAX_VALUE : total, output, null, null, true);
         var cost = config.maxCostUsd == null || config.maxCostUsd == 0 ? null : CostBudget.ofUsd(config.maxCostUsd, null);
+        if (snapshot != null && snapshot.budgetUsage() != null) {
+            var usage = snapshot.budgetUsage();
+            if (tokens != null && (usage.promptTokens() > 0 || usage.completionTokens() > 0)) {
+                int prompt = (int) Math.min(Integer.MAX_VALUE, usage.promptTokens());
+                int completion = (int) Math.min(Integer.MAX_VALUE, usage.completionTokens());
+                tokens.record(new Usage(prompt, completion, prompt + completion));
+            }
+            if (cost != null && usage.costMicros() > 0) {
+                cost.recordMicros(usage.costMicros());
+            }
+        }
         return new RunBudget(time, tokens, cost, new TokenEstimator(1.10), 0);
     }
 

@@ -106,7 +106,8 @@ public class EvalAgentRunGateway {
         if (conversationHistoryJson != null && !conversationHistoryJson.isBlank()) {
             merged.put(EvalConversationHistory.HISTORY_VARIABLE, conversationHistoryJson);
         }
-        return merged.isEmpty() ? Map.of() : merged;
+        merged.put("__eval_mode", "true");
+        return merged;
     }
 
     private boolean terminal(RunStatus status) {

@@ -3,7 +3,9 @@ package ai.core.server.run;
 import ai.core.agent.Agent;
 import ai.core.agent.CancelReason;
 import ai.core.agent.MaxTurnsExceededException;
-import ai.core.sandbox.Sandbox;
+import ai.core.agent.NodeStatus;
+import ai.core.server.approval.ToolApprovalService;
+import ai.core.server.approval.ToolApprovalStore;
 import ai.core.server.project.ProjectArtifactBinder;
 import ai.core.server.channel.ChannelConfigStore;
 import ai.core.server.channel.ChannelRegistry;
@@ -50,10 +52,13 @@ public class AgentRunner {
     private static final int STALE_RUN_THRESHOLD_SECONDS = 1800;
 
     private final RunConcurrencyExecutor executorService = new RunConcurrencyExecutor();
-    private final ScheduledExecutorService timeoutScheduler = Executors.newScheduledThreadPool(1);
+    final ScheduledExecutorService timeoutScheduler = Executors.newScheduledThreadPool(1);
     public final RunQueueAdmission admission = executorService.admission;
     private RunChannelDelivery channelDelivery;
     private RunSandboxReleaseScheduler sandboxReleases;
+    private AgentRunApprovalSupport approvalSupport;
+    ToolApprovalService toolApprovalService;
+    ToolApprovalStore toolApprovalStore;
 
     @Inject
     SandboxService sandboxService;
@@ -222,6 +227,16 @@ public class AgentRunner {
         if (callerUserId == null || callerUserId.isBlank()) throw new IllegalArgumentException("caller user id is required");
     }
 
+    public void setToolApproval(ToolApprovalService approvalService, ToolApprovalStore approvalStore) {
+        this.toolApprovalService = approvalService;
+        this.toolApprovalStore = approvalStore;
+    }
+
+    AgentRunApprovalSupport approvalSupport() {
+        if (approvalSupport == null) approvalSupport = new AgentRunApprovalSupport(this);
+        return approvalSupport;
+    }
+
     private void executeAsync(ExecuteAsyncParams params) {
         if (!markRunning(params.runEntity())) {
             LOGGER.info("run is no longer pending, skip execution, runId={}", params.runEntity().id);
@@ -230,27 +245,28 @@ public class AgentRunner {
         if (params.staged() && params.sandbox() != null) {
             sandboxService.ensurePendingFilesUploaded(params.runEntity().id);
         }
-        execute(params.runEntity(), params.definition(), params.sandbox(), params.resolvedVariables(), params.traceContext(), params.attachments());
-        if (params.channel() != null) {
+        execute(params);
+        if (params.channel() != null && params.runEntity().status != RunStatus.WAITING_APPROVAL) {
             channelDelivery().send(params.runEntity(), params.channel());
         }
     }
 
-    private void execute(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox, Map<String, Object> variables,
-                         WorkflowTraceContext traceContext, List<LLMCallRequest.Attachment> attachments) {
-        if (definition.type == DefinitionType.LLM_CALL) {
-            executeLLMCall(runEntity, definition, traceContext, attachments);
+    private void execute(ExecuteAsyncParams params) {
+        if (params.definition().type == DefinitionType.LLM_CALL) {
+            executeLLMCall(params.runEntity(), params.definition(), params.traceContext(), params.attachments());
         } else {
-            executeAgent(runEntity, definition, sandbox, variables, traceContext, attachments);
+            executeAgent(params);
         }
     }
 
-    private void executeAgent(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox, Map<String, Object> variables,
-                              WorkflowTraceContext traceContext, List<LLMCallRequest.Attachment> attachments) {
+    private void executeAgent(ExecuteAsyncParams params) {
+        var runEntity = params.runEntity();
+        var definition = params.definition();
+        var sandbox = params.sandbox();
         var completed = new AtomicBoolean(false);
         Agent agent = null;
         try {
-            agent = builder.buildAgent(runEntity, definition, sandbox, variables, attachments);
+            agent = builder.buildAgent(runEntity, definition, sandbox, params.resolvedVariables(), params.attachments());
             runCanceller.register(runEntity.id, agent);
             if (isCancelled(runEntity.id)) {
                 LOGGER.info("run cancelled before the agent started, runId={}", runEntity.id);
@@ -259,7 +275,7 @@ public class AgentRunner {
             if (sandbox != null) runAgents.register(runEntity.id, agent);
             var timeoutSeconds = RunTimeouts.seconds(definition);
             var timeout = scheduleTimeout(runEntity, agent, timeoutSeconds, completed);
-            runWithTimeout(runEntity, agent, timeout, completed, definition, traceContext);
+            runWithTimeout(params, agent, timeout, completed);
         } catch (Exception e) {
             if (agent != null && unwrapCause(e) instanceof MaxTurnsExceededException maxTurnsEx) {
                 if (completed.compareAndSet(false, true)) {
@@ -277,11 +293,19 @@ public class AgentRunner {
         }
     }
 
-    private void runWithTimeout(AgentRun runEntity, Agent agent, ScheduledFuture<?> timeout, AtomicBoolean completed,
-                                AgentDefinition definition, WorkflowTraceContext traceContext) {
+    private void runWithTimeout(ExecuteAsyncParams params, Agent agent, ScheduledFuture<?> timeout, AtomicBoolean completed) {
+        var runEntity = params.runEntity();
+        var definition = params.definition();
         try {
-            var output = tracer.runAgentWithTrace(runEntity, definition, agent, traceContext);
+            var output = tracer.runAgentWithTrace(runEntity, definition, agent, params.traceContext());
             if (!completed.compareAndSet(false, true)) return;
+            if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+                if (!approvalSupport().parkPausedRun(new AgentRunApprovalSupport.ParkRequest(
+                        runEntity, definition, agent, params.resolvedVariables(), params.attachments(), params.channel(), 0))) {
+                    builder.updateRunStatus(runEntity, RunStatus.FAILED, null, "APPROVAL_PERSIST_FAILED", agent);
+                }
+                return;
+            }
             builder.updateRunStatus(runEntity, RunStatus.COMPLETED, output, null, agent);
             completions.complete(runEntity.id);
             builder.extractDatasetRecords(output, definition, runEntity.id, runEntity.agentId, runEntity.startedAt);
@@ -322,24 +346,26 @@ public class AgentRunner {
     public void shutdown() {
         executorService.shutdown(timeoutScheduler);
     }
-
     public void cancel(String runId) {
         runCanceller.cancel(runId);
     }
-
     private boolean isCancelled(String runId) {
         return agentRunStore.get(runId).filter(run -> run.status == RunStatus.CANCELLED).isPresent();
     }
-
     public boolean isRunning(String agentId, String scheduleId) {
-        var threshold = ZonedDateTime.now().minusSeconds(STALE_RUN_THRESHOLD_SECONDS);
         var query = new AgentRunQuery();
         query.agentId = agentId;
         query.scheduleId = scheduleId;
         query.statuses = List.of(RunStatus.RUNNING, RunStatus.PENDING);
-        query.from = threshold;
+        query.from = ZonedDateTime.now().minusSeconds(STALE_RUN_THRESHOLD_SECONDS);
         query.limit = 1;
-        return agentRunStore.findOne(query).isPresent();
+        if (agentRunStore.findOne(query).isPresent()) return true;
+        var waiting = new AgentRunQuery();
+        waiting.agentId = agentId;
+        waiting.scheduleId = scheduleId;
+        waiting.status = RunStatus.WAITING_APPROVAL;
+        waiting.limit = 1;
+        return agentRunStore.findOne(waiting).isPresent();
     }
 
     public int activeRunCount() {
@@ -375,21 +401,21 @@ public class AgentRunner {
         return true;
     }
 
-    private AgentRunLifecycleTransitions transitions() {
+    AgentRunLifecycleTransitions transitions() {
         return lifecycleTransitions != null ? lifecycleTransitions : AgentRunLifecycleTransitions.withoutEvents(agentRunStore);
     }
 
-    private RunChannelDelivery channelDelivery() {
+    RunChannelDelivery channelDelivery() {
         if (channelDelivery == null) channelDelivery = new RunChannelDelivery(channelConfigStore, channelRegistry);
         return channelDelivery;
     }
 
-    private RunSandboxReleaseScheduler sandboxReleases() {
+    RunSandboxReleaseScheduler sandboxReleases() {
         if (sandboxReleases == null) sandboxReleases = new RunSandboxReleaseScheduler(sandboxService, timeoutScheduler);
         return sandboxReleases;
     }
 
-    private ScheduledFuture<?> scheduleTimeout(AgentRun runEntity, Agent agent, int timeoutSeconds, AtomicBoolean completed) {
+    ScheduledFuture<?> scheduleTimeout(AgentRun runEntity, Agent agent, int timeoutSeconds, AtomicBoolean completed) {
         return timeoutScheduler.schedule(() -> {
             if (!completed.compareAndSet(false, true)) return;
             completions.completeAfter(runEntity.id, () -> {
@@ -414,7 +440,7 @@ public class AgentRunner {
         return entity;
     }
 
-    private Throwable unwrapCause(Throwable e) {
+    Throwable unwrapCause(Throwable e) {
         Throwable cause = e.getCause();
         return cause != null ? cause : e;
     }

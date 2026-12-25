@@ -5,6 +5,10 @@ import ai.core.event.EventTriggerPrompt;
 import ai.core.event.EventTypes;
 import ai.core.event.NewEvent;
 import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.approval.ApprovalHostType;
+import ai.core.server.approval.ToolApprovalCheckpointRecord;
+import ai.core.server.approval.ToolApprovalRecord;
+import ai.core.server.approval.ToolApprovalService;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.run.AgentRunStore;
@@ -32,6 +36,7 @@ public class AgentRunLifecycleTransitions {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentRunLifecycleTransitions.class);
     private static final String DEDUPE_STARTED = "started";
     private static final String DEDUPE_ENDED = "ended";
+    private static final int MAX_ARGS_PREVIEW_CHARS = 2048;
 
     public static AgentRunLifecycleTransitions withoutEvents(AgentRunStore agentRunStore) {
         var transitions = new AgentRunLifecycleTransitions();
@@ -61,9 +66,14 @@ public class AgentRunLifecycleTransitions {
     public AgentDefinitionStore agentDefinitionStore;
 
     private volatile Runnable afterCommitWake;
+    private volatile ToolApprovalService toolApprovalService;
 
     public void setAfterCommitWake(Runnable afterCommitWake) {
         this.afterCommitWake = afterCommitWake;
+    }
+
+    public void setToolApprovalService(ToolApprovalService toolApprovalService) {
+        this.toolApprovalService = toolApprovalService;
     }
 
     public boolean inTransaction(BooleanSupplier work) {
@@ -132,9 +142,44 @@ public class AgentRunLifecycleTransitions {
 
     public boolean cancel(String runId, ZonedDateTime completedAt) {
         if (!agentRunStore.cancelIfUnfinished(runId, completedAt)) return false;
+        if (toolApprovalService != null) {
+            toolApprovalService.cancelPendingInCurrentTransaction(ApprovalHostType.AGENT_RUN, runId, "run cancelled", completedAt);
+        }
         if (eventStore == null) return true;
         var run = agentRunStore.get(runId).orElse(null);
         appendEndedFromSnapshot(runId, run, RunStatus.CANCELLED, null, "cancelled", completedAt);
+        return true;
+    }
+
+    public boolean parkForApprovalInTransaction(AgentRun runEntity, ToolApprovalRecord approval,
+                                                ToolApprovalCheckpointRecord checkpoint, String approvalPageUrl,
+                                                ToolApprovalService approvalService) {
+        return inTransaction(() -> parkForApproval(runEntity, approval, checkpoint, approvalPageUrl, approvalService));
+    }
+
+    public boolean parkForApproval(AgentRun runEntity, ToolApprovalRecord approval,
+                                   ToolApprovalCheckpointRecord checkpoint, String approvalPageUrl,
+                                   ToolApprovalService approvalService) {
+        runEntity.status = RunStatus.WAITING_APPROVAL;
+        if (!agentRunStore.markWaitingApproval(runEntity)) return false;
+        if (approvalService != null) {
+            approvalService.parkInCurrentTransaction(approval, checkpoint);
+        }
+        if (eventStore != null) {
+            appendWaitingForApprovalEvent(runEntity, approval, approvalPageUrl);
+        }
+        return true;
+    }
+
+    public boolean expireWaitingApprovalInTransaction(String runId, String error, ZonedDateTime completedAt) {
+        return inTransaction(() -> expireWaitingApproval(runId, error, completedAt));
+    }
+
+    public boolean expireWaitingApproval(String runId, String error, ZonedDateTime completedAt) {
+        if (!agentRunStore.expireWaitingApproval(runId, error, completedAt)) return false;
+        if (eventStore == null) return true;
+        var run = agentRunStore.get(runId).orElse(null);
+        appendEndedFromSnapshot(runId, run, RunStatus.TIMEOUT, null, error, completedAt);
         return true;
     }
 
@@ -205,6 +250,33 @@ public class AgentRunLifecycleTransitions {
         payload.put("startedAt", occurredAt.toString());
         eventStore.append(NewEvent.of(EventTypes.AGENT_RUN_STARTED, EventTypes.SUBJECT_AGENT_RUN,
                 runId, DEDUPE_STARTED, occurredAt, payload));
+    }
+
+    private void appendWaitingForApprovalEvent(AgentRun run, ToolApprovalRecord approval, String approvalPageUrl) {
+        var occurredAt = approval.createdAt != null ? approval.createdAt.toInstant() : Instant.now();
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("waitingKind", "tool_approval");
+        payload.put("approvalId", approval.approvalId);
+        payload.put("hostType", approval.hostType.name());
+        payload.put("hostId", approval.hostId);
+        putIfNotNull(payload, "runId", run.id);
+        putIfNotNull(payload, "agentId", run.agentId);
+        putIfNotNull(payload, "agentName", resolveAgentName(run.agentId));
+        putIfNotNull(payload, "callId", approval.callId);
+        putIfNotNull(payload, "toolName", approval.toolName);
+        putIfNotNull(payload, "toolSourceType", approval.toolSourceType);
+        if (approval.canonicalArgsJson != null) {
+            payload.put("argsPreview", EventTriggerPrompt.truncateChars(approval.canonicalArgsJson, MAX_ARGS_PREVIEW_CHARS));
+        }
+        putIfNotNull(payload, "argsSha256", approval.argsSha256);
+        putIfNotNull(payload, "approvalPageUrl", approvalPageUrl);
+        putIfNotNull(payload, "businessGuideUrl", approval.businessGuideUrl);
+        if (approval.waitExpiresAt != null) {
+            payload.put("waitExpiresAt", approval.waitExpiresAt.toInstant().toString());
+        }
+        payload.put("occurredAt", occurredAt.toString());
+        eventStore.append(NewEvent.of(EventTypes.AGENT_RUN_WAITING_FOR_INPUT, EventTypes.SUBJECT_AGENT_RUN,
+                run.id, "waiting_approval:" + approval.approvalId, occurredAt, payload));
     }
 
     private void appendEndedEvent(AgentRun run, ZonedDateTime completedAt) {

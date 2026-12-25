@@ -168,6 +168,9 @@ public class AgentRunBuilder {
             ? EvalMockToolProvider.createIsolatedRegistry(mockConfigJson)
             : resolveToolRegistry(config, definition, runEntity);
         var context = buildExecutionContext(runEntity, definition, sandbox, variables);
+        if (mockConfigJson == null) {
+            context.setToolApprovalPolicy(AgentRunResumeBuilder.resolvePolicy(config, definition, toolRegistryService));
+        }
         if (attachments != null && !attachments.isEmpty()) {
             context.setAttachedContents(attachments.stream().map(this::toAttachedContent).toList());
         }
@@ -190,8 +193,8 @@ public class AgentRunBuilder {
         return agent;
     }
 
-    private void configureAgentBuilder(AgentBuilder builder, AgentPublishedConfig config, AgentDefinition definition,
-                                       AgentRun runEntity, ExecutionContext context, Sandbox sandbox) {
+    void configureAgentBuilder(AgentBuilder builder, AgentPublishedConfig config, AgentDefinition definition,
+                               AgentRun runEntity, ExecutionContext context, Sandbox sandbox) {
         var enableMemory = config != null ? config.enableMemory : definition.enableMemory;
         var systemPrompt = resolveSystemPromptWithPriority(config, definition, enableMemory);
         var model = resolveModel(config, definition);
@@ -223,7 +226,7 @@ public class AgentRunBuilder {
         }
     }
 
-    private AttachedContent toAttachedContent(LLMCallRequest.Attachment attachment) {
+    AttachedContent toAttachedContent(LLMCallRequest.Attachment attachment) {
         var type = AttachedContent.AttachedContentType.valueOf(attachment.type.name());
         if (type == AttachedContent.AttachedContentType.VIDEO) {
             return AttachedContent.ofReference(attachment.url, attachment.mediaType, null);
@@ -234,7 +237,7 @@ public class AgentRunBuilder {
         return AttachedContent.ofUrl(attachment.url, type);
     }
 
-    private ExecutionContext buildExecutionContext(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox, Map<String, Object> variables) {
+    ExecutionContext buildExecutionContext(AgentRun runEntity, AgentDefinition definition, Sandbox sandbox, Map<String, Object> variables) {
         var context = ExecutionContext.builder()
                 .sessionId("run:" + runEntity.id)
                 .userId(definition.userId)
@@ -303,8 +306,8 @@ public class AgentRunBuilder {
         return ReasoningEffort.fromString(value);
     }
 
-    private void attachSkillsAndSubAgents(AgentPublishedConfig config, AgentDefinition definition,
-                                          ToolRegistry registry, AgentRun runEntity) {
+    void attachSkillsAndSubAgents(AgentPublishedConfig config, AgentDefinition definition,
+                                  ToolRegistry registry, AgentRun runEntity) {
         skillToolAssembler.attach(config != null ? config.skillIds : definition.skillIds, registry);
         var subAgents = subAgentAssembler.assemble(
             config != null ? config.subAgentIds : definition.subAgentIds, runEntity.id, runEntity.userId);
@@ -430,7 +433,7 @@ public class AgentRunBuilder {
         return systemPrompt;
     }
 
-    private AgentBuilder createBaseBuilder(AgentDefinition definition, ToolRegistry registry, ExecutionContext context) {
+    AgentBuilder createBaseBuilder(AgentDefinition definition, ToolRegistry registry, ExecutionContext context) {
         return Agent.builder()
                 .name(safeNodeName(definition))
                 .id(definition.id)
