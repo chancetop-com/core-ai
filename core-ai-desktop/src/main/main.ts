@@ -78,6 +78,13 @@ import { listWorkspaceSessions, readFirstUserTextFromLlmLog, sessionExistsInDir,
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
 import { installArgs, UpdateService } from './update/UpdateService';
 import { isMacAppSignedForAutoUpdate, stageAndQuitWithSquirrel } from './update/MacAutoUpdate';
+import {
+  isThemeId,
+  normalizeDarkThemeId,
+  normalizeLightThemeId,
+  resolveEffectiveTheme,
+  themeById,
+} from '../shared/themes';
 
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => undefined);
 for (const method of ['log', 'info', 'warn', 'error'] as const) {
@@ -91,6 +98,9 @@ interface DesktopSettings {
   approvalPolicy?: string;
   workspaces?: string[];
   colorScheme?: string;
+  theme?: string;
+  lastLightTheme?: string;
+  lastDarkTheme?: string;
   windowBounds?: WindowBounds;
   windowMaximized?: boolean;
   computerUse?: boolean;
@@ -165,7 +175,6 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 // One call for every custom scheme: a later call re-builds the privilege categories from its own
 // list and drops the earlier call's schemes (see shared/protocolSchemes).
 protocol.registerSchemesAsPrivileged(PRIVILEGED_SCHEMES);
-const WINDOW_BACKGROUND = { dark: '#0f1115', light: '#f4f6f8' };
 const WINDOW_DEFAULT = { width: 1280, height: 840 };
 const WINDOW_MIN = { width: 960, height: 600 };
 const UPDATE_CHECK_DELAY_MS = 3_000;
@@ -177,9 +186,22 @@ function normalizeColorScheme(value: unknown): ColorScheme {
   return value === 'light' || value === 'dark' ? value : 'system';
 }
 function windowBackground(): string {
-  return nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light;
+  return resolveEffectiveTheme({
+    colorScheme: settings.colorScheme,
+    theme: settings.theme,
+    lastLightTheme: settings.lastLightTheme,
+    lastDarkTheme: settings.lastDarkTheme,
+    systemPrefersDark: nativeTheme.shouldUseDarkColors,
+  }).windowBg;
 }
 function applyColorScheme(): void {
+  if (isThemeId(settings.theme)) {
+    const spec = themeById(settings.theme);
+    if (spec.mode === 'light') settings.lastLightTheme = spec.id;
+    else settings.lastDarkTheme = spec.id;
+  }
+  settings.lastLightTheme = normalizeLightThemeId(settings.lastLightTheme);
+  settings.lastDarkTheme = normalizeDarkThemeId(settings.lastDarkTheme);
   nativeTheme.themeSource = normalizeColorScheme(settings.colorScheme);
   mainWindow?.setBackgroundColor(windowBackground());
 }
@@ -953,6 +975,9 @@ function createWindow(): void {
     show: false,
     backgroundColor: windowBackground(),
     title: 'core-ai-desktop',
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 14 } }
+      : {}),
     icon: existsSync(windowIcon) ? windowIcon : undefined,
     webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false, plugins: true },
   });

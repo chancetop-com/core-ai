@@ -154,12 +154,17 @@ let pickerOpening = false;
 
 let cachedServers: RemoteServer[] | null = null;
 let cachedSessions: RemoteSessionRow[] = [];
+let cachedTotal = 0;
+let visibleSessionCount = 12;
+let loadingMoreSessions = false;
 let cachedServerUrl = '';
 let sessionsLoading = false;
 let sessionsLoaded = false;
 let sessionsError: string | null = null;
 let pickerAgents: RemoteAgent[] = [];
 let pickerAgentFilter = '';
+let pickerSelectedIndex = 0;
+let disposePickerKeydown: (() => void) | null = null;
 const capabilityCache = new Map<string, Record<string, unknown>>();
 
 async function attachmentUploadSupported(serverUrl: string): Promise<boolean> {
@@ -243,6 +248,7 @@ async function loadSessions(force = false): Promise<void> {
   const server = preferredServer();
   if (!server) {
     cachedSessions = [];
+    cachedTotal = 0;
     cachedServerUrl = '';
     sessionsLoaded = true;
     sessionsError = null;
@@ -255,17 +261,54 @@ async function loadSessions(force = false): Promise<void> {
   try {
     const result = await window.coreai.remoteSessions(server.serverUrl, 0, 20);
     cachedSessions = (result?.sessions ?? []) as RemoteSessionRow[];
+    cachedTotal = typeof result?.total === 'number' ? result.total : cachedSessions.length;
+    visibleSessionCount = Math.max(12, Math.min(visibleSessionCount, cachedSessions.length || 12));
     cachedServerUrl = server.serverUrl;
     sessionsLoaded = true;
     sessionsError = null;
   } catch (error) {
     cachedSessions = [];
+    cachedTotal = 0;
     cachedServerUrl = server.serverUrl;
     sessionsLoaded = true;
     sessionsError = cleanError(error);
   } finally {
     sessionsLoading = false;
   }
+}
+
+async function loadMoreRemoteSessions(): Promise<void> {
+  if (loadingMoreSessions) return;
+  const server = preferredServer();
+  if (!server) return;
+  if (visibleSessionCount < cachedSessions.length) {
+    visibleSessionCount += 12;
+    host?.requestRenderSidebar();
+    return;
+  }
+  if (cachedSessions.length >= cachedTotal) return;
+  loadingMoreSessions = true;
+  host?.requestRenderSidebar();
+  try {
+    const result = await window.coreai.remoteSessions(server.serverUrl, cachedSessions.length, 20);
+    const nextRows = (result?.sessions ?? []) as RemoteSessionRow[];
+    const seen = new Set(cachedSessions.map((r) => r.id));
+    for (const row of nextRows) {
+      if (!seen.has(row.id)) cachedSessions.push(row);
+    }
+    if (typeof result?.total === 'number') cachedTotal = result.total;
+    else cachedTotal = cachedSessions.length;
+    visibleSessionCount = cachedSessions.length;
+  } catch (error) {
+    toast(`Could not load more conversations: ${cleanError(error)}`, 'error');
+  } finally {
+    loadingMoreSessions = false;
+    host?.requestRenderSidebar();
+  }
+}
+
+export function getCachedRemoteSessions(): { serverUrl: string; sessions: RemoteSessionRow[] } {
+  return { serverUrl: cachedServerUrl, sessions: [...cachedSessions] };
 }
 
 export function configureRemoteChat(next: RemoteChatHost): void {
@@ -275,6 +318,8 @@ export function configureRemoteChat(next: RemoteChatHost): void {
 export function resetRemoteChatCache(): void {
   cachedServers = null;
   cachedSessions = [];
+  cachedTotal = 0;
+  visibleSessionCount = 12;
   sessionsLoaded = false;
   sessionsError = null;
   cachedServerUrl = '';
@@ -315,7 +360,7 @@ export function openRemoteConversation(serverUrl: string, sessionId: string, age
   active = {
     serverUrl,
     sessionId,
-    agentName: agentName ?? 'Server agent',
+    agentName: agentName ?? 'Cloud agent',
     title: title ?? '',
     status: 'idle',
     connection: 'connecting',
@@ -497,10 +542,11 @@ export function mountRemoteHome(container: HTMLElement): void {
   const root = el('div', 'chat remote-chat remote-home-chat');
   const main = el('div', 'chat-main');
   const empty = el('div', 'remote-empty remote-home');
-  empty.append(el('div', 'remote-empty-title', 'Talk to a server agent'));
+  empty.append(el('div', 'remote-empty-title', 'Talk to a cloud agent'));
+  const hostLabel = preferredServer() ? serverHost(preferredServer()!.serverUrl) : 'your connected server';
   empty.append(el('div', 'remote-empty-body',
-    'A direct conversation runs on the selected server. The agent cannot access this computer’s workspace, browser or credentials.'));
-  const choose = el('button', 'remote-home-action', 'Chat with a server agent…');
+    `Cloud conversations run on ${hostLabel} and stay synced with Web. Cloud agents cannot access this computer’s local workspace, browser or credentials.`));
+  const choose = el('button', 'remote-home-action', 'Chat with a cloud agent…');
   choose.onclick = () => void startRemoteConversation();
   empty.append(choose);
   main.append(empty);
@@ -529,7 +575,7 @@ export function mountRemoteContent(container: HTMLElement): void {
   const titleWrap = el('div', 'remote-chat-title');
   const title = el('span', 'chat-title');
   title.dataset.role = 'title';
-  const badge = el('span', 'remote-badge', 'Server');
+  const badge = el('span', 'remote-badge', 'Cloud');
   titleWrap.append(title, badge);
   const meta = el('span', 'remote-meta');
   meta.dataset.role = 'meta';
@@ -537,6 +583,12 @@ export function mountRemoteContent(container: HTMLElement): void {
   const actions = el('div', 'remote-header-actions');
   const sessionLink = () =>
     `${active?.serverUrl ?? ''}/chat?sessionId=${encodeURIComponent(active?.sessionId ?? '')}`;
+  const forkButton = el('button', 'remote-link', 'Fork');
+  forkButton.title = 'Fork this cloud conversation into a new branch';
+  forkButton.onclick = () => {
+    if (!active) return;
+    openRemoteForkDialog(active.serverUrl, active.sessionId, active.title || active.agentName);
+  };
   const copyButton = el('button', 'remote-link', 'Copy link');
   copyButton.onclick = async () => {
     try {
@@ -550,7 +602,7 @@ export function mountRemoteContent(container: HTMLElement): void {
   web.onclick = () => {
     void window.coreai.openExternal(sessionLink());
   };
-  actions.append(el('span', 'remote-run-state'), copyButton, web);
+  actions.append(el('span', 'remote-run-state'), forkButton, copyButton, web);
   header.append(titleWrap, actions);
   (actions.querySelector('.remote-run-state') as HTMLElement).dataset.role = 'run';
 
@@ -566,11 +618,11 @@ export function mountRemoteContent(container: HTMLElement): void {
   const inputRow = el('div', 'composer-input-row');
   attachButton = el('button', 'composer-attach-btn') as HTMLButtonElement;
   attachButton.append(remoteIcon('paperclip'));
-  attachButton.title = 'Attach a file — it uploads to the server agent';
+  attachButton.title = 'Attach a file — uploads to the cloud conversation';
   attachButton.onclick = () => void chooseRemoteAttachments();
   composerEl = el('textarea');
-  const collapsedPlaceholder = 'Message the server agent…';
-  const expandedPlaceholder = 'Message the server agent — Enter to send, Shift+Enter for a new line';
+  const collapsedPlaceholder = 'Message the cloud agent…';
+  const expandedPlaceholder = 'Message the cloud agent — Enter to send, Shift+Enter for a new line';
   composerEl.rows = 1;
   composerEl.placeholder = collapsedPlaceholder;
   composerEl.onkeydown = (event) => {
@@ -586,7 +638,7 @@ export function mountRemoteContent(container: HTMLElement): void {
   };
   statusEl = el('div', 'composer-controls remote-composer-controls');
   const controls = el('div', 'remote-controls');
-  controls.append(el('span', 'remote-control-label', 'Model & permissions: configured by the server agent'));
+  controls.append(el('span', 'remote-control-label', 'Runs in the cloud · isolated from local files'));
   sendButton = el('button', 'remote-send', 'Send') as HTMLButtonElement;
   sendButton.onclick = () => {
     if (active?.status === 'running') void stopRemoteTurn();
@@ -628,7 +680,7 @@ export function mountRemoteContent(container: HTMLElement): void {
 function updateHeader(): void {
   if (!mounted || !active) return;
   const title = mounted.querySelector('[data-role="title"]') as HTMLElement | null;
-  if (title) title.textContent = active.title || active.agentName || 'Server agent';
+  if (title) title.textContent = active.title || active.agentName || 'Cloud agent';
   const meta = mounted.querySelector('[data-role="meta"]') as HTMLElement | null;
   if (meta) {
     const server = findServer(active.serverUrl);
@@ -637,7 +689,7 @@ function updateHeader(): void {
   }
   const run = mounted.querySelector('[data-role="run"]') as HTMLElement | null;
   if (run) {
-    run.textContent = active.status === 'running' ? 'Running on server' : 'Idle';
+    run.textContent = active.status === 'running' ? 'Running in cloud' : 'Idle';
     run.classList.toggle('running', active.status === 'running');
   }
 }
@@ -1063,7 +1115,7 @@ function handleRemoteEvent(raw: Record<string, unknown>): void {
 
 // ---------- sidebar ----------
 
-export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true): void {
+export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true, filterQuery = ''): void {
   const section = el('div', 'remote-sidebar');
   const server = preferredServer();
   if (server) {
@@ -1078,7 +1130,7 @@ export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true): vo
     return;
   }
   if (!activeServers().length) {
-    section.append(el('div', 'remote-sidebar-empty', 'Sign in to a server to chat with its agents.'));
+    section.append(el('div', 'remote-sidebar-empty', 'Sign in to a server to chat with cloud agents.'));
     nav.append(section);
     return;
   }
@@ -1101,21 +1153,32 @@ export function renderRemoteSidebar(nav: HTMLElement, isSessionsView = true): vo
     nav.append(section);
     return;
   }
-  if (!cachedSessions.length) {
-    section.append(el('div', 'remote-sidebar-empty', 'No server conversations yet.'));
-    section.append(el('div', 'remote-sidebar-empty', 'Only agents enabled for direct chat by the server can be started here.'));
+  const query = filterQuery.trim().toLowerCase();
+  const matching = query
+    ? cachedSessions.filter((row) => `${row.title ?? ''} ${row.agentName ?? ''}`.toLowerCase().includes(query))
+    : cachedSessions;
+  if (!matching.length) {
+    section.append(el('div', 'remote-sidebar-empty', query ? 'No matching cloud conversations.' : 'No cloud conversations yet.'));
+    if (!query) {
+      section.append(el('div', 'remote-sidebar-empty', 'Only agents enabled for direct chat on your server can be started here.'));
+    }
   } else {
-    for (const row of cachedSessions.slice(0, 8)) {
+    const slice = query ? matching : matching.slice(0, visibleSessionCount);
+    for (const row of slice) {
       const selected = isSessionsView && active?.sessionId === row.id;
       const button = el('button', `remote-sidebar-row${selected ? ' active' : ''}`);
       button.append(el('span', 'remote-sidebar-row-title', row.title || row.agentName || 'Conversation'));
-      button.append(el('span', 'remote-sidebar-row-agent', row.agentName || 'Server agent'));
+      button.append(el('span', 'remote-sidebar-row-agent', row.agentName || 'Cloud agent'));
       button.title = `${row.agentName ?? ''} · ${formatTime(row.lastMessageAt)}`;
       button.onclick = () => openRemoteConversation(cachedServerUrl, row.id, row.agentName, row.title);
       section.append(button);
     }
-    if (cachedSessions.length > 8) {
-      const more = el('div', 'remote-sidebar-empty', `+${cachedSessions.length - 8} more on the server`);
+    const remaining = Math.max(0, Math.max(cachedTotal, cachedSessions.length) - slice.length);
+    if (!query && remaining > 0) {
+      const more = el('button', 'remote-load-more', loadingMoreSessions ? 'Loading…' : `Load more (${remaining} remaining)`) as HTMLButtonElement;
+      more.type = 'button';
+      more.disabled = loadingMoreSessions;
+      more.onclick = () => void loadMoreRemoteSessions();
       section.append(more);
     }
   }
@@ -1162,32 +1225,55 @@ export async function startRemoteConversation(): Promise<void> {
     pickerEl = overlay;
     const modal = el('div', 'remote-picker');
     const head = el('div', 'remote-picker-head');
-    head.append(el('h2', undefined, 'Chat with a server agent'));
+    head.append(el('h2', undefined, 'Chat with a cloud agent'));
     const close = el('button', 'remote-picker-close', '×');
     close.onclick = dismissOverlay;
     head.append(close);
     modal.append(head);
     modal.append(el('div', 'remote-picker-server', `${server.name ?? ''} · ${serverHost(server.serverUrl)} · ${server.userId ?? ''}`.trim()));
     const search = el('input', 'remote-picker-search') as HTMLInputElement;
-    search.placeholder = 'Search agents…';
+    search.placeholder = 'Search cloud agents… (↑ ↓ Enter)';
     search.oninput = () => {
       pickerAgentFilter = search.value.toLowerCase();
+      pickerSelectedIndex = 0;
       paintPickerList(list, server!.serverUrl);
     };
     modal.append(search);
     const list = el('div', 'remote-picker-list');
     modal.append(list);
     modal.append(el('div', 'remote-picker-note',
-      'Only agents enabled for direct conversations by the server are listed. Messages go to this server; the agent cannot access this computer’s workspace, browser or credentials.'));
+      'Runs in the cloud on this server. Cloud agents cannot access this computer’s local workspace, browser or credentials.'));
     overlay.append(modal);
     overlay.onclick = (event) => {
       if (event.target === overlay) dismissOverlay();
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (pickerEl !== overlay) return;
+      const visible = filteredPickerAgents();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        dismissOverlay();
+      } else if (event.key === 'ArrowDown' && visible.length) {
+        event.preventDefault();
+        pickerSelectedIndex = (pickerSelectedIndex + 1) % visible.length;
+        paintPickerList(list, server!.serverUrl);
+      } else if (event.key === 'ArrowUp' && visible.length) {
+        event.preventDefault();
+        pickerSelectedIndex = (pickerSelectedIndex - 1 + visible.length) % visible.length;
+        paintPickerList(list, server!.serverUrl);
+      } else if (event.key === 'Enter' && visible[pickerSelectedIndex]) {
+        event.preventDefault();
+        void openPickedAgent(server!.serverUrl, visible[pickerSelectedIndex]);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    disposePickerKeydown = () => document.removeEventListener('keydown', onKey);
     document.body.append(overlay);
     search.focus();
     list.append(el('div', 'remote-sidebar-empty', 'Loading agents…'));
     try {
       pickerAgents = (await window.coreai.remoteAgents(server.serverUrl, '', 100)) as RemoteAgent[];
+      pickerSelectedIndex = 0;
     } catch (error) {
       pickerAgents = [];
       list.replaceChildren(el('div', 'remote-picker-error', `Could not load agents: ${cleanError(error)}`));
@@ -1199,31 +1285,105 @@ export async function startRemoteConversation(): Promise<void> {
   }
 }
 
+function filteredPickerAgents(): RemoteAgent[] {
+  return pickerAgents.filter((agent) =>
+    !pickerAgentFilter || `${agent.name} ${agent.description ?? ''}`.toLowerCase().includes(pickerAgentFilter));
+}
+
 function paintPickerList(list: HTMLElement, serverUrl: string): void {
   list.replaceChildren();
-  const agents = pickerAgents.filter((agent) =>
-    !pickerAgentFilter || `${agent.name} ${agent.description ?? ''}`.toLowerCase().includes(pickerAgentFilter));
+  const agents = filteredPickerAgents();
   if (!agents.length) {
-    list.append(el('div', 'remote-picker-empty-title', 'No agents are enabled for direct conversations on this server.'));
+    list.append(el('div', 'remote-picker-empty-title', 'No cloud agents match or are enabled on this server.'));
     list.append(el('div', 'remote-picker-empty-body', 'Ask a server administrator to add the agent id to SYS_CONVERSATION_AGENTS, then reopen this dialog.'));
     return;
   }
-  for (const agent of agents) {
-    const row = el('button', 'remote-picker-agent');
+  if (pickerSelectedIndex >= agents.length) pickerSelectedIndex = 0;
+  agents.forEach((agent, index) => {
+    const row = el('button', `remote-picker-agent${index === pickerSelectedIndex ? ' selected' : ''}`);
     const main = el('div', 'remote-picker-agent-main');
     main.append(el('div', 'remote-picker-agent-name', agent.name));
     if (agent.description) main.append(el('div', 'remote-picker-agent-desc', agent.description));
     row.append(main);
+    row.onmouseenter = () => {
+      pickerSelectedIndex = index;
+      list.querySelectorAll('.remote-picker-agent').forEach((n, i) => n.classList.toggle('selected', i === index));
+    };
     row.onclick = () => void openPickedAgent(serverUrl, agent);
     list.append(row);
-  }
+  });
+  (list.querySelector('.remote-picker-agent.selected') as HTMLElement | null)?.scrollIntoView({ block: 'nearest' });
 }
 
 function closePicker(): void {
+  disposePickerKeydown?.();
+  disposePickerKeydown = null;
   pickerEl?.remove();
   pickerEl = null;
   pickerAgents = [];
   pickerAgentFilter = '';
+  pickerSelectedIndex = 0;
+}
+
+function openRemoteForkDialog(serverUrl: string, sessionId: string, sourceTitle: string): void {
+  const overlay = el('div', 'remote-picker-overlay');
+  const modal = el('div', 'remote-picker remote-fork-modal');
+  const head = el('div', 'remote-picker-head');
+  head.append(el('h2', undefined, 'Fork cloud conversation'));
+  const close = el('button', 'remote-picker-close', '×');
+  const dismiss = () => {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dismiss();
+    }
+  };
+  document.addEventListener('keydown', onKey);
+  close.onclick = dismiss;
+  head.append(close);
+  modal.append(head);
+  modal.append(el('div', 'remote-picker-server', `Branch from “${sourceTitle}” without altering the original conversation.`));
+
+  const promptInput = el('textarea', 'remote-fork-input') as HTMLTextAreaElement;
+  promptInput.rows = 3;
+  promptInput.placeholder = 'Optional: enter a first prompt to run immediately in the forked branch…';
+  modal.append(promptInput);
+
+  const actions = el('div', 'remote-fork-actions');
+  const cancelBtn = el('button', 'btn', 'Cancel') as HTMLButtonElement;
+  cancelBtn.type = 'button';
+  cancelBtn.onclick = dismiss;
+  const confirmBtn = el('button', 'btn primary', 'Create fork') as HTMLButtonElement;
+  confirmBtn.type = 'button';
+  confirmBtn.onclick = async () => {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Forking…';
+    try {
+      const prompt = promptInput.value.trim();
+      const result = await window.coreai.remoteFork(serverUrl, sessionId, prompt ? { prompt } : {});
+      if (!result?.sessionId) throw new Error('server did not return a forked session id');
+      dismiss();
+      sessionsLoaded = false;
+      openRemoteConversation(serverUrl, result.sessionId, active?.agentName ?? null, `Fork of ${sourceTitle}`);
+      void refreshRemoteSessions();
+      toast('Forked cloud conversation created');
+    } catch (error) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = 'Create fork';
+      toast(`Fork failed: ${cleanError(error)}`, 'error');
+    }
+  };
+  actions.append(cancelBtn, confirmBtn);
+  modal.append(actions);
+  overlay.append(modal);
+  overlay.onclick = (event) => {
+    if (event.target === overlay) dismiss();
+  };
+  document.body.append(overlay);
+  promptInput.focus();
 }
 
 async function openPickedAgent(serverUrl: string, agent: RemoteAgent): Promise<void> {

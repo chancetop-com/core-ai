@@ -65,6 +65,7 @@ const targets = [
   { entryPoints: ['src/shared/pluginManifest.ts'], outfile: 'dist/test/pluginManifest.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/protocolSchemes.ts'], outfile: 'dist/test/protocolSchemes.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/chatBackground.ts'], outfile: 'dist/test/chatBackground.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/shared/themes.ts'], outfile: 'dist/test/themes.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/chat/chatBackgroundStore.ts'], outfile: 'dist/test/chatBackgroundStore.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/zip.ts'], outfile: 'dist/test/pluginZip.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/plugins/pluginStore.ts'], outfile: 'dist/test/pluginStore.js', platform: 'node', target: 'node20', format: 'cjs' },

@@ -38,9 +38,11 @@ import type { WorkspaceTrustState } from '../shared/workspaceTrust';
 import {
   configureRemoteChat,
   deactivateRemoteSession,
+  getCachedRemoteSessions,
   handleRemotePush,
   mountRemoteContent,
   mountRemoteHome,
+  openRemoteConversation,
   refreshRemoteSessions,
   remoteSessionActive,
   renderRemoteSidebar,
@@ -49,6 +51,21 @@ import {
   type RemoteAttachmentPayload,
   type RemoteTranscriptHandle,
 } from './remoteChat';
+import {
+  STUDIO_THEMES,
+  getActiveTheme,
+  initThemeRuntime,
+  renderAppearanceGallery,
+  selectStudioTheme,
+  syncThemeFromSettings,
+  type ThemeId,
+} from './themes';
+import {
+  closeCommandPalette,
+  isCommandPaletteOpen,
+  openCommandPalette,
+  type CommandPaletteItem,
+} from './commandPalette';
 import type { RemoteMessage, RemoteEventRecord } from './remoteProtocol';
 import {
   connectionsFromProviderStore,
@@ -105,13 +122,43 @@ function sanitizeMarkdown(text: string): string {
   return DOMPurify.sanitize(html, { ALLOW_UNKNOWN_PROTOCOLS: true });
 }
 
-/** Renders sanitized markdown and syntax-highlights fenced code blocks (CLI palette). */
+/** Renders sanitized markdown, syntax-highlights fenced code blocks, and adds copy headers. */
 function renderMarkdownInto(body: HTMLElement, text: string): void {
   body.innerHTML = sanitizeMarkdown(text);
   for (const block of body.querySelectorAll('pre code')) {
     const match = /language-([\w-]+)/.exec(block.className);
-    if (match && hljs.getLanguage(match[1])) {
+    const lang = match?.[1] ?? '';
+    if (lang && hljs.getLanguage(lang)) {
       hljs.highlightElement(block as HTMLElement);
+    }
+    const pre = block.parentElement;
+    if (pre && pre.tagName === 'PRE' && !pre.parentElement?.classList.contains('code-card')) {
+      const card = document.createElement('div');
+      card.className = 'code-card';
+      const head = document.createElement('div');
+      head.className = 'code-card-head';
+      const label = document.createElement('span');
+      label.textContent = lang || 'code';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'code-copy-btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(block.textContent ?? '');
+          copyBtn.textContent = '✓ Copied';
+          copyBtn.classList.add('copied');
+          window.setTimeout(() => {
+            copyBtn.textContent = 'Copy';
+            copyBtn.classList.remove('copied');
+          }, 1500);
+        } catch {
+          toast('Could not copy code', 'error');
+        }
+      };
+      head.append(label, copyBtn);
+      pre.replaceWith(card);
+      card.append(head, pre);
     }
   }
   rewriteLocalImageSources(body);
@@ -657,6 +704,7 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   remoteAgents(serverUrl: string, query: string, limit?: number): Promise<Array<{ id: string; name: string; description: string | null }>>;
   remoteSessions(serverUrl: string, offset?: number, limit?: number): Promise<{ sessions: Array<{ id: string; agentId: string | null; agentName: string | null; title: string | null; source: string | null; messageCount: number | null; createdAt: string | null; lastMessageAt: string | null }>; total: number }>;
   remoteCreate(serverUrl: string, agentId: string): Promise<{ sessionId: string; created: boolean; agentName: string | null; model: string | null }>;
+  remoteFork(serverUrl: string, sessionId: string, options?: { upToSeq?: number; prompt?: string; toolsMode?: string }): Promise<{ sessionId: string; status: string }>;
   remoteSnapshot(serverUrl: string, sessionId: string): Promise<Record<string, unknown>>;
   remoteHistory(serverUrl: string, sessionId: string, beforeSeq?: number | null, limit?: number): Promise<{ messages: Array<Record<string, unknown>>; hasMore: boolean; oldestSeq: number | null }>;
   remoteSend(serverUrl: string, sessionId: string, message: string, attachments?: RemoteAttachmentPayload[]): Promise<{ duplicate: boolean }>;
@@ -723,13 +771,15 @@ const COLLAPSE_KEY = 'coreai.sessionsCollapsed';
 const SESSIONS_TAB_KEY = 'coreai.sessionsTab';
 type SessionsTab = 'local' | 'server';
 
+type SettingsTabKey = 'general' | 'appearance' | 'models' | 'tools' | 'channels' | 'about';
+
 const NAV: Array<{ key: NavKey; label: string; icon: keyof typeof ICONS }> = [
   { key: 'sessions', label: 'Sessions', icon: 'sessions' },
   { key: 'skills', label: 'Skills', icon: 'skills' },
   { key: 'memory', label: 'Memory', icon: 'memory' },
-  { key: 'schedules', label: 'Scheduled tasks', icon: 'refresh' },
+  { key: 'schedules', label: 'Scheduled tasks', icon: 'schedules' },
   { key: 'hub', label: 'Hub', icon: 'hub' },
-  { key: 'plugins', label: 'Plugins', icon: 'skills' },
+  { key: 'plugins', label: 'Plugins', icon: 'plugins' },
   { key: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
@@ -896,6 +946,7 @@ let sidebarToggleEl: HTMLButtonElement | null = null;
 let settingsNavEl: HTMLButtonElement | null = null;
 let settingsBadgeEl: HTMLElement | null = null;
 let rightDockEl: HTMLElement | null = null;
+let dockResizerEl: HTMLElement | null = null;
 let rightDockWasOpen = false;
 /** The window-level fullscreen class follows the mounted surface but is applied once. */
 let appliedDockFullscreen = false;
@@ -1422,7 +1473,10 @@ const ICONS = {
   sessions: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   hub: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>',
   artifacts: '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/>',
-  skills: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  skills: '<path d="M12 3l1.8 4.9L18.7 9.7l-4.9 1.8L12 16.4l-1.8-4.9-4.9-1.8 4.9-1.8L12 3z"/><path d="M19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z"/>',
+  schedules: '<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>',
+  plugins: '<path d="M19.4 7.9a1.1 1.1 0 0 0 .3.9l1.5 1.5a2.4 2.4 0 0 1 0 3.4l-1.5 1.5a1 1 0 0 1-.9.3c-.5-.1-.8-.5-1-.9a2.4 2.4 0 1 0-3.2 3.2c.4.2.8.5.9 1a1 1 0 0 1-.3.9l-1.5 1.5a2.4 2.4 0 0 1-3.4 0l-1.5-1.5a1 1 0 0 0-.9-.3c-.5.1-.8.5-1 .9a2.4 2.4 0 1 1-3.2-3.2c.5-.2.9-.5 1-1a1 1 0 0 0-.3-.9L2.8 13.7a2.4 2.4 0 0 1 0-3.4l1.5-1.5a1 1 0 0 1 .9-.3c.5.1.8.5 1 1a2.4 2.4 0 1 0 3.2-3.2c-.5-.2-.9-.5-1-1a1 1 0 0 1 .3-.9L10.3 2.8a2.4 2.4 0 0 1 3.4 0l1.5 1.5a1 1 0 0 0 .9.3c.5-.1.8-.5 1-.9a2.4 2.4 0 1 1 3.2 3.2c-.5.2-.9.5-1 1z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.5" y2="16.5"/>',
   memory: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
@@ -1538,8 +1592,16 @@ function toast(text: string, kind = ''): void {
 
 // ---------- shell ----------
 
+let sidebarSearchQuery = '';
+let activeSettingsTab: SettingsTabKey = 'general';
+
 function renderSidebar(): void {
   const nav = document.getElementById('nav') as HTMLElement;
+  const focusedSearch = document.activeElement instanceof HTMLInputElement
+    && document.activeElement.classList.contains('sidebar-search-input');
+  const searchSelStart = focusedSearch ? (document.activeElement as HTMLInputElement).selectionStart : null;
+  const searchSelEnd = focusedSearch ? (document.activeElement as HTMLInputElement).selectionEnd : null;
+
   nav.replaceChildren();
   sessionItemsEl = null;
 
@@ -1549,8 +1611,9 @@ function renderSidebar(): void {
       if (!state.sessionsCollapsed) {
         nav.append(buildSessionsTabs());
         nav.append(buildSessionsActions());
+        nav.append(buildSessionsSearch());
         if (state.sessionsTab === 'server') {
-          renderRemoteSidebar(nav, state.nav === 'sessions');
+          renderRemoteSidebar(nav, state.nav === 'sessions', sidebarSearchQuery);
         } else {
           const sub = el('div', 'session-sub');
           sessionItemsEl = sub;
@@ -1558,6 +1621,9 @@ function renderSidebar(): void {
           renderSessionItems();
         }
       }
+      const sep = el('div', 'nav-section-divider');
+      sep.append(el('span', 'nav-section-label', 'Workspace'));
+      nav.append(sep);
     } else {
       const isActive = state.nav === item.key && !(item.key === 'plugins' && state.pluginPage);
       const button = el('button', `nav-item${isActive ? ' active' : ''}`);
@@ -1583,8 +1649,63 @@ function renderSidebar(): void {
   }
 
   ensureSidebarToggle();
+  ensureSidebarResizer();
   renderSidebarFooter();
   paintUpdateBadge();
+
+  if (focusedSearch) {
+    const input = nav.querySelector<HTMLInputElement>('.sidebar-search-input');
+    if (input) {
+      input.focus();
+      if (searchSelStart != null && searchSelEnd != null) input.setSelectionRange(searchSelStart, searchSelEnd);
+    }
+  }
+}
+
+function buildSessionsSearch(): HTMLElement {
+  const wrap = el('div', 'sidebar-search-wrap');
+  wrap.append(icon('search'));
+  const input = el('input', 'sidebar-search-input') as HTMLInputElement;
+  input.type = 'text';
+  input.placeholder = 'Filter conversations…';
+  input.value = sidebarSearchQuery;
+  input.oninput = () => {
+    sidebarSearchQuery = input.value;
+    if (state.sessionsTab === 'server') renderSidebar();
+    else renderSessionItems();
+  };
+  wrap.append(input);
+  return wrap;
+}
+
+function ensureSidebarResizer(): void {
+  const sidebar = document.getElementById('sidebar');
+  if (!sidebar || sidebar.querySelector('.sidebar-resizer')) return;
+  const handle = el('div', 'sidebar-resizer');
+  handle.title = 'Drag to resize sidebar';
+  handle.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    handle.classList.add('dragging');
+    const appEl = document.getElementById('app');
+    appEl?.classList.add('resizing');
+    const onMove = (moveEvent: MouseEvent) => {
+      const width = Math.max(210, Math.min(360, Math.round(moveEvent.clientX)));
+      document.documentElement.style.setProperty('--sidebar-width', `${width}px`);
+      scheduleBrowserBounds();
+    };
+    const onUp = () => {
+      handle.classList.remove('dragging');
+      appEl?.classList.remove('resizing');
+      const currentWidth = document.documentElement.style.getPropertyValue('--sidebar-width').trim();
+      if (currentWidth) localStorage.setItem('coreai.sidebarWidth', currentWidth);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      scheduleBrowserBounds();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+  sidebar.append(handle);
 }
 
 let connectionPopover: HTMLElement | null = null;
@@ -1601,6 +1722,7 @@ function openProviderSettings(): void {
   closeConnectionPopover();
   closeProfileMenu();
   dismissPluginPage();
+  activeSettingsTab = 'models';
   state.nav = 'settings';
   renderSidebar();
   void renderContent();
@@ -1854,10 +1976,10 @@ function renderSidebarFooter(): void {
     const connBox = el('span', 'connection-box');
     const primary = isDirect
       ? `Direct · ${effective.label ?? effective.connectionId}`
-      : `Server · ${effective.endpointHost || hostOf(state.auth?.serverUrl) || 'core-ai'}`;
+      : `Gateway · ${effective.endpointHost || hostOf(state.auth?.serverUrl) || 'core-ai'}`;
     const sub = isDirect
       ? `${effective.endpointHost ?? ''}${serverSignedOutFallback ? `${effective.endpointHost ? ' · ' : ''}server signed out` : ''}`
-      : `Gateway${effective.defaultModel ? ` · ${effective.defaultModel}` : ''}`;
+      : `LLM Gateway${effective.defaultModel ? ` · ${effective.defaultModel}` : ''}`;
     const topLine = el('span', 'connection-head');
     topLine.append(el('span', 'connection-name', primary));
     if (pendingReload) topLine.append(el('span', 'conn-pending', 'Reload pending'));
@@ -2079,18 +2201,38 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
     menu.append(el('div', 'profile-menu-sep'));
   }
 
-  menu.append(el('div', 'profile-menu-sub', 'Appearance'));
-  const schemeItems: SchemeItem[] = [];
-  for (const [value, label] of COLOR_SCHEMES) {
-    const active = state.colorScheme === value;
-    const item = el('button', `profile-menu-item choice${active ? ' active' : ''}`);
-    const dot = el('span', undefined, active ? '●' : '○');
-    item.append(dot, el('span', undefined, label));
-    item.title = value === 'system' ? 'Follow the system light/dark setting' : `Always use the ${value} palette`;
-    item.onclick = () => void pickColorScheme(value, schemeItems);
-    schemeItems.push({ value, dot, item });
-    menu.append(item);
+  menu.append(el('div', 'profile-menu-sub', 'Studio Themes'));
+  const swatchRow = el('div', 'profile-theme-swatches');
+  const activeThemeId = getActiveTheme().id;
+  for (const spec of STUDIO_THEMES) {
+    const btn = el('button', `profile-swatch${spec.id === activeThemeId ? ' active' : ''}`) as HTMLButtonElement;
+    btn.type = 'button';
+    btn.title = `${spec.name} (${spec.mode})`;
+    btn.style.background = `linear-gradient(135deg, ${spec.windowBg} 52%, ${spec.accent} 52%)`;
+    btn.onclick = async () => {
+      try {
+        await selectStudioTheme(spec.id, (patch) => window.coreai.setSettings(patch));
+        state.colorScheme = spec.mode;
+        closeProfileMenu();
+        if (state.nav === 'settings') void renderContent();
+        toast(`Theme: ${spec.name}`);
+      } catch (error) {
+        toast(`Theme switch failed: ${cleanIpcError(error)}`, 'error');
+      }
+    };
+    swatchRow.append(btn);
   }
+  menu.append(swatchRow);
+  const moreThemes = el('button', 'profile-menu-item', 'Appearance & themes…');
+  moreThemes.onclick = () => {
+    closeProfileMenu();
+    dismissPluginPage();
+    activeSettingsTab = 'appearance';
+    state.nav = 'settings';
+    renderSidebar();
+    void renderContent();
+  };
+  menu.append(moreThemes);
   menu.append(el('div', 'profile-menu-sep'));
 
   const relogin = el('button', 'profile-menu-item', '⇄ Sign in again');
@@ -2282,8 +2424,9 @@ function buildSessionsNavRow(): HTMLElement {
 
 function buildSessionsTabs(): HTMLElement {
   const tabs = el('div', 'sessions-tabs');
-  for (const [tab, label] of [['local', 'Local'], ['server', 'Server']] as const) {
-    const button = el('button', `sessions-tab${state.sessionsTab === tab ? ' active' : ''}`, label);
+  for (const [tab, label] of [['local', 'Local'], ['server', 'Cloud']] as const) {
+    const button = el('button', `sessions-tab${state.sessionsTab === tab ? ' active' : ''}`);
+    button.append(el('span', `scope-dot ${tab === 'local' ? 'local' : 'cloud'}`), el('span', undefined, label));
     button.onclick = () => selectSessionsTab(tab);
     tabs.append(button);
   }
@@ -2293,15 +2436,21 @@ function buildSessionsTabs(): HTMLElement {
 function buildSessionsActions(): HTMLElement {
   const actions = el('div', 'sessions-actions');
   const add = el('button', 'sessions-action sessions-action-new');
-  add.append(icon('plus'), el('span', undefined, 'New'));
-  add.title = state.sessionsTab === 'server' ? 'Chat with a server agent' : 'New local session';
+  add.append(icon('plus'), el('span', undefined, state.sessionsTab === 'server' ? 'New cloud chat' : 'New chat'));
+  add.title = state.sessionsTab === 'server' ? 'Chat with a cloud agent (⌘N)' : 'New local session (⌘N)';
   add.onclick = () => {
     if (state.sessionsTab === 'server') void startRemoteConversation();
     else void startNewConversation();
   };
 
+  const cmdk = el('button', 'sessions-action sessions-action-cmdk');
+  cmdk.title = 'Command palette & search (⌘K)';
+  cmdk.setAttribute('aria-label', 'Command palette');
+  cmdk.append(icon('search'));
+  cmdk.onclick = () => openAppCommandPalette();
+
   const reload = el('button', 'sessions-action sessions-action-refresh');
-  reload.title = state.sessionsTab === 'server' ? 'Reload server conversations' : 'Reload session list';
+  reload.title = state.sessionsTab === 'server' ? 'Reload cloud conversations' : 'Reload session list';
   reload.setAttribute('aria-label', reload.title);
   reload.append(icon('refresh'));
   reload.onclick = (event) => {
@@ -2310,7 +2459,7 @@ function buildSessionsActions(): HTMLElement {
     else void reloadSessionList(reload);
   };
 
-  actions.append(add, reload);
+  actions.append(add, cmdk, reload);
   return actions;
 }
 
@@ -2558,7 +2707,14 @@ function renderSessionItems(): void {
       sessionItemsEl.append(row);
     }
   }
-  for (const session of state.sessions) {
+  const query = sidebarSearchQuery.trim().toLowerCase();
+  const visibleSessions = query
+    ? state.sessions.filter((session) => `${session.title ?? ''} ${session.sessionId}`.toLowerCase().includes(query))
+    : state.sessions;
+  if (query && visibleSessions.length === 0 && state.sessions.length > 0) {
+    sessionItemsEl.append(el('div', 'session-sub-empty', 'No matching local sessions'));
+  }
+  for (const session of visibleSessions) {
     sessionItemsEl.append(buildSessionRow(session));
   }
   if (sessionRename) {
@@ -3809,10 +3965,33 @@ function showBlankHint(): void {
   }
   const view = activeSessionView();
   if (!view || state.sessionId || view.transcript.childElementCount > 0) return;
-  const hint = el('div', 'default-hint');
-  hint.append(el('div', 'big', 'new session'));
-  hint.append(el('div', undefined, 'Created with your first message; it then shows up in the session list.'));
-  view.transcript.append(hint);
+  const hero = el('div', 'default-hint hero-blank');
+  const wsName = workspaceLabel(state.workspace);
+  hero.append(el('div', 'hero-eyebrow', `Local · ${wsName}`));
+  hero.append(el('div', 'big', `What are we working on in ${wsName}?`));
+  hero.append(el('div', 'hero-sub', 'Your local agent can read files, run tools, browse with the embedded browser, and save workspace memory.'));
+  const starters = el('div', 'hero-starters');
+  const prompts: Array<[string, string, string]> = [
+    ['Review recent changes', 'Summarize uncommitted git diff and spot potential regressions', 'Review my recent uncommitted changes in this workspace and highlight any potential bugs or missing tests.'],
+    ['Inspect a web page', 'Open the embedded browser to inspect layout or gather research', 'Open the embedded browser and help me inspect a web page.'],
+    ['Create a scheduled task', 'Automate a recurring check or daily summary locally', 'Help me set up a local scheduled task in this workspace.'],
+    ['Search workspace memory', 'Recall conventions, decisions, and prior session notes', 'Check workspace memory and summarize the key conventions and recent decisions here.'],
+  ];
+  for (const [title, desc, prompt] of prompts) {
+    const card = el('button', 'hero-starter-card') as HTMLButtonElement;
+    card.type = 'button';
+    card.append(el('div', 'hero-starter-title', title), el('div', 'hero-starter-desc', desc));
+    card.onclick = () => {
+      if (!composerInput) return;
+      composerInput.value = prompt;
+      surface.draft = prompt;
+      composerAutoGrow?.();
+      composerInput.focus();
+    };
+    starters.append(card);
+  }
+  hero.append(starters);
+  view.transcript.append(hero);
 }
 
 function showDefaultHint(): void {
@@ -3850,7 +4029,33 @@ function buildChatView(): void {
   workspaceTrustBannerEl = el('div', 'workspace-trust-banner');
   workspaceTrustBannerEl.hidden = true;
   chatMain.append(header, sessionStackEl, workspaceTrustBannerEl, buildComposer());
-  chatView.append(chatMain, buildRightDock());
+  const dock = buildRightDock();
+  const dockSplitter = el('div', 'dock-resizer');
+  dockResizerEl = dockSplitter;
+  dockSplitter.hidden = surface.dock === 'none';
+  dockSplitter.title = 'Drag to resize right workspace';
+  dockSplitter.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    dockSplitter.classList.add('dragging');
+    const onMove = (moveEvent: MouseEvent) => {
+      const chatRect = chatView?.getBoundingClientRect();
+      if (!chatRect) return;
+      const width = Math.max(320, Math.min(Math.round(chatRect.width * 0.72), Math.round(chatRect.right - moveEvent.clientX)));
+      document.documentElement.style.setProperty('--dock-width', `${width}px`);
+      scheduleBrowserBounds();
+    };
+    const onUp = () => {
+      dockSplitter.classList.remove('dragging');
+      const currentWidth = document.documentElement.style.getPropertyValue('--dock-width').trim();
+      if (currentWidth) localStorage.setItem('coreai.dockWidth', currentWidth);
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      scheduleBrowserBounds();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+  chatView.append(chatMain, dockSplitter, dock);
   renderWorkspaceTrust();
 }
 
@@ -4347,6 +4552,7 @@ function renderDock(): void {
   renderPluginDock();
   const open = surface.dock !== 'none';
   if (rightDockEl) rightDockEl.hidden = !open;
+  if (dockResizerEl) dockResizerEl.hidden = !open;
   if (browserPanelEl) browserPanelEl.hidden = surface.dock !== 'browser';
   if (artifactPaneEl) artifactPaneEl.hidden = surface.dock !== 'artifacts';
   for (const node of pluginDockNodes) node.panel.hidden = surface.dock !== node.key;
@@ -8241,33 +8447,23 @@ async function renderSkillsPanel(): Promise<HTMLElement> {
     };
 
     for (const skill of envelope.skills) {
-      const card = el('div', 'notice');
-      card.style.display = 'flex';
-      card.style.flexDirection = 'column';
-      card.style.gap = '6px';
-      const head = el('div');
-      head.style.display = 'flex';
-      head.style.alignItems = 'center';
-      head.style.justifyContent = 'space-between';
-      head.style.gap = '8px';
-      head.append(el('strong', undefined, skill.title));
-      head.append(el('span', 'hint', builtinLabel(skill)));
+      const statusText = builtinLabel(skill);
+      const statusTone = !skill.installed ? 'neutral' : (skill.managed && skill.upToDate ? 'installed' : 'warn');
+      const card = el('div', 'builtin-skill-card');
+      const head = el('div', 'builtin-skill-head');
+      head.append(el('strong', 'builtin-skill-title', skill.title));
+      head.append(el('span', `builtin-status-pill ${statusTone}`, statusText));
       card.append(head);
-      card.append(el('div', 'hint', skill.description));
-      const meta = el('div', 'hint', `${skill.version ? `${skill.version} · ` : ''}${skill.detail}`);
-      meta.style.opacity = '0.85';
+      card.append(el('div', 'builtin-skill-desc', skill.description));
+      const meta = el('div', 'builtin-skill-meta', `${skill.version ? `${skill.version} · ` : ''}${skill.detail}`);
       card.append(meta);
       const runtime = runtimeLine(skill);
-      if (runtime) card.append(el('div', 'hint', runtime));
+      if (runtime) card.append(el('div', 'builtin-skill-meta', runtime));
       if (skill.coveredBy) {
-        card.append(el('div', 'hint', `Using ${skill.coveredBy}; delete that copy to switch to the built-in version.`));
+        card.append(el('div', 'builtin-skill-meta', `Using ${skill.coveredBy}; delete that copy to switch to the built-in version.`));
       }
 
-      const actions = el('div');
-      actions.style.display = 'flex';
-      actions.style.flexWrap = 'wrap';
-      actions.style.gap = '6px';
-      actions.style.marginTop = '4px';
+      const actions = el('div', 'builtin-skill-actions');
 
       if (!skill.installed && !skill.coveredBy && skill.runtime !== 'cua') {
         const install = el('button', 'btn small primary', 'Install');
@@ -8507,6 +8703,7 @@ function memoryPreview(content: string, path: string): HTMLElement {
 
 async function renderMemoryPanel(): Promise<HTMLElement> {
   const { root, body } = panel('Memory', 'Global preferences (~/.core-ai/MEMORY.md) + knowledge wiki / episodes / daily-logs ({workspace}/.core-ai)');
+  root.classList.add('memory-panel');
   const listed = await call('memory/list', { limit: 300 });
   if (!listed) return root;
   const files: any[] = listed.files ?? [];
@@ -8561,6 +8758,9 @@ async function renderMemoryPanel(): Promise<HTMLElement> {
   const items = el('div', 'file-items');
   const preview = el('div', 'file-preview');
   preview.append(el('div', 'notice', 'Select a file on the left to preview'));
+  if (files.length === 0) {
+    items.append(el('div', 'notice', 'No memory files yet. Click “Maintain index” or “Curate memory” to build workspace memory.'));
+  }
   for (const file of files) {
     const item = el('button', 'file-item');
     if (String(file.path).startsWith('global/')) item.classList.add('global');
@@ -8884,21 +9084,58 @@ function renderChatBackgroundSection(): HTMLElement {
 }
 
 async function renderSettingsPanel(): Promise<HTMLElement> {
-  const { root, body } = panel('Settings', state.workspace
-    ? 'Engine, built-in skills, approval policy, scheduled tasks and permission rules'
-    : 'Desktop settings. Built-in skills and approval policy work without a workspace; max turns and permission rules appear once one is connected.');
+  const root = el('div', 'panel settings-panel-shell');
   const info = state.info ?? (await window.coreai.info());
   state.info = info;
-  const grid = el('dl', 'settings-grid');
-  const rows: Array<[string, string]> = [
-    ['Workspace', state.workspace ? workspaceLabel(state.workspace) : 'default (not created yet)'],
-    ['Engine path', `${info.enginePath}${info.engineExists ? '' : '  (missing — run :core-ai-cli:installDist)'}`],
-    ['Settings file', info.userData],
+  const currentSettings = await window.coreai.getSettings();
+  syncChatBackgroundFromSettings(currentSettings);
+  syncThemeFromSettings(currentSettings);
+
+  const tabs: Array<[SettingsTabKey, string]> = [
+    ['general', 'General'],
+    ['appearance', 'Appearance'],
+    ['models', 'Models & Gateway'],
+    ['tools', 'MCP & Tools'],
+    ['channels', 'Channels & Tasks'],
+    ['about', 'About & Diagnostics'],
   ];
-  for (const [key, value] of rows) {
-    grid.append(el('dt', undefined, key));
-    grid.append(el('dd', undefined, value));
+
+  const navCol = el('nav', 'settings-subnav');
+  navCol.append(el('div', 'settings-subnav-title', 'Settings'));
+  const panes = new Map<SettingsTabKey, HTMLElement>();
+  const tabButtons = new Map<SettingsTabKey, HTMLButtonElement>();
+
+  const selectTab = (key: SettingsTabKey): void => {
+    activeSettingsTab = key;
+    for (const [k, btn] of tabButtons) btn.classList.toggle('active', k === key);
+    for (const [k, pane] of panes) pane.hidden = k !== key;
+  };
+
+  for (const [key, label] of tabs) {
+    const btn = el('button', `settings-subnav-item${activeSettingsTab === key ? ' active' : ''}`, label) as HTMLButtonElement;
+    btn.type = 'button';
+    btn.onclick = () => selectTab(key);
+    tabButtons.set(key, btn);
+    navCol.append(btn);
   }
+
+  const contentCol = el('div', 'settings-content-col');
+  const makePane = (key: SettingsTabKey, title: string, subtitle: string): HTMLElement => {
+    const pane = el('div', 'settings-tab-pane');
+    pane.dataset.settingsTab = key;
+    pane.hidden = activeSettingsTab !== key;
+    const head = el('div', 'settings-tab-head');
+    head.append(el('h1', undefined, title), el('div', 'hint', subtitle));
+    pane.append(head);
+    panes.set(key, pane);
+    contentCol.append(pane);
+    return pane;
+  };
+
+  // --- Tab 1: General ---
+  const generalPane = makePane('general', 'General', 'Approval policy, turn limits, startup behavior, and local execution switches.');
+  const generalCard = el('div', 'settings-card');
+  const grid = el('dl', 'settings-grid');
   grid.append(el('dt', undefined, 'Approval policy'));
   const policy = el('select');
   for (const value of ['ask', 'workspace-auto', 'full']) {
@@ -8955,11 +9192,11 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
       grid.append(turnsCell);
     }
   }
-  body.append(grid);
+  generalCard.append(grid);
+  generalPane.append(generalCard);
 
-  const currentSettings = await window.coreai.getSettings();
-  syncChatBackgroundFromSettings(currentSettings);
-  body.append(el('h2', undefined, 'Desktop'));
+  const desktopCard = el('div', 'settings-card');
+  desktopCard.append(el('h2', undefined, 'Desktop'));
   const loginSupported = state.info?.platform === 'win32' || state.info?.platform === 'darwin';
   if (loginSupported) {
     const launchLabel = el('label', 'schedule-filter');
@@ -8972,18 +9209,14 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
       toast(launchToggle.checked ? 'core-ai-desktop will start when you sign in' : 'Start at login disabled');
     };
     launchLabel.append(launchToggle, document.createTextNode('Start core-ai-desktop when I sign in'));
-    body.append(launchLabel);
+    desktopCard.append(launchLabel);
   }
-  body.append(el('div', 'hint', `Closing the window keeps core-ai-desktop running in the system tray; use the tray menu to quit.${
+  desktopCard.append(el('div', 'hint', `Closing the window keeps core-ai-desktop running in the system tray; use the tray menu to quit.${
     loginSupported && state.info?.packaged === false ? ' Start at login applies to the installed build.' : ''
   }`));
 
-  body.append(el('h2', undefined, 'Chat background'));
-  body.append(el('div', 'hint', 'Show an image behind the conversation. Image opacity sets how strongly the image shows; message opacity lets it show through message bubbles.'));
-  body.append(renderChatBackgroundSection());
-
-  body.append(el('h2', undefined, 'Scheduled tasks'));
-  body.append(el('div', 'hint', 'Wake idle workspaces so local scheduled tasks run while the main window is closed.'));
+  desktopCard.append(el('h2', undefined, 'Scheduled tasks'));
+  desktopCard.append(el('div', 'hint', 'Wake idle workspaces so local scheduled tasks run while the main window is closed.'));
   const backgroundLabel = el('label', 'schedule-filter');
   const backgroundToggle = el('input') as HTMLInputElement;
   backgroundToggle.type = 'checkbox';
@@ -8994,10 +9227,10 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
     toast(backgroundToggle.checked ? 'Background scheduling enabled' : 'Background scheduling disabled');
   };
   backgroundLabel.append(backgroundToggle, document.createTextNode('Run in background to execute scheduled tasks'));
-  body.append(backgroundLabel);
+  desktopCard.append(backgroundLabel);
 
-  body.append(el('h2', undefined, 'Skill SDK'));
-  body.append(el('div', 'hint', 'Let skill scripts call the tools declared by the skill through a session-scoped loopback broker. '
+  desktopCard.append(el('h2', undefined, 'Skill SDK'));
+  desktopCard.append(el('div', 'hint', 'Let skill scripts call the tools declared by the skill through a session-scoped loopback broker. '
     + 'Only declared tools are exposed after a skill is loaded; the engine restarts to apply this change.'));
   const brokerLabel = el('label', 'schedule-filter');
   const brokerToggle = el('input') as HTMLInputElement;
@@ -9009,10 +9242,36 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
     toast(brokerToggle.checked ? 'Skill SDK broker enabled — restarting the engine' : 'Skill SDK broker disabled — restarting the engine');
   };
   brokerLabel.append(brokerToggle, document.createTextNode('Enable skill SDK capabilities for local sessions (experimental)'));
-  body.append(brokerLabel);
+  desktopCard.append(brokerLabel);
+  generalPane.append(desktopCard);
 
-  if (state.workspace) body.append(await renderMcpServersSection());
+  // --- Tab 2: Appearance (8 Studio Themes + Chat Background) ---
+  const appearancePane = makePane('appearance', 'Appearance', 'Choose from 8 studio themes or match your operating system automatically.');
+  const themesCard = el('div', 'settings-card');
+  themesCard.append(renderAppearanceGallery(
+    async (patch) => {
+      const saved = await window.coreai.setSettings(patch);
+      state.colorScheme = normalizeColorScheme(saved?.colorScheme);
+      return saved;
+    },
+    (msg) => toast(msg),
+  ));
+  appearancePane.append(themesCard);
 
+  const bgCard = el('div', 'settings-card');
+  bgCard.append(el('h2', undefined, 'Chat background'));
+  bgCard.append(el('div', 'hint', 'Show an image behind the conversation. Assistant messages automatically switch to frosted glass cards over wallpaper to keep text readable.'));
+  bgCard.append(renderChatBackgroundSection());
+  appearancePane.append(bgCard);
+
+  // --- Tab 3: Models & Gateway ---
+  const modelsPane = makePane('models', 'Models & Gateway', 'Configure direct LLM vendor keys, default model connection, and media generation.');
+  modelsPane.append(await renderProvidersSection());
+  if (state.workspace) modelsPane.append(await renderMediaGenerationSection());
+
+  // --- Tab 4: MCP & Tools ---
+  const toolsPane = makePane('tools', 'MCP & Tools', 'Workspace MCP servers, permission rules, built-in capabilities, browser automation, computer use, trust, and plugins.');
+  if (state.workspace) toolsPane.append(await renderMcpServersSection());
   const permissions = state.workspace ? await call('permissions/get', {}) : null;
   if (permissions) {
     const section = collapsibleSettingsSection('Permission rules',
@@ -9022,19 +9281,38 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
     pre.style.fontSize = '12px';
     pre.textContent = `allow:\n${(permissions.allow ?? []).join('\n')}\n\ndeny:\n${(permissions.deny ?? []).join('\n')}`;
     section.body.append(pre);
-    body.append(section.root);
+    toolsPane.append(section.root);
   }
+  toolsPane.append(await renderBuiltinSkillsSection());
+  toolsPane.append(settingsAsyncSection(renderBrowserAutomationSection));
+  toolsPane.append(settingsAsyncSection(renderComputerUseSection));
+  toolsPane.append(renderWorkspaceTrustSection());
+  toolsPane.append(await renderPluginsSection());
 
-  body.append(await renderProvidersSection());
-  if (state.workspace) body.append(await renderMediaGenerationSection());
-  body.append(await renderBuiltinSkillsSection());
-  body.append(settingsAsyncSection(renderBrowserAutomationSection));
-  body.append(settingsAsyncSection(renderChannelsSection, 'im-channels'));
-  body.append(await renderWatchesSection());
-  body.append(settingsAsyncSection(renderComputerUseSection));
-  body.append(renderWorkspaceTrustSection());
-  body.append(await renderPluginsSection());
-  body.append(renderAboutSection());
+  // --- Tab 5: Channels & Tasks ---
+  const channelsPane = makePane('channels', 'Channels & Tasks', 'Local OpenClaw IM channel gateway and observation watches.');
+  channelsPane.append(settingsAsyncSection(renderChannelsSection, 'im-channels'));
+  channelsPane.append(await renderWatchesSection());
+
+  // --- Tab 6: About & Diagnostics ---
+  const aboutPane = makePane('about', 'About & Diagnostics', 'Desktop updates, signed release metadata, and local runtime paths.');
+  aboutPane.append(renderAboutSection());
+  const diagCard = el('div', 'settings-card');
+  diagCard.append(el('h2', undefined, 'Diagnostics'));
+  const diagGrid = el('dl', 'settings-grid');
+  const diagRows: Array<[string, string]> = [
+    ['Workspace', state.workspace ? workspaceLabel(state.workspace) : 'default (not created yet)'],
+    ['Engine path', `${info.enginePath}${info.engineExists ? '' : '  (missing — run :core-ai-cli:installDist)'}`],
+    ['Settings directory', info.userData],
+  ];
+  for (const [key, value] of diagRows) {
+    diagGrid.append(el('dt', undefined, key));
+    diagGrid.append(el('dd', undefined, value));
+  }
+  diagCard.append(diagGrid);
+  aboutPane.append(diagCard);
+
+  root.append(navCol, contentCol);
   return root;
 }
 
@@ -10549,6 +10827,7 @@ let notifyDialogOpen = false;
 
 async function openImChannelSettings(): Promise<void> {
   dismissPluginPage();
+  activeSettingsTab = 'channels';
   state.nav = 'settings';
   renderSidebar();
   await renderContent();
@@ -12064,9 +12343,149 @@ async function renderContent(): Promise<void> {
   await mountPanelWhenReady(content, token, PANEL_TITLES[state.nav] ?? 'Loading', pending);
 }
 
+function openAppCommandPalette(): void {
+  const items: CommandPaletteItem[] = [
+    {
+      id: 'act:new-local',
+      group: 'Actions',
+      label: 'New local chat',
+      meta: state.workspace ? workspaceLabel(state.workspace) : 'default',
+      keywords: 'create session conversation',
+      action: () => {
+        selectSessionsTab('local');
+        void startNewConversation();
+      },
+    },
+    {
+      id: 'act:new-cloud',
+      group: 'Actions',
+      label: 'Chat with a cloud agent…',
+      meta: 'Cloud',
+      keywords: 'remote server agent',
+      action: () => {
+        selectSessionsTab('server');
+        void startRemoteConversation();
+      },
+    },
+    {
+      id: 'act:sidebar',
+      group: 'Actions',
+      label: 'Toggle sidebar',
+      meta: '⌘B',
+      action: () => setSidebarCollapsed(!state.sidebarCollapsed, { manual: true }),
+    },
+    {
+      id: 'act:settings',
+      group: 'Actions',
+      label: 'Open Settings',
+      meta: '⌘,',
+      action: () => {
+        dismissPluginPage();
+        state.nav = 'settings';
+        renderSidebar();
+        void renderContent();
+      },
+    },
+  ];
+
+  for (const navItem of NAV) {
+    if (navItem.key === 'sessions' || navItem.key === 'settings') continue;
+    items.push({
+      id: `nav:${navItem.key}`,
+      group: 'Workspace',
+      label: navItem.label,
+      action: () => {
+        dismissPluginPage();
+        state.nav = navItem.key;
+        renderSidebar();
+        void renderContent();
+      },
+    });
+  }
+
+  for (const session of state.sessions.slice(0, 12)) {
+    items.push({
+      id: `loc:${session.sessionId}`,
+      group: 'Local sessions',
+      label: session.title || session.sessionId,
+      meta: 'Local',
+      action: () => {
+        selectSessionsTab('local');
+        void openSession(session.sessionId);
+      },
+    });
+  }
+
+  const remote = getCachedRemoteSessions();
+  for (const row of remote.sessions.slice(0, 12)) {
+    items.push({
+      id: `cld:${row.id}`,
+      group: 'Cloud conversations',
+      label: row.title || row.agentName || row.id,
+      meta: row.agentName || 'Cloud',
+      action: () => openRemoteConversation(remote.serverUrl, row.id, row.agentName, row.title),
+    });
+  }
+
+  for (const spec of STUDIO_THEMES) {
+    items.push({
+      id: `theme:${spec.id}`,
+      group: 'Studio themes',
+      label: `Theme · ${spec.name}`,
+      meta: spec.mode === 'light' ? 'Light' : 'Dark',
+      keywords: `${spec.subtitle} appearance color`,
+      action: async () => {
+        await selectStudioTheme(spec.id as ThemeId, (patch) => window.coreai.setSettings(patch));
+        state.colorScheme = spec.mode;
+        if (state.nav === 'settings') void renderContent();
+        toast(`Theme: ${spec.name}`);
+      },
+    });
+  }
+
+  openCommandPalette(items);
+}
+
+function setupGlobalShortcuts(): void {
+  document.addEventListener('keydown', (event) => {
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod) return;
+    const key = event.key.toLowerCase();
+    if (key === 'k') {
+      event.preventDefault();
+      if (isCommandPaletteOpen()) closeCommandPalette();
+      else openAppCommandPalette();
+    } else if (key === 'n') {
+      event.preventDefault();
+      closeCommandPalette();
+      if (state.sessionsTab === 'server') void startRemoteConversation();
+      else {
+        selectSessionsTab('local');
+        void startNewConversation();
+      }
+    } else if (key === 'b') {
+      event.preventDefault();
+      setSidebarCollapsed(!state.sidebarCollapsed, { manual: true });
+    } else if (event.key === ',') {
+      event.preventDefault();
+      closeCommandPalette();
+      dismissPluginPage();
+      state.nav = 'settings';
+      renderSidebar();
+      void renderContent();
+    }
+  });
+}
+
 // ---------- bootstrap ----------
 
 async function bootstrap(): Promise<void> {
+  initThemeRuntime();
+  const savedSidebarWidth = localStorage.getItem('coreai.sidebarWidth');
+  if (savedSidebarWidth) document.documentElement.style.setProperty('--sidebar-width', savedSidebarWidth);
+  const savedDockWidth = localStorage.getItem('coreai.dockWidth');
+  if (savedDockWidth) document.documentElement.style.setProperty('--dock-width', savedDockWidth);
+  setupGlobalShortcuts();
   configureRemoteChat({
     requestRenderContent: () => void renderContent(),
     requestRenderSidebar: () => renderSidebar(),
@@ -12108,6 +12527,8 @@ async function bootstrap(): Promise<void> {
     if (current) applyUpdateState(current);
   }).catch(() => undefined);
   state.info = await window.coreai.info();
+  document.documentElement.classList.toggle('os-mac', state.info?.platform === 'darwin');
+  document.documentElement.classList.toggle('os-win', state.info?.platform !== 'darwin');
   const settings = await window.coreai.getSettings();
   state.info.backgroundScheduling = settings?.backgroundScheduling === true;
   state.approvalPolicy = settings?.approvalPolicy ?? 'ask';
@@ -12116,6 +12537,7 @@ async function bootstrap(): Promise<void> {
   state.notifySessions = normalizeNotifySessionsMap(settings?.notifySessions);
   state.capabilities = state.workspace ? await window.coreai.engineCapabilities(state.workspace).catch(() => []) : [];
   state.colorScheme = normalizeColorScheme(settings?.colorScheme);
+  syncThemeFromSettings(settings);
   syncChatBackgroundFromSettings(settings);
   await loadPlugins();
   window.coreai.onPluginsChanged(() => {
