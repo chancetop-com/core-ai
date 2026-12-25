@@ -19,6 +19,7 @@ import ai.core.api.server.session.SendMessageRequest;
 import ai.core.api.server.session.SessionConfig;
 import ai.core.api.server.session.SessionHistoryResponse;
 import ai.core.api.server.session.SessionInfo;
+import ai.core.api.server.session.SessionStatus;
 import ai.core.api.server.session.SessionStatusResponse;
 import ai.core.api.server.session.UnloadSkillsRequest;
 import ai.core.api.server.session.UnloadSkillsResponse;
@@ -115,6 +116,11 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
     @Inject PermissionService permissionService;
     @Inject ApiUserQuotaService apiUserQuotaService;
     @Inject PersonalAssistantService personalAssistantService;
+    private volatile SessionWebApprovalBridge approvalBridge;
+
+    public void setApprovalBridge(SessionWebApprovalBridge approvalBridge) {
+        this.approvalBridge = approvalBridge;
+    }
 
     @Override
     public CreateSessionResponse create(CreateSessionRequest request) {
@@ -197,6 +203,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
         apiUserQuotaService.checkQuota(userId);
+        if (approvalBridge != null) approvalBridge.requireNotWaitingApproval(sessionId);
         if (chatMessageService != null) SessionKnowledgeHelper.requireSessionNotSealed(userId, chatMessageService.getSessionMeta(sessionId));
         var pendingFiles = AttachmentMessageHelper.collectPendingFiles(sessionId, request);
         var multimodalAttachments = AttachmentMessageHelper.collectMultimodalAttachments(request);
@@ -213,6 +220,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         ActionLogContext.put("user_id", userId);
         ActionLogContext.put("session_id", sessionId);
         if (chatMessageService != null) SessionKnowledgeHelper.requireSessionNotSealed(userId, chatMessageService.getSessionMeta(sessionId));
+        if (approvalBridge != null && approvalBridge.tryDecide(sessionId, request, webContext)) return;
         var command = SessionCommand.approveToolCall(sessionId, userId, request.callId, request.decision);
         commandPublisher.publish(command);
     }
@@ -248,6 +256,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         response.forkedFromSessionId = meta.forkedFromSessionId;
         response.forkedFromMessageSeq = meta.forkedFromMessageSeq;
         response.detachedNoTools = Boolean.TRUE.equals(meta.detachedNoTools);
+        if (approvalBridge != null) response.pendingApproval = approvalBridge.pendingView(sessionId);
         return response;
     }
 
@@ -270,7 +279,9 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         response.sessionId = sessionId;
         // The Redis turn registry is the cross-pod source of truth for turn liveness;
         // the pod-local channel view only refines the answer (error nuance, Redis-down fallback).
-        response.status = TurnStatusResolver.resolve(turnStateRegistry.liveness(sessionId), sessionChannelService.status(sessionId));
+        response.status = approvalBridge != null && approvalBridge.isWaitingApproval(sessionId)
+                ? SessionStatus.WAITING_APPROVAL
+                : TurnStatusResolver.resolve(turnStateRegistry.liveness(sessionId), sessionChannelService.status(sessionId));
         if (meta != null) {
             response.createdAt = meta.createdAt != null ? meta.createdAt.toInstant() : null;
             response.lastActiveAt = meta.lastMessageAt != null ? meta.lastMessageAt.toInstant() : null;

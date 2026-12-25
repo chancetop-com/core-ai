@@ -103,6 +103,14 @@ public record SessionCommand(CommandType type, String sessionId, String userId, 
         return new SessionCommand(CommandType.APPROVE_TOOL, sessionId, userId, payload, null);
     }
 
+    public static SessionCommand resumeApproval(String sessionId, String userId, String approvalId, long resumeEpoch) {
+        var payload = JsonUtil.toJson(Map.of(
+                "approvalId", approvalId,
+                "resumeEpoch", resumeEpoch
+        ));
+        return new SessionCommand(CommandType.RESUME_APPROVAL, sessionId, userId, payload, null);
+    }
+
     public static SessionCommand cancelTurn(String sessionId, String userId) {
         return new SessionCommand(CommandType.CANCEL_TURN, sessionId, userId, "{}", null);
     }

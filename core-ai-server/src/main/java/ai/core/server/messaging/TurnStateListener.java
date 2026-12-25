@@ -34,7 +34,7 @@ final class TurnStateListener implements AgentEventListener {
     public void onStatusChange(StatusChangeEvent event) {
         if (event.status == SessionStatus.RUNNING) {
             registry.markRunning(sessionId, userId, turnLiveness);
-        } else if (!hasPendingWork()) {
+        } else if (event.status == SessionStatus.WAITING_APPROVAL || !hasPendingWork()) {
             registry.clear(sessionId);
         }
     }

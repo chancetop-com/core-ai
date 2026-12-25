@@ -207,6 +207,10 @@ public class ToolApprovalService {
         var record = store.findPendingByHostAndCall(hostType, hostId, callId)
                 .orElseThrow(() -> new NotFoundException("pending approval not found for host=" + hostId + ", callId=" + callId));
         ensureCanDecide(record, caller);
+        if (command.expectedArgsSha256() != null && !command.expectedArgsSha256().isBlank()
+                && !ToolApprovalTokenCrypto.constantTimeEquals(command.expectedArgsSha256(), record.argsSha256)) {
+            throw ToolApprovalException.argsDigestMismatch();
+        }
         return executeDecision(record, command, caller);
     }
 

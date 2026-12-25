@@ -109,8 +109,13 @@ public class AgentSessionManager {
     private SessionSubAgentManager subAgentManager;
     private SessionRebuildManager rebuildManager;
     private SessionDatasetHelper datasetHelper;
+    private SessionApprovalWiring approvalWiring;
     // per-user live-session budget (Redis, cross-replica): assigned by RuntimeGovernanceModule
     public UserSessionBudget userSessionBudget;
+    public void setSessionApprovalWiring(SessionApprovalWiring wiring) {
+        this.approvalWiring = wiring;
+        if (rebuildManager != null) rebuildManager.setSessionApprovalWiring(wiring);
+    }
     private SessionSkillManager skillManager() {
         if (skillManager == null) {
             skillManager = new SessionSkillManager(skillService, scopedSkillProvider, skillArchiveBuilder, chatMessageService);
@@ -133,6 +138,7 @@ public class AgentSessionManager {
                     ownershipRegistry, systemSettingsService, userStore, memoryExperimentService, agentMemoryService, sessionSearchService, sessionAgentHelper.mediaProvider, sessionAgentHelper.decisionProvider, apiUserQuotaService, turnStateRegistry, asyncTaskManager(), sessionCompletionNotifier, sessionReadService, sessionAgentHelper.agentComparisonStore, sessionMediaStore));
             rebuildManager.setBackgroundTaskStore(backgroundTaskStore());
             rebuildManager.setSessionContextService(sessionContextService);
+            rebuildManager.setSessionApprovalWiring(approvalWiring);
         }
         return rebuildManager;
     }
@@ -172,6 +178,7 @@ public class AgentSessionManager {
                 null, SessionSubAgentManager.channelInject(effectiveConfig)));
         SessionKnowledgeHelper.attachLifecycle(agent, knowledgeScope);
         var session = new InProcessAgentSession(sessionId, agent, true, new InMemoryToolPermissionStore());
+        if (approvalWiring != null) approvalWiring.attachForAdHocSession(session, sessionId, userId);
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
         SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher, sessionContextService));
         claimForStartup(sessionId, userId);
@@ -212,6 +219,7 @@ public class AgentSessionManager {
         var buildResult = SessionStartupSteps.registerAndRun(registration, WorkspacePolicy.of(executableDefinition.sandboxConfig, sandboxService),
                 sessionRegistry, () -> abortStartup(sessionId, userId), () -> buildAgentForDefinition(executableDefinition, sessionId, userId, config, datasetConfig));
         var session = new InProcessAgentSession(sessionId, buildResult.agent, true, new InMemoryToolPermissionStore());
+        if (approvalWiring != null) approvalWiring.attachForAgentSession(session, executableDefinition, sessionId, userId);
         buildResult.sessionRef[0] = session;
         session.setOnIdle(() -> onSessionHeartbeat(sessionId, session));
         SessionEventListenerWiring.attach(session, sessionId, userId, new SessionEventListenerWiring.Deps(turnStateRegistry, chatMessageService, sessionCompletionNotifier, eventPublisher, sessionContextService));
@@ -338,6 +346,9 @@ public class AgentSessionManager {
     public String sessionAgentId(String sessionId) {
         return sessionRegistry.requireAgentId(sessionId);
     }
+    public boolean hasLocalSession(String sessionId) {
+        return sessions.containsKey(sessionId);
+    }
     public int activeSessionCount() {
         return sessions.size();
     }
@@ -409,6 +420,7 @@ public class AgentSessionManager {
         if (tools.isEmpty()) throw new NotFoundException("no tools found for refs: " + toolRefs);
         session.loadTools(tools);
         chatMessageService.addLoadedTools(sessionId, toolRefs);
+        if (approvalWiring != null) approvalWiring.refreshPolicyAfterDynamicLoad(session, sessionId, toolRefs);
         return toolRefs;
     }
     public List<String> unloadSkills(String sessionId, List<String> skillIds, String callerUserId) {

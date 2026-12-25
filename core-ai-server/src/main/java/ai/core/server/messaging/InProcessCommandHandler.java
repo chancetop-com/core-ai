@@ -53,6 +53,7 @@ public class InProcessCommandHandler {
     private final AgentEventCommandHandler agentEventCommandHandler;
     private volatile Function<String, Boolean> asyncInvocationCancelHandler;
     private volatile Function<String, Boolean> agentRunCancelHandler;
+    private volatile SessionCommandApprovalHelper approvalHelper;
 
     public InProcessCommandHandler(SessionCommandDependencies sessionDependencies, CommandRpcDependencies rpcDependencies) {
         this.sessionManager = sessionDependencies.sessionManager();
@@ -84,6 +85,10 @@ public class InProcessCommandHandler {
         this.agentEventCommandHandler.setEventDeliveryStore(eventDeliveryStore);
     }
 
+    public void setSessionApprovalHelper(SessionCommandApprovalHelper approvalHelper) {
+        this.approvalHelper = approvalHelper;
+    }
+
     /**
      * Process a single command. Called by {@link CommandConsumer} from any thread.
      */
@@ -99,56 +104,54 @@ public class InProcessCommandHandler {
             return;
         }
         try {
-            if (command.type() == CommandType.SEND_MESSAGE && command.requestId() != null) {
-                eventPublisher.beginMessage(command.sessionId(), command.requestId());
-            }
-            if (command.sessionId() != null && command.type() != CommandType.CLOSE_SESSION
-                    && command.type() != CommandType.CANCEL_INVOCATION
-                    && command.type() != CommandType.CANCEL_AGENT_RUN) {
-                sessionManager.touchActivity(command.sessionId());
-            }
-            switch (command.type()) {
-                case SEND_MESSAGE -> handleSendMessage(command);
-                case TASK_NOTIFICATION -> handleTaskNotification(command);
-                case APPROVE_TOOL -> handleApproveTool(command);
-                case CANCEL_TURN -> handleCancelTurn(command);
-                case CLOSE_SESSION -> handleCloseSession(command);
-                case LOAD_TOOLS -> handleLoadTools(command, responder);
-                case LOAD_SKILLS -> handleLoadSkills(command, responder);
-                case UNLOAD_SKILLS -> handleUnloadSkills(command, responder);
-                case LOAD_SUB_AGENTS -> handleLoadSubAgents(command, responder);
-                case GENERATE_AGENT_DRAFT -> handleGenerateAgentDraft(command, responder);
-                case A2A_START_TASK -> handleA2AStartTask(command, responder);
-                case A2A_CANCEL_TASK -> handleA2ACancelTask(command, responder);
-                case A2A_RESUME_TASK -> handleA2AResumeTask(command, responder);
-                case SANDBOX_CATALOG -> respondOk(responder, command, sandboxHubCommands.catalog(command));
-                case SANDBOX_TOOL_CALL -> respondOk(responder, command, sandboxHubCommands.call(command));
-                case SANDBOX_TOOL_POLL -> respondOk(responder, command, sandboxHubCommands.poll(command));
-                case CANCEL_INVOCATION -> handleCancelInvocation(command, responder);
-                case CANCEL_AGENT_RUN -> handleCancelAgentRun(command, responder);
-                default -> LOGGER.warn("unknown command type: {}", command.type());
-            }
+            if (command.type() == CommandType.SEND_MESSAGE && command.requestId() != null) eventPublisher.beginMessage(command.sessionId(), command.requestId());
+            if (shouldTouchActivity(command)) sessionManager.touchActivity(command.sessionId());
+            dispatchCommand(command, responder);
         } catch (Throwable t) {
             handleCommandError(command, t, responder);
         }
     }
 
-    /**
-     * Execute an RPC command synchronously and return its response JSON instead of publishing it
-     * to Redis. Called only by {@link InternalRpcController}.
-     */
+    private boolean shouldTouchActivity(SessionCommand command) {
+        return command.sessionId() != null && command.type() != CommandType.CLOSE_SESSION
+                && command.type() != CommandType.CANCEL_INVOCATION && command.type() != CommandType.CANCEL_AGENT_RUN;
+    }
+
+    private void dispatchCommand(SessionCommand command, RpcResponder responder) {
+        switch (command.type()) {
+            case SEND_MESSAGE -> handleSendMessage(command);
+            case TASK_NOTIFICATION -> handleTaskNotification(command);
+            case APPROVE_TOOL -> handleApproveTool(command);
+            case RESUME_APPROVAL -> handleResumeApproval(command);
+            case CANCEL_TURN -> handleCancelTurn(command);
+            case CLOSE_SESSION -> handleCloseSession(command);
+            case LOAD_TOOLS -> handleLoadTools(command, responder);
+            case LOAD_SKILLS -> handleLoadSkills(command, responder);
+            case UNLOAD_SKILLS -> handleUnloadSkills(command, responder);
+            case LOAD_SUB_AGENTS -> handleLoadSubAgents(command, responder);
+            case GENERATE_AGENT_DRAFT -> handleGenerateAgentDraft(command, responder);
+            case A2A_START_TASK -> handleA2AStartTask(command, responder);
+            case A2A_CANCEL_TASK -> handleA2ACancelTask(command, responder);
+            case A2A_RESUME_TASK -> handleA2AResumeTask(command, responder);
+            case SANDBOX_CATALOG -> respondOk(responder, command, sandboxHubCommands.catalog(command));
+            case SANDBOX_TOOL_CALL -> respondOk(responder, command, sandboxHubCommands.call(command));
+            case SANDBOX_TOOL_POLL -> respondOk(responder, command, sandboxHubCommands.poll(command));
+            case CANCEL_INVOCATION -> handleCancelInvocation(command, responder);
+            case CANCEL_AGENT_RUN -> handleCancelAgentRun(command, responder);
+            default -> LOGGER.warn("unknown command type: {}", command.type());
+        }
+    }
+
+    private void handleResumeApproval(SessionCommand command) {
+        if (approvalHelper != null) approvalHelper.handleResumeApproval(command);
+    }
+
     public String handleRpc(SessionCommand command) {
-        if (!command.type().rpc()) {
-            throw new IllegalArgumentException("not an rpc command, type=" + command.type());
-        }
-        if (command.requestId() == null || command.requestId().isBlank()) {
-            throw new IllegalArgumentException("rpc command must have a requestId, type=" + command.type());
-        }
+        if (!command.type().rpc()) throw new IllegalArgumentException("not an rpc command, type=" + command.type());
+        if (command.requestId() == null || command.requestId().isBlank()) throw new IllegalArgumentException("rpc command must have a requestId, type=" + command.type());
         var responder = new RpcResponder();
         handle(command, responder);
-        if (responder.response == null) {
-            throw new IllegalStateException("rpc command produced no response, type=" + command.type());
-        }
+        if (responder.response == null) throw new IllegalStateException("rpc command produced no response, type=" + command.type());
         return responder.response;
     }
 
@@ -175,6 +178,7 @@ public class InProcessCommandHandler {
         if (variables == null || variables.isEmpty()) variables = null;
 
         LOGGER.info("handleSendMessage: looking up session sessionId={}", command.sessionId());
+        if (approvalHelper != null) approvalHelper.requireNotWaitingApproval(command.sessionId());
         var session = sessionManager.getSession(command.sessionId(), null, command.userId());
         SessionKnowledgeHelper.requireSessionNotSealed(command.userId(), chatMessageService.getSessionMeta(command.sessionId()));
 
@@ -257,20 +261,24 @@ public class InProcessCommandHandler {
     }
 
     private void handleCancelTurn(SessionCommand command) {
-        var session = sessionManager.getSession(command.sessionId());
-        session.cancelTurn();
+        boolean cancelledApproval = approvalHelper != null && approvalHelper.cancelPending(command.sessionId(), "session turn cancelled");
+        if (!cancelledApproval || sessionManager.hasLocalSession(command.sessionId())) {
+            var session = sessionManager.getSession(command.sessionId());
+            session.cancelTurn();
+        }
         publishCancelAcknowledged(command.sessionId());
     }
 
     private void handleCloseSession(SessionCommand command) {
+        if (approvalHelper != null) approvalHelper.cancelPending(command.sessionId(), "session closed");
         sessionManager.closeSession(command.sessionId());
     }
 
     // --- RPC handlers ---
 
     private void handleLoadTools(SessionCommand command, RpcResponder responder) {
-        var payload = JsonUtil.fromJson(LoadToolsPayload.class, command.payload());
-        var toolRefs = payload != null ? payload.tools : null;
+        var payload = JsonUtil.fromJson(SessionCommandPayloads.LoadToolsPayload.class, command.payload());
+        var toolRefs = payload != null ? payload.tools() : null;
         if (toolRefs == null || toolRefs.isEmpty()) {
             respondOk(responder, command, JsonUtil.toJson(Map.of("loadedTools", List.of())));
             return;
@@ -311,8 +319,8 @@ public class InProcessCommandHandler {
     }
 
     private void handleLoadSkills(SessionCommand command, RpcResponder responder) {
-        var payload = JsonUtil.fromJson(LoadSkillsPayload.class, command.payload());
-        var skillIds = IdLists.clean(payload != null ? payload.skillIds : null);
+        var payload = JsonUtil.fromJson(SessionCommandPayloads.LoadSkillsPayload.class, command.payload());
+        var skillIds = IdLists.clean(payload != null ? payload.skillIds() : null);
         var names = sessionManager.loadSkills(command.sessionId(), skillIds, command.userId());
         var idNames = new ArrayList<IdName>(skillIds.size());
         for (int i = 0; i < skillIds.size() && i < names.size(); i++) {
@@ -326,8 +334,8 @@ public class InProcessCommandHandler {
     }
 
     private void handleUnloadSkills(SessionCommand command, RpcResponder responder) {
-        var payload = JsonUtil.fromJson(UnloadSkillsPayload.class, command.payload());
-        var skillIds = IdLists.clean(payload != null ? payload.skillIds : null);
+        var payload = JsonUtil.fromJson(SessionCommandPayloads.UnloadSkillsPayload.class, command.payload());
+        var skillIds = IdLists.clean(payload != null ? payload.skillIds() : null);
         if (skillIds.isEmpty()) {
             var remaining = sessionManager.unloadSkills(command.sessionId(), List.of(), command.userId());
             respondOk(responder, command, JsonUtil.toJson(Map.of("remainingSkills", remaining)));
@@ -339,8 +347,8 @@ public class InProcessCommandHandler {
     }
 
     private void handleLoadSubAgents(SessionCommand command, RpcResponder responder) {
-        var payload = JsonUtil.fromJson(LoadSubAgentsPayload.class, command.payload());
-        var agentIds = IdLists.clean(payload != null ? payload.agentIds : null);
+        var payload = JsonUtil.fromJson(SessionCommandPayloads.LoadSubAgentsPayload.class, command.payload());
+        var agentIds = IdLists.clean(payload != null ? payload.agentIds() : null);
         if (agentIds.isEmpty()) {
             respondOk(responder, command, JsonUtil.toJson(Map.of("loadedSubAgents", List.of())));
             return;
@@ -429,15 +437,4 @@ public class InProcessCommandHandler {
     private static final class RpcResponder {
         private String response;
     }
-
-    // --- Payload DTOs (internal) ---
-
-    @SuppressWarnings("unused")
-    private record LoadToolsPayload(List<ai.core.server.domain.ToolRef> tools) { }
-    @SuppressWarnings("unused")
-    private record LoadSkillsPayload(List<String> skillIds) { }
-    @SuppressWarnings("unused")
-    private record UnloadSkillsPayload(List<String> skillIds) { }
-    @SuppressWarnings("unused")
-    private record LoadSubAgentsPayload(List<String> agentIds) { }
 }

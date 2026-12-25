@@ -123,6 +123,10 @@ public class SseEventBridge implements AgentEventListener {
         sse.toolName = event.toolName;
         sse.arguments = event.arguments;
         sse.suggestedPattern = event.suggestedPattern;
+        sse.approvalId = event.approvalId;
+        sse.approvalPageUrl = event.approvalPageUrl;
+        sse.argsSha256 = event.argsSha256;
+        sse.waitExpiresAt = event.waitExpiresAt;
         eventPublisher.publish(sessionId, sse);
     }
 

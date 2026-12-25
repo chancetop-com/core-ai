@@ -89,6 +89,7 @@ public class SessionRebuildManager {
     private final SessionCompletionNotifier sessionCompletionNotifier;
     private SessionContextService sessionContextService;
     private SessionDatasetHelper datasetHelper;
+    private SessionApprovalWiring approvalWiring;
     public SessionRebuildManager(Deps deps) {
         this.chatMessageService = deps.chatMessageService;
         this.agentDefinitionStore = deps.agentDefinitionStore;
@@ -127,6 +128,9 @@ public class SessionRebuildManager {
     public void setSessionContextService(SessionContextService sessionContextService) {
         this.sessionContextService = sessionContextService;
         this.restoreHelper.setSessionContextService(sessionContextService);
+    }
+    public void setSessionApprovalWiring(SessionApprovalWiring approvalWiring) {
+        this.approvalWiring = approvalWiring;
     }
     private SessionDatasetHelper datasetHelper() {
         if (datasetHelper == null) datasetHelper = new SessionDatasetHelper(datasetService, datasetRecordService);
@@ -382,6 +386,11 @@ public class SessionRebuildManager {
             skillManager.restoreDefinitionSkills(session, params.state != null && params.state.agentConfig != null
                     ? params.state.agentConfig.skillIds : null);
             restoreHelper.restoreDynamicallyLoaded(params.state, params.sessionId, session, params.userId);
+            if (approvalWiring != null) {
+                var agentId = params.state != null && params.state.agentConfig != null ? params.state.agentConfig.agentId : null;
+                approvalWiring.attachOnRebuild(session, params.sessionId, params.userId, agentId,
+                        params.toolRefs, params.state != null ? params.state.tools : null);
+            }
         }
     }
     private void logRebuildStart(RebuildParams params) {
