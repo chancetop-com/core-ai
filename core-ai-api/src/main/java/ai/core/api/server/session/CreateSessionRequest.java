@@ -12,6 +12,9 @@ public class CreateSessionRequest {
     @Property(name = "agent_id")
     public String agentId;
 
+    @Property(name = "agent_name")
+    public String agentName;
+
     @Property(name = "config")
     public SessionConfig config;
 

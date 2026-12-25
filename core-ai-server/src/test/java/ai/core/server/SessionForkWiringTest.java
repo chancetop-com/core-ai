@@ -5,6 +5,7 @@ import ai.core.api.server.session.ChatSessionWebService;
 import ai.core.server.agent.AgentDefinitionService;
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.AgentDraftGenerator;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.agenthub.AgentHubService;
 import ai.core.server.apiuser.ApiUserQuotaService;
@@ -90,6 +91,7 @@ class SessionForkWiringTest {
             context.bind(AgentDefinitionStore.class, null, mock(AgentDefinitionStore.class));
             context.bind(AgentDefinitionService.class, null, mock(AgentDefinitionService.class));
             context.bind(AgentDraftGenerator.class, null, mock(AgentDraftGenerator.class));
+            context.bind(AgentNameResolutionService.class, null, mock(AgentNameResolutionService.class));
             context.bind(PersonalAssistantService.class, null, mock(PersonalAssistantService.class));
             context.bind(PermissionService.class, null, mock(PermissionService.class));
             context.bind(ApiUserQuotaService.class, null, mock(ApiUserQuotaService.class));

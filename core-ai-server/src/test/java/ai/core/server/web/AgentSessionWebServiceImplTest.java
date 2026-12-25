@@ -8,6 +8,7 @@ import ai.core.api.server.session.UnloadSkillsRequest;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.agent.AgentDraftGenerator;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.agent.PersonalAssistantStubs;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.ChatSession;
@@ -23,6 +24,7 @@ import ai.core.session.InProcessAgentSession;
 import core.framework.web.Request;
 import core.framework.web.Session;
 import core.framework.web.WebContext;
+import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -163,18 +166,18 @@ class AgentSessionWebServiceImplTest {
         when(httpSession.get("agent-session-state:s-1"))
                 .thenReturn(Optional.of(legacyState.toJson()));
         var agentSession = mock(InProcessAgentSession.class);
-        when(service.sessionManager.getSession(org.mockito.ArgumentMatchers.eq("s-1"),
+        when(service.sessionManager.getSession(eq("s-1"),
                 argThat(state -> state != null && state.agentConfig != null
                         && "agent-1".equals(state.agentConfig.agentId)),
-                org.mockito.ArgumentMatchers.eq("caller-1")))
+                eq("caller-1")))
                 .thenReturn(agentSession);
 
         service.generateAgentDraft("s-1");
 
-        verify(service.sessionManager).getSession(org.mockito.ArgumentMatchers.eq("s-1"),
+        verify(service.sessionManager).getSession(eq("s-1"),
                 argThat(state -> state != null && state.agentConfig != null
                         && "agent-1".equals(state.agentConfig.agentId)),
-                org.mockito.ArgumentMatchers.eq("caller-1"));
+                eq("caller-1"));
     }
 
     @Test
@@ -203,7 +206,7 @@ class AgentSessionWebServiceImplTest {
         request.agentId = "default-assistant";
         request.config = new SessionConfig();
         when(service.createHelper.createSessionFromAgent(
-                org.mockito.ArgumentMatchers.eq("assistant:user-1"), any(), any(), any(), any(), any()))
+                eq("assistant:user-1"), any(), any(), any(), any(), any()))
                 .thenReturn("s-1");
 
         var response = service.create(request);
@@ -211,6 +214,55 @@ class AgentSessionWebServiceImplTest {
         assertEquals("s-1", response.sessionId);
         verify(service.permissionService).check("user-1", PermissionService.RESOURCE_TYPE_AGENT, "assistant:user-1");
         verify(service.sessionManager, never()).abortSessionCreation(any());
+    }
+
+    @Test
+    void createByAgentNameResolvesCanonicalNameAndCreatesSessionFromAgent() {
+        var service = createService();
+        when(service.agentNameResolutionService.resolve("SEO Expert", "user-1")).thenReturn("agent-1");
+        when(service.createHelper.createSessionFromAgent(eq("agent-1"), any(), any(), any(), any(), any()))
+                .thenReturn("s-1");
+        var request = new CreateSessionRequest();
+        request.agentName = "SEO Expert";
+        request.config = new SessionConfig();
+
+        var response = service.create(request);
+
+        assertEquals("s-1", response.sessionId);
+        verify(service.agentNameResolutionService).resolve("SEO Expert", "user-1");
+        verify(service.personalAssistantService).resolve("agent-1", "user-1");
+        verify(service.permissionService).check("user-1", PermissionService.RESOURCE_TYPE_AGENT, "agent-1");
+    }
+
+    @Test
+    void createByAgentNameRedirectsSharedAssistantTemplateToCallersCopy() {
+        var service = createService();
+        when(service.agentNameResolutionService.resolve("Default Assistant", "user-1")).thenReturn("default-assistant");
+        when(service.personalAssistantService.resolve("default-assistant", "user-1")).thenReturn("assistant:user-1");
+        when(service.createHelper.createSessionFromAgent(eq("assistant:user-1"), any(), any(), any(), any(), any()))
+                .thenReturn("s-1");
+        var request = new CreateSessionRequest();
+        request.agentName = "Default Assistant";
+        request.config = new SessionConfig();
+
+        var response = service.create(request);
+
+        assertEquals("s-1", response.sessionId);
+        verify(service.permissionService).check("user-1", PermissionService.RESOURCE_TYPE_AGENT, "assistant:user-1");
+    }
+
+    @Test
+    void createRejectsBothAgentIdAndAgentName() {
+        var service = createService();
+        var request = new CreateSessionRequest();
+        request.agentId = "agent-1";
+        request.agentName = "SEO Expert";
+
+        var error = assertThrows(BadRequestException.class, () -> service.create(request));
+
+        assertEquals("INVALID_AGENT_REFERENCE", error.errorCode());
+        verify(service.agentNameResolutionService, never()).resolve(any(), any());
+        verify(service.createHelper, never()).createSessionFromAgent(any(), any(), any(), any(), any(), any());
     }
 
     private AgentSessionWebServiceImpl createService() {
@@ -222,6 +274,7 @@ class AgentSessionWebServiceImplTest {
         service.permissionService = mock(PermissionService.class);
         service.apiUserQuotaService = mock(ApiUserQuotaService.class);
         service.personalAssistantService = PersonalAssistantStubs.passThrough();
+        service.agentNameResolutionService = mock(AgentNameResolutionService.class);
         return service;
     }
 }

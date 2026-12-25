@@ -25,6 +25,7 @@ import ai.core.api.server.session.UnloadSkillsResponse;
 import ai.core.api.server.tool.ToolRefView;
 import ai.core.server.agent.AgentDraftGenerator;
 import ai.core.server.agent.AgentDefinitionService;
+import ai.core.server.agent.AgentNameResolutionService;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
@@ -108,6 +109,7 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
     @Inject WebContext webContext;
     @Inject AgentSessionManager sessionManager;
     @Inject AgentDefinitionService agentDefinitionService;
+    @Inject AgentNameResolutionService agentNameResolutionService;
     @Inject AgentDraftGenerator agentDraftGenerator;
     @Inject ToolRegistryService toolRegistryService;
     @Inject SkillService skillService;
@@ -130,9 +132,10 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
         var userId = AuthContext.userId(webContext);
         ActionLogContext.put("user_id", userId);
         var keyId = AuthContext.keyId(webContext);
-        var agentId = personalAssistantService.resolve(request.agentId, userId);
+        var agentId = personalAssistantService.resolve(resolveAgentId(request, userId), userId);
 
         if (agentId != null && !agentId.isBlank()) {
+            ActionLogContext.put("agent_id", agentId);
             permissionService.check(userId, PermissionService.RESOURCE_TYPE_AGENT, agentId);
         }
         apiUserQuotaService.checkQuota(userId);
@@ -176,6 +179,15 @@ public class AgentSessionWebServiceImpl implements AgentSessionWebService {
             if (sessionId != null) sessionManager.abortSessionCreation(sessionId);
             throw e;
         }
+    }
+
+    private String resolveAgentId(CreateSessionRequest request, String userId) {
+        if (request.agentName == null) return request.agentId;
+        if (request.agentId != null && !request.agentId.isBlank()) {
+            throw new BadRequestException("specify either agent_id or agent_name, not both", "INVALID_AGENT_REFERENCE");
+        }
+        ActionLogContext.put("requested_agent_name", request.agentName.trim());
+        return agentNameResolutionService.resolve(request.agentName, userId);
     }
 
     @Override
