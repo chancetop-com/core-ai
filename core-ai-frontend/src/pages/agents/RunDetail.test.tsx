@@ -260,4 +260,55 @@ describe('RunDetail import to evaluation quick entry', () => {
     expect(screen.getByText('outcome_rubric_guard (iter 1)')).toBeTruthy();
     expect(screen.getByText('Remove unverified massage claim.')).toBeTruthy();
   });
+
+  it('renders WAITING_APPROVAL status, pending_approval card without auth_url, and WAIT_USER_APPROVAL transcript entry', async () => {
+    vi.spyOn(api.agents, 'getRun').mockResolvedValue(
+      makeRunDetail({
+        status: 'WAITING_APPROVAL',
+        completed_at: '',
+        output: '',
+        pending_approval: {
+          approval_id: 'appr-run-1',
+          host_type: 'AGENT_RUN',
+          host_id: 'run-123',
+          call_id: 'call-refund-1',
+          tool_name: 'billing__refund_order',
+          tool_source_type: 'API',
+          canonical_args_json: '{"order_id":"ord-42","amount":199}',
+          args_sha256: 'deadbeef1234',
+          approval_page_url: '/approvals/appr-run-1',
+          auth_url: 'https://example.com/approvals/appr-run-1#t=cap_should_never_render',
+          wait_expires_at: '2026-12-30T12:00:00Z',
+          created_at: '2026-12-25T10:00:00Z',
+        },
+        transcript: [
+          {
+            ts: '2026-12-25T10:00:00Z',
+            role: 'tool',
+            name: 'billing__refund_order',
+            status: 'WAIT_USER_APPROVAL',
+            content: '',
+            args: '{"order_id":"ord-42","amount":199}',
+            result: '',
+          },
+        ],
+      }),
+    );
+    vi.spyOn(api.agents, 'get').mockResolvedValue(SAMPLE_AGENT);
+    vi.spyOn(evaluationApi, 'list').mockResolvedValue({ evaluations: [], total: 0 });
+
+    renderRunDetail(AGENT_VIEWER_USER);
+
+    expect(await screen.findByText('WAITING_APPROVAL')).toBeTruthy();
+    const card = screen.getByTestId('run-pending-approval-card');
+    expect(card.textContent).toContain('billing__refund_order');
+    expect(card.textContent).toContain('ord-42');
+    expect(card.textContent).toContain('deadbeef1234');
+    expect(card.textContent).not.toContain('cap_should_never_render');
+
+    const link = screen.getByRole('link', { name: /Open Approval Page/i });
+    expect(link.getAttribute('href')).toBe('/approvals/appr-run-1');
+
+    expect(screen.getByText('WAIT_USER_APPROVAL')).toBeTruthy();
+  });
 });

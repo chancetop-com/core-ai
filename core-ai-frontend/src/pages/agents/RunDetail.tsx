@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
-import { ArrowLeft, Bot, User, Wrench, Settings, Zap, Clock, Copy, Check, Link, Database, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Bot, User, Wrench, Settings, Zap, Clock, Copy, Check, Link, Database, ShieldCheck, ShieldAlert, ExternalLink } from 'lucide-react';
 import { useAuth } from '../../api/auth';
 import { api } from '../../api/client';
 import type { AgentRunDetail, AgentDefinition, ToolRef } from '../../api/client';
+import type { PendingApprovalView } from '../../api/approvals';
 import {
   evaluationApi,
   newRequestKey,
@@ -134,6 +135,10 @@ export default function RunDetail() {
         )}
       </div>
 
+      {run.status === 'WAITING_APPROVAL' && run.pending_approval && (
+        <RunPendingApprovalCard pending={run.pending_approval} />
+      )}
+
       <div className="grid grid-cols-3 gap-6">
         {/* Left: Transcript */}
         <div className="col-span-2">
@@ -195,12 +200,18 @@ export default function RunDetail() {
                       style={{
                         background: entry.status === 'success' || entry.status === 'SATISFIED' || entry.status === 'COMPLETED'
                           ? 'rgba(34,197,94,0.1)'
-                          : entry.status === 'NEEDS_REVISION' || entry.status === 'MAX_ITERATIONS_REACHED'
+                          : entry.status === 'NEEDS_REVISION'
+                            || entry.status === 'MAX_ITERATIONS_REACHED'
+                            || entry.status === 'WAIT_USER_APPROVAL'
+                            || entry.status === 'wait_user_approval'
                             ? 'rgba(245,158,11,0.12)'
                             : 'rgba(239,68,68,0.1)',
                         color: entry.status === 'success' || entry.status === 'SATISFIED' || entry.status === 'COMPLETED'
                           ? 'var(--color-success)'
-                          : entry.status === 'NEEDS_REVISION' || entry.status === 'MAX_ITERATIONS_REACHED'
+                          : entry.status === 'NEEDS_REVISION'
+                            || entry.status === 'MAX_ITERATIONS_REACHED'
+                            || entry.status === 'WAIT_USER_APPROVAL'
+                            || entry.status === 'wait_user_approval'
                             ? '#f59e0b'
                             : 'var(--color-error)',
                       }}>
@@ -459,6 +470,125 @@ function ImportRunToEvalCard({ run }: { run: AgentRunDetail }) {
               ))}
             </ul>
           )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function resolveRunApprovalTarget(pending: PendingApprovalView): { inAppPath?: string; externalUrl?: string } {
+  const url = pending.approval_page_url?.trim();
+  if (url) {
+    if (url.startsWith('/approvals/')) {
+      return { inAppPath: url };
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        if (typeof window !== 'undefined' && parsed.origin === window.location.origin && parsed.pathname.startsWith('/approvals/')) {
+          return { inAppPath: `${parsed.pathname}${parsed.search}` };
+        }
+        return { externalUrl: url };
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (pending.approval_id) {
+    return { inAppPath: `/approvals/${encodeURIComponent(pending.approval_id)}` };
+  }
+  return {};
+}
+
+function isSafeHttpsUrl(url?: string | null): boolean {
+  if (!url) return false;
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function RunPendingApprovalCard({ pending }: { pending: PendingApprovalView }) {
+  const target = resolveRunApprovalTarget(pending);
+  return (
+    <div
+      data-testid="run-pending-approval-card"
+      className="rounded-xl border p-5 mb-6"
+      style={{ background: 'var(--color-bg-secondary)', borderColor: '#f59e0b' }}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <ShieldAlert size={18} style={{ color: '#f59e0b' }} />
+            <h2 className="text-base font-semibold" style={{ color: 'var(--color-text)' }}>
+              Pending Tool Approval
+            </h2>
+            {pending.tool_source_type && (
+              <span
+                className="text-xs px-2 py-0.5 rounded font-medium"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
+                {pending.tool_source_type}
+              </span>
+            )}
+          </div>
+          <div className="text-sm font-mono font-medium" style={{ color: 'var(--color-text)' }}>
+            {pending.tool_name}
+          </div>
+          <div className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            {pending.wait_expires_at
+              ? `Wait expires: ${new Date(pending.wait_expires_at).toLocaleString()}`
+              : 'Wait timeout: No automatic expiration'}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {target.inAppPath && (
+            <RouterLink
+              to={target.inAppPath}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium"
+              style={{ background: 'var(--color-primary)', color: 'white' }}>
+              <ExternalLink size={14} /> Open Approval Page
+            </RouterLink>
+          )}
+          {!target.inAppPath && target.externalUrl && (
+            <a
+              href={target.externalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium"
+              style={{ background: 'var(--color-primary)', color: 'white' }}>
+              <ExternalLink size={14} /> Open Approval Page
+            </a>
+          )}
+          {isSafeHttpsUrl(pending.business_guide_url) && (
+            <a
+              href={pending.business_guide_url!}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium"
+              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text)' }}>
+              <ExternalLink size={14} /> Business Guide
+            </a>
+          )}
+        </div>
+      </div>
+
+      {pending.canonical_args_json && (
+        <div className="mt-3">
+          <div className="text-xs font-medium mb-1" style={{ color: 'var(--color-text-secondary)' }}>
+            Frozen Arguments
+          </div>
+          <pre
+            className="text-xs whitespace-pre-wrap p-3 rounded-lg overflow-auto max-h-48 font-mono"
+            style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+            {tryFormatJson(pending.canonical_args_json)}
+          </pre>
+        </div>
+      )}
+
+      {pending.args_sha256 && (
+        <div className="mt-2 text-[11px] font-mono" style={{ color: 'var(--color-text-muted)' }}>
+          args_sha256: {pending.args_sha256}
         </div>
       )}
     </div>
