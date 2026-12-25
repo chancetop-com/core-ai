@@ -1,5 +1,6 @@
 package ai.core.api.server.async;
 
+import ai.core.api.server.approval.PendingApprovalView;
 import core.framework.api.json.Property;
 import core.framework.api.validate.NotNull;
 
@@ -72,6 +73,9 @@ public class AsyncRunView {
 
     @Property(name = "finished_at")
     public ZonedDateTime finishedAt;
+
+    @Property(name = "pending_approval")
+    public PendingApprovalView pendingApproval;
 
     public static class AsyncResultView {
         @Property(name = "output")

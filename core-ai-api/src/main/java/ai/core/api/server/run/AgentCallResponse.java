@@ -1,5 +1,6 @@
 package ai.core.api.server.run;
 
+import ai.core.api.server.approval.PendingApprovalView;
 import core.framework.api.json.Property;
 import core.framework.api.validate.NotNull;
 
@@ -43,4 +44,7 @@ public class AgentCallResponse {
 
     @Property(name = "run_id")
     public String runId;
+
+    @Property(name = "pending_approval")
+    public PendingApprovalView pendingApproval;
 }

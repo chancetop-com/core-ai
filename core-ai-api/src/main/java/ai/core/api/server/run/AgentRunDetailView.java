@@ -1,5 +1,6 @@
 package ai.core.api.server.run;
 
+import ai.core.api.server.approval.PendingApprovalView;
 import core.framework.api.json.Property;
 import core.framework.api.validate.NotNull;
 
@@ -68,6 +69,9 @@ public class AgentRunDetailView {
 
     @Property(name = "artifacts")
     public List<ArtifactView> artifacts;
+
+    @Property(name = "pending_approval")
+    public PendingApprovalView pendingApproval;
 
     public static class TranscriptEntryView {
         @Property(name = "ts")

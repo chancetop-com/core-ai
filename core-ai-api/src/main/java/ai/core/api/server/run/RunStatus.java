@@ -22,6 +22,8 @@ public enum RunStatus {
     SKIPPED,
     @Property(name = "PAUSED")
     PAUSED,
+    @Property(name = "WAITING_APPROVAL")
+    WAITING_APPROVAL,
     @Property(name = "REJECTED")
     REJECTED
 }

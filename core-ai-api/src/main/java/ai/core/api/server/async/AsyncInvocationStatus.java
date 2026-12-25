@@ -14,6 +14,8 @@ public enum AsyncInvocationStatus {
     LEASED,
     @Property(name = "RUNNING")
     RUNNING,
+    @Property(name = "WAITING_APPROVAL")
+    WAITING_APPROVAL,
     @Property(name = "CANCEL_REQUESTED")
     CANCEL_REQUESTED,
     @Property(name = "SUCCEEDED")
