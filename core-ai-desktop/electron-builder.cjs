@@ -18,7 +18,7 @@ const engineDir = path.join(__dirname, 'engine');
 // Vendored agent skills the app installs itself (e.g. gui-automation for computer use).
 const skillsDir = path.join(__dirname, 'skills');
 
-const hasMacSigning = Boolean(process.env.CSC_NAME || process.env.CSC_LINK);
+const hasMacSigning = Boolean(process.env.CSC_NAME || process.env.CSC_LINK || process.env.CSC_KEYCHAIN);
 const hasMacNotarize = Boolean(
   (process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_ID && process.env.APPLE_API_ISSUER)
   || (process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID),
@@ -49,7 +49,7 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
   },
   mac: {
-    identity: process.env.CSC_NAME || (process.env.CSC_LINK ? undefined : '-'),
+    identity: process.env.CSC_NAME || ((process.env.CSC_LINK || process.env.CSC_KEYCHAIN) ? undefined : '-'),
     forceCodeSigning: true,
     hardenedRuntime: true,
     gatekeeperAssess: false,
