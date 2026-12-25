@@ -22,6 +22,7 @@ const {
 test('a surface starts blank, empty-docked and unflagged', () => {
   assert.deepEqual(createSurface(), {
     draft: '',
+    tab: 'chat',
     dock: 'none',
     lastDock: null,
     openDockTabs: [],

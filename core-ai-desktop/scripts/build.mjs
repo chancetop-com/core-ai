@@ -95,6 +95,11 @@ const targets = [
   { entryPoints: ['src/renderer/chat/transcriptView.ts'], outfile: 'dist/test/transcriptView.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/transcript/classify.ts'], outfile: 'dist/test/transcriptClassify.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/transcript/time.ts'], outfile: 'dist/test/transcriptTime.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/trace/traceModel.ts'], outfile: 'dist/test/traceModel.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/trace/traceRows.ts'], outfile: 'dist/test/traceRows.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/trace/traceTimeline.ts'], outfile: 'dist/test/traceTimeline.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/trace/traceStore.ts'], outfile: 'dist/test/traceStore.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/trace/traceFormat.ts'], outfile: 'dist/test/traceFormat.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/remoteProtocol.ts'], outfile: 'dist/test/remoteProtocol.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', platform: 'browser', target: 'chrome120', format: 'iife' },
 ];

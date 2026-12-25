@@ -78,6 +78,16 @@ Select **Artifacts** at the top right to open or close the panel at any time. If
 
 When you are signed in to Server, agents can also generate images and video. They are saved in `.core-ai/media/` in the workspace.
 
+## Follow the trajectory {#trajectory}
+
+To see what the agent did in what order, which step was slow and which one failed, select **Trajectory** next to the session title. Every input, model reply, tool call and subagent call has its own line. Select a line to see its full arguments and result.
+
+- **Duration** scales the timeline at the top by time. Waiting for your approval is shown hatched.
+- **Turns**, **Calls** and **Subcalls** fold that level. Select **N failed** to go to the next failed step.
+- Model times marked `≈` are inferred from the pauses around a reply and are not exact.
+
+Only local sessions have a trajectory for now.
+
 ## Schedule tasks {#scheduled-tasks}
 
 Say when and what in the conversation, for example "every weekday at 9, summarize yesterday's build results". Find existing tasks under **More → Scheduled tasks**.

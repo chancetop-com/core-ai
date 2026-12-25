@@ -20,9 +20,13 @@ export type DockTabEntry =
 export type ArtifactScope = 'session' | 'workspace';
 
 
+/** What the session area shows: the conversation, or the step-by-step record of how it was produced. */
+export type ChatTab = 'chat' | 'trajectory';
+
 export interface SessionSurface {
   /** Composer text not sent yet. */
   draft: string;
+  tab: ChatTab;
   dock: DockKind;
   /** Most recent non-none dock tab chosen in this session, used when reopening via the single ◨ toggle. */
   lastDock: Exclude<DockKind, 'none'> | null;
@@ -44,6 +48,7 @@ export interface SessionSurface {
 export function createSurface(): SessionSurface {
   return {
     draft: '',
+    tab: 'chat',
     dock: 'none',
     lastDock: null,
     openDockTabs: [],

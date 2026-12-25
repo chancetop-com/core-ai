@@ -101,6 +101,7 @@ import {
   type PendingBinding,
   type RawModelListResponse,
   type SessionSurface,
+  type ChatTab,
   type DockKind,
   type DockTabEntry,
   type ArtifactScope,
@@ -122,6 +123,7 @@ import {
 } from './transcript/reducer';
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
+import { TracePane } from './trace/tracePane';
 import { VoiceRecorder, bytesToBase64 } from './voice';
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -954,6 +956,8 @@ const state: {
 let chatView: HTMLElement | null = null;
 let sessionItemsEl: HTMLElement | null = null;
 let sessionStackEl: HTMLElement | null = null;
+let chatTabsEl: HTMLElement | null = null;
+let tracePane: TracePane | null = null;
 /** In-progress sidebar rename; the draft survives a list refresh so a running turn cannot eat it. */
 let sessionRename: { sessionId: string; value: string; select: boolean } | null = null;
 let sessionMenu: HTMLElement | null = null;
@@ -1255,6 +1259,7 @@ function applySurface(): void {
     composerAutoGrow?.();
   }
   setDockFullscreen(surface.dockFullscreen);
+  renderChatTabs();
   renderDock();
   renderArtifactPanel();
   if (surface.dock === 'artifacts') void refreshArtifactBaseline();
@@ -3992,6 +3997,7 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   }
   sessionStatus.clear();
   chatView = null;
+  disposeTracePane();
   sessionStackEl = null;
   chatTitleEl = null;
   chatBadgesEl = null;
@@ -4073,6 +4079,7 @@ async function enterDefaultMode(): Promise<void> {
   surfaces.resetDraft();
   sessionStatus.clear();
   chatView = null;
+  disposeTracePane();
   sessionStackEl = null;
   chatTitleEl = null;
   chatBadgesEl = null;
@@ -4392,6 +4399,7 @@ function updateChatHeader(): void {
     chatWorkspaceEl.title = state.workspace ?? '';
     chatWorkspaceEl.hidden = !wsName;
   }
+  renderChatTabs();
   if (chatBadgesEl) {
     chatBadgesEl.replaceChildren();
     const meta = state.modelGetMeta;
@@ -4453,6 +4461,83 @@ function updateChatHeader(): void {
     }
   }
   renderWorkspaceTrust();
+}
+
+// --- chat | trajectory ---------------------------------------------------------------------------
+
+function buildChatTabs(): HTMLElement {
+  const tabs = el('div', 'chat-tabs');
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Session view');
+  const labels: Array<[ChatTab, string]> = [['chat', 'Chat'], ['trajectory', 'Trajectory']];
+  for (const [tab, label] of labels) {
+    const button = el('button', 'chat-tab', label) as HTMLButtonElement;
+    button.type = 'button';
+    button.dataset.tab = tab;
+    button.setAttribute('role', 'tab');
+    button.onclick = () => setChatTab(tab);
+    tabs.append(button);
+  }
+  chatTabsEl = tabs;
+  return tabs;
+}
+
+function buildTracePane(): TracePane {
+  const request = async (method: string, sessionId: string, params: Record<string, unknown>): Promise<any> => {
+    const envelope = await callEnvelope(method, { sessionId, ...params });
+    if (!envelope.ok) throw new Error(envelope.error?.message ?? 'engine call failed');
+    return envelope.result;
+  };
+  return new TracePane({
+    page: (sessionId, params) => request('session/records', sessionId, params),
+    payload: (sessionId, params) => request('session/recordPayload', sessionId, params),
+    openBlob: async (sessionId, path) => {
+      const opened = await window.coreai.transcriptOpenBlob(sessionId, path);
+      if (!opened?.ok) toast(`Could not open the file: ${opened?.error ?? 'unknown error'}`, 'error');
+    },
+    copy: (text) => copyText(text).catch(() => toast('Copy failed', 'error')),
+    showChat: () => setChatTab('chat'),
+  });
+}
+
+function canShowTrajectory(): boolean {
+  return state.sessionId !== null && state.capabilities.includes('transcript');
+}
+
+function setChatTab(tab: ChatTab): void {
+  // The header outlives its session for a moment while a workspace is being switched.
+  if (!canShowTrajectory()) return;
+  surfaces.get(state.sessionId).tab = tab;
+  renderChatTabs();
+}
+
+/**
+ * Shows the tab the current session was left on. The trajectory lies over the transcript, which stays
+ * laid out underneath: streaming, scroll position and folded messages are not disturbed.
+ */
+function renderChatTabs(): void {
+  if (!chatTabsEl || !tracePane || !sessionStackEl) return;
+  const sessionId = state.sessionId;
+  const available = canShowTrajectory();
+  const tab: ChatTab = available ? surfaces.get(sessionId).tab : 'chat';
+  chatTabsEl.hidden = !available;
+  for (const button of chatTabsEl.querySelectorAll<HTMLButtonElement>('.chat-tab')) {
+    button.setAttribute('aria-selected', String(button.dataset.tab === tab));
+  }
+  sessionStackEl.classList.toggle('trace-open', tab === 'trajectory');
+  if (tab === 'chat' || sessionId === null) {
+    tracePane.hide();
+    return;
+  }
+  const view = findSessionView(sessionId);
+  tracePane.show(sessionId, view?.status === 'running');
+  tracePane.setApproval(view?.pendingApproval?.toolName ?? null);
+}
+
+function disposeTracePane(): void {
+  tracePane?.dispose();
+  tracePane = null;
+  chatTabsEl = null;
 }
 
 /** A restricted workspace can read history but cannot run its hooks, MCP servers or skills. */
@@ -4571,13 +4656,15 @@ function buildChatView(): void {
   chatNotifyBtn.append(icon('bell'));
   chatNotifyBtn.onclick = () => void toggleChatNotify();
   renderChatNotifyButton();
-  header.append(chatTitleEl, chatWorkspaceEl, chatBadgesEl, buildDockToggles());
+  header.append(chatTitleEl, chatWorkspaceEl, buildChatTabs(), chatBadgesEl, buildDockToggles());
   const toggles = header.querySelector('.dock-toggles');
   if (toggles) header.insertBefore(chatNotifyBtn, toggles);
 
   // One session window is mounted at a time; the others keep their DOM (and scroll position) in
   // memory while their session works, and are dropped once idle.
   sessionStackEl = el('div', 'session-stack');
+  tracePane = buildTracePane();
+  sessionStackEl.append(tracePane.root);
   mountedView = null;
   const chatMain = el('div', 'chat-main');
   workspaceTrustBannerEl = el('div', 'workspace-trust-banner');
@@ -7085,6 +7172,7 @@ function applyTranscriptRecord(view: SessionView, record: TranscriptRecord): voi
 function handleSessionRecord(params: any): void {
   const record = params?.record as TranscriptRecord | undefined;
   if (!record) return;
+  tracePane?.onRecord(params.sessionId ?? state.sessionId, record.seq, record.kind);
   const view = findSessionView(params.sessionId ?? state.sessionId);
   if (!view) return;
   if (!view.historyLoaded) {
@@ -8400,18 +8488,21 @@ function showApprovalBar(view: SessionView, event: any): void {
   bar.append(actions);
   view.approvalBar = bar;
   view.root.append(bar);
+  if (view.sessionId === state.sessionId) tracePane?.setApproval(event.toolName);
 }
 
 function removeApprovalBar(view: SessionView): void {
   view.approvalBar?.remove();
   view.approvalBar = null;
   view.pendingApproval = null;
+  if (view.sessionId === state.sessionId) tracePane?.setApproval(null);
 }
 
 function applyComposerStatus(status: string): void {
   const wasRunning = state.status === 'running';
   state.status = status.toLowerCase();
   const isRunning = state.status === 'running';
+  tracePane?.setRunning(state.sessionId, isRunning);
   syncSendButton();
   if (wasRunning !== isRunning) {
     renderComposerControls();
@@ -10215,6 +10306,7 @@ const CHAT_BACKGROUND_MENU_EXCLUDES = [
   '.composer',
   '.composer-card',
   '.approval-bar',
+  '.trace-pane',
   '.workspace-trust-banner',
   '.msg',
   '.task-note',
@@ -13782,6 +13874,22 @@ function openAppCommandPalette(): void {
     },
   ];
 
+  if (canShowTrajectory() && state.sessionsTab === 'local') {
+    const next: ChatTab = surfaces.get(state.sessionId).tab === 'trajectory' ? 'chat' : 'trajectory';
+    items.push({
+      id: 'act:trajectory',
+      group: 'Actions',
+      label: next === 'trajectory' ? 'Show trajectory' : 'Back to chat',
+      meta: state.sessionTitle || undefined,
+      keywords: 'trace trajectory steps timeline tool calls debug',
+      action: async () => {
+        setDockFullscreen(false);
+        setChatTab(next);
+        await showConversationView();
+      },
+    });
+  }
+
   for (const navItem of NAV) {
     if (navItem.key === 'sessions' || navItem.key === 'settings') continue;
     items.push({
@@ -14114,6 +14222,7 @@ async function bootstrap(): Promise<void> {
     } else if (payload.method === 'engine/ready') {
       // A fresh engine process serves no live turns — every turn the old one was running died.
       finalizeTurnsForEngineRestart();
+      tracePane?.onEngineReplaced();
       // Artifact events are live-only: reload the baseline against the restarted engine.
       state.artifacts = [];
       sessionArtifacts.clear();
