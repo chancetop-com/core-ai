@@ -114,4 +114,21 @@ class SubAgentDispatchConfigPropagationTest {
         var ex = assertThrows(BadRequestException.class, () -> AgentDependencyPrecheck.check(parent, store));
         assertEquals("TOOL_NAME_CONFLICT", ex.errorCode());
     }
+
+    @Test
+    void publishPrecheckRejectsDispatchConsultNameConflictWithNormalMount() {
+        var store = mock(AgentDefinitionStore.class);
+        when(store.get("sub-1")).thenReturn(Optional.of(publishedSub("sub-1", "research")));
+        when(store.get("sub-2")).thenReturn(Optional.of(publishedSub("sub-2", "Research")));
+
+        var parent = new AgentDefinition();
+        parent.id = "parent-1";
+        parent.name = "main";
+        parent.type = DefinitionType.AGENT;
+        parent.subAgentIds = List.of("sub-1", "sub-2");
+        parent.subAgentDispatchIds = List.of("sub-1");
+
+        var ex = assertThrows(BadRequestException.class, () -> AgentDependencyPrecheck.check(parent, store));
+        assertEquals("TOOL_NAME_CONFLICT", ex.errorCode());
+    }
 }

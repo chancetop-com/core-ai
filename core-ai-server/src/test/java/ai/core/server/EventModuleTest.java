@@ -22,7 +22,10 @@ import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.run.AgentRunService;
 import ai.core.server.run.AgentRunStore;
 import ai.core.server.run.AgentRunner;
+import ai.core.server.sandboxhub.RunAgentRegistry;
+import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionRegistry;
+import ai.core.server.session.context.SessionContextService;
 import core.framework.internal.log.LogManager;
 import core.framework.internal.module.ModuleContext;
 import org.junit.jupiter.api.Test;
@@ -76,6 +79,9 @@ class EventModuleTest {
             context.bind(InProcessCommandHandler.class, null, mock(InProcessCommandHandler.class));
             context.bind(AgentRunLifecycleTransitions.class, null, mock(AgentRunLifecycleTransitions.class));
             context.bind(SubAgentAssembler.class, null, mock(SubAgentAssembler.class));
+            context.bind(SessionContextService.class, null, mock(SessionContextService.class));
+            context.bind(ChatMessageService.class, null, mock(ChatMessageService.class));
+            context.bind(RunAgentRegistry.class, null, mock(RunAgentRegistry.class));
         }
     }
 }

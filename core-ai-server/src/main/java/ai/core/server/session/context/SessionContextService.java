@@ -87,6 +87,27 @@ public class SessionContextService {
         return Optional.of(projected);
     }
 
+    public List<Message> projectForkContext(String sessionId) {
+        if (!hasStructuredContext(sessionId)) {
+            return List.of();
+        }
+        var turns = turnStore.listBySession(sessionId).stream()
+                .map(SessionTurnRecord::toContextTurn)
+                .toList();
+        var messages = messageStore.listBySession(sessionId).stream()
+                .map(SessionLlmMessageRecord::toContextMessage)
+                .toList();
+        var views = viewStore.listBySession(sessionId).stream()
+                .map(SessionContextViewRecord::toContextView)
+                .toList();
+        return SessionContextProjector.project(
+                turns,
+                messages,
+                views,
+                payloadStore != null ? payloadStore::readPayload : null,
+                ContextProjectionOptions.forFork(null, true));
+    }
+
     private List<Message> loadDisplayHistory(String sessionId) {
         if (chatMessageService == null) return List.of();
         var records = chatMessageService.history(sessionId);

@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | APPROVED-FOR-P0-IMPLEMENTATION v0.13（用户 2026-12-21 批准「给 agy 开始实现，完成后上 dev E2E」；**fork 咨询工具推迟到 agent fork 机制落地后再做**；实现范围见 §5.13.15） |
-| 文档版本 | v0.13（2026-12-21；冻结 P0 实施范围：执行链路（事件/订阅/投递/触发 + detached invocation + dispatch 工具 + `subAgentDispatchIds`）先行；dispatch 模式的 fork 咨询工具 `<name>` 暂不实现，待 agent fork 机制结束后再补；新增 §5.13.15 实施边界、D34） |
+| 状态 | IMPLEMENTED v0.14（P0 执行链路 2.0.502 上 dev；session fork 2.0.517–2.0.521 上线后，dispatch 模式的 fork 咨询工具 `<name>` 于 v0.14 补齐，见 §5.13.16） |
+| 文档版本 | v0.14（2026-12-25；session fork 机制落地后补完 dispatch 模式的 fork 咨询工具：目标定义 + 父会话已完成回合投影 + 已派单 run 当前状态 → 独立一次性副本同步回答；生成 `<name>` + `dispatch_<name>` 两个工具并共同参与重名校验；新增 §5.13.16、D35） |
 | 作者 | core-ai（主 agent 撰写；v0.2 合并 agy 独立设计稿的评审优点，独立稿已按用户要求删除，合并记录见 §11） |
 | 需求提出者 / 决策人 | 用户；本文中的 AI 分析与推荐不构成用户批准 |
 | 事实基线 | 工作区当前源码，HEAD `a8621c424`；核对范围见 §3；未改变其他会话的改动 |
@@ -1542,11 +1542,30 @@ v0.2 里下面几处仍是 `agent.run` 硬编码；因为还没有任何实现�
 
 **明确不在 P0 实现范围（本次不做）**：
 
-- **agent fork 咨询工具**：dispatch 模式暂不生成 `<name>` fork 咨询工具（等 agent fork 机制落地后按 §5.13.12 的隔离契约补上）；普通模式的同步 `<name>` 工具照旧。
+- **agent fork 咨询工具**：dispatch 模式暂不生成 `<name>` fork 咨询工具（等 agent fork 机制落地后按 §5.13.12 的隔离契约补上；**v0.14 已补，见 §5.13.16**）；普通模式的同步 `<name>` 工具照旧。
 - `RECURRING` / `UNTIL_TERMINAL` 模式、`notify_on_expiry` 投递、会话 Task Run 事件源、`waiting_for_input`/`custom_milestone`/`tool_failed` 等 P1 生产者、SCOPE 选择器、外部事件 ingest、WEBHOOK sink、OTel Span Link 增强（可作为普通日志/属性，不做跨 Span Link 也可接受）、`invoke_agent_async` 薄封装、前端 UI。
 - 不改 `PgServerBackgroundTaskStore` / `SubAgentToolCall` 同步语义。
 
 **D34（v0.13 新增）**：P0 实现范围冻结 = 上表 1–7；fork 咨询工具与全部 P1/P2 项延后（理由：用户明确 fork 咨询待 agent fork 机制结束后再做；执行链路独立成立，不被它阻塞）。
+
+#### 5.13.16 fork 咨询工具落地（v0.14，2026-12-25；session fork 已上线）
+
+**前提**：用户 2026-12-25 指示「dispatch 那个没做完的……之前因为 session fork 没做……现在那个做完了，继续做完」。session fork（2.0.517–2.521）已交付不可变 LLM 上下文账本（`app.session_turns` / `app.session_llm_messages` / `app.session_context_views`）、`SessionContextProjector`（`ContextProjectionOptions.forFork(cutoff, foldToolHistory)`）与本地/服务端 fork 管线；本节按 §5.13.12 的隔离契约补齐 dispatch 模式的咨询工具，并回答 Q19。
+
+**落地形态**：
+
+1. **fork 对象（回答 Q19 ①）** = 目标 subagent 定义 + 调用方会话已提交的上下文投影 + 目标 agent 已派发任务的当前状态；不 fork 运行中 run 的私有上下文，也不修改它：
+   - 目标副本：`SubAgentAssembler.buildSubAgent` 每次新建独立 `Agent`（完整 published 定义：prompt / model / tools / skills / harness），不走 `SubagentThreadRegistry` 线程闸门、不复用任何 live run/session 的 agent 实例。
+   - 会话上下文：`SessionContextService.projectForkContext(sessionId)` 从不可变账本按 `ContextProjectionOptions.forFork(null, true)` 只投影**已完成回合**，按「切换 agent」语义用 `ToolHistoryFolder` 折叠 tool call/result 后 `restorePersistedState` 到副本；无结构化账本的旧会话回退到 display history 文本。
+   - 当前状态：按 `agent_runs.parent_session_id + agent_id` 查最近 5 条已派单 run（新增 `AgentRunQuery.parentSessionId`、`PgAgentRunStore` 条件与 `V82__agent_run_parent_session_index.sql` 索引），把 runId / status / dispatched_query / output / error 作为 `<dispatched-jobs>` 状态块附在问题前；RUNNING/PENDING 且本 pod 的 `RunAgentRegistry` 有 live agent 时，额外附只读 best-effort 的消息快照（折叠后截断 6000 字符）。没有 run 时不出现状态块，副本按定义与投影上下文回答。
+2. **同步性（回答 Q19 ②）**：工具在调用方回合内同步返回答案（`AsyncToolTaskExecutor` 执行 + 子 `CancellationToken` 等待；超时取工具默认 300s 与父 `RunBudget` 剩余时间的较小值；父取消经子 token 传播；超时/取消只取消 fork 自己）。答案作为普通 tool result 回父回合。
+3. **并发与配额（回答 Q19 ③）**：不占 `AgentRunner` run 池（无 `AgentRun`、无沙箱、无线程闸门）；每次调用独立副本 + 独立 `ExecutionContext`（`customVariables` 浅拷贝、独立 `RunBudget` 子 scope、独立 `CancellationToken` 子 token），可并行多次；token 用量经父 context 的 `tokenCostCallback` 记到调用方配额。
+4. **命名与配置**：dispatch 模式挂载生成两个工具——`<normalized name>`（fork 咨询，复用普通模式同名工具名；描述写明「Read-only consultation … via an isolated fork … It never interrupts/injects into/changes a running job … use `dispatch_<name>` to make it do work」）与 `dispatch_<name>`（异步派单）。`SubAgentAssembler.assembleForSession` 与 `SessionSubAgentManager.applySubAgentsToSession`（重建恢复路径）都生成两个工具；`AgentDependencyPrecheck` 把两个名字一起纳入重名检查（普通 / dispatch 混合挂载的冲突同样拒绝发布）。
+5. **隔离不变量**：不创建 `AgentRun`、不发/终结 `agent.run.*`、不创建订阅、不写 `chat_sessions` / `chat_messages` / `session_*` 账本、不向目标 run 注入消息、不调用 `SubagentThreadRegistry`；仅父回合正常记录这一次工具调用/结果。
+
+**实现文件**：`ForkConsultationService`、`ConsultSubAgentToolCall`（`ai.core.server.event`）、`SubAgentAssembler`、`SessionSubAgentManager`、`AgentDependencyPrecheck`、`SessionContextService.projectForkContext`、`AgentRunQuery.parentSessionId` / `PgAgentRunStore`、`V82__agent_run_parent_session_index.sql`、`EventRuntimeModule` 装配、`ForkConsultationServiceTest` 等。
+
+**D35（v0.14 新增）**：fork 咨询落地 = 独立一次性副本（目标定义 + 父会话已完成回合投影 + 已派单 run 状态块）同步回答；不 fork 运行中 run 私有上下文、不占 run 池 / 线程闸门、不产生事件 / run / 订阅；工具名 `<name>` + `dispatch_<name>` 成对生成并共同参与重名校验。
 
 ## 6. 需求验收矩阵与测试计划
 
@@ -1666,6 +1685,7 @@ v0.2 里下面几处仍是 `agent.run` 硬编码；因为还没有任何实现�
 | D32（v0.11 新增，回答「配置还是跟现在一样配置 subagent？只是工具用新的 dispatch？」） | 派单的配置承载与工具面 | **subAgents 配置原样不变**（`subAgentIds` / published config / 发布校验 / `lazySubAgentTool` 都不动）；只新增兄弟字段（v0.12 定为 `subAgentDispatchIds: List<String>` 勾选列表 + 平台默认指令，见 D33）；v0.11 的 `subAgentDispatch` 对象列表降级为可选的后续 override；不配置即与今天完全一致；L2 直调原语时模板可由 L2 传入 | 现有配置只有一个 id 列表，没有地方放 onEnded 模板，而模板不能交给模型现场写；把 `subAgentIds` 改成对象需要数据迁移并破坏旧发布记录，纯增量字段零破坏 | §5.13.13, Q20 |
 | D33（v0.12 新增，回答「subagent 配置只要勾选一下？一个 agent 里既有普通又有 dispatch 怎么办？」） | 挂载模式与混合挂载 | **每个挂载二选一**（模式属于「父 agent → subagent」的引用，不属于 subagent 定义、不是父 agent 全局开关）：普通模式 = 现状同步工具 `<name>`；dispatch 模式 = 平台自动生成 fork 咨询工具 `<name>`（同步返回现状、不影响执行）+ 异步派单工具 `dispatch_<name>`（detached invocation → 订阅 `agent.run:<runId>` → `agent.run.ended` 唤醒）。混合挂载天然支持（如 A 普通 + B dispatch → 工具 `A`、`B`、`dispatch_B`）；同一 subagent id 在一个 agent 的 `subAgentIds` 里只出现一次（`IdLists.clean` 去重）。存储：`subAgentIds` 不动，新增兄弟字段 `subAgentDispatchIds: List<String>`（子集，空 = 全普通，JSON 文档无 DDL）；须在 ~15 处镜像 `subAgentIds` 的位置一并透传（清单见 §5.13.14）。勾选后无需填模板：平台默认通用跟进指令 + outcomes 全终态 + TTL 按 `timeoutSeconds` 推导 | 「勾选一下」要成立就不能让用户逐项填模板；模式是挂载属性才能让同一 subagent 定义复用、混合挂载无冲突；fork 咨询与 dispatch 工具由同一开关自动配套，模型看到的是固定语义的工具而非 mode 参数 | §5.13.14, Q21 |
 | D34（v0.13 新增） | P0 实现范围冻结（用户批准实现 + fork 咨询推迟） | 本次实现：core `ai.core.event` 通用事件/订阅/协调器 + 会话 `EVENT_TRIGGER` lane + `V77` 三表 + `ai.core.server.event`（stores/catalog/service/dispatch job/cleanup job/SESSION+AGENT sinks/`AgentRunLifecycleTransitions` 收口）+ detached agent invocation（`TriggerType.SUBAGENT`、`DetachedAgentInvocationService.launch`、subscribe-then-launch）+ `subAgentDispatchIds` 配置透传 + `dispatch_<name>` 工具 + 平台默认指令/outcomes/TTL + 测试；**不做**：fork 咨询工具 `<name>`（等 agent fork 机制）、RECURRING、P1 生产者、SCOPE、外部 ingest、WEBHOOK、UI | 用户 2026-12-21 批准「给 agy 开始实现，完成后上 dev E2E」，并明确 fork 咨询先放一放；执行链路独立成立 | §5.13.15, §7.1 |
+| D35（v0.14 新增，session fork 上线后补完 fork 咨询） | dispatch 模式的 fork 咨询如何在本机实现（Q19） | **独立一次性副本同步回答**：目标定义（`SubAgentAssembler.buildSubAgent` 新建 Agent）+ 调用方会话已完成回合的账本投影（`SessionContextService.projectForkContext`，`forFork(null, true)` 折叠 tool 历史）+ 已派单 run 的当前状态块（`parent_session_id + agent_id` 最近 5 条 + live 快照 best-effort）；工具名 `<name>`，与 `dispatch_<name>` 成对生成并一起参与重名校验；不 fork 运行中 run 私有上下文、不占 `AgentRunner` 池 / 线程闸门、不建 `AgentRun` / 订阅 / 账本记录 / 事件 | 用户 2026-12-25 「dispatch 没做完的……因为 session fork 没做……现在做完了，继续做完」；session fork 提供不可变账本投影与 agent 切换折叠语义，正好支撑只读隔离副本；运行中 run 的私有上下文不持久化，用持久 run 行 + 本 pod live 快照满足「看到当前状态」 | §5.13.12, §5.13.14, §5.13.16, Q19 |
 
 ## 9. 待用户 Review 的关键决策（不是已批准项）
 
@@ -1730,6 +1750,7 @@ v0.2 里下面几处仍是 `agent.run` 硬编码；因为还没有任何实现�
   - v0.11（2026-12-21）：回答「配置还是跟现在一样配置 subagent？只是工具用新的 dispatch？」新增 §5.13.13：subAgents 配置原样（`subAgentIds`、发布校验、`lazySubAgentTool` 都不变）；仅新增可选兄弟字段 `subAgentDispatch`（subAgentId/toolName?/outcomes?/instruction/ttlSeconds?），为声明项额外生成只有异步语义的 dispatch 工具；不配置即保持现状；L2 直调原语可自带模板；新增 D32、Q20；未改动实现，未提交。
   - v0.12（2026-12-21）：用户提出「每个挂载二选一（普通 / dispatch），dispatch 模式自动支持基于 agent fork 的咨询，配置只要勾选一下；一个 agent 里既有普通又有 dispatch 怎么办」；新增 §5.13.14：模式属于挂载而非 subagent 定义或父 agent 全局开关，混合挂载天然支持（示例 A 普通 + B dispatch → `A`、`B`、`dispatch_B`）；普通模式=现状同步工具，dispatch 模式=平台自动生成 fork 咨询工具 `<name>` + 异步派单工具 `dispatch_<name>`；配置为 `subAgentIds` 不动 + 兄弟字段 `subAgentDispatchIds` 勾选子集；平台默认通用跟进指令、outcomes 全终态、TTL 按 `timeoutSeconds` 推导；列出 ~15 处需透传 `subAgentIds` 镜像点的清单；新增 D33、Q21，更新 D32/Q20；未改动实现，未提交。
   - v0.13（2026-12-21）：用户批准「给 agy 开始实现，完成后上 dev E2E」，并明确「dispatch 模式下的 agent 咨询先放一放，等 agent fork 机制结束之后再继续」；新增 §5.13.15 P0 实施范围冻结（执行链路 1–7 项 + 明确不做清单）与 D34；§5.13.12/§5.13.14 标注 fork 咨询工具不在 P0；状态改为 APPROVED-FOR-P0-IMPLEMENTATION。
+  - v0.14（2026-12-25）：session fork 机制（2.0.517–2.521）上线后，按用户指示补完 dispatch 模式的 fork 咨询工具；新增 §5.13.16 落地形态（目标定义 + 父会话已完成回合投影 + 已派单 run 状态块 → 独立一次性副本同步回答；`<name>` + `dispatch_<name>` 成对生成并共同参与重名校验）、D35；更新 §5.13.15 的历史标注与状态行。
 
 ## 12. 参考资料与证据分级
 

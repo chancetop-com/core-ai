@@ -255,6 +255,10 @@ public class PgAgentRunStore implements AgentRunStore {
                 params.addAll(request.agentIds);
             }
         }
+        if (request.parentSessionId != null) {
+            where.add("parent_session_id = ?");
+            params.add(request.parentSessionId);
+        }
         if (request.userId != null) {
             where.add("user_id = ?");
             params.add(request.userId);

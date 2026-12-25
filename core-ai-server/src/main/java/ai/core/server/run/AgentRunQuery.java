@@ -11,6 +11,7 @@ import java.util.List;
 public class AgentRunQuery {
     public String agentId;
     public List<String> agentIds;
+    public String parentSessionId;
     public String userId;
     public String scheduleId;
     public List<String> ids;

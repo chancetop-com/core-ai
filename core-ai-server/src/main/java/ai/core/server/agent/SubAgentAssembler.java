@@ -15,8 +15,10 @@ import ai.core.server.dataset.DatasetService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
+import ai.core.server.event.ConsultSubAgentToolCall;
 import ai.core.server.event.DetachedAgentInvocationService;
 import ai.core.server.event.DispatchSubAgentToolCall;
+import ai.core.server.event.ForkConsultationService;
 import ai.core.server.gateway.GatewayRoutingEngine;
 import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.session.SessionDatasetHelper;
@@ -93,10 +95,15 @@ public class SubAgentAssembler {
     DatasetRecordService datasetRecordService;
 
     private volatile DetachedAgentInvocationService detachedInvocationService;
+    private volatile ForkConsultationService forkConsultationService;
     private SessionDatasetHelper datasetHelper;
 
     public void setDetachedAgentInvocationService(DetachedAgentInvocationService detachedInvocationService) {
         this.detachedInvocationService = detachedInvocationService;
+    }
+
+    public void setForkConsultationService(ForkConsultationService forkConsultationService) {
+        this.forkConsultationService = forkConsultationService;
     }
 
     private SessionDatasetHelper datasetHelper() {
@@ -142,21 +149,30 @@ public class SubAgentAssembler {
                 logger.warn("failed to assemble subagent id={}: subagent not found", id);
                 continue;
             }
-            ToolCall tool;
+            List<ToolCall> created;
             try {
-                tool = dispatchSet.contains(id)
-                        ? dispatchSubAgentTool(parentDefinition, definition, callerUserId)
-                        : lazySubAgentTool(definition, sessionId, callerUserId);
+                created = dispatchSet.contains(id)
+                        ? List.of(consultSubAgentTool(definition, callerUserId),
+                        dispatchSubAgentTool(parentDefinition, definition, callerUserId))
+                        : List.of(lazySubAgentTool(definition, sessionId, callerUserId));
             } catch (Exception e) {
                 logger.warn("failed to assemble subagent id={}: {}", id, e.getMessage());
                 continue;
             }
-            if (!seenNames.add(tool.getName().toLowerCase(Locale.ROOT))) {
-                throw new IllegalArgumentException("subagent tool name conflict: " + tool.getName());
+            for (var tool : created) {
+                if (!seenNames.add(tool.getName().toLowerCase(Locale.ROOT))) {
+                    throw new IllegalArgumentException("subagent tool name conflict: " + tool.getName());
+                }
             }
-            tools.add(tool);
+            tools.addAll(created);
         }
         return tools;
+    }
+
+    public ToolCall consultSubAgentTool(AgentDefinition definition, String callerUserId) {
+        requireUsablePublishedSubAgent(definition);
+        return ConsultSubAgentToolCall.create(normalizedAgentName(definition.name), definition, callerUserId,
+                forkConsultationService);
     }
 
     public ToolCall dispatchSubAgentTool(AgentDefinition parentDefinition, AgentDefinition definition, String callerUserId) {
@@ -288,7 +304,7 @@ public class SubAgentAssembler {
         if (c.memoryInject != null) builder.systemPromptSection(c.memoryInject);
         if (c.channelInject != null) builder.systemPromptSection(c.channelInject);
         if (c.context != null) c.context.getPromptSections().forEach(builder::systemPromptSection);
-        if (!detachedNoTools) AgentHarnessAssembler.apply(builder, definition, c.context, skillService, agentTracer);
+        if (!detachedNoTools) AgentHarnessAssembler.apply(builder, definition, c.context, skillService);
         return builder.build();
     }
 

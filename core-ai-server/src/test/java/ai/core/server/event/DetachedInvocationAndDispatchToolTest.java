@@ -132,15 +132,17 @@ class DetachedInvocationAndDispatchToolTest {
 
         var parent = publishedAgent("parent", "main", 600);
         var mixed = assembler.assembleForSession(parent, List.of("a", "b"), List.of("a", "not-in-subagents"), "sess-1", "user-1");
-        assertEquals(2, mixed.size());
-        assertEquals("dispatch_worker-a", mixed.get(0).getName());
-        assertInstanceOf(DispatchSubAgentToolCall.class, mixed.get(0));
-        assertEquals("worker-b", mixed.get(1).getName());
-        assertInstanceOf(SubAgentToolCall.class, mixed.get(1));
+        assertEquals(3, mixed.size());
+        assertEquals("worker-a", mixed.get(0).getName());
+        assertInstanceOf(ConsultSubAgentToolCall.class, mixed.get(0));
+        assertEquals("dispatch_worker-a", mixed.get(1).getName());
+        assertInstanceOf(DispatchSubAgentToolCall.class, mixed.get(1));
+        assertEquals("worker-b", mixed.get(2).getName());
+        assertInstanceOf(SubAgentToolCall.class, mixed.get(2));
 
         // Executing dispatch tool returns ASYNC_LAUNCHED with runId
         var ctx = ExecutionContext.builder().sessionId("sess-1").userId("user-1").build();
-        var execResult = mixed.get(0).execute("{\"query\":\"run long job\"}", ctx);
+        var execResult = mixed.get(1).execute("{\"query\":\"run long job\"}", ctx);
         assertEquals(ToolCallResult.Status.ASYNC_LAUNCHED, execResult.getStatus());
         assertEquals("run-99", execResult.getTaskId());
         assertTrue(execResult.getResult().contains("run-99"));

@@ -102,11 +102,17 @@ public class SessionSubAgentManager {
         var dispatchSet = new HashSet<>(IdLists.clean(dispatchIds));
         var names = new ArrayList<String>();
         for (var definition : definitions) {
-            ToolCall tool = dispatchSet.contains(definition.id)
-                    ? subAgentAssembler.dispatchSubAgentTool(parentDefinition, definition, callerUserId)
-                    : subAgentAssembler.lazySubAgentTool(definition, session.id(), callerUserId);
-            session.loadTools(List.of(tool));
-            names.add(tool.getName());
+            List<ToolCall> tools;
+            if (dispatchSet.contains(definition.id)) {
+                tools = List.of(subAgentAssembler.consultSubAgentTool(definition, callerUserId),
+                        subAgentAssembler.dispatchSubAgentTool(parentDefinition, definition, callerUserId));
+            } else {
+                tools = List.of(subAgentAssembler.lazySubAgentTool(definition, session.id(), callerUserId));
+            }
+            session.loadTools(tools);
+            for (var tool : tools) {
+                names.add(tool.getName());
+            }
         }
         return names;
     }

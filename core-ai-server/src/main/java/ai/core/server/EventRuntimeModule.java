@@ -17,6 +17,7 @@ import ai.core.server.event.EventCleanupJob;
 import ai.core.server.event.EventDispatchJob;
 import ai.core.server.event.EventSubscriptionConfig;
 import ai.core.server.event.EventSubscriptionService;
+import ai.core.server.event.ForkConsultationService;
 import ai.core.server.event.PgEventDeliveryStore;
 import ai.core.server.event.PgEventStore;
 import ai.core.server.event.PgEventSubscriptionStore;
@@ -30,7 +31,10 @@ import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.run.AgentRunService;
 import ai.core.server.run.AgentRunStore;
 import ai.core.server.run.AgentRunner;
+import ai.core.server.sandboxhub.RunAgentRegistry;
+import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionRegistry;
+import ai.core.server.session.context.SessionContextService;
 import core.framework.module.Module;
 
 import java.time.Duration;
@@ -114,6 +118,9 @@ public class EventRuntimeModule extends Module {
         bean(InProcessCommandHandler.class).setEventDeliveryStore(bean(EventDeliveryStore.class));
         bean(AgentRunLifecycleTransitions.class).setAfterCommitWake(dispatchJob::wakeMatching);
         bean(SubAgentAssembler.class).setDetachedAgentInvocationService(detachedService);
+        bean(SubAgentAssembler.class).setForkConsultationService(new ForkConsultationService(
+                bean(SubAgentAssembler.class), bean(SessionContextService.class), bean(ChatMessageService.class),
+                bean(AgentRunStore.class), bean(RunAgentRegistry.class)));
     }
 
     private SubjectTypeRegistry buildSubjectRegistry() {

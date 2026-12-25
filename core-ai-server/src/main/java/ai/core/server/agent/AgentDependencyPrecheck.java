@@ -6,6 +6,7 @@ import ai.core.server.util.IdLists;
 import core.framework.web.exception.BadRequestException;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -49,9 +50,13 @@ final class AgentDependencyPrecheck {
                 throw new BadRequestException("agent has an unavailable sub-agent dependency");
             }
             var normalized = SubAgentAssembler.normalizedAgentName(dependency.name);
-            var toolName = dispatchSet.contains(subAgentId) ? SubAgentAssembler.dispatchToolName(normalized) : normalized;
-            if (!toolNames.add(toolName.toLowerCase(Locale.ROOT))) {
-                throw new BadRequestException("subagent tool name conflict: " + toolName, "TOOL_NAME_CONFLICT");
+            var names = dispatchSet.contains(subAgentId)
+                    ? List.of(normalized, SubAgentAssembler.dispatchToolName(normalized))
+                    : List.of(normalized);
+            for (String toolName : names) {
+                if (!toolNames.add(toolName.toLowerCase(Locale.ROOT))) {
+                    throw new BadRequestException("subagent tool name conflict: " + toolName, "TOOL_NAME_CONFLICT");
+                }
             }
         }
     }
