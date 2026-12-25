@@ -258,9 +258,14 @@ class AgentRunAndAsyncApprovalTest {
         idemStore.replaceIfExpired(req, now);
         idemStore.deleteExpired(now);
         var idemSql = ArgumentCaptor.forClass(String.class);
-        verify(idemDb, times(2)).execute(idemSql.capture(), any(Object[].class));
-        assertTrue(idemSql.getAllValues().get(0).contains("r.status = 'WAITING_APPROVAL'"));
-        assertTrue(idemSql.getAllValues().get(1).contains("r.status = 'WAITING_APPROVAL'"));
+        var idemParams = ArgumentCaptor.forClass(Object[].class);
+        verify(idemDb, times(2)).execute(idemSql.capture(), idemParams.capture());
+        for (var sql : idemSql.getAllValues()) {
+            assertTrue(sql.contains("r.status = ?"));
+            assertFalse(sql.contains("'"));
+        }
+        assertEquals(RunStatus.WAITING_APPROVAL.name(), idemParams.getAllValues().get(0)[idemParams.getAllValues().get(0).length - 1]);
+        assertEquals(RunStatus.WAITING_APPROVAL.name(), idemParams.getAllValues().get(1)[idemParams.getAllValues().get(1).length - 1]);
     }
 
     @Test
