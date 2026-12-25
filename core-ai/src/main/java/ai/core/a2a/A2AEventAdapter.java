@@ -83,9 +83,19 @@ public class A2AEventAdapter implements AgentEventListener {
     @Override
     public void onToolApprovalRequest(ToolApprovalRequestEvent event) {
         flushPendingArtifact(false);
+        var waitExpiresStr = event.waitExpiresAt != null ? event.waitExpiresAt.toString() : null;
         taskState.setAwait(event.callId, event.toolName, event.arguments);
+        taskState.setAwaitApproval(event.approvalId, event.approvalPageUrl, event.argsSha256, waitExpiresStr);
         var msg = Message.agent("Tool requires approval: " + event.toolName);
-        sendSseEvent(statusEvent(TaskState.INPUT_REQUIRED, msg, Map.of("call_id", event.callId, "tool", event.toolName, "arguments", event.arguments != null ? event.arguments : "")));
+        var metadata = HashMap.<String, Object>newHashMap(8);
+        metadata.put("call_id", event.callId);
+        metadata.put("tool", event.toolName);
+        metadata.put("arguments", event.arguments != null ? event.arguments : "");
+        if (event.approvalId != null) metadata.put("approval_id", event.approvalId);
+        if (event.approvalPageUrl != null) metadata.put("approval_page_url", event.approvalPageUrl);
+        if (event.argsSha256 != null) metadata.put("args_sha256", event.argsSha256);
+        if (waitExpiresStr != null) metadata.put("wait_expires_at", waitExpiresStr);
+        sendSseEvent(statusEvent(TaskState.INPUT_REQUIRED, msg, metadata));
         taskState.setState(TaskState.INPUT_REQUIRED);
         taskState.closeStream();
         completeSyncFuture();

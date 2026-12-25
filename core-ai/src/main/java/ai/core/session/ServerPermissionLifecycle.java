@@ -123,7 +123,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         dispatchStartEvent(callId, toolName, arguments, argMap, executionContext, largeArgs);
 
         String pattern = PermissionRule.buildPattern(toolName, argMap);
-        if (shouldSkipApproval(toolName, argMap, executionContext)) return;
+        if (shouldSkipApproval(toolName, argMap)) return;
 
         permissionGate.prepare(callId);
         logger.debug("dispatching approval request: tool={}, callId={}", toolName, callId);
@@ -175,9 +175,8 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     }
 
 
-    private boolean shouldSkipApproval(String toolName, Map<String, Object> argMap, ExecutionContext executionContext) {
+    private boolean shouldSkipApproval(String toolName, Map<String, Object> argMap) {
         if (autoApproveAll) return true;
-        if (executionContext.isSubagent()) return true;
         if (sessionAllowedTools.contains(toolName)) return true;
         if (permissionStore != null) {
             var result = permissionStore.checkPermission(toolName, argMap);
@@ -210,6 +209,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         var arguments = functionCall.function.arguments;
         Map<String, Object> argMap = parseArguments(arguments);
         var status = toolResult.isCompleted() ? "success"
+                : toolResult.isWaitingUserApproval() ? "wait_user_approval"
                 : toolResult.isPending() ? "pending"
                 : toolResult.isAsyncLaunched() ? "async_launched" : "failure";
         var result = toolResult.getResult();

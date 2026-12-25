@@ -17,8 +17,10 @@ public record AgentHarnessOptions(boolean decideFailClosed, Supplier<RunBudget> 
     }
 
     public static ExecutionContext forSubAgent(Agent agent, ExecutionContext parent) {
+        var ownPolicy = agent.getExecutionContext().getToolApprovalPolicy();
+        var hasOwnApprovalPolicy = ownPolicy != null && !ownPolicy.isEmpty();
         var index = parent.getCustomVariable(TURN_INDEX, Integer.class);
-        if ((index == null || index == 0) && !RunHarnessState.isDecideFailClosed(parent)
+        if (!hasOwnApprovalPolicy && (index == null || index == 0) && !RunHarnessState.isDecideFailClosed(parent)
             && parent.getRunBudget() == null && !agent.hasStructuredOrOutcomeGuard()
             && !agent.harnessOptions.decideFailClosed() && agent.harnessOptions.budgetFactory() == null) return parent;
         var child = ExecutionContext.builder().sessionId(parent.getSessionId()).userId(parent.getUserId())
@@ -43,6 +45,7 @@ public record AgentHarnessOptions(boolean decideFailClosed, Supplier<RunBudget> 
         child.setSkillCapabilities(parent.getSkillCapabilities());
         if (parent.isSkillCapabilityScopeActive()) child.activateSkillCapabilityScope();
         child.setWaitEventListener(parent.getWaitEventListener());
+        child.setToolApprovalPolicy(ownPolicy != null ? ownPolicy : parent.getToolApprovalPolicy());
         return child;
     }
 }

@@ -1,6 +1,7 @@
 package ai.core.session;
 
 import ai.core.agent.AttachedContent;
+import ai.core.tool.approval.ApprovalResumeInput;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -75,6 +76,10 @@ public class SessionCommandQueue {
         return enqueue(CommandMode.EVENT_TRIGGER, new QueuedMessage(value, null, null, null));
     }
 
+    public boolean enqueueApprovalResume(ApprovalResumeInput resumeInput, String turnId) {
+        return enqueue(CommandMode.APPROVAL_RESUME, new QueuedMessage(null, null, null, turnId, resumeInput));
+    }
+
     /**
      * Returns a batch already accepted from the queue without applying the capacity limit again.
      * Used when a queued Task Run must wait for the previous run to finish.
@@ -134,6 +139,7 @@ public class SessionCommandQueue {
                     continue;
                 }
                 values.add(message);
+                if (targetMode == CommandMode.APPROVAL_RESUME) break;
             }
             batch = new CommandBatch(targetMode, values);
         } finally {
@@ -253,6 +259,7 @@ public class SessionCommandQueue {
     }
 
     public enum CommandMode {
+        APPROVAL_RESUME(-1),
         TASK_NOTIFICATION(0),
         USER_INPUT(1),
         EVENT_TRIGGER(2);
@@ -264,8 +271,11 @@ public class SessionCommandQueue {
         }
     }
 
-    public record QueuedMessage(String value, Map<String, Object> variables, List<AttachedContent> attachedContents, String turnId) {
-
+    public record QueuedMessage(String value, Map<String, Object> variables, List<AttachedContent> attachedContents,
+                                String turnId, ApprovalResumeInput resumeInput) {
+        public QueuedMessage(String value, Map<String, Object> variables, List<AttachedContent> attachedContents, String turnId) {
+            this(value, variables, attachedContents, turnId, null);
+        }
     }
 
     public record QueuedCommand(CommandMode mode, QueuedMessage value, long sequence) {

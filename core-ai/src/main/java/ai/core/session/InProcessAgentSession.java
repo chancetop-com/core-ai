@@ -5,6 +5,7 @@ import ai.core.agent.AttachedContent;
 import ai.core.agent.CancelReason;
 import ai.core.agent.CancellationToken;
 import ai.core.agent.MaxTurnsExceededException;
+import ai.core.agent.NodeStatus;
 import ai.core.agent.PendingUserInputQueue;
 import ai.core.agent.lifecycle.PlanUpdateLifecycle;
 import ai.core.api.server.session.AgentEvent;
@@ -17,6 +18,7 @@ import ai.core.api.server.session.LlmFirstTokenEvent;
 import ai.core.api.server.session.SessionStatus;
 import ai.core.api.server.session.StatusChangeEvent;
 import ai.core.api.server.session.TaskStatusEvent;
+import ai.core.api.server.session.ToolApprovalRequestEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.context.CompressionReport;
@@ -27,10 +29,13 @@ import ai.core.session.transcript.TranscriptKinds;
 import ai.core.session.transcript.TranscriptRecorder;
 import ai.core.session.transcript.TranscriptUsage;
 import ai.core.tool.ToolCallAsyncTaskManager;
+import ai.core.tool.approval.ApprovalResumeInput;
+import ai.core.tool.approval.ToolApprovalPauseHandler;
 import ai.core.tool.tools.GetVideoStatusTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +78,7 @@ public class InProcessAgentSession implements AgentSession {
             return null;
         }
         if (turnEnd instanceof ErrorEvent error) return error.message;
+        if (turnEnd instanceof ToolApprovalRequestEvent) return "waiting_user_approval";
         return "turn_terminated";
     }
 
@@ -101,6 +107,7 @@ public class InProcessAgentSession implements AgentSession {
     private final Set<String> watchingVideoJobs = ConcurrentHashMap.newKeySet();
     private final Set<String> settledVideoJobs = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+    private volatile ToolApprovalPauseHandler toolApprovalPauseHandler;
     public final SessionFootprintTracker footprint;
     public InProcessAgentSession(String sessionId, Agent agent, boolean autoApproveAll, ToolPermissionStore permissionStore) {
         this(sessionId, agent, autoApproveAll, permissionStore, false, null);
@@ -215,6 +222,14 @@ public class InProcessAgentSession implements AgentSession {
         return commandQueue.enqueueEventTrigger(prompt);
     }
 
+    public void setToolApprovalPauseHandler(ToolApprovalPauseHandler toolApprovalPauseHandler) {
+        this.toolApprovalPauseHandler = toolApprovalPauseHandler;
+    }
+
+    public boolean enqueueApprovalResume(ApprovalResumeInput resumeInput, String turnId) {
+        return commandQueue.enqueueApprovalResume(resumeInput, turnId);
+    }
+
     private void executeCommands(SessionCommandQueue.CommandBatch batch) {
         if (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT && deferUserBatch(batch)) return;
         var executingThread = Thread.currentThread();
@@ -225,7 +240,8 @@ public class InProcessAgentSession implements AgentSession {
         currentBatchInputIds = batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT
                 ? batch.values().stream().map(SessionCommandQueue.QueuedMessage::turnId).filter(id -> id != null).toList()
                 : List.of();
-        var turnId = batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT && !batch.values().isEmpty()
+        var turnId = (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT
+                || batch.mode() == SessionCommandQueue.CommandMode.APPROVAL_RESUME) && !batch.values().isEmpty()
                 ? batch.values().getFirst().turnId()
                 : null;
         currentTurnId = turnId;
@@ -267,7 +283,9 @@ public class InProcessAgentSession implements AgentSession {
     }
 
     private void dispatchBatch(SessionCommandQueue.CommandBatch batch, SessionTurnUsage.Before before, String turnId) {
-        if (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT) {
+        if (batch.mode() == SessionCommandQueue.CommandMode.APPROVAL_RESUME) {
+            executeApprovalResume(batch.values().getFirst(), before, turnId);
+        } else if (batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT) {
             executeUserInput(batch.values(), before, turnId);
         } else if (batch.mode() == SessionCommandQueue.CommandMode.TASK_NOTIFICATION) {
             executeTaskNotifications(batch.values(), before);
@@ -399,6 +417,10 @@ public class InProcessAgentSession implements AgentSession {
             commandQueue.drainTaskNotifications();
             return;
         }
+        if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            handleApprovalPause(turnId, SessionCommandQueue.CommandMode.USER_INPUT);
+            return;
+        }
         if (agent.hasPersistenceProvider()) {
             agent.save(sessionId);
         }
@@ -406,6 +428,65 @@ public class InProcessAgentSession implements AgentSession {
         var turnComplete = TurnCompleteEvent.of(sessionId, result != null ? result : "", turnId);
         populateTokenUsage(turnComplete, before);
         dispatchTerminal(turnComplete, SessionStatus.IDLE);
+    }
+
+    private void executeApprovalResume(SessionCommandQueue.QueuedMessage message, SessionTurnUsage.Before before, String turnId) {
+        debug("resuming agent from tool approval");
+        String result;
+        try {
+            result = agent.resumeFromApproval(message.resumeInput());
+        } catch (RuntimeException e) {
+            if (!dispatchMaxTurns(e, before, turnId)) throw e;
+            return;
+        } finally {
+            Thread.interrupted();
+        }
+        if (agent.isCancelled()) {
+            debug("resumed agent run cancelled");
+            persistCancelledTurn();
+            var cancelled = SessionTurnUsage.cancelled(agent, sessionId, agent.getOutput(), before);
+            cancelled.turnId = turnId;
+            dispatchTerminal(cancelled, SessionStatus.IDLE);
+            commandQueue.drainTaskNotifications();
+            return;
+        }
+        if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            handleApprovalPause(turnId, SessionCommandQueue.CommandMode.APPROVAL_RESUME);
+            return;
+        }
+        if (agent.hasPersistenceProvider()) {
+            agent.save(sessionId);
+        }
+        debug("resumed agent run completed");
+        var turnComplete = TurnCompleteEvent.of(sessionId, result != null ? result : "", turnId);
+        populateTokenUsage(turnComplete, before);
+        dispatchTerminal(turnComplete, SessionStatus.IDLE);
+    }
+
+    private void handleApprovalPause(String turnId, SessionCommandQueue.CommandMode mode) {
+        var pauseState = agent.getExecutionContext().getPauseState();
+        if (pauseState == null || pauseState.getPendingApproval() == null) {
+            throw new IllegalStateException("APPROVAL_PAUSE_STATE_MISSING");
+        }
+        pauseState.setSessionTurnId(turnId);
+        pauseState.setSessionCommandMode(mode.name());
+        var handler = toolApprovalPauseHandler;
+        var ack = handler != null ? handler.onPaused(agent, pauseState, pauseState.getHarnessSnapshot()) : null;
+        if (agent.hasPersistenceProvider()) {
+            agent.save(sessionId);
+        }
+        var pending = pauseState.getPendingApproval();
+        var event = ToolApprovalRequestEvent.of(sessionId, pending.callId(), pending.toolName(),
+                pending.canonicalArgsJson(), null);
+        if (ack != null) {
+            var waitExpires = ack.waitExpiresAt() != null && !ack.waitExpiresAt().isBlank()
+                    ? ZonedDateTime.parse(ack.waitExpiresAt()) : null;
+            event.withApprovalMetadata(ack.approvalId(), ack.approvalPageUrl(), pending.argsSha256(), waitExpires);
+        } else {
+            event.withApprovalMetadata(null, null, pending.argsSha256(), null);
+        }
+        debug("agent paused for user approval, tool=" + pending.toolName());
+        dispatchTerminal(event, SessionStatus.WAITING_APPROVAL);
     }
 
     private void executeTaskNotifications(List<SessionCommandQueue.QueuedMessage> values, SessionTurnUsage.Before before) {
@@ -431,6 +512,10 @@ public class InProcessAgentSession implements AgentSession {
             // carry partial output so server chat history records what was produced before ESC
             dispatchTerminal(SessionTurnUsage.cancelled(agent, sessionId, agent.getOutput(), before), SessionStatus.IDLE);
             commandQueue.drainTaskNotifications();
+            return;
+        }
+        if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            handleApprovalPause(null, SessionCommandQueue.CommandMode.TASK_NOTIFICATION);
             return;
         }
         if (agent.hasPersistenceProvider()) {
@@ -461,6 +546,10 @@ public class InProcessAgentSession implements AgentSession {
             persistCancelledTurn();
             dispatchTerminal(SessionTurnUsage.cancelled(agent, sessionId, agent.getOutput(), before), SessionStatus.IDLE);
             commandQueue.drainTaskNotifications();
+            return;
+        }
+        if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            handleApprovalPause(null, SessionCommandQueue.CommandMode.EVENT_TRIGGER);
             return;
         }
         if (agent.hasPersistenceProvider()) {

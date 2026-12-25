@@ -12,6 +12,8 @@ public final class AgentPauseState {
     private final FunctionCall pendingCall;
     private List<FunctionCall> remainingCalls = List.of();
     private AgentHarnessSnapshot harnessSnapshot;
+    private String sessionTurnId;
+    private String sessionCommandMode;
 
     public AgentPauseState(PendingToolApproval pendingApproval, FunctionCall pendingCall) {
         this.pendingApproval = pendingApproval;
@@ -40,5 +42,21 @@ public final class AgentPauseState {
 
     public void setHarnessSnapshot(AgentHarnessSnapshot harnessSnapshot) {
         this.harnessSnapshot = harnessSnapshot;
+    }
+
+    public String getSessionTurnId() {
+        return sessionTurnId;
+    }
+
+    public void setSessionTurnId(String sessionTurnId) {
+        this.sessionTurnId = sessionTurnId;
+    }
+
+    public String getSessionCommandMode() {
+        return sessionCommandMode;
+    }
+
+    public void setSessionCommandMode(String sessionCommandMode) {
+        this.sessionCommandMode = sessionCommandMode;
     }
 }

@@ -26,6 +26,10 @@ public class A2ATaskState {
     private volatile String awaitCallId;
     private volatile String awaitTool;
     private volatile String awaitArguments;
+    private volatile String awaitApprovalId;
+    private volatile String awaitApprovalPageUrl;
+    private volatile String awaitArgsSha256;
+    private volatile String awaitExpiresAt;
     private volatile AgentEventListener eventListener;
     private volatile Runnable streamCloser;
     private volatile long updatedAtMillis = System.currentTimeMillis();
@@ -104,10 +108,22 @@ public class A2ATaskState {
         touch();
     }
 
+    public void setAwaitApproval(String approvalId, String approvalPageUrl, String argsSha256, String waitExpiresAt) {
+        this.awaitApprovalId = approvalId;
+        this.awaitApprovalPageUrl = approvalPageUrl;
+        this.awaitArgsSha256 = argsSha256;
+        this.awaitExpiresAt = waitExpiresAt;
+        touch();
+    }
+
     public void clearAwait() {
         this.awaitCallId = null;
         this.awaitTool = null;
         this.awaitArguments = null;
+        this.awaitApprovalId = null;
+        this.awaitApprovalPageUrl = null;
+        this.awaitArgsSha256 = null;
+        this.awaitExpiresAt = null;
         touch();
     }
 
@@ -117,6 +133,22 @@ public class A2ATaskState {
 
     public String getAwaitArguments() {
         return awaitArguments;
+    }
+
+    public String getAwaitApprovalId() {
+        return awaitApprovalId;
+    }
+
+    public String getAwaitApprovalPageUrl() {
+        return awaitApprovalPageUrl;
+    }
+
+    public String getAwaitArgsSha256() {
+        return awaitArgsSha256;
+    }
+
+    public String getAwaitExpiresAt() {
+        return awaitExpiresAt;
     }
 
     public void appendOutput(String chunk) {
