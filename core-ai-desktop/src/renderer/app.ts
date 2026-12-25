@@ -133,9 +133,36 @@ function sanitizeMarkdown(text: string): string {
   return DOMPurify.sanitize(html, { ALLOW_UNKNOWN_PROTOCOLS: true });
 }
 
-/** Renders sanitized markdown, syntax-highlights fenced code blocks, and adds copy headers. */
+/** Table cells up to this many half-width columns (14 CJK characters) stay on one line. */
+const SHORT_CELL_COLUMNS = 28;
+
+/** Lets a path wrap after "/", or a dotted key after "." or "_", so it does not push the other columns out. */
+function addBreakPoints(node: Element): void {
+  const text = node.textContent ?? '';
+  const pieces = text.split(text.includes('/') ? /(?<=[^/]\/)(?=[^/])/ : /(?<=\w[._])(?=\w)/);
+  if (node.childElementCount || pieces.length < 2) return;
+  node.replaceChildren(...pieces.flatMap((piece, index) => (index ? [el('wbr'), piece] : [piece])));
+}
+
+/** Puts tables in a scroll container and marks the cells that must not wrap when the column is narrow. */
+function wrapTables(body: HTMLElement): void {
+  for (const table of body.querySelectorAll('table')) {
+    const scroller = el('div', 'md-table');
+    table.replaceWith(scroller);
+    scroller.append(table);
+    for (const cell of table.querySelectorAll('th, td')) {
+      let columns = 0;
+      for (const char of cell.textContent ?? '') columns += char >= '\u2e80' ? 2 : 1;
+      cell.classList.toggle('is-short', columns <= SHORT_CELL_COLUMNS);
+      if (columns > SHORT_CELL_COLUMNS) for (const node of [cell, ...cell.querySelectorAll('code')]) addBreakPoints(node);
+    }
+  }
+}
+
+/** Renders sanitized markdown, syntax-highlights fenced code blocks, and adds copy controls. */
 function renderMarkdownInto(body: HTMLElement, text: string): void {
   body.innerHTML = sanitizeMarkdown(text);
+  wrapTables(body);
   for (const block of body.querySelectorAll('pre code')) {
     const match = /language-([\w-]+)/.exec(block.className);
     const lang = match?.[1] ?? '';
@@ -148,8 +175,7 @@ function renderMarkdownInto(body: HTMLElement, text: string): void {
       card.className = 'code-card';
       const head = document.createElement('div');
       head.className = 'code-card-head';
-      const label = document.createElement('span');
-      label.textContent = lang || 'code';
+      if (lang) head.append(el('span', undefined, lang));
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'code-copy-btn';
@@ -167,7 +193,7 @@ function renderMarkdownInto(body: HTMLElement, text: string): void {
           toast('Could not copy code', 'error');
         }
       };
-      head.append(label, copyBtn);
+      head.append(copyBtn);
       pre.replaceWith(card);
       card.append(head, pre);
     }

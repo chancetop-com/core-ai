@@ -50,7 +50,6 @@
   --user-bubble-text: var(--text);
   --user-bubble-border: transparent;
   --code-bg: var(--bg-sidebar);
-  --code-head: transparent;
 
   --composer-bottom-gap: 18px;
   --chat-column-width: 720px;
@@ -1382,86 +1381,178 @@ html.chat-bg-on .transcript .msg.assistant .bubble {
 .msg-action.copied { color: var(--green); }
 .msg-action .ic { width: 12px; height: 12px; }
 
-/* ---------- markdown (assistant output, CLI terminal palette) ---------- */
+/* ---------- markdown (assistant output) ----------
+   Typography and one spacing scale carry the hierarchy; boxes and rules are the exception. The
+   block BELOW owns the gap (margin-top), so gaps never add up. */
 
 .bubble.md { white-space: normal; }
-.md-body { font-size: 15px; line-height: 26px; overflow-wrap: break-word; letter-spacing: 0; text-autospace: normal; text-wrap: pretty; }
-.md-body > :first-child { margin-top: 0; }
-.md-body > :last-child { margin-bottom: 0; }
-.md-body p { margin: 0 0 14px; }
-.md-body p:last-child { margin-bottom: 0; }
+.md-body {
+  --md-gap: 16px;
+  --md-gap-tight: 8px;
+  --md-indent: 26px;
+  --md-tint: color-mix(in srgb, var(--text) 6%, transparent);
+  --syn-keyword: #C3A6E0;
+  --syn-string: #A9C792;
+  --syn-value: #E0B08A;
+  --syn-name: #93BCE3;
+  --syn-type: #86C3BD;
+  font-size: 15px;
+  line-height: 26px;
+  letter-spacing: 0;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-autospace: normal;
+  text-wrap: pretty;
+}
+html[data-mode="light"] .md-body {
+  --syn-keyword: #774A99;
+  --syn-string: #3D6A38;
+  --syn-value: #95501A;
+  --syn-name: #2B5D93;
+  --syn-type: #1C6E73;
+}
 
-.md-body h1,
-.md-body h2,
-.md-body h3,
-.md-body h4,
-.md-body h5,
-.md-body h6 { letter-spacing: 0; color: var(--text); font-weight: 600; }
-.md-body h1 { font-size: 20px; line-height: 28px; margin: 24px 0 8px; }
-.md-body h2 { font-size: 17px; line-height: 26px; margin: 24px 0 8px; }
-.md-body h3 { font-size: 15px; line-height: 24px; margin: 20px 0 6px; }
-.md-body h4 { font-size: 15px; line-height: 24px; margin: 16px 0 6px; }
-.md-body h5, .md-body h6 { font-size: 13px; line-height: 20px; margin: 16px 0 4px; color: var(--muted); }
+.md-body :where(h1, h2, h3, h4, h5, h6, p, ul, ol, li, dl, blockquote, figure, hr, pre) { margin: 0; }
+.md-body > * + *,
+.md-body :where(blockquote, details, dd, section, article, center, div:not(.code-card, .code-card-head, .md-table, .inline-video)) > * + * { margin-top: var(--md-gap); }
+
+/* The `div.` prefix outranks `.panel h2`, which would otherwise restyle headings in the memory preview. */
+.md-body :is(h1, h2, h3, h4, h5, h6) { color: var(--text); font-weight: 600; letter-spacing: 0; text-wrap: balance; }
+.md-body h1 { font-size: 22px; line-height: 32px; }
+div.md-body h2 { font-size: 18px; line-height: 28px; }
+.md-body h3 { font-size: 16px; line-height: 26px; }
+.md-body h4 { font-size: 15px; line-height: 26px; }
+.md-body :is(h5, h6) { font-size: 13px; line-height: 20px; color: var(--muted); }
+div.md-body * + :is(h1, h2) { margin-top: 28px; }
+div.md-body * + h3 { margin-top: 24px; }
+div.md-body * + :is(h4, h5, h6) { margin-top: 20px; }
+/* Whatever follows a heading belongs to it, including the next heading down. */
+div.md-body :is(h1, h2, h3, h4, h5, h6) + * { margin-top: var(--md-gap-tight); }
+
 .md-body strong { font-weight: 600; }
-.md-body em { font-style: italic; }
-.md-body del { text-decoration: line-through; opacity: 0.72; }
-.md-body ul, .md-body ol { margin: 0 0 14px; padding-left: 1.5em; }
+/* No synthesized slant: CJK faces have no italic, so they carry emphasis by weight instead. */
+.md-body em { font-style: italic; font-weight: 500; font-synthesis-style: none; }
+.md-body :is(h1, h2, h3, h4, h5, h6, th, strong) em { font-weight: inherit; }
+.md-body del { color: var(--muted); text-decoration: line-through; }
+.md-body a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 42%, transparent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.md-body a:hover { text-decoration-color: currentColor; }
+
+.md-body code { font-family: var(--mono); font-size: 0.875em; }
+.md-body :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--md-tint); color: var(--text); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.md-body a code { color: inherit; }
+
+.md-body :is(ul, ol) { padding-left: var(--md-indent); }
+.md-body > p + :is(ul, ol) { margin-top: var(--md-gap-tight); }
 .md-body ul { list-style-type: disc; }
 .md-body ul ul { list-style-type: circle; }
 .md-body ul ul ul { list-style-type: square; }
 .md-body ol { list-style-type: decimal; }
 .md-body ol ol { list-style-type: lower-alpha; }
 .md-body ol ol ol { list-style-type: lower-roman; }
-.md-body li { margin: 6px 0; padding-left: 2px; }
-.md-body li::marker { color: var(--faint); }
-.md-body li > ul, .md-body li > ol { margin: 4px 0; }
-.md-body li > p { margin: 4px 0; }
-.md-body li > p:first-child { margin-top: 0; }
-.md-body li > p:last-child { margin-bottom: 0; }
-.md-body ul:has(> li > input[type='checkbox']),
-.md-body ul:has(> li > p > input[type='checkbox']) { padding-left: 0.4em; }
-.md-body li:has(> input[type='checkbox']),
-.md-body li:has(> p > input[type='checkbox']) { list-style: none; padding-left: 0; }
+.md-body li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
+.md-body li + li { margin-top: 6px; }
+.md-body li > * + p { margin-top: var(--md-gap-tight); }
+.md-body li > :is(ul, ol),
+.md-body li li + li { margin-top: 4px; }
+/* Tight items put bare text around these blocks; no selector sees a text node, so space both sides. */
+.md-body li > :is(blockquote, .code-card, .md-table) { margin: var(--md-gap-tight) 0; }
+/* An item that holds several blocks needs more room around it than between its own blocks. */
+.md-body li:has(> p + *, > .code-card) + li,
+.md-body li + li:has(> p + *, > .code-card) { margin-top: 12px; }
+
+.md-body li:has(> input[type='checkbox'], > p > input[type='checkbox']) { list-style: none; }
 .md-body li > input[type='checkbox'],
-.md-body li > p > input[type='checkbox'] { margin: 0 0.5em 0 0; vertical-align: middle; accent-color: var(--cta); }
-.md-body code { font-family: var(--mono); font-size: 0.88em; }
-.md-body :not(pre) > code { background: var(--bg-elev); border: 0; border-radius: 5px; padding: 1.5px 5px; color: var(--text); }
-.md-body a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
-.md-body a:hover { text-decoration-thickness: 2px; }
-.md-body a code { color: inherit; }
-.code-card { margin: 14px 0; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--code-bg); }
-.code-card-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 14px; background: var(--code-head); border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.code-copy-btn { border: 0; border-radius: 6px; padding: 2px 8px; background: transparent; color: var(--muted); font: 500 11px/16px var(--font-sans); cursor: pointer; }
+.md-body li > p > input[type='checkbox'] {
+  appearance: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0 7px 0 calc(var(--md-indent) * -1);
+  border: 1.5px solid var(--faint);
+  border-radius: 4px;
+  vertical-align: -2px;
+}
+.md-body li input[type='checkbox']:checked { border-color: var(--muted); background: var(--muted); }
+.md-body li input[type='checkbox']:checked::before {
+  content: "";
+  position: absolute;
+  inset: 1.5px;
+  background: var(--bg);
+  clip-path: polygon(14% 44%, 0 60%, 40% 96%, 100% 20%, 84% 6%, 38% 66%);
+}
+
+.md-body blockquote { padding-left: 16px; border-left: 2px solid var(--border-strong); color: var(--muted); }
+.md-body blockquote strong { color: var(--text); }
+
+.md-body hr { height: 1px; border: 0; background: var(--border); }
+.md-body * + hr,
+div.md-body hr + * { margin-top: 24px; }
+
+/* Tables sit on the text column: outer cells have no side padding, one rule under the header and
+   hairlines between rows. The wrapper scrolls; `is-short` cells never wrap and longer ones keep a
+   readable measure, so a wide table scrolls instead of squashing its columns. The `.md-table` prefix
+   also keeps the `.panel th/td` rules out of the memory preview. */
+.md-body .md-table { overflow-x: auto; }
+.md-body .md-table table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 22px; font-variant-numeric: tabular-nums; }
+/* Stretching two columns across the message would pull each label away from its value. */
+.md-body .md-table:not(:has(th:nth-child(3))) table { width: auto; min-width: 50%; }
+.md-body .md-table :is(th, td) { min-width: 12em; padding: 8px 12px; text-align: left; vertical-align: top; }
+.md-body .md-table .is-short { min-width: 0; white-space: nowrap; }
+.md-body .md-table :is(th, td):first-child { padding-left: 0; }
+.md-body .md-table :is(th, td):last-child { padding-right: 0; }
+.md-body .md-table [align='center'] { text-align: center; }
+.md-body .md-table [align='right'] { text-align: right; }
+.md-body .md-table th { padding-top: 0; border-bottom: 1px solid var(--border-strong); color: var(--muted); font-size: 13px; font-weight: 500; }
+.md-body .md-table td { border-bottom: 0; }
+/* Raw HTML tables may put a row label in a body-row th; it lines up with its values, not the header. */
+.md-body .md-table tr:has(td) > th { padding-top: 8px; border-bottom: 0; }
+.md-body .md-table tr:hover td { background: none; }
+.md-body .md-table tbody tr + tr:has(td) > * { border-top: 1px solid var(--border); }
+.md-body .md-table td a { overflow-wrap: anywhere; }
+
+/* The language and Copy sit in the top-right corner, over a float that reserves it: a first line that
+   fits shares the row, a wider one drops below. The code stays an ordinary block under an overlay so
+   that dragging past either edge of a line still selects that line. */
+.md-body pre { padding: 12px 16px; border-radius: 10px; background: var(--code-bg); overflow-x: auto; font: 13px/21px var(--mono); tab-size: 2; }
+.md-body .code-card { position: relative; border-radius: 10px; background: var(--code-bg); overflow: hidden; }
+html[data-mode="dark"] .md-body .code-card { box-shadow: 0 0 0 1px var(--border); }
+.md-body .code-card pre { border-radius: 0; background: none; font-size: 13px; }
+/* Hidden, or the float would catch the drag. The zero-width space lets a wide first line wrap below it. */
+.md-body .code-card pre::before { content: ""; float: right; width: 128px; height: 21px; visibility: hidden; }
+.md-body .code-card code::before { content: "\200B"; white-space: normal; }
+.code-card-head { position: absolute; top: 0; right: 0; z-index: 1; display: flex; align-items: center; gap: 6px; height: 45px; padding-right: 8px; user-select: none; color: var(--faint); font: 11px/16px var(--mono); }
+.code-copy-btn { border: 0; border-radius: 6px; padding: 3px 8px; background: transparent; color: var(--faint); font: 500 12px/18px var(--font-sans); white-space: nowrap; cursor: pointer; }
 .code-copy-btn:hover { background: var(--hover); color: var(--text); }
 .code-copy-btn.copied { color: var(--green); }
-.md-body pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; margin: 14px 0; overflow-x: auto; word-break: normal; font-size: 13px; line-height: 21px; tab-size: 2; }
-.md-body .code-card pre { margin: 0; border: 0; border-radius: 0; background: transparent; }
-.md-body pre code { border: 0; background: transparent; padding: 0; white-space: pre; color: var(--text); line-height: inherit; }
-.md-body blockquote { border-left: 3px solid var(--border-strong); margin: 0.9em 0; padding: 0.2em 0 0.2em 1em; color: var(--muted); }
-.md-body blockquote > :first-child { margin-top: 0; }
-.md-body blockquote > :last-child { margin-bottom: 0; }
-.md-body table { display: block; overflow-x: auto; max-width: 100%; border-collapse: collapse; margin: 0.9em 0; font-size: 12.5px; line-height: 1.5; }
-.md-body th, .md-body td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
-.md-body th { background: var(--bg-elev); font-weight: 600; }
-.md-body hr { border: 0; border-top: 1px solid var(--border); margin: 1.25em 0; }
-.md-body img { max-width: 100%; height: auto; border-radius: 6px; }
+.md-body pre code { display: block; width: max-content; min-width: 100%; color: var(--text); font-size: inherit; white-space: pre; }
+.md-body pre::-webkit-scrollbar-track { margin: 0 10px; }
+.md-body :is(pre, .md-table)::-webkit-scrollbar { height: 12px; }
+.md-body :is(pre, .md-table)::-webkit-scrollbar-thumb { border: solid transparent; border-width: 4px 0; background-clip: padding-box; }
+
+.md-body img { max-width: 100%; height: auto; border-radius: 8px; }
 .md-body svg { display: block; max-width: 100%; height: auto; }
 /* The markdown body gets more air than a plain-text bubble; user messages stay compact. */
 .msg .bubble.md { padding: 4px 0; }
 
-/* highlight.js tokens, mirroring the CLI ANSI palette */
-.hljs-keyword, .hljs-selector-tag, .hljs-literal { color: #d787ff; }
-.hljs-string, .hljs-attr, .hljs-template-tag, .hljs-regexp { color: #afd75f; }
-.hljs-comment, .hljs-quote { color: #808080; font-style: italic; }
-.hljs-number, .hljs-symbol, .hljs-bullet { color: #ffaf87; }
-.hljs-title, .hljs-title.class_, .hljs-title.function_, .hljs-type, .hljs-built_in { color: #5fd7ff; }
-.hljs-name, .hljs-tag, .hljs-attribute, .hljs-variable, .hljs-params, .hljs-selector-id, .hljs-selector-class { color: #5fd7ff; }
-.hljs-meta, .hljs-meta .hljs-keyword { color: #ffaf00; }
-.hljs-section { color: #5fafd7; font-weight: bold; }
-.hljs-addition { color: #87d787; }
-.hljs-deletion { color: #ff5f5f; }
+/* highlight.js: a few muted hues. Parameters, variables and punctuation keep the text colour, so
+   colour marks structure instead of decorating every token. */
+.hljs-keyword, .hljs-selector-tag, .hljs-name, .hljs-variable.language_ { color: var(--syn-keyword); }
+.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-link { color: var(--syn-string); }
+.hljs-number, .hljs-literal, .hljs-literal .hljs-keyword, .hljs-symbol, .hljs-bullet, .hljs-meta, .hljs-meta .hljs-keyword { color: var(--syn-value); }
+.hljs-title, .hljs-attr, .hljs-attribute, .hljs-section { color: var(--syn-name); }
+.hljs-type, .hljs-title.class_, .hljs-built_in, .hljs-selector-id, .hljs-selector-class { color: var(--syn-type); }
+:is(.language-bash, .language-sh, .language-shell, .language-zsh) .hljs-built_in { color: inherit; }
+.hljs-comment, .hljs-quote { color: var(--faint); }
+.hljs-tag { color: var(--muted); }
+.hljs-subst, .hljs-params, .hljs-params .hljs-attr { color: var(--text); }
+.hljs-section, .hljs-strong { font-weight: 600; }
 .hljs-emphasis { font-style: italic; }
-.hljs-strong { font-weight: bold; }
+/* Changed lines are bands across the whole card, so the controls always get their own row. */
+.md-body .code-card:has(.language-diff) pre { padding-top: 45px; }
+.md-body .code-card:has(.language-diff) :is(pre, code)::before { content: none; }
+.hljs-addition, .hljs-deletion { display: inline-block; min-width: calc(100% + 32px); margin: 0 -16px; padding: 0 16px; }
+.hljs-addition { color: color-mix(in srgb, var(--green) 82%, var(--text)); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.hljs-deletion { color: color-mix(in srgb, var(--red) 82%, var(--text)); background: color-mix(in srgb, var(--red) 10%, transparent); }
 
 /* Quiet borderless disclosure pills for Thinking & Tool calls (no dashed wireframes). */
 .assist-chips { display: flex; flex-wrap: nowrap; gap: 4px; margin: 0 0 6px -6px; overflow-x: auto; scrollbar-width: none; }
@@ -2484,19 +2575,6 @@ html[data-mode="light"] .assist-panel { border-left-color: var(--border-strong);
 html[data-mode="light"] .approval-bar { background: color-mix(in srgb, var(--amber) 9%, var(--bg-panel)); }
 html[data-mode="light"] .browser-body { background: var(--bg-panel); }
 
-html[data-mode="light"] .md-body li::marker { color: var(--faint); }
-html[data-mode="light"] .md-body blockquote { color: var(--muted); }
-
-html[data-mode="light"] .hljs-keyword, html[data-mode="light"] .hljs-selector-tag, html[data-mode="light"] .hljs-literal { color: #7c3aed; }
-html[data-mode="light"] .hljs-string, html[data-mode="light"] .hljs-attr, html[data-mode="light"] .hljs-template-tag, html[data-mode="light"] .hljs-regexp { color: #15803d; }
-html[data-mode="light"] .hljs-comment, html[data-mode="light"] .hljs-quote { color: #6f7885; font-style: italic; }
-html[data-mode="light"] .hljs-number, html[data-mode="light"] .hljs-symbol, html[data-mode="light"] .hljs-bullet { color: #b45309; }
-html[data-mode="light"] .hljs-title, html[data-mode="light"] .hljs-title.class_, html[data-mode="light"] .hljs-title.function_, html[data-mode="light"] .hljs-type, html[data-mode="light"] .hljs-built_in { color: #0f6fa8; }
-html[data-mode="light"] .hljs-name, html[data-mode="light"] .hljs-tag, html[data-mode="light"] .hljs-attribute, html[data-mode="light"] .hljs-variable, html[data-mode="light"] .hljs-params, html[data-mode="light"] .hljs-selector-id, html[data-mode="light"] .hljs-selector-class { color: #0f6fa8; }
-html[data-mode="light"] .hljs-meta, html[data-mode="light"] .hljs-meta .hljs-keyword { color: #96650a; }
-html[data-mode="light"] .hljs-section { color: #1c6ea8; }
-html[data-mode="light"] .hljs-addition { color: #1a7f37; }
-html[data-mode="light"] .hljs-deletion { color: #cf222e; }
 html[data-mode="light"] ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 28%, transparent); }
 
 /* ---------- direct remote conversations (server agents) ---------- */
