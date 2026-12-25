@@ -73,6 +73,18 @@ public final class ToolCallResult {
         return r;
     }
 
+    public static ToolCallResult waitUserApproval(String callId, String toolName, String canonicalArgsJson, String reason) {
+        var r = new ToolCallResult();
+        r.status = Status.WAIT_USER_APPROVAL;
+        r.taskId = callId;
+        r.toolName = toolName;
+        r.result = reason;
+        if (canonicalArgsJson != null) {
+            r.stats.put("canonicalArgsJson", canonicalArgsJson);
+        }
+        return r;
+    }
+
     private Status status;
     private Severity severity = Severity.WARNING;
     private String taskId;
@@ -118,6 +130,10 @@ public final class ToolCallResult {
 
     public boolean isWaitingForInput() {
         return status == Status.WAITING_FOR_INPUT;
+    }
+
+    public boolean isWaitingUserApproval() {
+        return status == Status.WAIT_USER_APPROVAL;
     }
 
     public boolean isFailed() {
@@ -330,6 +346,7 @@ public final class ToolCallResult {
             case COMPLETED -> result;
             case PENDING -> formatPendingMessage();
             case WAITING_FOR_INPUT -> formatWaitingMessage();
+            case WAIT_USER_APPROVAL -> "[WAIT_USER_APPROVAL] Tool '" + toolName + "' requires user approval.";
             case ASYNC_LAUNCHED -> result;
             case FAILED -> "Error: " + result;
         };
@@ -360,6 +377,7 @@ public final class ToolCallResult {
         COMPLETED,
         PENDING,
         WAITING_FOR_INPUT,
+        WAIT_USER_APPROVAL,
         ASYNC_LAUNCHED,
         FAILED
     }

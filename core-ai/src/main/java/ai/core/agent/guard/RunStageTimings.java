@@ -42,4 +42,11 @@ public final class RunStageTimings {
     public long outcomeGradeMs() {
         return outcomeGradeMs.get();
     }
+
+    public void restore(long llm, long mcp, long decision, long outcomeGrade) {
+        llmMs.set(Math.max(0L, llm));
+        mcpMs.set(Math.max(0L, mcp));
+        decisionMs.set(Math.max(0L, decision));
+        outcomeGradeMs.set(Math.max(0L, outcomeGrade));
+    }
 }

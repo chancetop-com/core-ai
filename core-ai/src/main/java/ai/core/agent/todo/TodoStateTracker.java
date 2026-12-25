@@ -5,6 +5,7 @@ import ai.core.agent.todo.TodoSnapshot.TodoEntry;
 import ai.core.agent.todo.TodoSnapshot.TodoSource;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.tool.approval.AgentHarnessSnapshot;
 import ai.core.tool.tools.WriteTodoTaskTool;
 import ai.core.tool.tools.WriteTodosTool;
 import ai.core.utils.JsonUtil;
@@ -162,6 +163,33 @@ public final class TodoStateTracker {
 
     public boolean isSuppressed(String fingerprint) {
         return fingerprint != null && suppressedFingerprints.contains(fingerprint);
+    }
+
+    public AgentHarnessSnapshot.TodoTrackerSnapshot captureSnapshot() {
+        List<String> suppressed;
+        synchronized (suppressedFingerprints) {
+            suppressed = List.copyOf(suppressedFingerprints);
+        }
+        return new AgentHarnessSnapshot.TodoTrackerSnapshot(
+                currentRunSeq.get(), v1Entries, v1Fingerprint, v1UpdatedRunSeq,
+                v2UpdatedRunSeq, hydratedFromHistory, directReturnInCurrentRun, suppressed);
+    }
+
+    public void restoreFrom(AgentHarnessSnapshot.TodoTrackerSnapshot snapshot) {
+        if (snapshot == null) return;
+        currentRunSeq.set(snapshot.currentRunSeq());
+        v1Entries = snapshot.v1Entries();
+        v1Fingerprint = snapshot.v1Fingerprint();
+        v1UpdatedRunSeq = snapshot.v1UpdatedRunSeq();
+        v2UpdatedRunSeq = snapshot.v2UpdatedRunSeq();
+        hydratedFromHistory = snapshot.hydratedFromHistory();
+        directReturnInCurrentRun = snapshot.directReturnInCurrentRun();
+        synchronized (suppressedFingerprints) {
+            suppressedFingerprints.clear();
+            if (snapshot.suppressedFingerprints() != null) {
+                suppressedFingerprints.addAll(snapshot.suppressedFingerprints());
+            }
+        }
     }
 
     public TodoSnapshot resolve(ExecutionContext context, List<Message> messages) {

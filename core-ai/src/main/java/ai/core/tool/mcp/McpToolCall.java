@@ -17,6 +17,10 @@ public class McpToolCall extends ToolCall {
     String serverName;
     String serverLabel;
 
+    public String getServerName() {
+        return serverName;
+    }
+
     /**
      * The server name a user or script addresses this tool by. The manager key ({@link #serverName}) may be an
      * opaque id, so anything that groups tools for display keeps the label the server was registered under.

@@ -33,7 +33,7 @@ import java.util.function.Consumer;
 /**
  * @author stephen
  */
-public final class ExecutionContext {
+public final class ExecutionContext extends ExecutionContextApprovalBase {
     // custom variables with this prefix carry internal runtime objects, never serialized into tool argument payloads
     public static final String INTERNAL_VARIABLE_PREFIX = "__";
     public static ExecutionContextBuilder builder() {

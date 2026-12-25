@@ -2,6 +2,7 @@ package ai.core.agent.guard;
 
 import ai.core.agent.ExecutionContext;
 import ai.core.llm.domain.Usage;
+import ai.core.tool.approval.AgentHarnessSnapshot;
 
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
@@ -148,6 +149,15 @@ public final class RunHarnessState {
 
     void recordSchemaRetry() {
         schemaRetryCount.incrementAndGet();
+    }
+
+    public void restoreFrom(AgentHarnessSnapshot snapshot) {
+        if (snapshot == null) return;
+        evidenceCollector.restore(snapshot.originalQuery(), snapshot.evidenceRecords());
+        stageTimings.restore(snapshot.stageLlmMs(), snapshot.stageMcpMs(),
+                snapshot.stageDecisionMs(), snapshot.stageOutcomeGradeMs());
+        schemaRetryCount.set(Math.max(0, snapshot.schemaRetryCount()));
+        nativeResponseFormatDegraded = snapshot.nativeResponseFormatDegraded();
     }
 
     public record OutcomeGuardTraceEntry(int iteration, GuardStatus status, GraderMode graderMode,

@@ -67,8 +67,14 @@ public class ToolOrchestration {
             var batch = batches.get(i);
             var waited = batch.stream().anyMatch(this::isWaitCall);
             allMessages.addAll(executeBatch(batch));
-            // A steering message that arrived while the turn was parked must reach the model next, not
-            // start (and immediately cancel) side-effecting calls that the model made before the wait.
+            if (context.hasPendingApproval()) {
+                var remaining = new ArrayList<FunctionCall>();
+                for (int j = i + 1; j < batches.size(); j++) {
+                    remaining.addAll(batches.get(j));
+                }
+                context.getPauseState().setRemainingCalls(remaining);
+                break;
+            }
             if (waited && context.hasWaitingUserInput()) {
                 addSkippedMessages(allMessages, batches, i + 1);
                 break;
@@ -84,9 +90,7 @@ public class ToolOrchestration {
 
         for (var tc : toolCalls) {
             var group = resolveGroup(tc);
-            // A runtime wait is exclusive regardless of its declared group: it parks the calling
-            // thread, so it must never share a concurrent batch or be followed inside that batch.
-            if (!isCallConcurrencySafe(tc) || isWaitCall(tc)) {
+            if (!isCallConcurrencySafe(tc) || isWaitCall(tc) || requiresApproval(tc)) {
                 group = null;
             }
             boolean sameGroup = group != null && group.equals(currentGroup);
@@ -125,6 +129,7 @@ public class ToolOrchestration {
             for (int i = 0; i < batch.size(); i++) {
                 var tc = batch.get(i);
                 var tr = toolResults.get(i);
+                if (tr.isWaitingUserApproval()) continue;
                 lifecycles.forEach(lc -> lc.afterTool(tc, context, tr));
                 messages.addAll(buildMessages(tc, tr));
             }
@@ -218,6 +223,9 @@ public class ToolOrchestration {
             return msgs;
         }
         var result = toolExecutor.execute(tool, tc, context);
+        if (result.isWaitingUserApproval()) {
+            return List.of();
+        }
         if (result.isDirectReturn()) {
             TodoStateTracker.markDirectReturn(context);
             msgs.add(AgentHelper.buildToolMessage(tc, result, true, context));
@@ -229,6 +237,9 @@ public class ToolOrchestration {
     }
 
     private List<Message> buildMessages(FunctionCall tc, ToolCallResult result) {
+        if (result.isWaitingUserApproval()) {
+            return List.of();
+        }
         var msgs = new ArrayList<Message>();
         if (result.isDirectReturn()) {
             TodoStateTracker.markDirectReturn(context);
@@ -256,6 +267,14 @@ public class ToolOrchestration {
         var tool = toolIndex.get(tc.function.name);
         if (tool == null) return false;
         return tool.isConcurrencySafe(tc.function.arguments);
+    }
+
+    private boolean requiresApproval(FunctionCall tc) {
+        if (context == null) return false;
+        var policy = context.getToolApprovalPolicy();
+        if (policy == null || policy.isEmpty()) return false;
+        var tool = resolveTool(tc);
+        return tool != null && policy.match(tool, tc, tool.getNamespace()).isPresent();
     }
 
     private Message buildToolNotFoundMessage(FunctionCall tc) {

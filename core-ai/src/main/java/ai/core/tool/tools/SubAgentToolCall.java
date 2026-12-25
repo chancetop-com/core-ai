@@ -221,24 +221,7 @@ public class SubAgentToolCall extends ToolCall {
             var result = childToken != null
                     ? childToken.orCancel(future, timeoutMs)
                     : future.get(timeoutMs, TimeUnit.MILLISECONDS);
-
-            var subAgentStatus = agent.getNodeStatus();
-
-            if (subAgentStatus == NodeStatus.WAITING_FOR_USER_INPUT) {
-                return withSubAgentStats(ToolCallResult.waitingForInput(agent.getId(), result), agent)
-                        .withToolName(getName())
-                        .withStats("subagent_status", subAgentStatus.name());
-            }
-
-            if (subAgentStatus == NodeStatus.FAILED) {
-                return ToolCallResult.failed("Subagent '" + getName() + "' failed: " + result)
-                        .withToolName(getName());
-            }
-
-            return withSubAgentStats(ToolCallResult.completed(result), agent)
-                    .withToolName(getName())
-                    .withStats("subagent_token_usage", agent.getCurrentTokenUsage());
-
+            return toSubAgentResult(agent, context, result);
         } catch (CancellationException e) {
             future.cancel(true);
             cancelRun(childToken);
@@ -257,18 +240,34 @@ public class SubAgentToolCall extends ToolCall {
             return buildPartialOrCancelledResult(agent);
         } catch (ExecutionException e) {
             var cause = e.getCause();
-            if (cause instanceof Exception ex) {
-                return ToolCallResult.failed("Subagent '" + getName() + "' execution error: " + ex.getMessage(), ex)
-                        .withToolName(getName());
-            }
-            return ToolCallResult.failed("Subagent '" + getName() + "' execution error: " + e.getMessage(), e)
-                    .withToolName(getName());
+            return ToolCallResult.failed("Subagent '" + getName() + "' execution error: " + cause.getMessage(),
+                    cause instanceof Exception ex ? ex : e).withToolName(getName());
         } finally {
             if (childToken != null) {
                 context.setCancellationToken(parentToken);
                 childToken.disconnect();
             }
         }
+    }
+
+    private ToolCallResult toSubAgentResult(Agent agent, ExecutionContext context, String result) {
+        var subAgentStatus = agent.getNodeStatus();
+        if (subAgentStatus == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            var pause = context.getPauseState();
+            var tool = pause != null && pause.getPendingApproval() != null ? pause.getPendingApproval().toolName() : getName();
+            return ToolCallResult.failed("[SUBAGENT_APPROVAL_UNSUPPORTED_INLINE] Tool '" + tool
+                    + "' requires user approval, which cannot pause inside a synchronous inline subagent. "
+                    + "Use dispatch mode or bind the tool on the top-level agent.").withToolName(getName());
+        }
+        if (subAgentStatus == NodeStatus.WAITING_FOR_USER_INPUT) {
+            return withSubAgentStats(ToolCallResult.waitingForInput(agent.getId(), result), agent)
+                    .withToolName(getName()).withStats("subagent_status", subAgentStatus.name());
+        }
+        if (subAgentStatus == NodeStatus.FAILED) {
+            return ToolCallResult.failed("Subagent '" + getName() + "' failed: " + result).withToolName(getName());
+        }
+        return withSubAgentStats(ToolCallResult.completed(result), agent)
+                .withToolName(getName()).withStats("subagent_token_usage", agent.getCurrentTokenUsage());
     }
 
     private ToolCallResult buildPartialOrCancelledResult(Agent agent) {

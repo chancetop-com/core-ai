@@ -24,6 +24,8 @@ import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
 import ai.core.tool.ToolExecutor;
 import ai.core.tool.ToolOrchestration;
+import ai.core.tool.approval.AgentHarnessSnapshot;
+import ai.core.tool.approval.ApprovalResumeInput;
 import ai.core.tool.registry.ListToolProvider;
 import ai.core.tool.registry.ToolMaterialization;
 import ai.core.tool.registry.ToolRegistry;
@@ -37,6 +39,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
 /**
@@ -160,7 +164,13 @@ public class Agent extends Node<Agent> {
         var tracker = TodoStateTracker.of(getExecutionContext());
         if (tracker != null) tracker.beginRun();
         var guards = new AgentCompletionGuardRunner(this, query);
-        int turns = 0;
+        return executeTurnsLoop(guards, 0, 0L, constructionAssistantMsg);
+    }
+
+    private String executeTurnsLoop(AgentCompletionGuardRunner guards, int initialTurns, long priorActiveElapsedMs,
+                                    BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
+        int turns = initialTurns;
+        long segmentStartMs = System.currentTimeMillis();
         try {
             while (!isCancelled() && turns < maxTurnNumber) {
                 guards.beginTurn(++turns);
@@ -169,12 +179,155 @@ public class Agent extends Node<Agent> {
                 var messages = turn(getMessages(), mat, constructionAssistantMsg);
                 logger.debug("Agent[{}] turn {}: received {} messages", getName(), turns, messages.size());
                 messages.forEach(this::addMessage);
+                if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+                    capturePauseHarness(guards, turns, priorActiveElapsedMs + System.currentTimeMillis() - segmentStartMs);
+                    break;
+                }
                 if (!guards.afterTurn(messages, maxTurnNumber - turns)) break;
             }
             return guards.finish(turns);
         } finally {
             guards.close();
         }
+    }
+
+    private void capturePauseHarness(AgentCompletionGuardRunner guards, int turnsUsed, long activeElapsedMs) {
+        var pauseState = getExecutionContext().getPauseState();
+        if (pauseState != null) {
+            pauseState.setHarnessSnapshot(guards.captureHarnessSnapshot(turnsUsed, Math.max(0L, activeElapsedMs)));
+        }
+    }
+
+    public String resumeFromApproval(ApprovalResumeInput resumeInput) {
+        Objects.requireNonNull(resumeInput, "resumeInput must not be null");
+        Objects.requireNonNull(resumeInput.pendingCall(), "pendingCall must not be null");
+        validateResumeMessageTail(resumeInput.pendingCall().id);
+        var snapshot = resumeInput.harnessSnapshot() != null
+                ? resumeInput.harnessSnapshot()
+                : AgentHarnessSnapshot.empty(getInput() != null ? getInput() : "");
+        var context = getExecutionContext();
+        context.clearPauseState();
+        setInput(snapshot.originalQuery());
+        updateNodeStatus(NodeStatus.RUNNING);
+        var tracker = TodoStateTracker.of(context);
+        if (tracker != null && snapshot.todoSnapshot() != null) tracker.restoreFrom(snapshot.todoSnapshot());
+        var guards = AgentCompletionGuardRunner.forResume(this, snapshot);
+        try {
+            return executeResumedCallsAndLoop(resumeInput, snapshot, guards, context);
+        } catch (RuntimeException e) {
+            updateNodeStatus(NodeStatus.FAILED);
+            agentLifecycles.forEach(alc -> alc.afterAgentFailed(snapshot.originalQuery(), context, e));
+            throw e;
+        } finally {
+            guards.close();
+        }
+    }
+
+    private String executeResumedCallsAndLoop(ApprovalResumeInput resumeInput, AgentHarnessSnapshot snapshot,
+                                              AgentCompletionGuardRunner guards, ExecutionContext context) {
+        long segmentStartMs = System.currentTimeMillis();
+        long priorElapsedMs = Math.max(0L, snapshot.activeElapsedMs());
+        int turns = Math.max(0, snapshot.turnsUsed());
+        var mat = toolRegistry.materialize(context);
+        var settledMessages = settleApprovedOrRejectedCall(resumeInput, mat.getDispatchMap());
+        settledMessages.forEach(this::addMessage);
+        if (!resumeInput.remainingCalls().isEmpty() && !isCancelled() && getNodeStatus() == NodeStatus.RUNNING) {
+            var orchestration = new ToolOrchestration(mat.getDispatchMap(), agentLifecycles, getToolExecutor(), context);
+            orchestration.execute(resumeInput.remainingCalls()).forEach(this::addMessage);
+            if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+                capturePauseHarness(guards, turns, priorElapsedMs + System.currentTimeMillis() - segmentStartMs);
+                var pausedOutput = guards.finish(turns);
+                agentLifecycles.forEach(alc -> alc.afterAgentPaused(this, context));
+                return pausedOutput;
+            }
+        }
+        if (!settledMessages.isEmpty() && !AgentHelper.lastIsToolMsg(getMessages()) && !guards.afterTurn(settledMessages, maxTurnNumber - turns)) {
+            var result = guards.finish(turns);
+            completeResumedAgent(snapshot.originalQuery(), result, context);
+            return result;
+        }
+        var result = executeTurnsLoop(guards, turns, priorElapsedMs + System.currentTimeMillis() - segmentStartMs,
+                (m, t) -> ModelGateway.handLLM(this, m, t));
+        if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            agentLifecycles.forEach(alc -> alc.afterAgentPaused(this, context));
+            return result;
+        }
+        completeResumedAgent(snapshot.originalQuery(), result, context);
+        return result;
+    }
+
+    private void completeResumedAgent(String query, String result, ExecutionContext context) {
+        if (getNodeStatus() == NodeStatus.RUNNING) {
+            updateNodeStatus(NodeStatus.COMPLETED);
+        }
+        var resultRef = new AtomicReference<>(result);
+        agentLifecycles.forEach(alc -> alc.afterAgentRun(query, resultRef, context));
+    }
+
+    private void validateResumeMessageTail(String pendingCallId) {
+        var msgs = getMessages();
+        if (msgs == null || msgs.isEmpty()) {
+            throw new IllegalStateException("cannot resume from approval: message history is empty");
+        }
+        int idx = msgs.size() - 1;
+        while (idx >= 0 && msgs.get(idx).role == RoleType.TOOL) {
+            if (Objects.equals(pendingCallId, msgs.get(idx).toolCallId)) {
+                throw new IllegalStateException("cannot resume from approval: tool message already exists for callId=" + pendingCallId);
+            }
+            idx--;
+        }
+        if (idx < 0 || msgs.get(idx).role != RoleType.ASSISTANT || msgs.get(idx).toolCalls == null) {
+            throw new IllegalStateException("cannot resume from approval: missing preceding assistant tool_calls message");
+        }
+        boolean found = msgs.get(idx).toolCalls.stream().anyMatch(tc -> Objects.equals(pendingCallId, tc.id));
+        if (!found) {
+            throw new IllegalStateException("cannot resume from approval: pending callId not found in assistant tool_calls: " + pendingCallId);
+        }
+    }
+
+    private List<Message> settleApprovedOrRejectedCall(ApprovalResumeInput resumeInput, Map<String, ToolCall> dispatchMap) {
+        var call = resumeInput.pendingCall();
+        var context = getExecutionContext();
+        if (!resumeInput.approved()) {
+            var reason = resumeInput.rejectionReason() == null || resumeInput.rejectionReason().isBlank()
+                    ? "rejected by approver"
+                    : resumeInput.rejectionReason();
+            var content = "[USER_APPROVAL_DENIED] approvalId=" + resumeInput.approvalId()
+                    + " tool=" + call.function.name + " reason=" + reason
+                    + ". Do NOT retry this tool call unless the user explicitly asks.";
+            return List.of(Message.of(RoleType.TOOL, content, call.function.name, call.id, null));
+        }
+        var tool = resolveDispatchTool(dispatchMap, call.function.name);
+        if (tool == null) {
+            var content = "[TOOL_UNAVAILABLE_ON_RESUME] Tool '" + call.function.name
+                    + "' is no longer available in the tool registry.";
+            return List.of(Message.of(RoleType.TOOL, content, call.function.name, call.id, null));
+        }
+        if (resumeInput.beforeApprovedToolExecute() != null) {
+            resumeInput.beforeApprovedToolExecute().run();
+        }
+        var result = getToolExecutor().executeApprovedFrozen(tool, call, resumeInput.approvedReceipt(), context);
+        if (resumeInput.afterApprovedToolExecute() != null) {
+            resumeInput.afterApprovedToolExecute().run();
+        }
+        var msgs = new ArrayList<Message>();
+        if (result.isDirectReturn()) {
+            TodoStateTracker.markDirectReturn(context);
+            msgs.add(AgentHelper.buildToolMessage(call, result, true, context));
+            msgs.add(Message.of(RoleType.ASSISTANT, result.toResultForLLM()));
+        } else {
+            msgs.add(AgentHelper.buildToolMessage(call, result, false, context));
+        }
+        return msgs;
+    }
+
+    private ToolCall resolveDispatchTool(Map<String, ToolCall> dispatchMap, String toolName) {
+        var exact = dispatchMap.get(toolName);
+        if (exact != null) return exact;
+        for (var entry : dispatchMap.entrySet()) {
+            if (entry.getKey().endsWith(toolName)) return entry.getValue();
+        }
+        return null;
     }
 
     public List<Message> turn(List<Message> messages, ToolMaterialization toolMaterialization, BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {

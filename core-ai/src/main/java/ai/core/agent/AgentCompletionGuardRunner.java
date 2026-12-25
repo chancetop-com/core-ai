@@ -6,11 +6,14 @@ import ai.core.agent.guard.GuardStatus;
 import ai.core.agent.guard.RunHarnessState;
 import ai.core.agent.internal.AgentHelper;
 import ai.core.agent.todo.TodoCompletionGuard;
+import ai.core.agent.todo.TodoStateTracker;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.GuardedStreamingCallback;
+import ai.core.tool.approval.AgentHarnessSnapshot;
 
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,6 +23,10 @@ import java.util.stream.Collectors;
  * @author Lim Chen
  */
 final class AgentCompletionGuardRunner {
+    static AgentCompletionGuardRunner forResume(Agent agent, AgentHarnessSnapshot snapshot) {
+        return new AgentCompletionGuardRunner(agent, snapshot);
+    }
+
     private final Agent agent;
     private final ExecutionContext context;
     private final RunHarnessState state;
@@ -48,6 +55,87 @@ final class AgentCompletionGuardRunner {
             context.setRunBudget(budget);
             if (budget != null) disarm = budget.arm(context.getCancellationToken());
         }
+    }
+
+    private AgentCompletionGuardRunner(Agent agent, AgentHarnessSnapshot snapshot) {
+        this.agent = agent;
+        context = agent.getExecutionContext();
+        state = RunHarnessState.attach(context, agent::addLlmUsage);
+        state.restoreFrom(snapshot);
+        state.setDecideFailClosed(agent.harnessOptions.decideFailClosed());
+        context.getCustomVariables().remove(AgentHarnessOptions.DECISION_FAILURE);
+        guarded = agent.hasStructuredOrOutcomeGuard();
+        if (guarded && !(agent.getStreamingCallback() instanceof GuardedStreamingCallback)) {
+            agent.setStreamingCallback(new GuardedStreamingCallback(AgentHelper.elseDefaultCallback(agent.getStreamingCallback())));
+        }
+        if (snapshot != null && snapshot.accumulatedOutput() != null && !snapshot.accumulatedOutput().isEmpty()) {
+            output.append(snapshot.accumulatedOutput());
+        }
+        restoreGuardMaps(snapshot);
+        if (agent.harnessOptions.budgetFactory() != null) {
+            var budget = agent.harnessOptions.budgetFactory().get();
+            context.setRunBudget(budget);
+            if (budget != null) disarm = budget.arm(context.getCancellationToken());
+        }
+    }
+
+    private void restoreGuardMaps(AgentHarnessSnapshot snapshot) {
+        if (snapshot == null) return;
+        var guards = agent.getCompletionGuards();
+        for (int i = 0; i < guards.size(); i++) {
+            var guard = guards.get(i);
+            var iter = snapshot.guardIterationsByIndex().get(i);
+            if (iter != null) iterations.put(guard, iter);
+            var failed = snapshot.failedCriteriaByIndex().get(i);
+            if (failed != null) failedCriteria.put(guard, List.copyOf(failed));
+        }
+    }
+
+    AgentHarnessSnapshot captureHarnessSnapshot(int turnsUsed, long activeElapsedMs) {
+        var guards = agent.getCompletionGuards();
+        var iterMap = new LinkedHashMap<Integer, Integer>();
+        var failedMap = new LinkedHashMap<Integer, List<String>>();
+        for (int i = 0; i < guards.size(); i++) {
+            var guard = guards.get(i);
+            var iter = iterations.get(guard);
+            if (iter != null) iterMap.put(i, iter);
+            var failed = failedCriteria.get(guard);
+            if (failed != null) failedMap.put(i, List.copyOf(failed));
+        }
+        var tracker = TodoStateTracker.of(context);
+        var todoSnapshot = tracker != null ? tracker.captureSnapshot() : null;
+        var budget = context.getRunBudget();
+        AgentHarnessSnapshot.BudgetUsageSnapshot budgetUsage = null;
+        if (budget != null) {
+            var tokens = budget.tokens();
+            var cost = budget.cost();
+            budgetUsage = new AgentHarnessSnapshot.BudgetUsageSnapshot(
+                    activeElapsedMs,
+                    tokens != null ? tokens.promptTokens() : 0L,
+                    tokens != null ? tokens.completionTokens() : 0L,
+                    tokens != null ? tokens.cachedTokens() : 0L,
+                    cost != null ? cost.spentMicros() : 0L,
+                    cost != null ? cost.mediaSpentMicros() : 0L
+            );
+        }
+        var timings = state.stageTimings();
+        return new AgentHarnessSnapshot(
+                state.evidenceCollector().taskInput(),
+                output.toString(),
+                turnsUsed,
+                activeElapsedMs,
+                state.evidenceCollector().snapshot(),
+                timings.llmMs(),
+                timings.mcpMs(),
+                timings.decisionMs(),
+                timings.outcomeGradeMs(),
+                state.schemaRetryCount(),
+                state.nativeResponseFormatDegraded(),
+                iterMap,
+                failedMap,
+                todoSnapshot,
+                budgetUsage
+        );
     }
 
     void beginTurn(int turn) {
@@ -113,6 +201,9 @@ final class AgentCompletionGuardRunner {
         agent.applyRetentionBudget();
         var text = output.toString();
         agent.setOutput(text);
+        if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+            return text;
+        }
         if (!stopped && !(guarded && accepted) && turns >= agent.maxTurnNumber) {
             agent.logger.warn("agent run out of turns: maxTurnNumber - {}", agent.maxTurnNumber);
             throw new MaxTurnsExceededException(agent.maxTurnNumber);

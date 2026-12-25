@@ -17,6 +17,16 @@ public final class RunEvidenceCollector {
         }
     }
 
+    public void restore(String query, List<ToolEvidenceRecord> records) {
+        synchronized (results) {
+            taskInput = query;
+            results.clear();
+            if (records != null && !records.isEmpty()) {
+                results.addAll(records);
+            }
+        }
+    }
+
     public String taskInput() {
         synchronized (results) {
             return taskInput;

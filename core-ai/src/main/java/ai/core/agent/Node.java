@@ -233,6 +233,10 @@ public abstract class Node<T extends Node<T>> {
             AtomicReference<String> queryRef = new AtomicReference<>(query);
             agentLifecycles.forEach(alc -> alc.beforeAgentRun(this, queryRef, getExecutionContext()));
             var rs = exec.apply(queryRef.get(), getExecutionContext().getCustomVariables());
+            if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
+                agentLifecycles.forEach(alc -> alc.afterAgentPaused(this, getExecutionContext()));
+                return rs;
+            }
             AtomicReference<String> resultRef = new AtomicReference<>(rs);
             agentLifecycles.forEach(alc -> alc.afterAgentRun(queryRef.get(), resultRef, getExecutionContext()));
             return resultRef.get();

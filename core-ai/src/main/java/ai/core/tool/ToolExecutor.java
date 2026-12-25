@@ -11,6 +11,8 @@ import ai.core.llm.domain.Usage;
 import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxImageReader;
 import ai.core.telemetry.AgentTracer;
+import ai.core.tool.approval.ApprovedCallReceipt;
+import ai.core.tool.approval.CanonicalToolArguments;
 import ai.core.tool.async.AsyncToolTaskExecutor;
 import ai.core.tool.mcp.McpToolCall;
 import ai.core.tool.tools.AsyncTaskOutputTool;
@@ -21,11 +23,6 @@ import ai.core.tool.tools.WriteTodosTool;
 import ai.core.tool.wait.RuntimeWaitTool;
 import ai.core.tool.wait.TaskAwaitCoordinator;
 import ai.core.utils.JsonUtil;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectReader;
-import com.fasterxml.jackson.databind.ObjectWriter;
-import com.fasterxml.jackson.databind.SerializationFeature;
 import core.framework.crypto.Hash;
 import core.framework.json.JSON;
 import core.framework.util.Strings;
@@ -50,9 +47,6 @@ import java.util.function.Supplier;
  */
 public class ToolExecutor {
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolExecutor.class);
-    private static final ObjectReader ARGUMENT_READER = JsonUtil.OBJECT_MAPPER.readerFor(Map.class)
-        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS, DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-    private static final ObjectWriter ARGUMENT_WRITER = JsonUtil.OBJECT_MAPPER_WITH_NULLS.writer(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 
     public static void setSleepPollListener(SleepPollListener listener) {
         SandboxJobToolGuard.setSleepPollListener(listener);
@@ -96,7 +90,19 @@ public class ToolExecutor {
 
         lifecycles.forEach(lc -> lc.beforeTool(functionCall, context));
         var result = executeWithoutLifecycle(tool, functionCall, args, context);
-        lifecycles.forEach(lc -> lc.afterTool(functionCall, context, result));
+        if (!result.isWaitingUserApproval()) {
+            lifecycles.forEach(lc -> lc.afterTool(functionCall, context, result));
+        }
+        return result;
+    }
+
+    public ToolCallResult executeApprovedFrozen(ToolCall tool, FunctionCall frozenCall,
+                                                ApprovedCallReceipt receipt, ExecutionContext context) {
+        var validated = ToolApprovalGate.validateFrozen(tool, frozenCall, receipt);
+        if (validated.errorResult() != null) return validated.errorResult();
+        lifecycles.forEach(lc -> lc.beforeTool(frozenCall, context));
+        var result = doExecute(tool, frozenCall, validated.args(), context, false, true);
+        lifecycles.forEach(lc -> lc.afterTool(frozenCall, context, result));
         return result;
     }
 
@@ -146,16 +152,22 @@ public class ToolExecutor {
     }
 
     private ToolCallResult doExecute(ToolCall tool, FunctionCall functionCall, Map<String, Object> args, ExecutionContext context, boolean isolatedTrace) {
+        return doExecute(tool, functionCall, args, context, isolatedTrace, false);
+    }
+
+    private ToolCallResult doExecute(ToolCall tool, FunctionCall functionCall, Map<String, Object> args,
+                                     ExecutionContext context, boolean isolatedTrace, boolean skipApprovalGate) {
         var caller = context.getCaller();
         if (caller != null) {
             try (var _ = OutboundCallerContext.set(caller)) {
-                return doExecuteWithCaller(tool, functionCall, args, context, isolatedTrace);
+                return doExecuteWithCaller(tool, functionCall, args, context, isolatedTrace, skipApprovalGate);
             }
         }
-        return doExecuteWithCaller(tool, functionCall, args, context, isolatedTrace);
+        return doExecuteWithCaller(tool, functionCall, args, context, isolatedTrace, skipApprovalGate);
     }
 
-    private ToolCallResult doExecuteWithCaller(ToolCall tool, FunctionCall functionCall, Map<String, Object> args, ExecutionContext context, boolean isolatedTrace) {
+    private ToolCallResult doExecuteWithCaller(ToolCall tool, FunctionCall functionCall, Map<String, Object> args,
+                                               ExecutionContext context, boolean isolatedTrace, boolean skipApprovalGate) {
         var sandbox = context.getSandbox();
         var useSandbox = sandbox != null && sandbox.shouldIntercept(tool.getName());
 
@@ -168,6 +180,13 @@ public class ToolExecutor {
         if (validationResult != null) {
             recordEvidence(context, tool, functionCall, validationResult);
             return validationResult;
+        }
+
+        if (!skipApprovalGate) {
+            var approvalPause = ToolApprovalGate.check(tool, functionCall, args, context, statusUpdater);
+            if (approvalPause != null) {
+                return approvalPause;
+            }
         }
 
         var sanitizedArgs = tool.sanitizeTraceArguments(functionCall.function.arguments);
@@ -227,9 +246,8 @@ public class ToolExecutor {
     private String argumentSummary(String arguments) {
         if (arguments == null) return Hash.sha256Hex("");
         try {
-            Map<?, ?> payload = ARGUMENT_READER.readValue(arguments);
-            return Hash.sha256Hex(ARGUMENT_WRITER.writeValueAsString(payload));
-        } catch (JsonProcessingException e) {
+            return CanonicalToolArguments.canonicalizeJson(arguments).sha256Hex();
+        } catch (RuntimeException e) {
             return Hash.sha256Hex(arguments);
         }
     }

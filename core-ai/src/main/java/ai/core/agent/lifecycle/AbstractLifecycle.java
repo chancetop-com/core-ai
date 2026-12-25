@@ -49,6 +49,10 @@ public abstract class AbstractLifecycle {
 
     }
 
+    public void afterAgentPaused(Node<?> node, ExecutionContext executionContext) {
+
+    }
+
     public void afterAgentFailed(String query, ExecutionContext executionContext, Exception exception) {
 
     }
