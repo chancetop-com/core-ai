@@ -39,7 +39,8 @@ import java.util.Set;
  * @author Xander
  */
 public class StoreAgentRunGateway implements AgentRunGateway {
-    private static final Set<RunStatus> TERMINAL = Set.of(RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.TIMEOUT, RunStatus.CANCELLED, RunStatus.SKIPPED);
+    private static final Set<RunStatus> TERMINAL = Set.of(RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.TIMEOUT,
+            RunStatus.CANCELLED, RunStatus.SKIPPED, RunStatus.REJECTED);
     private static final long POLL_INTERVAL_MS = 500;
     private static final long MAX_WAIT_MS = 2 * 60 * 60 * 1000L;   // hard backstop; the child run has its own timeout
     // A non-terminal child older than this is a ghost row (AgentRunner has no reaper that flips a stale run terminal),
@@ -109,6 +110,9 @@ public class StoreAgentRunGateway implements AgentRunGateway {
         while (System.currentTimeMillis() < deadline) {
             AgentRun child = agentRunStore.get(childRunId).orElse(null);
             if (child != null) {
+                if (child.status == RunStatus.WAITING_APPROVAL) {
+                    return AgentRunResult.waitingApproval(child.traceId, child.tokenUsage);
+                }
                 if (TERMINAL.contains(child.status)) {
                     return child.status == RunStatus.COMPLETED
                         ? AgentRunResult.completed(child.output, artifactRefs(child), child.traceId, child.status, child.tokenUsage)
@@ -133,7 +137,7 @@ public class StoreAgentRunGateway implements AgentRunGateway {
 
     // Lift the child run's submitted artifacts to downstream references (file_id + absolute url + metadata,
     // never bytes), reusing the platform's single download-URL source of truth.
-    private List<ArtifactRef> artifactRefs(AgentRun child) {
+    List<ArtifactRef> artifactRefs(AgentRun child) {
         if (child.artifacts == null || child.artifacts.isEmpty()) {
             return List.of();
         }

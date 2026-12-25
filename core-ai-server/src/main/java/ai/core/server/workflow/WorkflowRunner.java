@@ -1,5 +1,6 @@
 package ai.core.server.workflow;
 
+import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.ArtifactRef;
 import ai.core.server.domain.NodeRunStatus;
 import ai.core.server.domain.NotificationCategory;
@@ -46,7 +47,8 @@ public class WorkflowRunner {
     private static final int HEARTBEAT_THREADS = 4;   // a blocked renew on one run must not starve the others
 
     private static boolean isTerminal(RunStatus status) {
-        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.TIMEOUT || status == RunStatus.CANCELLED;
+        return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.TIMEOUT
+                || status == RunStatus.CANCELLED || status == RunStatus.REJECTED;
     }
 
     private final ExecutorService nodePool = Executors.newFixedThreadPool(MAX_CONCURRENT_NODES);
@@ -74,6 +76,12 @@ public class WorkflowRunner {
 
     @Inject
     NotificationService notificationService;
+
+    private volatile AgentRunGateway agentRunGateway;
+
+    public void setAgentRunGateway(AgentRunGateway agentRunGateway) {
+        this.agentRunGateway = agentRunGateway;
+    }
 
     /** Drive a run on a background thread. The claim is idempotent — a concurrent claim elsewhere just no-ops. */
     public void submit(String runId) {
@@ -246,12 +254,52 @@ public class WorkflowRunner {
         return true;
     }
 
-    // Cascade cancel: a cancelled parent run must take its decoupled sub-workflow child runs down with it, else
-    // they finish as orphaned RUNNING. Each direct child is found by parent_run_id; the gateway recurses into its
-    // own descendants. cancelSubtree no-ops on already-terminal children.
+    public boolean wakeParentFromAgentRun(AgentRun child) {
+        if (child == null || child.id == null || !isTerminal(child.status)) {
+            return false;
+        }
+        WorkflowNodeRun waiting = nodeRunStore.findWaitingByChildRunId(child.id).orElse(null);
+        if (waiting == null) {
+            return false;
+        }
+        var now = ZonedDateTime.now();
+        NodeRunStatus status;
+        String output = null;
+        List<ArtifactRef> artifacts = null;
+        String error = null;
+        if (child.status == RunStatus.COMPLETED) {
+            status = NodeRunStatus.COMPLETED;
+            output = child.output;
+            if (agentRunGateway instanceof StoreAgentRunGateway storeGateway) {
+                artifacts = storeGateway.artifactRefs(child);
+            }
+        } else {
+            status = NodeRunStatus.FAILED_RETRYABLE;
+            error = child.error != null && !child.error.isBlank()
+                ? child.error : "child agent run " + child.status + " (child run " + child.id + ")";
+        }
+        boolean settled = nodeRunStore.settleWaitingChild(waiting.runId, waiting.nodeId,
+            new WorkflowNodeRunStore.ChildSettlement(child.id, status, output, artifacts, error, now));
+        if (!settled) {
+            LOGGER.warn("parent AGENT node not settled (already settled or gone), parentRunId={}, nodeId={}, childRunId={}",
+                waiting.runId, waiting.nodeId, child.id);
+            return false;
+        }
+        runStore.wakePaused(waiting.runId, now);
+        LOGGER.info("woke parent workflow run on child agent run terminal, parentRunId={}, nodeId={}, childRunId={}, status={}",
+            waiting.runId, waiting.nodeId, child.id, child.status);
+        return true;
+    }
+
     private void cancelChildren(String runId) {
         for (WorkflowRun child : runStore.findChildren(runId)) {
             workflowRunGateway.cancelSubtree(child.id);
+        }
+        if (agentRunGateway == null) return;
+        for (WorkflowNodeRun waiting : nodeRunStore.findWaitingByRun(runId)) {
+            if ("AGENT".equals(waiting.nodeType) && waiting.childRunId != null && !waiting.childRunId.isBlank()) {
+                agentRunGateway.cancel(waiting.childRunId);
+            }
         }
     }
 

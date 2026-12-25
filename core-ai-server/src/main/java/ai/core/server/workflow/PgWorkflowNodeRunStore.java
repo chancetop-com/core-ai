@@ -90,6 +90,13 @@ public class PgWorkflowNodeRunStore implements WorkflowNodeRunStore {
     }
 
     @Override
+    public Optional<WorkflowNodeRun> findWaitingByChildRunId(String childRunId) {
+        return database.selectOne(SELECT + " WHERE child_run_id = ? AND status = ? LIMIT 1",
+                PgWorkflowNodeRunRow.class, childRunId, NodeRunStatus.WAITING.name())
+            .map(PgWorkflowNodeRunStore::toNodeRun);
+    }
+
+    @Override
     public List<WorkflowNodeRun> findFailedRetryableByRun(String runId) {
         return database.select(SELECT + " WHERE run_id = ? AND status = ?", PgWorkflowNodeRunRow.class,
                 runId, NodeRunStatus.FAILED_RETRYABLE.name())

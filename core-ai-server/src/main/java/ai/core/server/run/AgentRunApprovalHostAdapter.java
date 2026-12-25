@@ -6,9 +6,11 @@ import ai.core.server.approval.ToolApprovalHostAdapter;
 import ai.core.server.approval.ToolApprovalRecord;
 import ai.core.server.async.AsyncInvocationFinalizer;
 import ai.core.server.async.AsyncInvocationStore;
+import ai.core.server.domain.AgentRun;
 import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
+import java.util.function.Consumer;
 
 /**
  * Bridges host-agnostic approval resume and expiry callbacks to {@link AgentRunner}
@@ -26,6 +28,10 @@ public class AgentRunApprovalHostAdapter implements ToolApprovalHostAdapter {
     public void setAsyncInvocationSupport(AsyncInvocationStore store, AsyncInvocationFinalizer finalizer) {
         this.asyncInvocationStore = store;
         this.asyncInvocationFinalizer = finalizer;
+    }
+
+    public void setWorkflowWakeCallback(Consumer<AgentRun> callback) {
+        agentRunner.approvalSupport().setWorkflowWakeCallback(callback);
     }
 
     @Override

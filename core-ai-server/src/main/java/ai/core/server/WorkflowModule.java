@@ -2,6 +2,8 @@ package ai.core.server;
 
 import ai.core.api.server.workflow.WorkflowWebService;
 import ai.core.server.file.FileService;
+import ai.core.server.run.AgentRunApprovalHostAdapter;
+import ai.core.server.run.AgentRunCanceller;
 import ai.core.server.sandbox.SandboxService;
 import ai.core.server.tool.ToolRegistryService;
 import ai.core.server.web.WorkflowWebServiceImpl;
@@ -90,11 +92,26 @@ public class WorkflowModule extends Module {
         bind(WorkflowAgentSnapshotService.class);
         bind(WorkflowPublishService.class);
         bind(WorkflowPortService.class);
-        bind(WorkflowRunner.class);
+        var workflowRunner = bind(WorkflowRunner.class);
+        workflowRunner.setAgentRunGateway(agentRunGateway);
+        wireAgentRunApprovalWake(workflowRunner);
         bind(WorkflowRunService.class);
         // Pure recovery/fallback: every creation path submits immediately, so this only catches hard crashes
         // (OOM/SIGKILL/node loss) that leave a stale lease — a slow tick is enough. (No shutdown-time DB hand-off:
         // a database write that late in teardown fails when the connection pool is already closed.)
         schedule().fixedRate("workflow-runner", bind(WorkflowRunnerJob.class), Duration.ofSeconds(60));
+    }
+
+    private void wireAgentRunApprovalWake(WorkflowRunner workflowRunner) {
+        try {
+            bean(AgentRunApprovalHostAdapter.class).setWorkflowWakeCallback(workflowRunner::wakeParentFromAgentRun);
+        } catch (Error e) {
+            if (e.getMessage() == null || !e.getMessage().contains("can not find bean")) throw e;
+        }
+        try {
+            bean(AgentRunCanceller.class).setWorkflowWakeCallback(workflowRunner::wakeParentFromAgentRun);
+        } catch (Error e) {
+            if (e.getMessage() == null || !e.getMessage().contains("can not find bean")) throw e;
+        }
     }
 }

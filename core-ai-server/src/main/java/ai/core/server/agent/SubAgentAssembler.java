@@ -10,11 +10,13 @@ import ai.core.llm.LLMProviders;
 import ai.core.llm.domain.ReasoningEffort;
 import ai.core.persistence.PersistenceProviders;
 import ai.core.telemetry.AgentTracer;
+import ai.core.server.approval.AgentToolApprovalPolicyResolver;
 import ai.core.server.dataset.DatasetRecordService;
 import ai.core.server.dataset.DatasetService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
+import ai.core.server.domain.ToolRegistryEntry;
 import ai.core.server.event.ConsultSubAgentToolCall;
 import ai.core.server.event.DetachedAgentInvocationService;
 import ai.core.server.event.DispatchSubAgentToolCall;
@@ -210,7 +212,11 @@ public class SubAgentAssembler {
             extraVars = datasetHelper().buildDatasetSystemVars(datasetConfig);
         }
         skillToolAssembler.attach(resolveSkillIds(definition), toolRegistry);
-        var bc = new BuildAgentConfig(config, toolRegistry, null, definition.name, extraVars, definition.id, null, null, null);
+        var childContext = ExecutionContext.builder().sessionId(sessionId).userId(callerUserId).build();
+        var childTools = definition.publishedConfig != null ? definition.publishedConfig.tools : definition.tools;
+        var entries = toolRegistryService != null ? toolRegistryService.listTools(null) : List.<ToolRegistryEntry>of();
+        childContext.setToolApprovalPolicy(AgentToolApprovalPolicyResolver.resolve(childTools, entries));
+        var bc = new BuildAgentConfig(config, toolRegistry, childContext, definition.name, extraVars, definition.id, null, null, null);
         return buildAgent(bc, definition);
     }
 

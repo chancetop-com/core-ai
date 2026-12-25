@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Handles pause checkpointing, 6-step resume registration, explicit timeout termination,
@@ -39,9 +40,20 @@ final class AgentRunApprovalSupport {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentRunApprovalSupport.class);
 
     private final AgentRunner runner;
+    private volatile Consumer<AgentRun> workflowWakeCallback;
 
     AgentRunApprovalSupport(AgentRunner runner) {
         this.runner = runner;
+    }
+
+    void setWorkflowWakeCallback(Consumer<AgentRun> workflowWakeCallback) {
+        this.workflowWakeCallback = workflowWakeCallback;
+    }
+
+    private void notifyWorkflowWake(String runId) {
+        var callback = workflowWakeCallback;
+        if (callback == null || runId == null) return;
+        runner.agentRunStore.get(runId).ifPresent(callback);
     }
 
     boolean parkPausedRun(ParkRequest req) {
@@ -151,6 +163,7 @@ final class AgentRunApprovalSupport {
         if (ctx.channel() != null) {
             runner.channelDelivery().send(runEntity, ctx.channel());
         }
+        notifyWorkflowWake(runEntity.id);
     }
 
     private void handleResumedFailure(AgentRun runEntity, Agent agent, ToolApprovalCheckpointRecord cp,
@@ -160,6 +173,7 @@ final class AgentRunApprovalSupport {
                 runner.builder.updateRunStatus(runEntity, RunStatus.COMPLETED, agent.getOutput(),
                         "max turns reached: " + maxTurnsEx.maxTurns, agent);
                 markCheckpointTerminal(cp, CheckpointResumeState.COMPLETED, null);
+                notifyWorkflowWake(runEntity.id);
             }
             return;
         }
@@ -168,6 +182,7 @@ final class AgentRunApprovalSupport {
             runner.builder.updateRunStatus(runEntity, RunStatus.FAILED, null, AgentRunErrors.message(e),
                     AgentRunErrors.stackTrace(e), agent);
             markCheckpointTerminal(cp, CheckpointResumeState.FAILED, AgentRunErrors.message(e));
+            notifyWorkflowWake(runEntity.id);
         }
     }
 
@@ -175,11 +190,13 @@ final class AgentRunApprovalSupport {
         var error = "tool approval wait timed out for tool '" + approval.toolName + "'";
         runner.transitions().expireWaitingApprovalInTransaction(approval.hostId, error, ZonedDateTime.now());
         runner.completions.complete(approval.hostId);
+        notifyWorkflowWake(approval.hostId);
     }
 
     void onExecutionUnknownFailClosed(ToolApprovalCheckpointRecord checkpoint, ToolApprovalRecord approval, String error) {
         runner.transitions().failInterruptedInTransaction(approval.hostId, error, ZonedDateTime.now());
         runner.completions.complete(approval.hostId);
+        notifyWorkflowWake(approval.hostId);
     }
 
     private ScheduledFuture<?> startCheckpointLeaseRenewal(ToolApprovalCheckpointRecord cp, Agent agent) {

@@ -22,6 +22,10 @@ public interface WorkflowNodeRunStore {
 
     List<WorkflowNodeRun> findWaitingByRun(String runId);
 
+    default Optional<WorkflowNodeRun> findWaitingByChildRunId(String childRunId) {
+        return Optional.empty();
+    }
+
     List<WorkflowNodeRun> findFailedRetryableByRun(String runId);
 
     List<WorkflowNodeRun> findByRunTypeAndStatus(String runId, String nodeType, NodeRunStatus status);

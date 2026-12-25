@@ -72,6 +72,9 @@ public class AgentExecutor implements NodeExecutor {
         }
         StartedAgentRun child = gateway.startChildRun(ctx.run(), ctx.node(), input, stagedFiles);
         AgentRunResult result = gateway.awaitResult(child.runId());
+        if (result.waitingApproval()) {
+            return new NodeOutcome.Suspended(child.runId());
+        }
         WorkflowNodeTraceMetadata metadata = traceMetadata(ctx.node(), child, result);
         return result.completed()
             ? new NodeOutcome.Normal(result.output(), child.runId(), result.artifacts(), metadata)
