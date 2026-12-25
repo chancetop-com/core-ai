@@ -10,6 +10,8 @@ public enum SessionStatus {
     IDLE,
     @Property(name = "running")
     RUNNING,
+    @Property(name = "waiting_approval")
+    WAITING_APPROVAL,
     @Property(name = "error")
     ERROR
 }

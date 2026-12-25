@@ -1,6 +1,7 @@
 package ai.core.api.server.session;
 
 import ai.core.api.server.agent.AgentKnowledgeConfigView;
+import ai.core.api.server.approval.PendingApprovalView;
 import ai.core.api.server.tool.ToolRefView;
 import core.framework.api.json.Property;
 import core.framework.api.validate.NotNull;
@@ -45,4 +46,7 @@ public class SessionInfo {
 
     @Property(name = "detached_no_tools")
     public Boolean detachedNoTools;
+
+    @Property(name = "pending_approval")
+    public PendingApprovalView pendingApproval;
 }
