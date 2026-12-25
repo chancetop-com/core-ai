@@ -7,6 +7,10 @@ import { knowledgeApi, type KnowledgeBaseView } from '../../api/knowledge';
 import { sessionApi } from '../../api/session';
 import type { SseTextChunkEvent, SseErrorEvent } from '../../api/session';
 import KeyValueVariablesEditor from '../../components/KeyValueVariablesEditor';
+import ToolApprovalConfigPanel, {
+  ToolApprovalToggleBadge,
+  isApprovalConfigurableRef,
+} from './ToolApprovalConfigPanel';
 import { useAuth } from '../../api/auth';
 import { hasPermission } from '../../api/permissions';
 import StatusBadge from '../../components/StatusBadge';
@@ -231,6 +235,7 @@ export default function AgentEditor({ versionId }: { versionId?: string } = {}) 
   const [mcpServerTools, setMcpServerTools] = useState<Record<string, McpToolInfo[]>>({});
   const [expandedMcpServer, setExpandedMcpServer] = useState<string | null>(null);
   const [showMcp, setShowMcp] = useState(false);
+  const [configuringApprovalToolId, setConfiguringApprovalToolId] = useState<string | null>(null);
 
   // test panel
   const [testInput, setTestInput] = useState('');
@@ -1912,41 +1917,85 @@ The system prompt should define how this agent behaves, its capabilities, and it
 
             {/* Selected tools summary */}
             {agent.tools && agent.tools.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mb-3 pb-3 border-b" style={{ borderColor: 'var(--color-border)' }}>
-                {agent.tools.map((toolRef: ToolRef) => {
-                  const isApiTool = toolRef.id.startsWith('api-app:') || toolRef.id.startsWith('api-service:') || toolRef.id.startsWith('api-operation:');
-                  const isMcpTool = toolRef.id.startsWith('mcp-tool:');
-                  const isLlmCall = toolRef.id.startsWith('llm-call:');
-                  const isSelfHarness = isSelfHarnessToolId(toolRef.id);
-                  const tool = (isApiTool || isMcpTool || isLlmCall || isSelfHarness) ? null : allTools.find(t => t.id === toolRef.id);
-                  const referenceIssue = isApiTool ? findReferenceIssue(agent.health, 'API', toolRef.id) : undefined;
-                  const brokenReference = referenceIssue?.state === 'BROKEN';
-                  const displayName = isApiTool ? getApiToolDisplayName(toolRef)
-                    : isMcpTool ? getMcpToolDisplayName(toolRef)
-                    : isLlmCall ? (llmCallAgents.find(a => a.id === toolRef.id.substring('llm-call:'.length))?.name || toolRef.id)
-                    : isSelfHarness ? toolRef.id.substring(`${SELF_HARNESS_GROUP_ID}:`.length)
-                    : (tool?.name || toolRef.id);
-                  const color = brokenReference ? '#dc2626'
-                    : isLlmCall ? '#ec4899' : isApiTool ? '#10b981' : isSelfHarness ? '#06b6d4' : (toolRef.type || tool?.type) === 'MCP' ? '#8b5cf6' : '#f59e0b';
+              <div className="mb-3 pb-3 border-b" style={{ borderColor: 'var(--color-border)' }}>
+                <div className="flex flex-wrap gap-1.5">
+                  {agent.tools.map((toolRef: ToolRef) => {
+                    const isApiTool = toolRef.id.startsWith('api-app:') || toolRef.id.startsWith('api-service:') || toolRef.id.startsWith('api-operation:');
+                    const isMcpTool = toolRef.id.startsWith('mcp-tool:');
+                    const isLlmCall = toolRef.id.startsWith('llm-call:');
+                    const isSelfHarness = isSelfHarnessToolId(toolRef.id);
+                    const tool = (isApiTool || isMcpTool || isLlmCall || isSelfHarness) ? null : allTools.find(t => t.id === toolRef.id);
+                    const referenceIssue = isApiTool ? findReferenceIssue(agent.health, 'API', toolRef.id) : undefined;
+                    const brokenReference = referenceIssue?.state === 'BROKEN';
+                    const displayName = isApiTool ? getApiToolDisplayName(toolRef)
+                      : isMcpTool ? getMcpToolDisplayName(toolRef)
+                      : isLlmCall ? (llmCallAgents.find(a => a.id === toolRef.id.substring('llm-call:'.length))?.name || toolRef.id)
+                      : isSelfHarness ? toolRef.id.substring(`${SELF_HARNESS_GROUP_ID}:`.length)
+                      : (tool?.name || toolRef.id);
+                    const color = brokenReference ? '#dc2626'
+                      : isLlmCall ? '#ec4899' : isApiTool ? '#10b981' : isSelfHarness ? '#06b6d4' : (toolRef.type || tool?.type) === 'MCP' ? '#8b5cf6' : '#f59e0b';
+                    const canConfigureApproval = isApprovalConfigurableRef(toolRef);
+                    const updateToolRef = (nextRef: ToolRef) => {
+                      update('tools', (agent.tools || []).map((t: ToolRef) => t.id === toolRef.id ? nextRef : t));
+                    };
+                    return (
+                      <span key={`${toolRef.id}:${toolRef.source || ''}`}
+                        title={referenceIssue?.message || undefined}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px]"
+                        style={{ background: `${color}10`, border: `1px solid ${color}30` }}>
+                        <span style={{ color }}>{displayName}</span>
+                        {canConfigureApproval && (
+                          <ToolApprovalToggleBadge
+                            toolRef={toolRef}
+                            onToggle={() => {
+                              const nextEnabled = toolRef.approval_mode !== 'REQUIRE_APPROVAL';
+                              if (nextEnabled) {
+                                updateToolRef({ ...toolRef, approval_mode: 'REQUIRE_APPROVAL' });
+                              } else {
+                                updateToolRef({
+                                  id: toolRef.id,
+                                  type: toolRef.type,
+                                  source: toolRef.source,
+                                });
+                                if (configuringApprovalToolId === toolRef.id) setConfiguringApprovalToolId(null);
+                              }
+                            }}
+                            onOpenConfig={() => setConfiguringApprovalToolId(
+                              configuringApprovalToolId === toolRef.id ? null : toolRef.id,
+                            )}
+                          />
+                        )}
+                        <button onClick={() => {
+                          if (configuringApprovalToolId === toolRef.id) setConfiguringApprovalToolId(null);
+                          if (isMcpTool) {
+                            removeMcpTool(toolRef);
+                          } else {
+                            update('tools', agent.tools.filter((t: ToolRef) => t.id !== toolRef.id));
+                          }
+                        }}
+                          className="cursor-pointer rounded hover:opacity-70" style={{ color }}>
+                          <X size={10} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+                {configuringApprovalToolId && (() => {
+                  const activeRef = (agent.tools || []).find((t: ToolRef) => t.id === configuringApprovalToolId);
+                  if (!activeRef || activeRef.approval_mode !== 'REQUIRE_APPROVAL') return null;
+                  const activeIsApi = activeRef.id.startsWith('api-app:') || activeRef.id.startsWith('api-service:') || activeRef.id.startsWith('api-operation:');
+                  const activeIsMcp = activeRef.id.startsWith('mcp-tool:');
+                  const activeName = activeIsApi ? getApiToolDisplayName(activeRef)
+                    : activeIsMcp ? getMcpToolDisplayName(activeRef) : activeRef.id;
                   return (
-                    <span key={`${toolRef.id}:${toolRef.source || ''}`}
-                      title={referenceIssue?.message || undefined}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px]"
-                      style={{ background: `${color}10`, border: `1px solid ${color}30` }}>
-                      <span style={{ color }}>{displayName}</span>
-                      <button onClick={() => {
-                        if (isMcpTool) {
-                          removeMcpTool(toolRef);
-                        } else {
-                          update('tools', agent.tools.filter((t: ToolRef) => t.id !== toolRef.id));
-                        }
-                      }}
-                        className="cursor-pointer rounded hover:opacity-70" style={{ color }}>
-                        <X size={10} />
-                      </button>
-                    </span>
+                    <ToolApprovalConfigPanel
+                      toolRef={activeRef}
+                      displayName={activeName}
+                      onChange={updated => update('tools', (agent.tools || []).map((t: ToolRef) => t.id === activeRef.id ? updated : t))}
+                      onClose={() => setConfiguringApprovalToolId(null)}
+                    />
                   );
-                })}
+                })()}
               </div>
             )}
 
@@ -2209,6 +2258,15 @@ The system prompt should define how this agent behaves, its capabilities, and it
                                                   </span>
                                                 )}
                                                 <span className="truncate">{op.name}</span>
+                                                {op.need_auth && (
+                                                  <span
+                                                    className="text-[9px] px-1.5 py-0.2 rounded flex-shrink-0"
+                                                    title="This API operation declares need_auth=true; enabling Requires approval is recommended"
+                                                    style={{ background: 'rgba(245,158,11,0.14)', color: '#d97706' }}
+                                                  >
+                                                    Approval recommended
+                                                  </span>
+                                                )}
                                               </div>
                                               <button
                                                 className="text-[10px] px-1.5 py-0.5 rounded cursor-pointer flex-shrink-0"
