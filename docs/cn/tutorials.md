@@ -1,23 +1,35 @@
-# 教程与学习路径
+---
+description: 按顺序学习用 Java 框架构建 Agent，从离线示例到工具、记忆和 RAG。
+---
 
-先通过 [快速开始](quickstart.md)选择 Server、CLI 或框架，再按需要逐步添加能力。源码要求 Java 25 与仓库 Wrapper；基础 Java 知识即可开始离线示例，不必先准备真实模型凭据。
+# 教程
 
-| 教程 | 学到什么 | 额外前提 |
-| --- | --- | --- |
-| [基础 Agent](tutorial-basic-agent.md) | builder、run、状态和 Streaming 契约 | Mock 示例可离线；真实 provider 另配 |
-| [函数工具](tutorial-tool-calling.md) | 注解、schema、函数到工具的转换 | 涉及外部写入时确认实际授权 |
-| [记忆](tutorial-memory.md) | 用户上下文、MemoryStore 与自动召回 | 存储和 embedding / 提取模型 |
-| [压缩](tutorial-compression.md) | 压缩开关和参数 | 摘要模型、上下文窗口与成本评估 |
-| [RAG](tutorial-rag.md) | VectorStore、RagConfig 与检索检查 | 索引、embedding、后端依赖 |
-| [Skills](tutorial-skills.md) | SKILL.md、Registry 和来源优先级 | 已审核本地目录与脚本依赖 |
-| [架构](tutorial-architecture.md) | Server / CLI / 框架边界 | 先跑通最小 Agent |
+<span class="legacy-anchor" id="教程与学习路径"></span>
+<span class="legacy-anchor" id="第一个可核对的成功结果"></span>
+<span class="legacy-anchor" id="示例的验证范围"></span>
 
-## 第一个可核对的成功结果
+这些教程面向用 Java 框架开发 Agent 的人。如果你只是使用桌面端、CLI 或 Server，看对应的[使用指南](quickstart.md)就够了。
 
-从 [Java 离线 Agent](framework.md#离线-agent)开始，预期得到“离线演示成功”、`COMPLETED` 和调用次数 1。构建要求已有依赖缓存，不能保证刚克隆的仓库可离线构建。
+## 先跑通一个 Agent {#start}
 
-## 示例的验证范围
+1. [框架上手](framework.md)：创建项目，运行离线示例，再换成真实模型。
+2. [基础 Agent](tutorial-basic-agent.md)：提示词、上下文、流式输出和运行状态。
+3. [工具](tutorial-tool-calling.md)：让 Agent 调用你的 Java 方法和 MCP 服务。
 
-本轮教程中的当前 API 示例做编译核对，不执行真实模型、记忆提取或向量库请求。离线运行的证据来自手册。设计记录和历史实验可能描述旧接口或提案，阅读时按当前源码确认。
+学完这三篇，就能做出一个可用的 Agent。
 
-[API 参考](/cn/api) · [CLI 跨平台排障](cli-troubleshooting.md) · [报告问题](https://github.com/chancetop-com/core-ai/issues)
+## 按需要选读 {#topics}
+
+| 遇到的问题 | 教程 |
+| --- | --- |
+| 每次都要重新告诉它用户的偏好 | [记忆](tutorial-memory.md) |
+| 对话太长，超出模型的上下文 | [上下文压缩](tutorial-compression.md) |
+| 需要根据内部文档回答 | [RAG](tutorial-rag.md) |
+| 同一类任务每次做法不一样 | [技能](tutorial-skills.md) |
+| 想了解模块怎么划分 | [架构](tutorial-architecture.md) |
+
+## 运行示例 {#running}
+
+教程里的代码都可以放进[框架上手](framework.md#setup)创建的项目。片段中的 `provider` 和 `model`，用你自己的，或者用离线示例里的 `CannedProvider`。
+
+代码和文档对不上时，以[源码](https://github.com/chancetop-com/core-ai)为准，并[告诉我们](https://github.com/chancetop-com/core-ai/issues)。

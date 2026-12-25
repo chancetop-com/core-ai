@@ -1,5 +1,10 @@
-# Tutorials and Learning Path
+---
+description: Learn to build agents with the Java framework step by step, from an offline example to tools, memory and RAG.
+---
 
+# Tutorials
+
+<span class="legacy-anchor" id="tutorials-and-learning-path"></span>
 <span class="legacy-anchor" id="core-ai-tutorials"></span>
 <span class="legacy-anchor" id="📚-tutorial-index"></span>
 <span class="legacy-anchor" id="🎯-getting-started"></span>
@@ -23,25 +28,31 @@
 <span class="legacy-anchor" id="community"></span>
 <span class="legacy-anchor" id="🚦-ready-to-start"></span>
 <span class="legacy-anchor" id="💬-need-help"></span>
+<span class="legacy-anchor" id="第一个可核对的成功结果"></span>
+<span class="legacy-anchor" id="示例的验证范围"></span>
 
-Start with [Quick Start](quickstart.md) to choose Server, CLI or framework, then add capabilities one at a time. Source builds require Java 25 and the repository Wrapper. Offline examples do not require a model key.
+These tutorials are for people building agents with the Java framework. If you only use the desktop app, CLI or Server, the [guides](quickstart.md) cover what you need.
 
-| Tutorial | What it covers | Additional prerequisites |
-| --- | --- | --- |
-| [Basic Agent](tutorial-basic-agent.md) | Builder, run, status and streaming contracts | A provider for live requests |
-| [Function Tools](tutorial-tool-calling.md) | Annotations, schema and conversion | Authorization for external side effects |
-| [Memory](tutorial-memory.md) | User context, MemoryStore and recall | Storage, embeddings and extraction model |
-| [Compression](tutorial-compression.md) | Switch and configuration | Summary model, context limits and cost |
-| [RAG](tutorial-rag.md) | VectorStore and RagConfig | Index, embeddings and backend dependencies |
-| [Skills](tutorial-skills.md) | SKILL.md, registry and precedence | Reviewed directories and script dependencies |
-| [Architecture](tutorial-architecture.md) | Server / CLI / framework boundaries | A working minimal Agent |
+## Get one agent running {#start}
 
-## First verifiable result {#第一个可核对的成功结果}
+1. [Java framework](framework.md): create a project, run the offline example, then switch to a real model.
+2. [Agent basics](tutorial-basic-agent.md): prompts, context, streaming and run status.
+3. [Tools](tutorial-tool-calling.md): let the agent call your Java methods and MCP servers.
 
-The [offline Agent](framework.md#离线-agent) returns the fixture text, `COMPLETED` and one provider call. Its build requires existing dependencies and does not guarantee an offline build from a fresh clone.
+After these three, you can build a useful agent.
 
-## Example validation {#示例的验证范围}
+## Read these when you need them {#topics}
 
-Current API samples were compile-checked during this update. Live model, memory extraction and vector database calls were not executed. Offline runtime results are recorded in the [framework guide](framework.md#离线-agent). Historical designs can contain earlier interfaces or proposals; consult current source.
+| Problem | Tutorial |
+| --- | --- |
+| You keep repeating a user's preferences | [Memory](tutorial-memory.md) |
+| Conversations outgrow the model's context | [Context compression](tutorial-compression.md) |
+| Answers should come from your documents | [RAG](tutorial-rag.md) |
+| The agent does the same kind of task differently each time | [Skills](tutorial-skills.md) |
+| You want to know how the modules are organized | [Architecture](tutorial-architecture.md) |
 
-[API Reference](/en/api) · [CLI Troubleshooting](cli-troubleshooting.md) · [Report an issue](https://github.com/chancetop-com/core-ai/issues)
+## Run the examples {#running}
+
+All the code works in the project from [Java framework](framework.md#setup). Where a snippet uses `provider` and `model`, use your own, or the `CannedProvider` from the offline example.
+
+If the code and these pages disagree, trust the [source](https://github.com/chancetop-com/core-ai) and [let us know](https://github.com/chancetop-com/core-ai/issues).

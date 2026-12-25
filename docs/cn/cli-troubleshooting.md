@@ -1,39 +1,112 @@
-# CLI 跨平台排障
+---
+description: 解决 core-ai-cli 在 macOS、Linux 和 Windows 上安装、启动、登录和调用时的常见问题。
+---
 
-先运行 `core-ai-cli --version` 和对应子命令 `--help`，记录系统、架构、版本和脱敏错误。本页依据源码和系统 shell 行为；Windows 尚未实机验证，安装、升级与权限调整未在本次执行。
+# CLI 排障
 
-## Windows
+<span class="legacy-anchor" id="cli-跨平台排障"></span>
 
-| 现象 | 检查 | 处理与预期 |
-| --- | --- | --- |
-| 找不到命令 | `Get-Command core-ai-cli -All`、`where.exe core-ai-cli` | 确认 `core-ai-cli.exe` 所在用户 bin 已加入 PATH，重开终端 |
-| 仍是旧版本 | `Get-Command core-ai-cli -All` | 用新 exe 完整路径检查版本，调整自己的旧 PATH 项 |
-| 路径含空格 | 引号和调用运算符 | PowerShell 用 `& 'C:\path with spaces\core-ai-cli.exe' --version` |
-| JSON 被改写 | shell 引号与输入文件 | 使用 UTF-8 `args.json` 和 `--args-file args.json` |
-| 配置未读取 | home、扩展名、覆盖规则 | 检查 `%USERPROFILE%\.core-ai\agent.properties`，避免 `.properties.txt` |
-| hook 缺少 sh | `Get-Command sh` | hooks 当前用 `sh -c`，属源码推断；先停用或由环境提供受控 sh |
-| 升级无法替换 exe | 是否有运行中的会话 | 正常退出后用批准的发布包手动替换，再检查版本 |
+按你看到的现象查找。如果这里没有答案，带上版本号、系统和去掉密钥的报错，到 [GitHub Issues](https://github.com/chancetop-com/core-ai/issues) 反馈。
 
-PowerShell 当前目录程序用 `./core-ai-cli.exe`，cmd.exe 规则不同。Bash `export` 与反斜杠续行不能直接复制到 PowerShell；环境变量用 `$env:NAME`，退出码看 `$LASTEXITCODE`。内置 shell 检测是 `pwsh.exe` → `powershell.exe` → `cmd.exe`，`run_bash_command` 工具名不意味着 Windows 必须安装 Bash。
+## 安装和启动 {#install}
 
-PowerShell 5.1 和 7 默认编码不同。JSON 建议 UTF-8；Java Properties 按 `Properties.load(InputStream)` 解析，中文可用 `\uXXXX`，路径可用 `/` 或正确转义的反斜杠。
+### 找不到命令 {#command-not-found}
 
-## macOS
+程序所在的目录不在 PATH 里。先确认系统能不能找到它：
 
-| 现象 | 检查 | 处理与预期 |
-| --- | --- | --- |
-| command not found | `command -v core-ai-cli`、`echo "$SHELL"` | 用户 bin 加入实际 shell 的 PATH，重开终端 |
-| permission denied | `ls -l` 目标文件 | 确认自己拥有的文件，按安装步骤设置该文件用户执行位 |
-| bad CPU type | `file` 目标文件、`uname -m` | 选择明确支持本机架构的发布资产 |
-| 系统阻止打开 | 下载来源与发布信息 | 按 Apple 官方流程核对后由用户打开，保留系统保护 |
-| 版本未变化 | `command -v`、`type -a core-ai-cli` | 检查旧 PATH，用新二进制完整路径复测 |
-| IDE 配置不同 | 可执行路径、home、workspace | 指定实际程序与工作区，检查覆盖配置 |
+::: code-group
 
-zsh 交互终端通常读取 `~/.zshrc`，bash 按实际登录方式选择启动文件。升级可指定 `--upgrade-dir`，本次没有执行升级。
+```sh [macOS / Linux]
+command -v core-ai-cli
+```
 
-## 两个系统都适用
+```powershell [Windows]
+Get-Command core-ai-cli -All
+```
 
-- 登录数据在用户 `.core-ai/auth.json`，模型配置在 `.core-ai/agent.properties`，工作区同名配置覆盖全局。
-- Hub 退出码 3 / 4 / 5 分别排查认证、授权与资源名称；6 先查任务状态，7 处理用户输入。
-- JSON 参数优先使用文件；共享诊断保留版本、退出码和脱敏错误。
-- [安装步骤](cli.md#安装与确认)提供操作、预期结果与验证范围。
+:::
+
+没有输出时，把程序所在目录加入 PATH，然后重开终端。zsh 改 `~/.zshrc`，bash 改 `~/.bashrc`，Windows 改"用户环境变量"。
+
+### 升级后还是旧版本 {#old-version}
+
+电脑上有不止一份程序，PATH 里排在前面的是旧的那份。列出全部位置，删掉不用的：
+
+::: code-group
+
+```sh [macOS / Linux]
+type -a core-ai-cli
+```
+
+```powershell [Windows]
+Get-Command core-ai-cli -All
+```
+
+:::
+
+### 启动后要求登录 Server {#login-prompt}
+
+CLI 没有找到可用的模型配置。你可以登录 Server，也可以[填写自己的密钥](cli.md#own-key)。
+
+如果只在桌面端配置过模型，CLI 目前仍会显示登录提示。把密钥写进 `~/.core-ai/agent.properties` 就不会再出现。
+
+### 报错后直接退出 {#no-provider}
+
+在脚本里使用 `--prompt`，而又没有配置任何模型时，CLI 会报错退出。先[配置模型](cli.md#configure-model)再运行。
+
+## macOS {#macos}
+
+| 现象 | 处理 |
+| --- | --- |
+| `permission denied` | 运行 `chmod +x <程序路径>` |
+| 系统提示无法验证开发者 | 确认文件来自官方 Releases，再到"系统设置 → 隐私与安全性"点"仍要打开" |
+| `bad CPU type in executable` | 用 `uname -m` 和 `file <程序路径>` 对比架构。架构不一致时，[从源码构建](https://github.com/chancetop-com/core-ai#run-from-source) |
+
+## Windows {#windows}
+
+| 现象 | 处理 |
+| --- | --- |
+| 路径里有空格，无法启动 | 用调用运算符：`& 'C:\path with spaces\core-ai-cli.exe' --version` |
+| 升级时提示文件被占用 | 退出所有正在运行的会话，再升级 |
+| 配置没有生效 | 检查文件是不是被存成了 `agent.properties.txt`。正确位置是 `%USERPROFILE%\.core-ai\agent.properties` |
+| hook 没有执行 | hooks 通过 `sh -c` 运行，需要 PATH 里有 `sh`，例如安装 Git for Windows 并把它的 `bin` 目录加入 PATH |
+| 复制的多行命令报错 | 文档里的 `\` 续行是 bash 写法，PowerShell 请写成一行，或者用反引号续行 |
+
+Agent 运行命令时，依次使用 `pwsh`、`powershell` 和 `cmd` 中第一个可用的，不需要安装 Bash。
+
+<span class="legacy-anchor" id="两个系统都适用"></span>
+
+## 登录和权限 {#login}
+
+| 现象 | 处理 |
+| --- | --- |
+| `server is required` | 还没有登录。运行 `core-ai-cli --login <地址>` |
+| 退出码 3 | 登录失效，重新登录 |
+| 退出码 4 | 账号没有这个资源的权限，联系管理员 |
+| 自签名证书被拒绝 | 只对你信任的测试服务，登录时加 `--insecure` |
+
+在 CI 里不方便登录时，用环境变量 `CORE_AI_SERVER` 和 `CORE_AI_API_KEY`。
+
+## 参数和编码 {#arguments}
+
+### JSON 参数解析失败 {#json}
+
+不同 shell 处理引号的方式不同。把参数写进文件最可靠：
+
+```sh
+core-ai-cli mcp call <server>/<tool> --args-file args.json --json
+```
+
+文件使用 UTF-8 编码。
+
+### 配置里的中文变成乱码 {#encoding}
+
+`agent.properties` 是 Java Properties 格式，中文写成 `\uXXXX`。Windows 路径用 `/`，或者写两个反斜杠：`C:\\work`。
+
+## 查看详细信息 {#debug}
+
+```sh
+core-ai-cli --debug
+```
+
+日志保存在 `~/.core-ai/logs/`。分享之前，先检查有没有密钥和业务内容。

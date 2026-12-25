@@ -1,5 +1,10 @@
-# Function Tools and MCP
+---
+description: Turn Java methods into agent tools, control risky actions, and connect MCP servers.
+---
 
+# Tools
+
+<span class="legacy-anchor" id="function-tools-and-mcp"></span>
 <span class="legacy-anchor" id="tutorial-tool-calling"></span>
 <span class="legacy-anchor" id="table-of-contents"></span>
 <span class="legacy-anchor" id="tool-calling-overview"></span>
@@ -36,57 +41,105 @@
 <span class="legacy-anchor" id="_1-performance-monitoring"></span>
 <span class="legacy-anchor" id="best-practices"></span>
 <span class="legacy-anchor" id="summary"></span>
+<span class="legacy-anchor" id="调试顺序"></span>
 
-Tools expose explicit application capabilities to an Agent. Start with a side-effect-free Echo function, inspect its schema, then add model-driven selection. Tool choice depends on the input, prompt and provider.
+Tools let an agent do more than answer: look up an order, send an email, read a file. Annotate a Java method and it becomes a tool.
 
-::: info Validation
-These fragments come from the [complete compile-only sample](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java). Types were checked against current source; live models and external stores were not executed. The caller supplies parameters such as `provider` and `model`. Runtime evidence is in the [offline Agent](framework.md#离线-agent).
-:::
-## Define a Java tool {#定义-java-函数工具}
+<span class="legacy-anchor" id="定义-java-函数工具"></span>
 
-Annotations are in `ai.core.api.tool.function`; conversion is `ai.core.tool.function.Functions`. Supply method and parameter `name` and `description`. Parameters default to `required=true`.
+## Define a tool {#define}
 
 ```java
-public static class EchoTools {
-    @CoreAiMethod(name = "echo", description = "Return the input text")
-    public String echo(
-        @CoreAiParameter(name = "text", description = "Input text")
-        String text) {
-        return text;
+public static class OrderTools {
+    @CoreAiMethod(name = "find_order", description = "Find an order by its number. Returns status and delivery date.")
+    public String findOrder(
+        @CoreAiParameter(name = "order_id", description = "Order number, for example A-1042") String orderId) {
+        return "A-1042: shipped, arrives on Friday";
     }
 }
 ```
-## Attach it to an Agent {#绑定到-agent}
+
+The annotations are in `ai.core.api.tool.function`. The model sees only the names and descriptions and uses them to decide whether and how to call the tool, so be clear about:
+
+- when to use the tool
+- the format of each parameter, ideally with an example
+- what it returns
+
+Parameters are required by default. For an optional one, add `required = false`.
+
+<span class="legacy-anchor" id="绑定到-agent"></span>
+
+## Give it to an agent {#bind}
 
 ```java
 var agent = Agent.builder()
-    .name("echo-agent")
+    .name("order-agent")
     .llmProvider(provider)
     .model(model)
-    .toolCalls(Functions.from(new EchoTools()))
+    .toolCalls(Functions.from(new OrderTools()))
     .build();
+String answer = agent.run("Where is order A-1042?", ExecutionContext.empty());
 ```
-Calling `new EchoTools().echo("hello")` should return `hello`; this checks the function, not model selection or approval.
 
-## Schema and authorization {#schema-与权限}
+`Functions` is in `ai.core.tool.function`. To expose only some of the methods, name them:
 
-`Functions.from(...)` reads annotated public methods and creates schemas. Define types, null handling, defaults and failures. The default `needAuth=false` does not establish authorization to an external resource. Writes need identity checks, approvals, idempotency and failure handling.
+```java
+Functions.from(new OrderTools(), "findOrder")
+```
 
-## Two MCP entry points {#mcp-的两个入口}
+The agent calls the tool first, then answers from what it returned.
 
-Framework MCP clients require an initialized manager and actual builder contracts such as `mcpServers(...)`. CLI workspace `.core-ai/MCP.json` loads local stdio servers. `core-ai-cli mcp ...` discovers and calls Server Hub resources instead.
+<span class="legacy-anchor" id="schema-与权限"></span>
 
-Follow [the Hub flow](cli.md#连接-server): search, describe, then call the returned path with an arguments file. See [cross-platform troubleshooting](cli-troubleshooting.md) for hook paths and prerequisites.
+## Control risky actions {#safety}
 
-## Debugging order {#调试顺序}
+Add `needAuth = true` to tools that change data, spend money or send something outside your system:
 
-1. Check the ordinary Java function.
-2. Inspect the generated schema.
-3. Check selection and result handling with a test provider.
-4. Validate identity, failures and sanitized logs when integrating an external system.
+```java
+@CoreAiMethod(name = "refund_order", description = "Refund an order in full.", needAuth = true)
+```
 
-[Basic Agent](tutorial-basic-agent.md) · [Skills](tutorial-skills.md) · [Tool source](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/tool)
+Without approval, the tool does not run and the agent's status becomes `WAITING_FOR_USER_INPUT`. Your application asks the user. If they agree, approve and run again:
 
-## Historical long-form material
+```java
+String question = agent.run("Refund order A-1042", context);
+if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_INPUT && userApproved(question)) {
+    agent.setAuthenticated(true);
+    agent.run("Approved, go ahead", context);
+    agent.setAuthenticated(false);
+}
+```
 
-Earlier scenario analysis and extended examples are retained in the [pinned version](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/en/tutorial-tool-calling.md). They may use older APIs; use the source-checked examples above for current development.
+Approval covers every tool on this agent, so turn it off afterwards. Replying "yes" in the conversation does not approve anything by itself.
+
+Protect the method itself too, and don't rely on the model to do it:
+
+- check that the current user has permission
+- validate the arguments, for example with a maximum amount
+- make sure repeating the same request doesn't apply it twice
+
+When something goes wrong, return a clear sentence such as "Order A-1042 was not found". The model can then try something else or tell the user.
+
+<span class="legacy-anchor" id="mcp-的两个入口"></span>
+
+## Use MCP servers {#mcp}
+
+| You use | How to add one |
+| --- | --- |
+| Java framework | Initialize the MCP client first, then use `.mcpServers(List.of("server-name"))` on the builder |
+| CLI | Add it to [`.core-ai/MCP.json`](cli.md#project-files) in the project |
+| Desktop | **Settings → MCP & Tools** |
+| Server | **Registry → Tools → MCP Servers** |
+
+## When the agent doesn't call a tool {#troubleshooting}
+
+1. Call the method directly in Java to make sure it works.
+2. Check whether the description is too vague. "Find an order's status by its number" beats "Handle orders".
+3. Check whether there are too many tools, or several that look alike. Try with just one.
+4. Make sure the model supports tool calls.
+
+## Next steps {#next}
+
+- [Skills](tutorial-skills.md): write down the steps for using several tools together
+- [RAG](tutorial-rag.md): let the agent search documents
+- [Built-in tool source](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/tool)

@@ -1,5 +1,10 @@
-# Skills 技能包
+---
+description: 把做事的步骤写成 SKILL.md，让 Agent 按同样的方法完成任务。
+---
 
+# 技能
+
+<span class="legacy-anchor" id="skills-技能包"></span>
 <span class="legacy-anchor" id="教程-skills-系统"></span>
 <span class="legacy-anchor" id="目录"></span>
 <span class="legacy-anchor" id="概述"></span>
@@ -28,34 +33,64 @@
 <span class="legacy-anchor" id="skillconfig-builder"></span>
 <span class="legacy-anchor" id="skillconfig-of"></span>
 <span class="legacy-anchor" id="agentbuilder-skills"></span>
+<span class="legacy-anchor" id="检查加载结果"></span>
 
-Skill 通常包含 `SKILL.md`、脚本和资源，为 Agent 提供可复用操作知识。文件存在不代表模型会自动使用，也不会给脚本授予外部账号权限。
+技能是一份写给 Agent 的操作说明。你把一类任务的步骤、规则和脚本放进一个文件夹，Agent 遇到这类任务时会读取并照着做。
 
-::: info 示例范围
-以下片段来自[完整编译样例](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java)，以当前源码做类型检查；未执行联网模型或外部存储。`provider`、`model` 等参数由调用者传入。运行证据见[离线 Agent](framework.md#离线-agent)。
-:::
-## 准备目录
+工具决定 Agent **能**做什么，技能告诉它**应该怎么**做。
+
+<span class="legacy-anchor" id="准备目录"></span>
+
+## 写一个技能 {#create}
 
 ```text
 .core-ai/skills/
-  echo-guide/
+  weekly-report/
     SKILL.md
-    scripts/
-    resources/
+    scripts/collect.py
 ```
 
-`SKILL.md` 用 frontmatter 声明名称和描述，正文写清适用任务、输入、步骤与预期结果。脚本先在自己的测试环境独立验证，资源路径按包内相对路径组织。
+`SKILL.md` 开头写名称和说明，后面写步骤：
 
-## 接入 Registry
+```markdown
+---
+name: weekly-report
+description: Write the weekly engineering report. Use when asked for a weekly summary or status update.
+---
 
-当前 Agent builder 使用 `.skillRegistry(registry)`。配置文件系统 provider：
+1. Run `scripts/collect.py` to get merged pull requests from the last 7 days.
+2. Group them into features, fixes and maintenance.
+3. Write at most 10 bullet points. Start each with the user-visible result.
+4. Save the report as `reports/<date>.md`.
+```
+
+Agent 平时只看到 `description`，据此判断要不要使用这个技能。所以要写明**什么时候用**，而不只是做什么。
+
+## 使用技能 {#use}
+
+| 你在用 | 放在哪里 |
+| --- | --- |
+| CLI 和桌面端，所有项目 | `~/.core-ai/skills/` |
+| CLI 和桌面端，单个项目 | `<项目>/.core-ai/skills/` |
+| Server | 在 **Registry → Skills** 上传，再在 Agent 里选择 |
+| Java 框架 | 用 `SkillRegistry` 加载，见下文 |
+
+登录 Server 后，可以把团队的技能下载到本地：
+
+```sh
+core-ai-cli skill search report
+core-ai-cli skill pull <namespace>/<name>
+```
+
+<span class="legacy-anchor" id="接入-registry"></span>
+
+## 在 Java 里加载 {#java}
 
 ```java
 var registry = new SkillRegistry();
-registry.addProvider(new FilesystemSkillProvider(
-    "project", "./.core-ai/skills", 0));
-registry.addProvider(new FilesystemSkillProvider(
-    "user", userSkillsPath, 1));
+registry.addProvider(new FilesystemSkillProvider("project", "./.core-ai/skills", 0));
+registry.addProvider(new FilesystemSkillProvider("user", userSkillsPath, 1));
+
 var agent = Agent.builder()
     .name("skill-agent")
     .llmProvider(provider)
@@ -63,18 +98,30 @@ var agent = Agent.builder()
     .skillRegistry(registry)
     .build();
 ```
-`userSkillsPath` 是调用者提供的用户 skills 目录。当前优先级为**数值越小越优先**，Registry 按 qualified name 合并。不要依赖名称相同就一定覆盖所有 namespace；实际匹配看 metadata。
 
-`SkillConfig` 可描述多个来源，但它不是当前 `AgentBuilder.skills(...)` 方法；后者不存在。加载来源和构造 Registry 应按实际调用链处理。
+最后一个参数是优先级，**数字小的优先**。两个位置有同名技能时，上面的例子会使用项目里的那份。
 
-## 检查加载结果
+检查是否加载成功：
 
-用 `registry.listAll()` 核对 metadata，再用 `find(...)` 和 `readContent(...)` 检查内容。`invalidateCache()` 清除 Registry 缓存；文件系统 provider 自己也有缓存，更新资源后的重新加载行为需按实例生命周期确认。
+```java
+registry.listAll().forEach(skill ->
+    System.out.println(skill.getName() + ": " + skill.getDescription()));
+```
 
-本例只编译，未安装或执行外部 skill。CLI 工作区与全局来源见[资源路径](cli.md#独立模型与工作区)。
+修改文件后没有生效，调用 `registry.invalidateCache()`。
 
-[函数工具](tutorial-tool-calling.md) · [SkillRegistry 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/skill/SkillRegistry.java)
+## 写好技能 {#tips}
 
-## 历史长篇材料
+- 一个技能只做一类任务
+- 步骤写具体，可以验证。"检查质量"不如"运行 `npm test`，全部通过才继续"
+- 较长的参考资料单独放成文件，在正文里说明什么时候去读
+- 脚本先自己跑一遍
 
-此前的场景分析和长篇示例保存在[固定版本记录](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/cn/tutorial-skills.md)中，可能使用旧 API。当前开发请以本页源码核对示例为准。
+::: warning 使用别人的技能之前
+技能里的脚本会在你的电脑上运行。安装前先读一遍 `SKILL.md` 和脚本。
+:::
+
+## 接下来 {#next}
+
+- [可以直接安装的技能](/skills/)
+- [工具](tutorial-tool-calling.md)

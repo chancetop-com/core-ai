@@ -1,3 +1,7 @@
+---
+description: 对话接近模型的上下文上限时，自动把较早的内容总结成摘要。
+---
+
 # 上下文压缩
 
 <span class="legacy-anchor" id="教程-压缩机制-上下文管理"></span>
@@ -33,35 +37,61 @@
 <span class="legacy-anchor" id="token-计数"></span>
 <span class="legacy-anchor" id="总结"></span>
 
-压缩控制单个 Agent 的长对话上下文，和跨会话记忆分别配置。压缩可能增加摘要模型调用，不能把它当成没有成本的操作。
+模型一次能处理的内容有限。对话接近上限时，框架会把较早的消息总结成摘要，保留最近几轮原文，让对话可以继续。
 
-::: info 示例范围
-以下片段来自[完整编译样例](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java)，以当前源码做类型检查；未执行联网模型或外部存储。`provider`、`model` 等参数由调用者传入。运行证据见[离线 Agent](framework.md#离线-agent)。
-:::
-## 开关与参数
+压缩默认开启，大多数情况下不需要设置。
 
-最小 Mock 演示用 `.compression(false)` 关闭摘要。需要调参时，当前 `CompressionConfig` 是 record：
+## 什么时候调整 {#when}
+
+- 短任务或测试：用 `.compression(false)` 关闭，减少变数
+- 模型的上下文很小：降低触发比例，早一点压缩
+- 想节省费用：指定一个便宜的模型来写摘要
+
+<span class="legacy-anchor" id="开关与参数"></span>
+
+## 设置参数 {#options}
 
 ```java
 var compression = new CompressionConfig(
-    true, 0.75, 4, 2000, null, null);
+    true,      // enabled
+    0.7,       // triggerThreshold
+    5,         // keepRecentTurns
+    null,      // keepMinTokens
+    128_000,   // contextWindowTokens
+    null       // summaryModel
+);
+
 var agent = Agent.builder()
-    .name("context-agent")
+    .name("long-chat-agent")
     .llmProvider(provider)
     .model(model)
     .compression(compression)
     .build();
 ```
-参数依次为 `enabled`、`triggerThreshold`、`keepRecentTurns`、`keepMinTokens`、`contextWindowTokens`、`summaryModel`。这里的 0.75、4、2000 是示例取值，不是推荐值；null 表示保留相应默认值。先配置 provider，再传入 compression。
 
-## 验证压缩
+`CompressionConfig` 在 `ai.core.context` 包里。传 `null` 表示使用默认值：
 
-固定输入和上下文窗口，记录压缩前后消息、保留的最近轮次、工具调用链与 Usage。检查摘要是否遗漏关键约束或工具结果，再评估任务完成率和额外模型开销。
+| 参数 | 默认值 | 作用 |
+| --- | --- | --- |
+| `triggerThreshold` | 0.8 | 用到上下文的多少比例时开始压缩 |
+| `keepRecentTurns` | 5 | 保留最近几轮原文 |
+| `keepMinTokens` | 15000 | 至少保留多少 token 的原文 |
+| `contextWindowTokens` | 按模型名查找 | 模型的上下文大小。框架不认识你的模型时，按 100 万计算，这时一定要自己填 |
+| `summaryModel` | 当前模型 | 用哪个模型写摘要 |
 
-本次未执行真实摘要模型，不能保证特定阈值的效果。算法和实际默认值见[Compression 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/context/Compression.java)。
+<span class="legacy-anchor" id="验证压缩"></span>
 
-[基础 Agent](tutorial-basic-agent.md) · [记忆](tutorial-memory.md)
+## 检查效果 {#verify}
 
-## 历史长篇材料
+压缩会丢掉细节。上线前用真实的长对话测试：
 
-此前的场景分析和长篇示例保存在[固定版本记录](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/cn/tutorial-compression.md)中，可能使用旧 API。当前开发请以本页源码核对示例为准。
+1. 开头给出一个明确的要求，例如"金额都用美元"。
+2. 继续对话，直到发生压缩。
+3. 检查 Agent 是否还遵守这个要求，是否记得之前工具返回的关键结果。
+
+必须一直遵守的规则，写进 `systemPrompt`，不要只在对话里说。
+
+## 接下来 {#next}
+
+- [记忆](tutorial-memory.md)：跨会话保存信息
+- [Compression 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/context/Compression.java)

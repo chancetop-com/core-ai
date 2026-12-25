@@ -1,110 +1,290 @@
-# CLI 上手
+---
+description: 安装 core-ai-cli，配置模型，在终端和脚本里使用 Agent，并调用 Server 上的资源。
+---
 
-`core-ai-cli` 提供本地 Agent、编辑器 ACP 模式和 Server Hub 命令。可以独立连接模型，也可以登录 Server 使用代理模型和已授权资源。
+# CLI
 
-## 安装与确认
+<span class="legacy-anchor" id="cli-上手"></span>
+<span class="legacy-anchor" id="查询与阅读-spaces-ls-grep-read"></span>
+<span class="legacy-anchor" id="提交局部修改提案-propose"></span>
+<span class="legacy-anchor" id="同步本地文档到知识库-sync"></span>
+<span class="legacy-anchor" id="更多操作"></span>
 
-从[官方 Releases](https://github.com/chancetop-com/core-ai/releases)选择适合系统和处理器架构的版本。资产名为 `core-ai-cli-darwin.tar.gz` 与 `core-ai-cli-windows.zip`，包内文件为 `core-ai-cli-darwin` 与 `core-ai-cli-windows.exe`。安装到自己的用户 bin 并加入用户 PATH。
+`core-ai-cli` 是终端里的 Agent。它可以陪你对话，可以在脚本里执行一次就退出，也可以替其他工具调用 Server 上的资源。
 
-- [macOS 排障](cli-troubleshooting.md#macos)：解压、核对架构、用户执行位和 shell PATH。
-- [Windows 排障](cli-troubleshooting.md#windows)：PowerShell 解压、exe 命名、用户 PATH 和空格路径。
-- [跨平台排障](cli-troubleshooting.md)：旧版本覆盖、JSON 引号、编码及 hooks。
+<span class="legacy-anchor" id="安装与确认"></span>
 
-原生发布包自带运行时，源码构建需要 Java 25。发布包安装与 Windows 实机未在本次验证。
+## 安装 {#install}
+
+发布包自带运行时，不需要 Java。
+
+::: code-group
+
+```sh [macOS]
+curl -L https://github.com/chancetop-com/core-ai/releases/latest/download/core-ai-cli-darwin.tar.gz | tar xz
+chmod +x core-ai-cli-darwin
+sudo mv core-ai-cli-darwin /usr/local/bin/core-ai-cli
+```
+
+```sh [Linux]
+curl -L https://github.com/chancetop-com/core-ai/releases/latest/download/core-ai-cli-linux.tar.gz | tar xz
+chmod +x core-ai-cli-linux
+sudo mv core-ai-cli-linux /usr/local/bin/core-ai-cli
+```
+
+```powershell [Windows]
+mkdir "$env:USERPROFILE\bin" -Force
+Invoke-WebRequest https://github.com/chancetop-com/core-ai/releases/latest/download/core-ai-cli-windows.zip -OutFile core-ai-cli.zip
+Expand-Archive core-ai-cli.zip -DestinationPath core-ai-cli -Force
+Move-Item core-ai-cli\core-ai-cli-windows.exe "$env:USERPROFILE\bin\core-ai-cli.exe" -Force
+# 把 %USERPROFILE%\bin 加入用户 PATH，然后重开终端
+```
+
+:::
+
+确认安装成功：
 
 ```sh
 core-ai-cli --version
-core-ai-cli --help
-core-ai-cli mcp call --help
 ```
 
-预期显示所选版本和参数。本次初始核对的是 2.0.19 Java 源码输出，后续 2.0.21 的 8 组 help/version 也全部通过；未执行原生发布包。
+找不到命令，或者版本不对，见[排障](cli-troubleshooting.md)。
 
-## 连接 Server
+## 配置模型 {#configure-model}
 
-替换成自己的测试服务地址：
+二选一。两个都没有配置时，CLI 启动后会引导你登录 Server。
+
+### 登录 Server {#login}
 
 ```sh
-core-ai-cli --login=https://core-ai.example.com
+core-ai-cli --login https://core-ai.example.com
 ```
 
-按交互完成登录。登录数据在 `~/.core-ai/auth.json`（Windows 通常在用户目录），保留在自己的机器上。先进行只读发现：
+按提示在浏览器里授权，或者粘贴 API key。登录后，对话直接使用 Server 提供的模型，也能[调用 Server 上的资源](#connect-server)。
 
-```sh
-core-ai-cli catalog --json
-core-ai-cli mcp search echo --json
+<span class="legacy-anchor" id="独立模型与工作区"></span>
+
+### 使用自己的密钥 {#own-key}
+
+创建 `~/.core-ai/agent.properties`，按你的服务商填写：
+
+::: code-group
+
+```properties [OpenAI 兼容]
+openai.api.base=https://api.openai.com/v1
+openai.api.key=<你的密钥>
+openai.model=<模型名>
 ```
 
-把搜索结果的实际 `server/tool` 传给 `mcp describe`，按返回 schema 创建参数文件，最后调用 `mcp call ... --args-file args.json --json`。`demo/echo` 是离线样例名，服务上可能不存在。这些联网步骤已核对源码，未在本次执行。
-
-根命令没有 `--server`，Hub 子命令仍支持它。精确参数位置看对应 help；共享截图和命令历史中不要包含实际 key。
-
-## 知识库查询、阅读与同步
-
-操作服务端知识空间需要空间开启 `allow_cli_access`，并由调用者具备对应权限（设计见 [design-knowledge-base.md](design-knowledge-base.md)）。
-
-### 查询与阅读（`spaces` / `ls` / `grep` / `read`）
-
-```sh
-# 列出当前账号可读且开放 CLI 的空间及各空间必读路径（pinned_paths）
-core-ai-cli knowledge spaces
-
-# 查看空间目录索引（path + title + summary）；超 200 篇时先按顶层目录聚合
-core-ai-cli knowledge ls "Engineering Handbook"
-core-ai-cli knowledge ls "Engineering Handbook" --prefix /processes/
-core-ai-cli knowledge ls "Engineering Handbook" --all --json
-
-# 关键词检索（严格全词命中优先，零命中时回退部分命中并提示）
-core-ai-cli knowledge grep "Engineering Handbook" "订单 退款" --prefix /processes/ --limit 8
-
-# 按 doc_id 或路径精确行号阅读（支持历史版本，EXTERNAL 镜像自动包裹防注入边界并解析文内互链）
-core-ai-cli knowledge read "Engineering Handbook" /processes/order-refund.md --start-line 1 --max-lines 200
-core-ai-cli knowledge read "Engineering Handbook" <doc-id> --version 2 --json
+```properties [DeepSeek]
+deepseek.api.key=<你的密钥>
+deepseek.model=deepseek-chat
 ```
 
-所有读命令均支持 `--json` 输出结构化结果；`grep` 另支持 `--exclude-doc <doc-id>` 排除当前文档（便于查重与内链推荐）。
+```properties [OpenRouter]
+openrouter.api.key=<你的密钥>
+openrouter.model=<模型名>
+```
 
-### 提交局部修改提案（`propose`）
+```properties [Azure OpenAI]
+azure.api.base=<资源地址>
+azure.api.key=<你的密钥>
+azure.model=<部署名>
+```
 
-对 `NATIVE` 文档提交 `CREATE` / `APPEND` / `REPLACE_SECTION` 变更提案（禁止整篇覆写，由空间编辑者在 Web UI `Inbox` 审批合入）：
+```properties [LiteLLM]
+litellm.api.base=http://localhost:4000
+litellm.api.key=<你的密钥>
+litellm.model=<模型名>
+```
+
+:::
+
+之后想增加服务商或切换模型，在会话里输入 `/model`。通过 `/model` 和桌面端设置添加的服务商，保存在 `~/.core-ai/llm-providers.json`。
+
+## 开始和恢复会话 {#sessions}
+
+在项目目录里启动，CLI 会把当前目录作为工作区：
 
 ```sh
-# 追加新条款到已有文档
+cd my-project
+core-ai-cli
+```
+
+```sh
+core-ai-cli --continue                          # 继续最近一次会话
+core-ai-cli --resume                            # 从最近的会话里选一个
+core-ai-cli --resume cli-20261225-150533-ta4a   # 继续指定的会话
+core-ai-cli --continue --fork                   # 从最近一次会话分出新会话，原会话不变
+```
+
+会话保存在 `~/.core-ai/sessions/`，和桌面端共用。
+
+需要授权的动作会先问你。`--dangerously-skip-permissions` 会跳过所有询问，只在隔离环境里使用。
+
+## 会话里的命令 {#commands}
+
+输入 `/` 会弹出命令列表。常用的有：
+
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 查看全部命令 |
+| `/model` | 选择模型，或添加服务商 |
+| `/thinking` | 调整思考强度 |
+| `/compact` | 压缩较早的消息，腾出上下文 |
+| `/undo` | 撤回上一条消息和它的回复 |
+| `/resume` | 切换到之前的会话 |
+| `/stats` | 查看 token 用量 |
+| `/export` | 把会话导出为 Markdown |
+| `/init` | 创建项目说明 `.core-ai/AGENTS.md` |
+| `/exit` | 退出 |
+
+## 给项目加上说明和工具 {#project-files}
+
+这些文件放在项目的 `.core-ai/` 目录里，只对这个项目生效：
+
+| 文件 | 用途 |
+| --- | --- |
+| `AGENTS.md` | 告诉 Agent 这个项目的约定，每次会话都会读取 |
+| `agent.properties` | 覆盖全局配置 |
+| `MCP.json` | 添加本地 MCP 服务 |
+| `skills/` | 项目专用的技能 |
+| `agents/` | 自定义子 Agent |
+| `hooks.json` | 在特定时机运行脚本 |
+
+例如，添加一个 MCP 服务：
+
+```json
+{
+  "playwright": {
+    "command": "npx",
+    "args": ["@playwright/mcp@latest", "--isolated"]
+  }
+}
+```
+
+重新启动后，用 `/mcp` 查看连接状态。
+
+## 在脚本里使用 {#headless}
+
+`--prompt` 执行一次就退出：
+
+```sh
+core-ai-cli --prompt "总结 CHANGELOG.md 里最近一个版本的改动"
+```
+
+和 `--continue` 一起用，可以接着上一次的上下文：
+
+```sh
+core-ai-cli --continue --prompt "再翻译成英文"
+```
+
+给运行加上限制，避免超出预算：
+
+```sh
+core-ai-cli --time-limit-seconds 300 --cost-budget-usd 0.5 --prompt "跑一遍测试并修复失败项"
+```
+
+## 接入编辑器 {#acp}
+
+支持 [Agent Client Protocol](https://agentclientprotocol.com) 的编辑器，可以把启动命令设为：
+
+```sh
+core-ai-cli --acp-agent
+```
+
+<span class="legacy-anchor" id="连接-server"></span>
+
+## 调用 Server 上的资源 {#connect-server}
+
+登录后，不启动会话也能查找和调用 Server 上的工具。Claude Code、Codex 和 CI 也可以这样使用。
+
+按这个顺序操作，不要猜名称：
+
+```sh
+# 1. 查找
+core-ai-cli mcp search "订单" --json
+
+# 2. 查看参数
+core-ai-cli mcp describe <server>/<tool> --json
+
+# 3. 调用
+core-ai-cli mcp call <server>/<tool> --args-file args.json --json
+```
+
+其他资源用法相似：
+
+| 命令 | 资源 |
+| --- | --- |
+| `catalog` | 一次列出你能用的工具、接口、Agent 和知识空间 |
+| `mcp` | MCP 工具 |
+| `api-tool` | 已注册的 HTTP 接口 |
+| `agent` | Server 上的 Agent |
+| `skill` | 技能，可以下载到本地 |
+| `knowledge` | 知识空间 |
+| `dataset`、`report` | 数据集和报告 |
+
+把任务交给 Server 上的 Agent，并附上本地文件：
+
+```sh
+core-ai-cli agent run "周报助手" --task "根据附件写本周小结" --attach-file notes.md
+```
+
+任务超过等待时间不会中断，它仍在 Server 上运行。
+
+命令的退出码可以用来判断结果：
+
+| 退出码 | 含义 | 怎么处理 |
+| --- | --- | --- |
+| 0 | 成功 | |
+| 1 | 工具执行失败，或 Server 出错 | 查看返回的错误信息 |
+| 2 | 命令或参数有误 | 对照 `--help` 检查 |
+| 3 | 没有登录，或登录失效 | 重新 `--login` |
+| 4 | 没有权限 | 联系管理员授权 |
+| 5 | 资源不存在 | 重新 `search`，确认名称 |
+| 6 | 等待超时 | Agent 任务可能还在运行，先查状态 |
+| 7 | Agent 在等你回复 | 用 `agent reply` 回答 |
+
+<span class="legacy-anchor" id="知识库查询、阅读与同步"></span>
+
+## 读写知识空间 {#knowledge}
+
+需要空间允许 CLI 访问，并且你有对应权限。
+
+```sh
+core-ai-cli knowledge spaces                                      # 你能访问的空间
+core-ai-cli knowledge ls "Engineering Handbook"                   # 目录
+core-ai-cli knowledge grep "Engineering Handbook" "订单 退款"      # 搜索
+core-ai-cli knowledge read "Engineering Handbook" /processes/order-refund.md
+```
+
+**修改文档**：提交的是提案，由空间编辑者审批后生效。
+
+```sh
 core-ai-cli knowledge propose "Biz Processes" --mode append --doc /processes/order-refund.md \
   --base-version 3 --new-text "- 节假日退款顺延至下一工作日" --reason "补充节假日规则"
-
-# 局部精确替换（可用 --old-file / --new-file 从文件读入长文本）
-core-ai-cli knowledge propose "Biz Processes" --mode replace_section --doc <doc-id> \
-  --base-version 3 --heading "Limits" --old-text "30天内退款" --new-text "14天内退款" --reason "更新退款时限"
 ```
 
-### 同步本地文档到知识库（`sync`）
-
-把本地或 Git 仓库里的 Markdown 目录镜像到知识空间，作为只读的 `EXTERNAL` 文档；调用者至少是该空间的 `EDITOR`。
+**同步整个目录**：把本地或 Git 仓库里的 Markdown 镜像成只读文档，适合放进 CI。先用 `--dry-run` 查看会发生什么。
 
 ```sh
-core-ai-cli knowledge sync "Engineering Handbook" ./docs/cn --prefix /eng/ \
-  --source-url-base https://github.com/org/repo/blob/main/docs/cn/ \
+core-ai-cli knowledge sync "Engineering Handbook" ./docs --prefix /eng/ \
+  --source-url-base https://github.com/org/repo/blob/main/docs/ \
   --source-version "$(git log -1 --format=%ct)" --source-ref "git:$(git rev-parse --short HEAD)" --prune
 ```
 
-内容未变的文件在服务端是空操作，适合每次 CI 构建都跑；`--source-version` 必须单调递增，比已入库版本旧的内容会被跳过而不是回滚。`--prune` 只归档前缀下本地已删除的 `EXTERNAL` 文档，本地一个文件都没扫到时拒绝执行。先用 `--dry-run` 查看将要发生的变化。
+`--prune` 会归档本地已经删除的文档。`--source-version` 必须越来越大，否则旧内容会被跳过。
 
-## 独立模型与工作区
-
-独立模型配置在 `~/.core-ai/agent.properties`，工作区 `.core-ai/agent.properties` 可覆盖全局。provider 属性与初始化条件由实际配置项决定。
+## 升级 {#upgrade}
 
 ```sh
-core-ai-cli --workspace /path/to/my-project
-core-ai-cli --continue
-core-ai-cli --resume
-core-ai-cli --resume cli-20261030-164801
+core-ai-cli --upgrade
 ```
 
-`--continue` 恢复最近一个会话；`--resume` 不带值时列出最近会话供交互选择，`--resume <session-id>` 直接恢复指定会话（也可与 `--prompt` 组合，恢复后跑一轮再退出）。两者互斥；id 不存在、会话损坏或来自更新版本时会明确报错，headless（`--prompt`）下以非 0 退出码结束。
+新版本装到当前程序所在的目录；那里不能写入时，装到 `~/.core-ai/bin/`，记得把它加入 PATH。
 
-这些命令进入 Agent 使用流程，可能调用模型；先配置自己的测试环境。交互用 `/help` 查看命令，当前 `/init` 创建 `.core-ai/AGENTS.md`。见[跨平台排障](cli-troubleshooting.md#两个系统都适用)。
+## 接下来
 
-## 更多操作
-
-[Hub 发现与调用](#连接-server) · [函数工具与 MCP](tutorial-tool-calling.md) · [跨平台排障](cli-troubleshooting.md) · [完整 CLI 操作手册（英文）](/skills/core-ai-cli-manual/SKILL)
+- [CLI 排障](cli-troubleshooting.md)
+- [完整操作手册（英文）](/skills/core-ai-cli-manual/SKILL)：全部配置项、hooks、记忆和 MCP
+- [给 CLI 编写技能](tutorial-skills.md)

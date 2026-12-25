@@ -39,7 +39,7 @@ Agent definitions have two states:
 Agent runs are inherently long-running (seconds to minutes). The server never blocks HTTP requests on agent execution:
 
 - `POST /api/runs/agent/:id/trigger` returns `202 Accepted` with a `runId` immediately.
-- Execution happens on a background thread pool (fixed size: 10).
+- Execution happens in the background. Each instance runs up to 50 at once by default, and administrators can change this.
 - Clients poll `GET /api/runs/:id` for results, or listen via SSE for real-time sessions.
 
 ### 2.4 Transport-Agnostic Sessions
@@ -152,14 +152,13 @@ PromptTemplate (independent versioning)    │
 | input_template | <code v-pre>{{variable}}</code> template for run input |
 | type | `AGENT` (multi-turn with tools) or `LLM_CALL` (single call) |
 | published_config | Immutable snapshot used by runs/schedules |
-| webhook_secret | `whk_` + UUID, for webhook authentication |
 
 **AgentRun** — single execution record
 
 | Field | Description |
 |-------|-------------|
-| status | PENDING → RUNNING → COMPLETED / FAILED / TIMEOUT / CANCELLED |
-| triggered_by | MANUAL, SCHEDULE, API, WEBHOOK |
+| status | PENDING → RUNNING → COMPLETED / FAILED / TIMEOUT / CANCELLED. PAUSED while waiting for human input, SKIPPED or REJECTED when it never ran |
+| triggered_by | MANUAL, SCHEDULE, API, WEBHOOK, WORKFLOW, SUBSCRIPTION, SUBAGENT |
 | transcript | Full message history (user, assistant, tool_call, tool_result) |
 | token_usage | {input: N, output: M} |
 
@@ -177,7 +176,7 @@ PromptTemplate (independent versioning)    │
 |------|--------|
 | BUILTIN | File ops, web, code execution, multimodal |
 | MCP | Model Context Protocol servers (STDIO/HTTP/SSE transport) |
-| API | External REST APIs (future) |
+| API | Registered HTTP APIs |
 
 ### 4.3 Trace Entities
 
@@ -243,12 +242,12 @@ Update schedule.next_run_at for next trigger
 ### 5.2 Webhook Trigger
 
 ```
-POST /api/webhooks/:agentId
+POST /api/webhook-triggers/:id
     │
-    │  Authorization: Bearer whk_<secret>
+    │  Authorization: Bearer <trigger secret>
     │
     ▼
-Validate: agent exists, published, webhook enabled, secret matches
+Validate: trigger enabled, secret matches (Slack uses a signature)
     │
     ▼
 Process input template:
@@ -259,7 +258,7 @@ Process input template:
 AgentRunner.run(publishedConfig, processedInput, WEBHOOK)
     │
     ▼
-Return { runId, status: "RUNNING" }
+Return { run_id, status }
 ```
 
 ### 5.3 Interactive Session (SSE)
@@ -273,7 +272,7 @@ Client                          Server                          Agent Thread
   │ <───────────────────────────  │                                  │
   │                               │                                  │
   │ PUT /api/sessions/events      │                                  │
-  │   ?sessionId=xxx              │                                  │
+  │   ?agent-session-id=xxx       │                                  │
   │ ─── SSE connection ────────>  │  register SseEventBridge         │
   │                               │                                  │
   │ POST /messages { "hello" }    │                                  │
@@ -342,9 +341,9 @@ PostgreSQL: traces + spans tables
                     userId → request context
 ```
 
-**Public routes** (no auth): `/api/auth/register`, `/api/auth/login`, `/api/webhooks/*`
+**Public routes** (no auth): `/api/auth/register`, `/api/auth/login`, `/api/webhook-triggers/*`
 
-**Webhook auth**: Separate from user auth. Uses agent-specific `whk_` secret.
+**Webhook auth**: Separate from user auth. Each trigger has its own secret, which you can rotate.
 
 **User lifecycle**: Register (pending) → Admin approves (active) → Generate API key
 
@@ -381,7 +380,7 @@ AgentDefinition.toolIds = ["builtin-file-ops", "jira-mcp", "slack-mcp"]
                     ┌───────────────┼───────────────┐
                     ▼               ▼               ▼
                BUILTIN            MCP             API
-           BuiltinTools.      McpToolCalls.    (future)
+           BuiltinTools.      McpToolCalls.    registered
            FILE_OPERATIONS    of(manager, id)
                     │               │
                     └───────┬───────┘
@@ -419,7 +418,10 @@ MCP servers are registered by admins, loaded on startup, and shared across all a
 | `sys.admin.email` | admin@example.com | Initial admin email |
 | `sys.admin.password` | admin | Initial admin password |
 | `sys.admin.name` | Admin | Initial admin display name |
-| `sys.file.storagePath` | ./data/files | File upload storage directory |
+| `sys.public.url` | `http://localhost:8080` | The address people use, for shared links |
+| `sys.gateway.secret.key` | change-me | Encrypts model provider keys. Change it before you deploy |
+| `sys.sandbox.provider` | none | Sandbox type |
+| `sys.internal.token` | — | Shared secret for calls between instances |
 
 ### agent.properties
 
@@ -440,7 +442,7 @@ MCP servers are registered by admins, loaded on startup, and shared across all a
 
 | Parameter | Value | Location |
 |-----------|-------|----------|
-| Max concurrent runs | 10 | AgentRunner thread pool |
+| Max concurrent runs per instance | 50 by default, adjustable | RuntimeLimits |
 | Default run timeout | 600s (10 min) | AgentRunner |
 | Transcript truncation | 10,240 chars per tool result | AgentRunner |
 | Scheduler poll interval | 1 minute | AgentSchedulerJob |
@@ -487,7 +489,7 @@ EOF
 ### Kubernetes (Multi-Replica)
 
 - Replicas share PostgreSQL — scheduling uses atomic conditional updates, no duplicate triggers.
-- Sessions are in-memory — clients must reconnect to the same replica (sticky session) or use a single replica for interactive sessions.
+- One replica runs a session at a time. The others forward commands and events, so clients can connect to any replica.
 - Stateless API requests (runs, agents, tools) work across any replica.
 
 ### Connecting core-ai to server tracing

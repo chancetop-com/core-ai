@@ -1,4 +1,8 @@
-# Context Compression
+---
+description: Summarize older messages automatically when a conversation gets close to the model's context limit.
+---
+
+# Context compression
 
 <span class="legacy-anchor" id="tutorial-compression-context-management"></span>
 <span class="legacy-anchor" id="table-of-contents"></span>
@@ -33,35 +37,61 @@
 <span class="legacy-anchor" id="token-counting"></span>
 <span class="legacy-anchor" id="summary"></span>
 
-Compression manages a single Agent's long conversation context separately from cross-session memory. Summarization can add model calls and cost.
+A model can only take in so much at once. When a conversation gets close to that limit, the framework summarizes the older messages and keeps the latest turns as they are, so the conversation can continue.
 
-::: info Validation
-These fragments come from the [complete compile-only sample](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java). Types were checked against current source; live models and external stores were not executed. The caller supplies parameters such as `provider` and `model`. Runtime evidence is in the [offline Agent](framework.md#离线-agent).
-:::
-## Switch and parameters {#开关与参数}
+Compression is on by default, and most of the time you don't need to configure it.
 
-The minimal Mock demo uses `.compression(false)`. Current `CompressionConfig` is a record:
+## When to change it {#when}
+
+- Short tasks or tests: turn it off with `.compression(false)` so there is less to account for
+- Models with a small context: lower the trigger so compression starts earlier
+- Lower cost: use a cheaper model to write the summaries
+
+<span class="legacy-anchor" id="开关与参数"></span>
+
+## Settings {#options}
 
 ```java
 var compression = new CompressionConfig(
-    true, 0.75, 4, 2000, null, null);
+    true,      // enabled
+    0.7,       // triggerThreshold
+    5,         // keepRecentTurns
+    null,      // keepMinTokens
+    128_000,   // contextWindowTokens
+    null       // summaryModel
+);
+
 var agent = Agent.builder()
-    .name("context-agent")
+    .name("long-chat-agent")
     .llmProvider(provider)
     .model(model)
     .compression(compression)
     .build();
 ```
-Arguments are `enabled`, `triggerThreshold`, `keepRecentTurns`, `keepMinTokens`, `contextWindowTokens` and `summaryModel`. Values 0.75, 4 and 2000 illustrate configuration, not recommended defaults. Null retains a default. Configure the provider before passing compression settings.
 
-## Validate compression {#验证压缩}
+`CompressionConfig` is in `ai.core.context`. Pass `null` to use a default:
 
-Fix the input and context limit. Inspect retained recent turns, tool-call chains, summary content and Usage before and after compression. Check lost constraints or tool results, then evaluate task completion and additional model calls.
+| Parameter | Default | What it does |
+| --- | --- | --- |
+| `triggerThreshold` | 0.8 | How full the context gets before compression starts |
+| `keepRecentTurns` | 5 | How many recent turns to keep as they are |
+| `keepMinTokens` | 15000 | The least amount of original text to keep, in tokens |
+| `contextWindowTokens` | Looked up by model name | The model's context size. For a model the framework doesn't know, it assumes 1 million, so always set it yourself |
+| `summaryModel` | The current model | Which model writes the summaries |
 
-Live summarization was not executed. Consult [Compression source](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/context/Compression.java) for current defaults and behavior.
+<span class="legacy-anchor" id="验证压缩"></span>
 
-[Basic Agent](tutorial-basic-agent.md) · [Memory](tutorial-memory.md)
+## Check the result {#verify}
 
-## Historical long-form material
+Compression loses detail. Before you go live, test it with a real, long conversation:
 
-Earlier scenario analysis and extended examples are retained in the [pinned version](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/en/tutorial-compression.md). They may use older APIs; use the source-checked examples above for current development.
+1. Start with a clear rule, such as "always use US dollars".
+2. Keep talking until compression happens.
+3. Check that the agent still follows the rule and remembers the important tool results.
+
+Put rules that must always apply in `systemPrompt`, not just in the conversation.
+
+## Next steps {#next}
+
+- [Memory](tutorial-memory.md): keep information across sessions
+- [Compression source](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/context/Compression.java)

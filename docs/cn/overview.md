@@ -1,5 +1,10 @@
-# Core AI 概览
+---
+description: Core AI 的四个部分分别做什么，它们之间是什么关系。
+---
 
+# 概览
+
+<span class="legacy-anchor" id="core-ai-概览"></span>
 <span class="legacy-anchor" id="core-ai-概述"></span>
 <span class="legacy-anchor" id="什么是-core-ai"></span>
 <span class="legacy-anchor" id="核心特性"></span>
@@ -21,40 +26,46 @@
 <span class="legacy-anchor" id="技术栈"></span>
 <span class="legacy-anchor" id="开源生态"></span>
 <span class="legacy-anchor" id="下一步"></span>
+<span class="legacy-anchor" id="选择入口"></span>
+<span class="legacy-anchor" id="环境与版本"></span>
+<span class="legacy-anchor" id="能力与前提"></span>
+<span class="legacy-anchor" id="推荐阅读路径"></span>
+<span class="legacy-anchor" id="验证范围"></span>
 
-Core AI 由桌面客户端、团队服务、命令行和 Java 框架组成。四部分在同一仓库中共享 `core-ai` 与 `core-ai-api`，但入口和运行前提不同。
+Core AI 让你在桌面、终端、团队服务和 Java 应用里使用同一套 Agent 能力。它由四个部分组成，都在同一个仓库里。
 
-## 选择入口
+## 四个部分 {#parts}
 
-| 部分 | 解决什么问题 | 从哪里开始 |
+| 部分 | 适合谁 | 能做什么 |
 | --- | --- | --- |
-| 桌面端 | 在图形界面中运行本地 Agent 会话，内置 CLI 引擎与内嵌浏览器 | [桌面端上手](desktop.md) |
-| Server | 管理 Agent、工具、技能和数据集，提供 Web、REST、SSE | [Server 上手](server.md) |
-| CLI | 本地 Agent、编辑器 ACP、Server Hub 资源操作 | [CLI 上手](cli.md) |
-| 框架 | 在 Java 应用内构建 Agent、工具和上下文 | [Java 框架](framework.md) |
+| [桌面端](desktop.md) | 想用图形界面的人 | 本地会话、内嵌浏览器、产物预览、定时任务 |
+| [CLI](cli.md) | 在终端里工作的人，以及脚本 | 本地会话、单次执行、编辑器接入、调用 Server 资源 |
+| [Server](server.md) | 团队和管理员 | 管理 Agent、工具、技能、工作流和数据集，查看调用链 |
+| [Java 框架](framework.md) | Java 开发者 | 在自己的应用里构建 Agent |
 
-桌面端与 CLI 运行同一个引擎、共用会话与 `~/.core-ai` 配置。CLI 可以独立配置模型，也可以登录 Server 使用模型代理。Hub 子命令负责发现与调用 Server 资源；登录和资源授权仍由服务决定。
+## 它们怎么配合 {#how-they-fit}
 
-## 环境与版本
+- **CLI 和 Server 都建立在 Java 框架上。** 工具调用、上下文压缩这类能力，在两边是同一份实现。
+- **桌面端内置 CLI 引擎。** 两者共用本机的 `~/.core-ai` 目录，在桌面端开始的会话，可以到终端里用 `core-ai-cli --continue` 接着做。
+- **Server 是可选的。** 不登录 Server，桌面端和 CLI 也能用你自己的模型密钥工作。登录之后，它们可以用 Server 提供的模型，也能调用你有权限的工具和 Agent。
 
-当前文档以 `e1afa9fa` 源码为基线：CLI 2.0.21，框架 1.4.0-SNAPSHOT，公共 API 1.3.0-SNAPSHOT。Java 源码需要 **25**，Wrapper 为 **Gradle 9.3.0**；原生 CLI 发布包自带运行时。Server 还需要 PostgreSQL 和 Redis，其他服务按功能准备。
+## 选哪一个 {#choose}
 
-版本常量不代表 SNAPSHOT 已发布到 Maven。优先使用同 checkout 的 project 依赖，或团队确认的实际制品。其他 release 先检查对应源码、资产架构及 `--help`。
+- 只是自己用：桌面端或 CLI。
+- 想让同事用上你调好的 Agent，或者需要定时运行、接入聊天软件、统一管理权限：Server。
+- 想把 Agent 做进自己的产品：Java 框架；如果产品不是用 Java 写的，通过 [REST 接口](server.md#api)调用 Server。
 
-## 能力与前提
+## 名词 {#terms}
 
-- Agent：系统提示、模型、工具和执行状态；从最小问答逐步增加能力。
-- 工具：函数注解、MCP 和权限审批；具体副作用由工具实现决定。
-- 上下文：压缩与记忆有独立配置，记忆不是会话目录的别名。
-- 检索：RAG 需要文档、embedding、VectorStore 及其运行依赖。
-- 编排与观测：Server 工作流和 Traces 分别查看实际实现与配置。
+| 名词 | 意思 |
+| --- | --- |
+| Agent | 一份配置：提示词、模型和可用的工具 |
+| 工具 | Agent 能调用的动作，例如读文件、查数据库、发请求 |
+| 技能 | 一份 `SKILL.md` 加上脚本和资料，教 Agent 完成某类任务 |
+| 会话 | 一次连续的对话，可以恢复 |
+| Hub | 桌面端和 CLI 查找、调用 Server 资源的入口 |
 
-## 推荐阅读路径
+## 接下来
 
-[快速开始](quickstart.md) → [离线 Agent](framework.md#离线-agent) → [基础 Agent](tutorial-basic-agent.md) → [函数工具](tutorial-tool-calling.md)。按任务需要继续 [Memory](tutorial-memory.md)、[RAG](tutorial-rag.md) 或 [Skills](tutorial-skills.md)。
-
-[教程索引](tutorials.md)提供每项能力的前提与验证范围。[API 参考](/cn/api)指向实际类型和源码；设计记录用于了解背景，不能替代当前契约。
-
-## 验证范围
-
-Mac 的源码 CLI help/version 和 Mock Agent 已实测。Server 启动、真实模型请求、Windows 实机、发布包安装与升级未验证。文档中的预期结果不等同于执行记录。
+- [快速开始](quickstart.md)：选一条路线，跑出第一个结果
+- [架构](tutorial-architecture.md)：模块划分和一次运行的过程

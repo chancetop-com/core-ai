@@ -1,5 +1,10 @@
-# 记忆与用户上下文
+---
+description: 让 Agent 跨会话记住用户的偏好，并按用户隔离。
+---
 
+# 记忆
+
+<span class="legacy-anchor" id="记忆与用户上下文"></span>
 <span class="legacy-anchor" id="教程-记忆系统"></span>
 <span class="legacy-anchor" id="目录"></span>
 <span class="legacy-anchor" id="概述"></span>
@@ -24,49 +29,74 @@
 <span class="legacy-anchor" id="_3-提取时机"></span>
 <span class="legacy-anchor" id="_4-服务层封装"></span>
 <span class="legacy-anchor" id="总结"></span>
+<span class="legacy-anchor" id="验证步骤"></span>
 
-记忆用于跨轮次或会话召回用户相关信息；会话消息、CLI 会话文件和 MemoryStore 是不同概念。
+记忆让 Agent 在新的会话里也知道用户以前说过的事，例如"喜欢简短的回答"。
 
-::: info 示例范围
-以下片段来自[完整编译样例](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java)，以当前源码做类型检查；未执行联网模型或外部存储。`provider`、`model` 等参数由调用者传入。运行证据见[离线 Agent](framework.md#离线-agent)。
-:::
-## 配置 Memory
+它和对话记录不同：对话记录属于某一次会话，记忆属于用户。对话太长的问题，用[上下文压缩](tutorial-compression.md)解决。
 
-当前入口为 `ai.core.memory.Memory`、`MemoryStore` 和 `MemoryConfig`。下面使用内存 store 演示配置，不提供跨进程持久化：
+<span class="legacy-anchor" id="配置-memory"></span>
+
+## 开启记忆 {#setup}
 
 ```java
+var store = new InMemoryStore();
 var memory = Memory.builder()
     .llmProvider(provider)
-    .memoryStore(new InMemoryStore())
+    .memoryStore(store)
     .build();
-var memoryConfig = MemoryConfig.builder()
-    .autoRecall(true)
-    .maxRecallRecords(5)
-    .build();
+
 var agent = Agent.builder()
     .name("memory-agent")
     .llmProvider(provider)
     .model(model)
-    .unifiedMemory(memory, memoryConfig)
+    .unifiedMemory(memory, MemoryConfig.builder()
+        .autoRecall(true)
+        .maxRecallRecords(5)
+        .build())
     .build();
 ```
-`Memory` 的检索和提取可能需要 embedding 或模型调用。本例只编译，不执行这些请求。`maxRecallRecords` 实现限制在 1 到 20；默认配置启用自动召回、默认最多 5 条。
 
-## 用户隔离与运行
+这些类都在 `ai.core.memory` 包里。`autoRecall` 打开后，每次运行前会自动查找相关的记忆。`maxRecallRecords` 可以设为 1 到 20，默认是 5。
 
-使用带正确 `userId` 和 `sessionId` 的 `ExecutionContext` 运行 Agent。Store 的接口按用户读写，应用仍要确认用户来自已认证身份。切换用户时不要复用错误上下文或共享未隔离的召回结果。
+`InMemoryStore` 把数据放在内存里，重启就没有了，只适合开发和测试。
 
-## 验证步骤
+<span class="legacy-anchor" id="用户隔离与运行"></span>
 
-1. 在测试 store 中保存明确的 fixture，并检查同一用户可读。
-2. 用另一用户检查隔离。
-3. 单独检查检索，再开启自动召回和提取。
-4. 持久化实现检查重启、删除、访问控制和敏感内容处理。
+## 保存和查找 {#save}
 
-本次未执行真实记忆提取、embedding 或持久化后端。接入细节以[Memory 源码](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/memory)为准。
+```java
+store.save("alice", MemoryRecord.builder().content("Prefers short answers").build());
 
-[基础 Agent](tutorial-basic-agent.md) · [压缩](tutorial-compression.md) · [RAG](tutorial-rag.md)
+store.findAll("alice").size();                        // 1
+store.findAll("bob").size();                          // 0，不同用户互不可见
+store.searchByKeyword("alice", "short", 5).size();    // 1
+```
 
-## 历史长篇材料
+运行 Agent 时传入同一个 `userId`，它才能找到这个用户的记忆：
 
-此前的场景分析和长篇示例保存在[固定版本记录](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/cn/tutorial-memory.md)中，可能使用旧 API。当前开发请以本页源码核对示例为准。
+```java
+var context = ExecutionContext.builder()
+    .userId("alice")
+    .sessionId("session-1")
+    .build();
+agent.run("Explain what a vector is", context);
+```
+
+## 持久保存 {#persist}
+
+实现 `MemoryStore` 接口，把数据写进你的数据库。所有方法的第一个参数都是 `userId`，每次查询都要带上这个条件。
+
+`searchByVector` 需要保存向量。暂时用不到语义搜索时，可以先实现 `searchByKeyword`。
+
+## 上线前检查 {#checklist}
+
+- `userId` 来自登录信息，不是请求参数
+- 用两个账号测试，确认看不到对方的记忆
+- 用户能查看和删除关于自己的记忆
+- 不保存密码、证件号这类敏感内容
+
+## 接下来 {#next}
+
+- [上下文压缩](tutorial-compression.md)
+- [MemoryStore 源码](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/memory/MemoryStore.java)

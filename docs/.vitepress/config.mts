@@ -84,11 +84,11 @@ export default defineConfig({
             { text: 'CLI', link: '/cn/cli' },
             { text: '桌面端', link: '/cn/desktop' },
             { text: 'Java 框架', link: '/cn/framework' },
-            { text: '技能手册', link: '/skills/' },
-            { text: '跨平台排障', link: '/cn/cli-troubleshooting' }
+            { text: '技能', link: '/skills/' },
+            { text: 'CLI 排障', link: '/cn/cli-troubleshooting' }
           ] },
           { text: '教程', link: '/cn/tutorials' },
-          { text: '设计文档', link: '/cn/design-server-architecture' },
+          { text: '架构', link: '/cn/tutorial-architecture' },
           { text: 'API 参考', link: '/cn/api' }
         ],
         sidebar: sidebarCn,
@@ -110,18 +110,18 @@ export default defineConfig({
       link: '/en/',
       themeConfig: {
         nav: [
-          { text: 'Quick Start', link: '/en/quickstart' },
-          { text: 'Use Guides', items: [
+          { text: 'Quick start', link: '/en/quickstart' },
+          { text: 'Guides', items: [
             { text: 'Server', link: '/en/server' },
             { text: 'CLI', link: '/en/cli' },
             { text: 'Desktop', link: '/en/desktop' },
             { text: 'Java framework', link: '/en/framework' },
-            { text: 'Skills', link: '/skills/' },
-            { text: 'Troubleshooting', link: '/en/cli-troubleshooting' },
+            { text: 'Skills', link: '/en/skills' },
+            { text: 'CLI troubleshooting', link: '/en/cli-troubleshooting' }
           ] },
           { text: 'Tutorials', link: '/en/tutorials' },
-          { text: 'Design', link: '/en/design-server-architecture' },
-          { text: 'API Reference', link: '/en/api' }
+          { text: 'Architecture', link: '/en/tutorial-architecture' },
+          { text: 'API reference', link: '/en/api' }
         ],
         sidebar: sidebarEn,
         editLink: {

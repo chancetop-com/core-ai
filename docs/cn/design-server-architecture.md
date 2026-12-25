@@ -39,7 +39,7 @@ Agent 定义有两个状态：
 Agent 运行本质上是长时间运行的（秒级到分钟级）。Server 永远不会在 HTTP 请求上阻塞 Agent 执行：
 
 - `POST /api/runs/agent/:id/trigger` 立即返回 `202 Accepted` 和 `runId`
-- 执行在后台线程池中进行（固定大小：10）
+- 执行在后台进行，每个实例默认最多同时运行 50 个，管理员可以调整
 - 客户端通过 `GET /api/runs/:id` 轮询结果，或通过 SSE 监听实时会话
 
 ### 2.4 传输无关的会话
@@ -150,14 +150,13 @@ PromptTemplate (独立版本管理)               │
 | input_template | <code v-pre>{{variable}}</code> 运行输入模板 |
 | type | `AGENT`（多轮 + 工具）或 `LLM_CALL`（单次调用） |
 | published_config | 运行/调度使用的不可变快照 |
-| webhook_secret | `whk_` + UUID，用于 Webhook 认证 |
 
 **AgentRun** — 单次执行记录
 
 | 字段 | 说明 |
 |------|------|
-| status | PENDING → RUNNING → COMPLETED / FAILED / TIMEOUT / CANCELLED |
-| triggered_by | MANUAL, SCHEDULE, API, WEBHOOK |
+| status | PENDING → RUNNING → COMPLETED / FAILED / TIMEOUT / CANCELLED；等待人工输入时为 PAUSED，被跳过或拒绝时为 SKIPPED / REJECTED |
+| triggered_by | MANUAL, SCHEDULE, API, WEBHOOK, WORKFLOW, SUBSCRIPTION, SUBAGENT |
 | transcript | 完整消息历史（user, assistant, tool_call, tool_result） |
 | token_usage | {input: N, output: M} |
 
@@ -175,7 +174,7 @@ PromptTemplate (独立版本管理)               │
 |------|------|
 | BUILTIN | 文件操作、Web、代码执行、多模态 |
 | MCP | Model Context Protocol 服务器（STDIO/HTTP/SSE 传输） |
-| API | 外部 REST API（规划中） |
+| API | 已注册的 HTTP 接口 |
 
 ### 4.3 Trace 实体
 
@@ -241,12 +240,12 @@ AgentRunner.run(definition.publishedConfig, input, SCHEDULE)
 ### 5.2 Webhook 触发
 
 ```
-POST /api/webhooks/:agentId
+POST /api/webhook-triggers/:id
     │
-    │  Authorization: Bearer whk_<secret>
+    │  Authorization: Bearer <触发器的密钥>
     │
     ▼
-验证：Agent 存在、已发布、Webhook 已启用、secret 匹配
+验证：触发器已启用、密钥匹配（Slack 使用签名校验）
     │
     ▼
 处理输入模板：
@@ -257,7 +256,7 @@ POST /api/webhooks/:agentId
 AgentRunner.run(publishedConfig, processedInput, WEBHOOK)
     │
     ▼
-返回 { runId, status: "RUNNING" }
+返回 { run_id, status }
 ```
 
 ### 5.3 交互式会话 (SSE)
@@ -271,7 +270,7 @@ AgentRunner.run(publishedConfig, processedInput, WEBHOOK)
   │ <───────────────────────────  │                                  │
   │                               │                                  │
   │ PUT /api/sessions/events      │                                  │
-  │   ?sessionId=xxx              │                                  │
+  │   ?agent-session-id=xxx       │                                  │
   │ ─── SSE 连接 ──────────────>  │  注册 SseEventBridge             │
   │                               │                                  │
   │ POST /messages { "hello" }    │                                  │
@@ -340,9 +339,9 @@ PostgreSQL: traces + spans 表
                     userId → 请求上下文
 ```
 
-**公开路由**（无需认证）：`/api/auth/register`、`/api/auth/login`、`/api/webhooks/*`
+**公开路由**（无需认证）：`/api/auth/register`、`/api/auth/login`、`/api/webhook-triggers/*`
 
-**Webhook 认证**：独立于用户认证，使用 Agent 专属的 `whk_` secret。
+**Webhook 认证**：独立于用户认证，每个触发器有自己的密钥，可以随时更换。
 
 **用户生命周期**：注册 (pending) → 管理员审批 (active) → 生成 API Key
 
@@ -379,7 +378,7 @@ AgentDefinition.toolIds = ["builtin-file-ops", "jira-mcp", "slack-mcp"]
                     ┌───────────────┼───────────────┐
                     ▼               ▼               ▼
                BUILTIN            MCP             API
-           BuiltinTools.      McpToolCalls.    (规划中)
+           BuiltinTools.      McpToolCalls.    已注册接口
            FILE_OPERATIONS    of(manager, id)
                     │               │
                     └───────┬───────┘
@@ -417,7 +416,10 @@ MCP 服务器由管理员注册，启动时加载，通过 `McpClientManager` �
 | `sys.admin.email` | admin@example.com | 初始管理员邮箱 |
 | `sys.admin.password` | admin | 初始管理员密码 |
 | `sys.admin.name` | Admin | 初始管理员显示名 |
-| `sys.file.storagePath` | ./data/files | 文件上传存储目录 |
+| `sys.public.url` | `http://localhost:8080` | 用户访问的地址，用于生成分享链接 |
+| `sys.gateway.secret.key` | change-me | 加密模型服务商密钥，部署前必须更换 |
+| `sys.sandbox.provider` | none | 沙箱类型 |
+| `sys.internal.token` | — | 多实例部署时，实例之间调用使用的密钥 |
 
 ### agent.properties
 
@@ -438,7 +440,7 @@ MCP 服务器由管理员注册，启动时加载，通过 `McpClientManager` �
 
 | 参数 | 值 | 位置 |
 |------|-----|------|
-| 最大并发运行 | 10 | AgentRunner 线程池 |
+| 每个实例的最大并发运行 | 默认 50，可调整 | RuntimeLimits |
 | 默认运行超时 | 600 秒 (10 分钟) | AgentRunner |
 | Transcript 截断 | 每个工具结果 10,240 字符 | AgentRunner |
 | 调度器轮询间隔 | 1 分钟 | AgentSchedulerJob |
@@ -485,7 +487,7 @@ EOF
 ### Kubernetes (多副本)
 
 - 副本共享 PostgreSQL — 调度使用原子条件更新，无重复触发
-- 会话存储在内存中 — 客户端必须重连到同一副本（sticky session），或交互式会话使用单副本
+- 每个会话同一时间由一个副本执行，其他副本会转发命令和事件，客户端可以连接任意副本
 - 无状态 API 请求（运行、Agent、工具）可在任意副本间工作
 
 ### 将 core-ai 连接到 Server 追踪

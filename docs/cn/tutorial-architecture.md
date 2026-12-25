@@ -1,5 +1,10 @@
-# 架构与运行边界
+---
+description: Core AI 的模块划分、一次运行的过程，以及从哪里开始看源码。
+---
 
+# 架构
+
+<span class="legacy-anchor" id="架构与运行边界"></span>
 <span class="legacy-anchor" id="core-ai-架构与原理深度解析"></span>
 <span class="legacy-anchor" id="目录"></span>
 <span class="legacy-anchor" id="整体架构"></span>
@@ -32,42 +37,59 @@
 <span class="legacy-anchor" id="agenttracer-核心方法"></span>
 <span class="legacy-anchor" id="追踪属性规范"></span>
 <span class="legacy-anchor" id="总结"></span>
+<span class="legacy-anchor" id="三部分与公共-api"></span>
+<span class="legacy-anchor" id="agent-运行入口"></span>
+<span class="legacy-anchor" id="工具与资源身份"></span>
+<span class="legacy-anchor" id="上下文与编排"></span>
+<span class="legacy-anchor" id="源码定位"></span>
 
-阅读本页前，先跑通[离线 Agent](framework.md#离线-agent)。此处描述当前入口和模块关系，不将历史设计方案当作已实现功能。
+这篇写给准备扩展 Core AI，或者想读源码的人。只是使用的话，看[概览](overview.md)就够了。
 
-## 三部分与公共 API
+## 模块 {#modules}
 
 <div class="architecture-map">
-<div><strong>调用入口</strong><a href="/core-ai/cn/desktop">桌面端</a><a href="/core-ai/cn/server">Server / Web</a><a href="/core-ai/cn/cli">CLI</a><span>Java 应用</span></div>
-<div><strong>Agent 执行</strong><span>core-ai 框架</span><span>Provider · Tools · Context</span></div>
-<div><strong>共享类型</strong><span>core-ai-api</span><a href="/core-ai/cn/api">接口与 DTO</a></div>
+<div><strong>使用入口</strong><a href="/core-ai/cn/desktop">桌面端</a><a href="/core-ai/cn/cli">CLI</a><a href="/core-ai/cn/server">Server 和网页</a><span>你的 Java 应用</span></div>
+<div><strong>Agent 执行</strong><span>core-ai 框架</span><span>模型、工具、上下文</span></div>
+<div><strong>共享类型</strong><span>core-ai-api</span><a href="/core-ai/cn/api">接口和数据结构</a></div>
 </div>
 
-Server 负责共享资源、身份与会话服务。CLI 管理本地交互和 Hub 命令。框架负责 Agent、provider、工具及上下文。公共 API 模块还包含服务 DTO，并不是“保证 Java 17 兼容”的独立承诺；当前源码构建要求 Java 25。
-
-## Agent 运行入口
-
-应用调用 `Node.run(...)`，传入查询和可选上下文。Agent builder 配置模型、工具和生命周期选项，执行可能完成、失败或等待输入/异步任务。用 `NodeStatus` 判断状态，勿把内部 `execute` 方法当公共调用入口。
-
-## 工具与资源身份
-
-本地函数工具、stdio MCP 和 Server Hub 是不同入口。Server 资源权限不能从 prompt、工具名称或本地配置推导。Python SDK 在本机通过 CLI，在 sandbox 环境通过会话 Hub，身份边界随运行环境变化。
-
-## 上下文与编排
-
-Memory、Compression、RAG 分别解决召回、上下文长度和文档检索。Java Flow 与 Server 工作流的定义不可互换；持久化和恢复需要明确实现与生命周期。
-
-## 源码定位
-
-| 主题 | 入口 |
+| 目录 | 内容 |
 | --- | --- |
-| 公共运行方法 | [Node.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/Node.java) |
-| Agent 配置 | [AgentBuilder.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/AgentBuilder.java) |
-| CLI 命令 | [Main.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java) |
-| Server 服务 | [ServerApp.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/src/main/java/ai/core/server/ServerApp.java) |
+| `core-ai` | 框架：Agent、模型接入、工具、记忆、压缩、RAG |
+| `core-ai-api` | 接口定义和共享的数据结构 |
+| `core-ai-cli` | 终端程序，也是桌面端的引擎 |
+| `core-ai-desktop` | 桌面客户端，通过标准输入输出和引擎通信 |
+| `core-ai-server` | 服务端：会话、运行、触发器、权限、调用链 |
+| `core-ai-frontend` | Server 的网页 |
+| `sdk` | 向量库等可选组件 |
 
-[API 参考](/cn/api) · [基础 Agent](tutorial-basic-agent.md) · [历史 Server 设计](design-server-architecture.md)
+## 一次运行的过程 {#run}
 
-## 历史长篇材料
+1. 调用 `agent.run(query, context)`。
+2. 框架组装提示词：系统提示词、技能说明、记忆，以及 RAG 检索结果。
+3. 把消息发给模型。
+4. 模型要求调用工具时，框架执行工具，把结果加入对话，回到第 3 步。
+5. 对话接近上下文上限时，先[压缩](tutorial-compression.md)再继续。
+6. 模型给出最终回答，状态变为 `COMPLETED`。需要用户输入或等待后台任务时，运行会暂停。
 
-此前的场景分析和长篇示例保存在[固定版本记录](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/cn/tutorial-architecture.md)中，可能使用旧 API。当前开发请以本页源码核对示例为准。
+桌面端、CLI 和 Server 走的都是这个过程，区别在于从哪里接收输入，以及怎样处理授权。
+
+## 容易混淆的地方 {#distinctions}
+
+- **本地 MCP 和 Server 上的 MCP 是两套。** 前者由 CLI 或桌面端启动，只有本机可用；后者由 Server 执行，按账号授权。
+- **Java Flow 和 Server 工作流不能互换。** 前者是代码里的编排，后者在网页上编辑，保存在 Server。
+- **记忆、压缩和 RAG 解决不同的问题。** 记忆保存用户信息，压缩处理过长的对话，RAG 查找文档。
+
+## 从哪里开始看源码 {#source}
+
+| 想了解 | 文件 |
+| --- | --- |
+| 运行和状态 | [Node.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/Node.java) |
+| Agent 的全部设置 | [AgentBuilder.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/AgentBuilder.java) |
+| CLI 参数 | [Main.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java) |
+| Server 启动 | [ServerApp.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/src/main/java/ai/core/server/ServerApp.java) |
+
+## 接下来 {#next}
+
+- [Server 架构](design-server-architecture.md)
+- [参与开发](https://github.com/chancetop-com/core-ai/blob/master/AGENTS.md)

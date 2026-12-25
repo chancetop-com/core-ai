@@ -1,43 +1,133 @@
-# 桌面端上手
+---
+description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时任务和 Computer use。
+---
 
-`core-ai-desktop` 是 Core AI 的桌面客户端：在窗口化的图形界面里运行本地 Agent 会话，底层是与 CLI 相同的引擎。发行包内置固定版本的 CLI 引擎，读取同一份模型配置、登录状态与会话文件，并补充图形界面、内嵌浏览器、产物面板和后台定时任务。
+# 桌面端
 
-![core-ai-desktop 会话界面：回答、表格与工作区](../imgs/desktop/desktop-chat-cn.png)
+<span class="legacy-anchor" id="桌面端上手"></span>
+<span class="legacy-anchor" id="验证范围"></span>
 
-## 下载与首次运行
+在窗口里运行本地 Agent：它能读写文件、运行命令、操作网页，生成的文件可以直接在旁边预览。安装包自带 CLI 引擎，不需要另外安装。
 
-桌面端以 `desktop-v*` 标签发布在 [Releases](https://github.com/chancetop-com/core-ai/releases)（当前为预览版）：
+![桌面端：左侧是项目和会话，右侧是对话](../imgs/desktop/desktop-chat-cn.png)
 
-| 系统 | 发布包 | 说明 |
+<span class="legacy-anchor" id="下载与首次运行"></span>
+
+## 安装 {#install}
+
+在 [Releases](https://github.com/chancetop-com/core-ai/releases?q=desktop&expanded=true) 下载最新的 `desktop-v*` 版本。
+
+| 系统 | 下载 |
+| --- | --- |
+| macOS（Apple 芯片） | `core-ai-desktop-mac-arm64.dmg` |
+| Windows x64 | `core-ai-desktop-win-x64.exe` |
+
+::: warning 第一次打开需要手动放行
+当前是预览版，安装包还没有正式签名。
+
+- **macOS**：打开一次，看到拦截提示后，到"系统设置 → 隐私与安全性"，点"仍要打开"。
+- **Windows**：出现 SmartScreen 提示时，点"更多信息"，再点"仍要运行"。
+:::
+
+## 配置模型 {#configure-model}
+
+二选一，也可以两个都配：
+
+- **用自己的密钥**：打开 **Settings → Models & Gateway**，添加服务商、密钥和模型。密钥保存在本机的 `~/.core-ai/llm-providers.json`。
+- **用团队的模型**：在 **Hub** 登录 Server，直接选它提供的模型。
+
+对话框下方可以随时切换模型。
+
+<span class="legacy-anchor" id="界面要点"></span>
+
+## 开始第一个会话 {#first-session}
+
+1. 选一个文件夹作为工作区。不选也可以，会使用按日期创建的 `~/.core-ai/workspaces/<日期>`。
+2. 点 **New chat**（<kbd>⌘N</kbd> / <kbd>Ctrl+N</kbd>），输入任务。
+3. Agent 需要你同意时，对话里会出现审批条，列出它要执行的动作。你可以允许一次、在本次会话内允许、始终允许，或者拒绝。
+
+回复顶部的 **Thinking** 和 **Tool use** 可以展开，里面有每次工具调用的参数、耗时和结果。
+
+::: tip 信任工作区
+如果文件夹里带有 `.core-ai` 配置，桌面端会先问你是否信任它。这些配置可以让 Agent 执行命令，只信任你能控制的文件夹。
+:::
+
+## 控制权限 {#permissions}
+
+对话框下方的 **Permissions** 决定哪些动作会停下来问你：
+
+| 选项 | 效果 |
+| --- | --- |
+| `ask` | 需要授权的动作都先问你 |
+| `workspace-auto` | 工作区里的文件可以直接改；运行命令、写工作区以外的文件，仍然先问你 |
+| `full` | 全部直接执行，只适合你完全信任的任务 |
+
+建议从 `ask` 开始，熟悉之后换成 `workspace-auto`。
+
+## 使用浏览器 {#browser}
+
+点右上角的 **Browser** 打开内嵌浏览器。它是真实的 Chromium，支持多个标签页，可以登录网站。Agent 操作的就是你看到的页面，你随时可以接手。
+
+## 查看产物 {#artifacts}
+
+Agent 把文件作为结果交给你时，右侧会自动打开 **Artifacts** 面板。你可以在这里预览 Markdown、图片和视频，也可以在文件管理器中定位。
+
+![产物面板：右侧预览 Agent 生成的 SUMMARY.md](../imgs/desktop/desktop-artifacts-cn.png)
+
+点右上角的 **Artifacts** 可以随时打开或关闭面板。想预览的文件不在里面时，告诉 Agent"把 SUMMARY.md 作为产物提交"。
+
+登录 Server 后，Agent 还能生成图片和视频，文件保存在工作区的 `.core-ai/media/`。
+
+## 定时执行任务 {#scheduled-tasks}
+
+直接在对话里说清楚时间和内容，例如"每个工作日 9 点整理昨天的构建结果"。已有的任务在 **More → Scheduled tasks** 里查看。
+
+默认情况下，打开应用时任务才会执行。要让它在关闭窗口后继续，到 **Settings → General** 打开 **Run in background to execute scheduled tasks**。
+
+## 操作本机应用 {#computer-use}
+
+Computer use 让 Agent 截图、点击和输入，适合没有命令行也没有网页的软件。它默认关闭，在 **Settings → MCP & Tools → Computer use** 按提示启用。没有启用时，模型不知道有这个能力。
+
+## 接收聊天软件的消息 {#im-channels}
+
+在 **Settings → Channels & Tasks** 连接 QQ、微信、Telegram、钉钉或 Discord。连接依赖本机运行的 OCG 服务，安装方法见[技能页](/skills/)。
+
+## 扩展能力 {#extend}
+
+| 入口 | 用途 |
+| --- | --- |
+| **Skills** | 查看和管理技能。内置技能不需要登录 |
+| **Hub** | 浏览 Server 上你能用的工具、Agent 和技能 |
+| **Plugins** | 安装插件，增加页面和工具 |
+| **Memory** | 查看 Agent 记住的偏好和项目知识 |
+| **Settings → MCP & Tools** | 给当前工作区添加 MCP 服务 |
+
+## 快捷键和外观 {#shortcuts}
+
+| 操作 | macOS | Windows |
 | --- | --- | --- |
-| Windows x64 | NSIS 安装包（`.exe`） | 未签名预览，首次运行按系统提示放行 |
-| macOS（Apple Silicon） | `.dmg` / `.zip` | ad-hoc 签名预览，首次打开需在「系统设置 → 隐私与安全性」批准 |
+| 新建对话 | <kbd>⌘N</kbd> | <kbd>Ctrl+N</kbd> |
+| 搜索和命令 | <kbd>⌘K</kbd> | <kbd>Ctrl+K</kbd> |
+| 显示或隐藏侧栏 | <kbd>⌘B</kbd> | <kbd>Ctrl+B</kbd> |
+| 打开设置 | <kbd>⌘,</kbd> | <kbd>Ctrl+,</kbd> |
 
-每个桌面版本固定一个 CLI 引擎版本（引擎来自对应的 CLI 发布包），因此不需要单独安装 CLI。首次运行：
+**Settings → Appearance** 里有 8 套主题，也可以跟随系统，或者给对话设置背景图。
 
-1. 选择一个工作区文件夹，或直接使用按日期创建的默认工作区 `~/.core-ai/workspaces/<日期>`（Windows 用户目录通常是 `%USERPROFILE%`）。
-2. 在 **Hub** 登录 core-ai-server（与 CLI 共享 `~/.core-ai/auth.json`），或在 `~/.core-ai/agent.properties` 配置自己的模型。
-3. 输入第一条消息；需要审批的工具调用会显示审批条，底部的 **Permissions** 提供 `ask`、`workspace-auto`、`full` 三档策略。
+## 更新和退出 {#updates}
 
-## 界面要点
+应用默认在后台下载新版本，下载完成后问你是否安装。选择"稍后"的话，可以在 **Settings → About & Diagnostics** 里安装。
 
-- **Sessions**：每个工作区保留多个会话，回复流式输出；思考与工具调用折叠在消息顶部的芯片里（如 `Tool use (5)`），点击可展开每次调用的耗时与结果。一个 turn 无论思考多少轮都只保留一个 `Thinking` 芯片：面板流式时自动展开（最高 220px、内部滚动），每轮是带编号的 `#1 · 12s` 小节，turn 结束后折叠为 `Thought · 3 blocks · 24s`。切换会话时，仍在运行的会话继续执行。
-- **内嵌浏览器**：右侧浏览器面板是窗口内的真实 Chromium 标签页，支持多标签与登录；Agent 通过 CDP 驱动同一面板完成网页操作，不需要另开外部浏览器。
-- **Computer use**：在 Settings 一次性启用（授予桌面授权、安装本机 CUA 服务与 gui-automation 技能）后，Agent 才能操作本机原生应用——截图、点击、输入；未完成启用时该能力不会提供给模型。
-- **媒体生成**：登录 Server 后，Agent 可以通过服务端媒体网关调用 `generate_image` / `generate_video`。图片和视频保存在 `{workspace}/.core-ai/media/`，在聊天和右侧 Artifacts 面板内直接预览，后续可用 `media_id` 继续编辑。Settings → Media generation 可从服务端已启用的模型中选择默认图片/视频模型。
-- **Artifacts**：会话生成的文件出现在右侧产物面板，支持 Markdown、图片与视频预览，并可定位到文件管理器。
-- **Scheduled tasks**：会话级定时任务；开启后台运行后，窗口关闭、应用驻留托盘时任务照常执行。
-- **Skills / Memory / Hub**：内置 `core-ai-cli-manual`、`browser-use`、`gui-automation` 与 `ocg` 技能，首次启动即安装到 `~/.core-ai/skills`，不登录也能用；登录 Server 后还可以在 Hub 只读浏览能力目录，注册与管理仍在 Web 控制台。
-- **更新**：Settings → About 的「Download updates automatically」默认开启——启动时以及运行期间每 6 小时检查一次 `desktop-v*`，发现新版本即在后台下载并校验 sha512，下载完成后只弹一次「是否立刻安装」；选「稍后」可以继续工作，之后在 Settings → About 里点「Install now」。Windows 静默安装并重启，macOS 打开下载的安装包。安装包以版本号命名缓存在系统临时目录，安装完成后（或该版本已是最新）会在下次检查时清理，其余版本的残留与 `.part` 半成品在启动时清除。更新后首次启动时，桌面端还会把独立安装的 `core-ai-cli`（`--upgrade` 写入 `~/.core-ai/bin` 的那份，以及 `PATH` 上的副本）刷新为本次内置的引擎版本——如果现有 CLI 更新则不做降级。Settings → About 会显示内置引擎版本。
+关闭窗口后，应用仍在系统托盘里运行。要完全退出，使用托盘菜单。
 
-![工具调用折叠在 Tool use 芯片里，展开后可查看每次调用的耗时与结果](../imgs/desktop/desktop-tools.png)
+<span class="legacy-anchor" id="与-cli-的关系"></span>
 
-![产物面板：会话生成的 SUMMARY.md 在窗口内直接预览](../imgs/desktop/desktop-artifacts.png)
+## 和 CLI 一起用 {#with-cli}
 
-## 与 CLI 的关系
+桌面端和 CLI 共用会话、登录状态和模型配置。在桌面端做到一半的会话，可以到终端里继续：
 
-桌面端与 CLI 使用同一个引擎、同一份数据：会话保存在 `~/.core-ai/sessions/`（按工作区），登录、模型配置、全局记忆与最大轮数设置互通。CLI 创建的会话会出现在桌面端的会话列表里，CLI 也可以用 `--continue` / `--resume` 继续桌面端创建的会话；桌面端独有的是图形界面、内嵌浏览器、计算机操作、托盘后台定时任务与产物预览。
+```sh
+cd <同一个工作区>
+core-ai-cli --continue
+```
 
-## 验证范围
-
-本页截图来自 Windows 上 0.1.16 源码的本地运行（开发模式，内置引擎 2.0.49）：会话与工具调用、产物面板、与 CLI 共用会话存储已实测；发布包安装、macOS 预览、自动更新与 Computer use 启用流程未在本次文档工作中验证。界面与命令以实际版本为准。
+反过来也一样，CLI 创建的会话会出现在桌面端的列表里。

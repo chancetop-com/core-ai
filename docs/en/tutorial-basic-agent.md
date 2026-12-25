@@ -1,8 +1,12 @@
-# Basic Agent
+---
+description: Set the prompt and context, stream output, and use the run status to decide what to do next.
+---
 
+# Agent basics
+
+<span class="legacy-anchor" id="basic-agent"></span>
 <span class="legacy-anchor" id="tutorial-building-ai-agents"></span>
 <span class="legacy-anchor" id="table-of-contents"></span>
-<span class="legacy-anchor" id="agent-basics"></span>
 <span class="legacy-anchor" id="what-is-an-agent"></span>
 <span class="legacy-anchor" id="core-architecture-design"></span>
 <span class="legacy-anchor" id="state-transition-mechanism"></span>
@@ -35,40 +39,53 @@
 <span class="legacy-anchor" id="_4-observability-with-tracing"></span>
 <span class="legacy-anchor" id="_5-memory-integration"></span>
 <span class="legacy-anchor" id="summary"></span>
+<span class="legacy-anchor" id="下一步"></span>
 
-Read [framework setup](framework.md) first and confirm Java 25 and dependencies. Start with a Mock provider for a reproducible input, result and status.
+This tutorial picks up where [Java framework](framework.md) ends. You'll set a prompt, tell users apart, stream output as it is generated, and check whether a run really finished.
 
-::: info Validation
-These fragments come from the [complete compile-only sample](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java). Types were checked against current source; live models and external stores were not executed. The caller supplies parameters such as `provider` and `model`. Runtime evidence is in the [offline Agent](framework.md#离线-agent).
-:::
-## Create an Agent {#创建基本代理}
+<span class="legacy-anchor" id="创建基本代理"></span>
 
-`Agent.builder()` returns `AgentBuilder`; `run` returns `String`. The caller chooses a model supported by the provider and creates user/session context:
+<span class="legacy-anchor" id="系统提示和模板"></span>
+
+## Create an agent {#create}
 
 ```java
 var agent = Agent.builder()
-    .name("guide-agent")
+    .name("support-agent")
+    .systemPrompt("You are a support assistant. Answer in two sentences or fewer.")
     .llmProvider(provider)
     .model(model)
-    .systemPrompt("Answer clearly.")
-    .compression(false)
-    .maxTurn(3)
+    .temperature(0.3)
+    .maxTurn(10)
     .build();
-var context = ExecutionContext.builder()
-    .userId("demo-user")
-    .sessionId("demo-session")
-    .build();
-String result = agent.run("Hello", context);
 ```
-Check `agent.getNodeStatus()`. A completed run should be `COMPLETED`; input or asynchronous tasks can pause execution. A returned string alone does not prove completion.
 
-## Prompts and configuration {#系统提示和模板}
+| Setting | What it does |
+| --- | --- |
+| `name` | Identifies the agent in logs and traces |
+| `systemPrompt` | The role, rules and answer style |
+| `temperature` | Lower is more consistent, higher is more varied |
+| `maxTurn` | The most model calls in one run, so tool calls can't go on forever |
 
-`.systemPrompt(...)`, `.model(...)`, `.temperature(...)` and `.maxTurn(...)` configure the prompt, request and Agent turn limit. A turn limit is not a process timeout. Provide application variables through `ExecutionContext` or `run(query, variables)` and manage identity separately from prompts.
+`maxTurn` limits turns, not time. If you need a timeout, handle it in the calling code.
 
-## Streaming {#流式响应}
+## Pass the user and session {#context}
 
-Import `ai.core.llm.streaming.StreamingCallback`. Use `onChunk(String)` and no-argument `onComplete()`:
+```java
+var context = ExecutionContext.builder()
+    .userId("user-42")
+    .sessionId("session-7")
+    .build();
+String answer = agent.run("Where is my order?", context);
+```
+
+`userId` keeps each user's [memory](tutorial-memory.md) separate. Use the identity from sign-in, not a value taken from the request.
+
+When you don't need to tell users apart, use `ExecutionContext.empty()`.
+
+<span class="legacy-anchor" id="流式响应"></span>
+
+## Stream the output {#streaming}
 
 ```java
 var agent = Agent.builder()
@@ -77,27 +94,45 @@ var agent = Agent.builder()
     .model(model)
     .streaming(true)
     .streamingCallback(new StreamingCallback() {
-        @Override public void onChunk(String chunk) {
+        @Override
+        public void onChunk(String chunk) {
             System.out.print(chunk);
         }
-        @Override public void onComplete() {
+
+        @Override
+        public void onComplete() {
             System.out.println();
         }
-        @Override public void onError(Throwable error) {
+
+        @Override
+        public void onError(Throwable error) {
             System.err.println(error.getMessage());
         }
-    }).build();
+    })
+    .build();
 ```
-Then call `agent.run(query, context)`. Keep callbacks responsive and handle sensitive output deliberately. This fragment was compile-checked; live streaming was not executed.
 
-## Execution status {#状态管理}
+`StreamingCallback` is in `ai.core.llm.streaming`, and only `onChunk` is required. Don't do slow work in the callbacks, because it holds up the output.
 
-The application owns `userId`, `sessionId`, persistence and recovery. States include `INITED`, `RUNNING`, `WAITING_FOR_USER_INPUT`, `WAITING_FOR_ASYNC_TASK`, `COMPLETED` and `FAILED`. Check waiting work before retrying a task.
+<span class="legacy-anchor" id="状态管理"></span>
 
-## Next {#下一步}
+## Check whether it finished {#status}
 
-[Function Tools](tutorial-tool-calling.md) · [Memory](tutorial-memory.md) · [Compression](tutorial-compression.md) · [API Reference](/en/api)
+`run` returns a string, but that doesn't mean the task is done. The agent may be waiting for permission or for a background task. Check `agent.getNodeStatus()`:
 
-## Historical long-form material
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `COMPLETED` | Finished | Use the result |
+| `WAITING_FOR_USER_INPUT` | A tool needs permission | Ask the user. If they agree, [approve and run again](tutorial-tool-calling.md#safety) |
+| `WAITING_FOR_ASYNC_TASK` | A background task is still running | Wait, and don't submit it again |
+| `FAILED` | Failed | Check the exception in the logs |
+| `INITED`, `RUNNING` | Not started, or running | |
 
-Earlier scenario analysis and extended examples are retained in the [pinned version](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/en/tutorial-basic-agent.md). They may use older APIs; use the source-checked examples above for current development.
+## Test your agent {#testing}
+
+Use the `CannedProvider` from the [offline example](framework.md#offline-agent) in unit tests. With the model's answer fixed, you can check how your code handles results and statuses. The tests cost nothing and give the same result every time.
+
+## Next steps {#next}
+
+- [Tools](tutorial-tool-calling.md): let the agent call your code
+- [Context compression](tutorial-compression.md): support longer conversations

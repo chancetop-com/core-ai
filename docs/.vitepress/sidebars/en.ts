@@ -2,51 +2,52 @@ import type { DefaultTheme } from 'vitepress';
 
 export const sidebarEn: DefaultTheme.SidebarItem[] = [
   {
-    text: 'Getting Started',
+    text: 'Get started',
     collapsed: false,
     items: [
-      { text: 'Overview', link: '/en/overview' },
-      { text: 'Quick Start', link: '/en/quickstart' },
-      { text: 'Tutorials Index', link: '/en/tutorials' },
-      { text: 'CLI Troubleshooting', link: '/en/cli-troubleshooting' }
+      { text: 'Quick start', link: '/en/quickstart' },
+      { text: 'Overview', link: '/en/overview' }
     ]
   },
   {
-    text: 'Use Guides',
+    text: 'Guides',
     collapsed: false,
     items: [
-      { text: 'Server', link: '/en/server' },
+      { text: 'Desktop', link: '/en/desktop' },
       { text: 'CLI', link: '/en/cli' },
-      { text: 'Desktop app', link: '/en/desktop' },
-      { text: 'CLI manual (skill)', link: '/skills/core-ai-cli-manual/SKILL' },
-      { text: 'Java framework', link: '/en/framework' },
-      { text: 'Windows / macOS', link: '/en/cli-troubleshooting' }
+      { text: 'CLI troubleshooting', link: '/en/cli-troubleshooting' },
+      { text: 'Server', link: '/en/server' },
+      { text: 'Skills', link: '/en/skills' }
     ]
   },
   {
-    text: 'Tutorials',
+    text: 'Java framework',
     collapsed: false,
     items: [
-      { text: 'Basic Agent', link: '/en/tutorial-basic-agent' },
-      { text: 'Tool Calling', link: '/en/tutorial-tool-calling' },
-      { text: 'Memory System', link: '/en/tutorial-memory' },
+      { text: 'Get started', link: '/en/framework' },
+      { text: 'All tutorials', link: '/en/tutorials' },
+      { text: 'Agent basics', link: '/en/tutorial-basic-agent' },
+      { text: 'Tools', link: '/en/tutorial-tool-calling' },
+      { text: 'Memory', link: '/en/tutorial-memory' },
+      { text: 'Context compression', link: '/en/tutorial-compression' },
       { text: 'RAG', link: '/en/tutorial-rag' },
-      { text: 'Skills', link: '/en/tutorial-skills' },
-      { text: 'Compression', link: '/en/tutorial-compression' },
-      { text: 'Architecture', link: '/en/tutorial-architecture' }
+      { text: 'Write skills', link: '/en/tutorial-skills' }
     ]
   },
   {
-    text: 'Design & Historical Records',
-    collapsed: true,
+    text: 'Reference',
+    collapsed: false,
     items: [
-      { text: 'Server Architecture', link: '/en/design-server-architecture' }
+      { text: 'API reference', link: '/en/api' },
+      { text: 'Architecture', link: '/en/tutorial-architecture' },
+      { text: 'CLI manual', link: '/skills/core-ai-cli-manual/SKILL' }
     ]
   },
   {
-    text: 'References',
+    text: 'Design and history',
     collapsed: true,
     items: [
+      { text: 'Server architecture', link: '/en/design-server-architecture' },
       { text: 'LLM Wiki', link: '/en/llm-wiki' }
     ]
   }

@@ -1,5 +1,10 @@
-# Architecture and Runtime Boundaries
+---
+description: How Core AI's modules are organized, what happens during a run, and where to start reading the source.
+---
 
+# Architecture
+
+<span class="legacy-anchor" id="architecture-and-runtime-boundaries"></span>
 <span class="legacy-anchor" id="core-ai-architecture-deep-dive"></span>
 <span class="legacy-anchor" id="table-of-contents"></span>
 <span class="legacy-anchor" id="overall-architecture"></span>
@@ -33,42 +38,59 @@
 <span class="legacy-anchor" id="agenttracer-core-methods"></span>
 <span class="legacy-anchor" id="trace-attribute-specification"></span>
 <span class="legacy-anchor" id="summary"></span>
+<span class="legacy-anchor" id="三部分与公共-api"></span>
+<span class="legacy-anchor" id="agent-运行入口"></span>
+<span class="legacy-anchor" id="工具与资源身份"></span>
+<span class="legacy-anchor" id="上下文与编排"></span>
+<span class="legacy-anchor" id="源码定位"></span>
 
-Run the [offline Agent](framework.md#离线-agent) first. This page describes current entry points and module boundaries, without treating historical proposals as implemented features.
+This page is for people who want to extend Core AI or read its source. If you only use it, the [overview](overview.md) is enough.
 
-## Three parts and public API {#三部分与公共-api}
+## Modules {#modules}
 
 <div class="architecture-map">
-<div><strong>Entry points</strong><a href="/core-ai/en/desktop">Desktop</a><a href="/core-ai/en/server">Server / Web</a><a href="/core-ai/en/cli">CLI</a><span>Java applications</span></div>
-<div><strong>Agent execution</strong><span>core-ai framework</span><span>Provider · Tools · Context</span></div>
-<div><strong>Shared types</strong><span>core-ai-api</span><a href="/core-ai/en/api">Interfaces and DTOs</a></div>
+<div><strong>Entry points</strong><a href="/core-ai/en/desktop">Desktop</a><a href="/core-ai/en/cli">CLI</a><a href="/core-ai/en/server">Server and web console</a><span>Your Java application</span></div>
+<div><strong>Agent execution</strong><span>core-ai framework</span><span>Models, tools, context</span></div>
+<div><strong>Shared types</strong><span>core-ai-api</span><a href="/core-ai/en/api">Interfaces and data types</a></div>
 </div>
 
-Server owns shared resources, identity and session services. CLI provides local interaction and Hub commands. The framework provides agents, providers, tools and context. Public API also includes service DTOs; current source builds require Java 25 rather than an independent Java 17 compatibility promise.
-
-## Agent entry point {#agent-运行入口}
-
-Applications call `Node.run(...)` with a query and optional context. The builder configures models, tools and lifecycle options. Execution can complete, fail or wait for input/asynchronous work. Check `NodeStatus`; internal `execute` methods are not the public application entry point.
-
-## Tools and identity {#工具与资源身份}
-
-Local function tools, stdio MCP and Server Hub are distinct entry points. Prompts and tool names do not establish Server authorization. Python SDK uses CLI locally and a session Hub in sandbox environments, with different identity boundaries.
-
-## Context and orchestration {#上下文与编排}
-
-Memory, Compression and RAG cover recall, context length and document retrieval respectively. Java Flow and Server workflows are not interchangeable; persistence and recovery require explicit implementations and lifecycles.
-
-## Source navigation {#源码定位}
-
-| Topic | Entry point |
+| Folder | Contents |
 | --- | --- |
-| Public run methods | [Node.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/Node.java) |
-| Agent configuration | [AgentBuilder.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/AgentBuilder.java) |
-| CLI commands | [Main.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java) |
-| Server services | [ServerApp.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/src/main/java/ai/core/server/ServerApp.java) |
+| `core-ai` | The framework: agents, model providers, tools, memory, compression and RAG |
+| `core-ai-api` | Interface definitions and shared data types |
+| `core-ai-cli` | The terminal program, which is also the desktop engine |
+| `core-ai-desktop` | The desktop client. It talks to the engine over standard input and output |
+| `core-ai-server` | The service: sessions, runs, triggers, permissions and traces |
+| `core-ai-frontend` | The web console for Server |
+| `sdk` | Optional components such as vector stores |
 
-[API Reference](/en/api) · [Basic Agent](tutorial-basic-agent.md) · [Historical Server design](design-server-architecture.md)
+## What happens during a run {#run}
 
-## Historical long-form material
+1. Your code calls `agent.run(query, context)`.
+2. The framework builds the prompt from the system prompt, skill descriptions, memories and RAG results.
+3. It sends the messages to the model.
+4. If the model asks for a tool, the framework runs it, adds the result to the conversation and goes back to step 3.
+5. When the conversation gets close to the context limit, it is [compressed](tutorial-compression.md) before continuing.
+6. When the model gives its final answer, the status becomes `COMPLETED`. If the run needs user input or a background task, it pauses.
 
-Earlier scenario analysis and extended examples are retained in the [pinned version](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/en/tutorial-architecture.md). They may use older APIs; use the source-checked examples above for current development.
+The desktop app, the CLI and Server all follow this process. They differ in where input comes from and how permission is handled.
+
+## Easily confused {#distinctions}
+
+- **Local MCP and Server MCP are separate.** The CLI or desktop app starts local servers for your machine only. Server runs its own and grants access by account.
+- **Java Flow and Server workflows are not interchangeable.** Flow is written in code. Workflows are edited in the web console and stored on Server.
+- **Memory, compression and RAG solve different problems.** Memory stores facts about users, compression handles long conversations, and RAG finds documents.
+
+## Where to start in the source {#source}
+
+| To understand | Read |
+| --- | --- |
+| Runs and status | [Node.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/Node.java) |
+| Every agent setting | [AgentBuilder.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai/src/main/java/ai/core/agent/AgentBuilder.java) |
+| CLI options | [Main.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-cli/src/main/java/Main.java) |
+| Server startup | [ServerApp.java](https://github.com/chancetop-com/core-ai/blob/master/core-ai-server/src/main/java/ai/core/server/ServerApp.java) |
+
+## Next steps {#next}
+
+- [Server architecture](design-server-architecture.md)
+- [Contribute](https://github.com/chancetop-com/core-ai/blob/master/AGENTS.md)

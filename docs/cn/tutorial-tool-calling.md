@@ -1,5 +1,10 @@
-# 函数工具与 MCP
+---
+description: 把 Java 方法变成 Agent 的工具，控制风险，并接入 MCP 服务。
+---
 
+# 工具
+
+<span class="legacy-anchor" id="函数工具与-mcp"></span>
 <span class="legacy-anchor" id="教程-工具调用-tool-calling"></span>
 <span class="legacy-anchor" id="目录"></span>
 <span class="legacy-anchor" id="工具调用概述"></span>
@@ -36,57 +41,105 @@
 <span class="legacy-anchor" id="_1-性能监控"></span>
 <span class="legacy-anchor" id="最佳实践"></span>
 <span class="legacy-anchor" id="总结"></span>
+<span class="legacy-anchor" id="调试顺序"></span>
 
-工具让 Agent 调用明确的应用能力。先定义一个无副作用的 Echo 函数，检查 schema，再让模型使用；模型是否调用工具取决于输入、提示与 provider。
+工具让 Agent 做回答问题以外的事：查订单、发邮件、读文件。给一个 Java 方法加上注解，它就能成为工具。
 
-::: info 示例范围
-以下片段来自[完整编译样例](https://github.com/chancetop-com/core-ai/blob/master/docs/examples/GuideApiExamples.java)，以当前源码做类型检查；未执行联网模型或外部存储。`provider`、`model` 等参数由调用者传入。运行证据见[离线 Agent](framework.md#离线-agent)。
-:::
-## 定义 Java 函数工具
+<span class="legacy-anchor" id="定义-java-函数工具"></span>
 
-注解位于 `ai.core.api.tool.function`，转换器为 `ai.core.tool.function.Functions`。方法和参数的 `name`、`description` 应填写；参数默认 `required=true`。
+## 定义工具 {#define}
 
 ```java
-public static class EchoTools {
-    @CoreAiMethod(name = "echo", description = "Return the input text")
-    public String echo(
-        @CoreAiParameter(name = "text", description = "Input text")
-        String text) {
-        return text;
+public static class OrderTools {
+    @CoreAiMethod(name = "find_order", description = "Find an order by its number. Returns status and delivery date.")
+    public String findOrder(
+        @CoreAiParameter(name = "order_id", description = "Order number, for example A-1042") String orderId) {
+        return "A-1042: shipped, arrives on Friday";
     }
 }
 ```
-## 绑定到 Agent
+
+注解在 `ai.core.api.tool.function` 包里。模型只能看到名称和说明，据此决定用不用、怎么用，所以要写清楚：
+
+- 什么情况下使用这个工具
+- 参数的格式，最好带例子
+- 返回什么内容
+
+参数默认必填。可选参数加上 `required = false`。
+
+<span class="legacy-anchor" id="绑定到-agent"></span>
+
+## 交给 Agent {#bind}
 
 ```java
 var agent = Agent.builder()
-    .name("echo-agent")
+    .name("order-agent")
     .llmProvider(provider)
     .model(model)
-    .toolCalls(Functions.from(new EchoTools()))
+    .toolCalls(Functions.from(new OrderTools()))
     .build();
+String answer = agent.run("Where is order A-1042?", ExecutionContext.empty());
 ```
-直接单元调用 `new EchoTools().echo("hello")` 应返回 `hello`。这只检验函数逻辑；模型选用工具与工具审批是后续不同环节。
 
-## Schema 与权限
+`Functions` 在 `ai.core.tool.function` 包里。只想开放其中几个方法时，把方法名列出来：
 
-`Functions.from(...)` 读取公开的注解方法并生成工具 schema。输入类型、可空值、默认值和错误结果应明确。`needAuth` 注解默认 false 不能作为外部资源已经授权的证据。涉及写入的工具需要身份检查、审批、幂等性和失败处理。
+```java
+Functions.from(new OrderTools(), "findOrder")
+```
 
-## MCP 的两个入口
+Agent 会先调用工具，再根据返回内容回答。
 
-框架的 MCP client 需配置并初始化 manager，builder 可使用 `mcpServers(...)` 等实际接口。CLI 工作区 `.core-ai/MCP.json` 加载本地 stdio 服务；`core-ai-cli mcp ...` 则发现和调用 Server Hub 资源。两者不是同一目录。
+<span class="legacy-anchor" id="schema-与权限"></span>
 
-[CLI Hub 流程](cli.md#连接-server)中先 search、describe，再用实际返回的 path 与 `--args-file` 调用。本地 MCP 与 hooks 的依赖和路径见[跨平台排障](cli-troubleshooting.md)。
+## 控制有风险的操作 {#safety}
 
-## 调试顺序
+会修改数据、花钱或者对外发送内容的工具，加上 `needAuth = true`：
 
-1. 检查普通 Java 函数返回值。
-2. 检查生成 schema 是否符合输入类型。
-3. 用测试 provider 和最小提示检查工具选择与结果回传。
-4. 接入外部系统后检查身份、失败状态和脱敏日志。
+```java
+@CoreAiMethod(name = "refund_order", description = "Refund an order in full.", needAuth = true)
+```
 
-[基础 Agent](tutorial-basic-agent.md) · [Skills](tutorial-skills.md) · [工具源码](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/tool)
+没有得到授权时，工具不会执行，Agent 的状态变为 `WAITING_FOR_USER_INPUT`。你的应用负责询问用户，得到同意后放行，再运行一次：
 
-## 历史长篇材料
+```java
+String question = agent.run("Refund order A-1042", context);
+if (agent.getNodeStatus() == NodeStatus.WAITING_FOR_USER_INPUT && userApproved(question)) {
+    agent.setAuthenticated(true);
+    agent.run("Approved, go ahead", context);
+    agent.setAuthenticated(false);
+}
+```
 
-此前的场景分析和长篇示例保存在[固定版本记录](https://github.com/chancetop-com/core-ai/blob/cf6479d7eca83c78cd4f80765601db3f1917241b/docs/cn/tutorial-tool-calling.md)中，可能使用旧 API。当前开发请以本页源码核对示例为准。
+放行对这个 Agent 的所有工具都有效，所以用完要关掉。只在对话里回复"同意"不会放行。
+
+在方法内部也要做好这几件事，不要指望模型替你把关：
+
+- 检查当前用户有没有权限
+- 校验参数，例如金额上限
+- 同一个请求重复执行时，结果不会叠加
+
+出错时返回一句清楚的说明，例如"没有找到订单 A-1042"，模型就能换一种做法，或者告诉用户。
+
+<span class="legacy-anchor" id="mcp-的两个入口"></span>
+
+## 使用 MCP 服务 {#mcp}
+
+| 你在用 | 怎么添加 |
+| --- | --- |
+| Java 框架 | 先初始化 MCP 客户端，再在 builder 里用 `.mcpServers(List.of("服务名"))` |
+| CLI | 写进项目的 [`.core-ai/MCP.json`](cli.md#project-files) |
+| 桌面端 | **Settings → MCP & Tools** |
+| Server | **Registry → Tools → MCP Servers** |
+
+## Agent 不调用工具时 {#troubleshooting}
+
+1. 直接在 Java 里调用这个方法，确认它本身没有问题。
+2. 看说明是不是太笼统。"处理订单"不如"按订单号查询状态"。
+3. 工具是不是太多，或者有几个很相似。先只留一个试试。
+4. 确认使用的模型支持工具调用。
+
+## 接下来 {#next}
+
+- [技能](tutorial-skills.md)：把多个工具的使用步骤写成说明
+- [RAG](tutorial-rag.md)：让 Agent 搜索文档
+- [内置工具源码](https://github.com/chancetop-com/core-ai/tree/master/core-ai/src/main/java/ai/core/tool)

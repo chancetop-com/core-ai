@@ -1,39 +1,111 @@
-# CLI Troubleshooting
+---
+description: Fix common problems installing, starting, signing in and calling tools with core-ai-cli on macOS, Linux and Windows.
+---
 
-Record OS, architecture, `core-ai-cli --version`, relevant `--help` and a sanitized error. These checks follow source and shell behavior. Windows execution, installation, upgrade and permission changes were not performed.
+# CLI troubleshooting
 
-## Windows {#windows}
 
-| Symptom | Check | Resolution |
-| --- | --- | --- |
-| Command not found | `Get-Command core-ai-cli -All`, `where.exe core-ai-cli` | Put the user bin containing `core-ai-cli.exe` on PATH, then reopen terminal |
-| Still an old version | `Get-Command core-ai-cli -All` | Check the new executable by full path and adjust old user PATH entries |
-| Spaces in paths | Quoting and call operator | Use `& 'C:\path with spaces\core-ai-cli.exe' --version` in PowerShell |
-| JSON is changed | Shell quoting | Use UTF-8 `args.json` with `--args-file args.json` |
-| Config not found | Home, extension and overrides | Check `%USERPROFILE%\.core-ai\agent.properties`; avoid `.properties.txt` |
-| Hook cannot find sh | `Get-Command sh` | Hooks use `sh -c`; disable the hook initially or provide an approved sh environment |
-| Upgrade cannot replace exe | Running sessions | Exit normally, manually replace from an approved release, then recheck version |
+Look for the problem you see. If it isn't here, open a [GitHub issue](https://github.com/chancetop-com/core-ai/issues) with your version, your system and the error with any keys removed.
 
-PowerShell uses `./core-ai-cli.exe` for the current directory. Use `$env:NAME` for environment variables and `$LASTEXITCODE` for exit status. Bash `export` and backslash continuation do not copy directly to PowerShell. Built-in shell detection prefers `pwsh.exe`, then `powershell.exe`, then `cmd.exe`.
+## Installing and starting {#install}
 
-PowerShell 5.1 and 7 differ in default encoding. JSON should be UTF-8. Java Properties use `Properties.load(InputStream)` rules; Unicode escapes and correctly escaped paths may be needed.
+### Command not found {#command-not-found}
+
+The program's folder is not on your PATH. Check whether the system can find it:
+
+::: code-group
+
+```sh [macOS / Linux]
+command -v core-ai-cli
+```
+
+```powershell [Windows]
+Get-Command core-ai-cli -All
+```
+
+:::
+
+If nothing prints, add the program's folder to your PATH and reopen the terminal. Edit `~/.zshrc` for zsh, `~/.bashrc` for bash, or your user environment variables on Windows.
+
+### Still the old version after upgrading {#old-version}
+
+You have more than one copy, and the old one comes first on your PATH. List them all and delete the ones you don't use:
+
+::: code-group
+
+```sh [macOS / Linux]
+type -a core-ai-cli
+```
+
+```powershell [Windows]
+Get-Command core-ai-cli -All
+```
+
+:::
+
+### It asks you to sign in to a Server {#login-prompt}
+
+The CLI found no model settings it can use. Sign in to a Server, or [add your own key](cli.md#own-key).
+
+If you only set up a model in the desktop app, the CLI currently still shows the sign-in prompt. Put the key in `~/.core-ai/agent.properties` to stop it.
+
+### It exits with an error right away {#no-provider}
+
+In a script, `--prompt` fails when no model is set up. [Set up a model](cli.md#configure-model) first.
 
 ## macOS {#macos}
 
-| Symptom | Check | Resolution |
-| --- | --- | --- |
-| command not found | `command -v core-ai-cli`, `echo "$SHELL"` | Add user bin to the actual shell's PATH and reopen terminal |
-| permission denied | `ls -l` on the target | Check the file you own and follow installation steps for its user executable bit |
-| bad CPU type | `file` on target, `uname -m` | Choose an asset explicitly supporting your architecture |
-| System blocks opening | Download source and release | Follow Apple's verification/open flow while retaining system protections |
-| Version unchanged | `command -v`, `type -a core-ai-cli` | Check old PATH entries and test the new binary by full path |
-| IDE differs from terminal | Executable, home and workspace | Specify actual paths and inspect workspace overrides |
+| Problem | Fix |
+| --- | --- |
+| `permission denied` | Run `chmod +x <path to the program>` |
+| The developer cannot be verified | Make sure the file came from the official Releases page, then select Open Anyway in System Settings → Privacy & Security |
+| `bad CPU type in executable` | Compare `uname -m` with `file <path to the program>`. If they differ, [build from source](https://github.com/chancetop-com/core-ai#run-from-source) |
 
-Interactive zsh usually reads `~/.zshrc`; bash startup files depend on login mode. Upgrades can specify `--upgrade-dir`; upgrades were not executed.
+## Windows {#windows}
 
-## Both systems {#两个系统都适用}
+| Problem | Fix |
+| --- | --- |
+| It won't start from a path with spaces | Use the call operator: `& 'C:\path with spaces\core-ai-cli.exe' --version` |
+| The file is in use during an upgrade | Exit every running session, then upgrade |
+| Settings have no effect | Check that the file wasn't saved as `agent.properties.txt`. It belongs at `%USERPROFILE%\.core-ai\agent.properties` |
+| Hooks don't run | Hooks run through `sh -c`, so `sh` must be on your PATH. For example, install Git for Windows and add its `bin` folder |
+| A multi-line command fails when pasted | The `\` line breaks in these pages are for bash. In PowerShell, use one line or end lines with a backtick |
 
-- Login data is in user `.core-ai/auth.json`; workspace model configuration can override global settings.
-- Hub codes 3 / 4 / 5 indicate authentication, authorization or a missing resource. For 6, inspect the existing task; 7 requires user input.
-- Prefer argument files for JSON. Keep diagnostics sanitized.
-- [Install and verify](cli.md#安装与确认) separates instructions, expected results and actual evidence.
+To run commands, the agent uses the first one available of `pwsh`, `powershell` and `cmd`. You don't need Bash.
+
+<span class="legacy-anchor" id="两个系统都适用"></span>
+
+## Sign-in and permissions {#login}
+
+| Problem | Fix |
+| --- | --- |
+| `server is required` | You are not signed in. Run `core-ai-cli --login <address>` |
+| Exit code 3 | Your sign-in expired. Sign in again |
+| Exit code 4 | Your account can't use this resource. Ask your administrator |
+| A self-signed certificate is rejected | Only for a test service you trust, add `--insecure` when you sign in |
+
+In CI, where signing in is awkward, set `CORE_AI_SERVER` and `CORE_AI_API_KEY` instead.
+
+## Arguments and encoding {#arguments}
+
+### JSON arguments fail to parse {#json}
+
+Shells handle quotes differently. Putting the arguments in a file is the most reliable:
+
+```sh
+core-ai-cli mcp call <server>/<tool> --args-file args.json --json
+```
+
+Save the file as UTF-8.
+
+### Non-English text in settings is garbled {#encoding}
+
+`agent.properties` uses the Java Properties format, so write non-English characters as `\uXXXX`. In Windows paths, use `/` or double backslashes: `C:\\work`.
+
+## Get more detail {#debug}
+
+```sh
+core-ai-cli --debug
+```
+
+Logs are in `~/.core-ai/logs/`. Check them for keys and business data before you share them.

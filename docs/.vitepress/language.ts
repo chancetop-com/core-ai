@@ -9,7 +9,8 @@ function slug(text: string) {
 
 export function alternateFor(relativePath: string, docsRoot: string) {
   const english = relativePath.startsWith('en/');
-  const candidate = relativePath === 'api/index.md' ? 'en/api.md' : relativePath === 'index.md' ? 'en/index.md'
+  const candidate = relativePath === 'skills/index.md' ? 'en/skills.md' : relativePath === 'en/skills.md' ? 'skills/index.md'
+    : relativePath === 'api/index.md' ? 'en/api.md' : relativePath === 'index.md' ? 'en/index.md'
     : relativePath.replace(/^(cn|en)\//, english ? 'cn/' : 'en/');
   const translated = candidate !== relativePath && existsSync(resolve(docsRoot, candidate));
   const target = translated ? candidate : english ? 'cn/index.md' : 'en/index.md';

@@ -1,5 +1,10 @@
-# Core AI Overview
+---
+description: What each of the four parts of Core AI does, and how they fit together.
+---
 
+# Overview
+
+<span class="legacy-anchor" id="core-ai-overview"></span>
 <span class="legacy-anchor" id="what-is-core-ai"></span>
 <span class="legacy-anchor" id="core-features"></span>
 <span class="legacy-anchor" id="_1-unified-llm-abstraction"></span>
@@ -19,41 +24,46 @@
 <span class="legacy-anchor" id="use-cases"></span>
 <span class="legacy-anchor" id="technology-stack"></span>
 <span class="legacy-anchor" id="open-source-ecosystem"></span>
-<span class="legacy-anchor" id="next-steps"></span>
+<span class="legacy-anchor" id="选择入口"></span>
+<span class="legacy-anchor" id="环境与版本"></span>
+<span class="legacy-anchor" id="能力与前提"></span>
+<span class="legacy-anchor" id="推荐阅读路径"></span>
+<span class="legacy-anchor" id="验证范围"></span>
 
-Core AI combines a desktop client, a team service, a terminal client and a Java agent framework. They share `core-ai` and `core-ai-api` within one repository, but their entry points and runtime requirements differ.
+Core AI lets you use the same agent capabilities on your desktop, in the terminal, in a team service and in Java applications. It has four parts, all in one repository.
 
-## Choose an entry point {#选择入口}
+## The four parts {#parts}
 
-| Part | Purpose | Start here |
+| Part | For | What it does |
 | --- | --- | --- |
-| Desktop | Run local agent sessions in a GUI, with a bundled CLI engine and an embedded browser | [Desktop](desktop.md) |
-| Server | Manage agents, tools, skills and datasets; expose Web, REST and SSE | [Server](server.md) |
-| CLI | Local agents, editor ACP and Server Hub operations | [CLI](cli.md) |
-| Framework | Build agents, tools and context in Java applications | [Java framework](framework.md) |
+| [Desktop](desktop.md) | People who want a graphical app | Local sessions, embedded browser, artifact previews, scheduled tasks |
+| [CLI](cli.md) | People who work in a terminal, and scripts | Local sessions, one-off runs, editor integration, access to Server resources |
+| [Server](server.md) | Teams and administrators | Manage agents, tools, skills, workflows and datasets, and inspect traces |
+| [Java framework](framework.md) | Java developers | Build agents into your own application |
 
-The desktop app and the CLI run one engine and share sessions and `~/.core-ai` configuration. The CLI can connect directly to a model provider or sign in to Server for its model proxy. Hub commands discover and call authorized Server resources.
+## How they fit together {#how-they-fit}
 
-## Environment and versions {#环境与版本}
+- **The CLI and Server are both built on the Java framework.** Tool calls, context compression and similar features share one implementation.
+- **The desktop app bundles the CLI engine.** Both use `~/.core-ai` on your machine, so a session you start on the desktop can continue in the terminal with `core-ai-cli --continue`.
+- **Server is optional.** The desktop app and the CLI work with your own model key. When you sign in, they can also use the models Server provides and the tools and agents you have access to.
 
-Source baseline: `e1afa9fa`, CLI 2.0.21, framework 1.4.0-SNAPSHOT, public API 1.3.0-SNAPSHOT. Source builds require **Java 25** and **Gradle Wrapper 9.3.0**. Native CLI releases include a runtime. Server also needs PostgreSQL and Redis; other infrastructure depends on enabled features.
+## Which one to use {#choose}
 
-A SNAPSHOT constant does not establish Maven publication. Use same-checkout project dependencies or artifacts confirmed by your team. Check the source and `--help` for your actual release.
+- Just for yourself: the desktop app or the CLI.
+- You want colleagues to use an agent you tuned, or you need schedules, chat apps or shared permissions: Server.
+- You are building agents into a product: the Java framework. If the product is not written in Java, call Server through its [REST API](server.md#api).
 
-## Capabilities and prerequisites {#能力与前提}
+## Terms {#terms}
 
-- Agents: prompts, providers, tools and execution status.
-- Tools: annotated functions, MCP and approval handling; side effects depend on each implementation.
-- Context: compression and memory are independently configured.
-- Retrieval: RAG needs documents, embeddings, a VectorStore and its runtime dependencies.
-- Orchestration and tracing: Server workflows and Traces have distinct contracts.
+| Term | Meaning |
+| --- | --- |
+| Agent | A configuration: prompt, model and the tools it can use |
+| Tool | An action an agent can take, such as reading a file, querying a database or sending a request |
+| Skill | A `SKILL.md` with scripts and reference files that teaches an agent one kind of task |
+| Session | One continuous conversation that you can resume |
+| Hub | Where the desktop app and the CLI find and call Server resources |
 
-## Reading path {#推荐阅读路径}
+## Next steps
 
-[Quick Start](quickstart.md) → [Offline Agent](framework.md#离线-agent) → [Basic Agent](tutorial-basic-agent.md) → [Function Tools](tutorial-tool-calling.md). Continue with [Memory](tutorial-memory.md), [RAG](tutorial-rag.md) or [Skills](tutorial-skills.md) as needed.
-
-The [tutorial index](tutorials.md) states prerequisites and validation limits. [API Reference](/en/api) points to current types and source. Design records explain background rather than define the current API.
-
-## Validation scope {#验证范围}
-
-Source CLI help/version and the Mock Agent were tested on macOS. Server startup, live model calls, Windows execution, native installation and upgrades were not verified. Expected results are separate from execution records.
+- [Quick start](quickstart.md): pick a route and get a first result
+- [Architecture](tutorial-architecture.md): modules, and what happens during a run
