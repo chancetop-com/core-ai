@@ -8,7 +8,7 @@ final class SessionNotifications {
     static void notifyRecord(NotificationSink sink, String sessionId, TranscriptRecord record) {
         var params = Params.object();
         params.put("sessionId", sessionId);
-        params.set("record", JsonUtil.OBJECT_MAPPER.valueToTree(record));
+        params.set("record", JsonUtil.OBJECT_MAPPER.valueToTree(record.toMap()));
         sink.notify("session/record", params);
     }
 
