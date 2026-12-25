@@ -1,4 +1,5 @@
 import type { QualityReport } from './quality';
+import type { ApprovalWaitTimeoutAction, PendingApprovalView, ToolApprovalMode } from './approvals';
 
 const BASE = '';
 
@@ -31,7 +32,8 @@ async function apiError(res: Response): Promise<ApiRequestError> {
     const message = body && typeof body.message === 'string' && body.message
       ? body.message
       : `${res.status} ${res.statusText}`;
-    return new ApiRequestError(message, res.status, body?.errorCode, body?.quality_report);
+    const errorCode = body?.errorCode ?? body?.error_code;
+    return new ApiRequestError(message, res.status, typeof errorCode === 'string' ? errorCode : undefined, body?.quality_report);
   } catch {
     // response wasn't JSON (e.g. proxy/gateway error page) — fall through to the generic message
   }
@@ -606,6 +608,12 @@ export interface ToolRef {
   id: string;
   type?: string;
   source?: string;
+  approval_mode?: ToolApprovalMode | null;
+  approval_wait_timeout_seconds?: number | null;
+  approval_token_ttl_seconds?: number | null;
+  on_wait_timeout?: ApprovalWaitTimeoutAction | null;
+  require_approval_tool_names?: string[] | null;
+  approval_guide_url?: string | null;
 }
 
 export interface SandboxConfig {
@@ -1096,6 +1104,21 @@ export interface AgentRun {
 
 export interface AgentRunDetail extends AgentRun {
   transcript: TranscriptEntry[];
+  pending_approval?: PendingApprovalView | null;
+}
+
+export interface AgentCallResponse {
+  status: string;
+  output?: string | null;
+  error?: string | null;
+  token_usage?: Record<string, number> | null;
+  trace_id?: string | null;
+  outcome_evaluation?: OutcomeEvaluation | null;
+  stage_latencies_ms?: StageLatencies | null;
+  cost_usd?: number | null;
+  budget_exhausted?: boolean | null;
+  run_id?: string | null;
+  pending_approval?: PendingApprovalView | null;
 }
 
 export interface TranscriptEntry {
@@ -1432,6 +1455,7 @@ export interface ApiOperationView {
   description: string;
   method: string;
   path: string;
+  need_auth?: boolean;
   request_type?: string;
   response_type?: string;
   input_schema?: string;

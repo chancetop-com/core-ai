@@ -1,14 +1,22 @@
+import type { PendingApprovalView } from './approvals';
+import type { ToolRef } from './client';
+export type { ToolRef } from './client';
+
 const BASE = '';
 const STATUS_TIMEOUT_MS = 30_000;
 const HISTORY_TIMEOUT_MS = 120_000;
 
+export type SessionStatus = 'idle' | 'running' | 'waiting_approval' | 'error';
+
 export class SessionHttpError extends Error {
   readonly status: number;
+  readonly errorCode?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, errorCode?: string) {
     super(message);
     this.name = 'SessionHttpError';
     this.status = status;
+    this.errorCode = errorCode;
   }
 }
 
@@ -23,8 +31,18 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${url}`, { headers: getAuthHeaders(), ...options });
   const text = await res.text();
   if (!res.ok) {
+    let errorCode: string | undefined;
+    if (text) {
+      try {
+        const parsed = JSON.parse(text);
+        const code = parsed?.errorCode ?? parsed?.error_code;
+        if (typeof code === 'string') errorCode = code;
+      } catch {
+        // non-JSON error body
+      }
+    }
     const detail = text ? `: ${text}` : '';
-    throw new SessionHttpError(res.status, `${res.status} ${res.statusText}${detail}`);
+    throw new SessionHttpError(res.status, `${res.status} ${res.statusText}${detail}`, errorCode);
   }
   return text ? JSON.parse(text) : (undefined as T);
 }
@@ -68,6 +86,10 @@ export interface SseToolApprovalRequestEvent extends SseBaseEvent {
   tool_name: string;
   arguments?: string;
   suggested_pattern?: string;
+  approval_id?: string;
+  approval_page_url?: string;
+  args_sha256?: string;
+  wait_expires_at?: string;
 }
 
 export interface SseTurnCompleteEvent extends SseBaseEvent {
@@ -257,7 +279,8 @@ export interface SessionInfo {
   forked_from_session_id?: string;
   forked_from_message_seq?: number;
   detached_no_tools?: boolean;
-  loaded_tools?: { id: string; type?: string; source?: string }[];
+  loaded_tools?: ToolRef[];
+  pending_approval?: PendingApprovalView | null;
   loaded_skill_ids?: string[];
   loaded_sub_agent_ids?: string[];
   dataset_config?: { dataset_id: string; permission: string; is_output?: boolean }[];
@@ -285,17 +308,11 @@ export interface ForkSessionResponse {
 
 export interface SessionStatusResponse {
   sessionId: string;
-  status: 'idle' | 'running' | 'error';
+  status: SessionStatus;
   createdAt?: string;
   lastActiveAt?: string;
   messageCount?: number;
   estimatedTokens?: number;
-}
-
-export interface ToolRef {
-  id: string;
-  type?: string;
-  source?: string;
 }
 
 export interface CreateSessionOptions {
