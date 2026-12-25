@@ -71,6 +71,8 @@ import {
   syncChristmasFromSettings,
   triggerChristmasBurst,
 } from './christmas';
+import { resolveSidebarLayout } from './sidebarPolicy';
+import { createUpdateUi, type UpdateUiController } from './updateCard';
 import {
   closeCommandPalette,
   isCommandPaletteOpen,
@@ -89,12 +91,16 @@ import {
   resolveInitialSessionBinding,
   scopedModelsForConnection,
   shouldClearPendingBindingOnDefaultChange,
+  ensureDockTab,
+  removeDockTab,
+  sameDockTab,
   SessionSurfaces,
   type ConnectionOption,
   type PendingBinding,
   type RawModelListResponse,
   type SessionSurface,
   type DockKind,
+  type DockTabEntry,
   type ArtifactScope,
 } from './sessionSurfaces';
 import { parseScheduledTaskPrompt, toolUseKind, toolUseLabel, type ScheduledTaskPrompt, type ToolUseKind } from './transcript/classify';
@@ -717,6 +723,7 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   updateCheck(): Promise<UpdateState | null>;
   updateDownload(): Promise<UpdateState | null>;
   updateInstall(): Promise<UpdateState | null>;
+  updateRunningSessions(): Promise<number>;
   onUpdateState(callback: (state: UpdateState) => void): () => void;
   pluginsList(): Promise<PluginView[]>;
   pluginsContributions(): Promise<Array<{ pluginId: string; name: string; contributions: { dock: any[]; settings: any[]; composer: any[]; pages: any[] } }>>;
@@ -1006,23 +1013,38 @@ let settingsNavEl: HTMLButtonElement | null = null;
 let settingsBadgeEl: HTMLElement | null = null;
 let rightDockEl: HTMLElement | null = null;
 let rightDockCloseEl: HTMLButtonElement | null = null;
+let rightDockToggleEl: HTMLButtonElement | null = null;
 let dockResizerEl: HTMLElement | null = null;
-let rightDockWasOpen = false;
+let sidebarUserPrefCollapsed = localStorage.getItem('coreai.sidebarCollapsed') === '1';
+let sidebarDockOverride: 'expanded' | 'collapsed' | null = null;
+let browserBoundsSeq = 0;
+let dockSlideTimer: number | null = null;
+let updateUi: UpdateUiController | null = null;
+const navScrollByRealm: Record<SessionsTab, number> = { local: 0, server: 0 };
+let lastRenderedNavRealm: SessionsTab | null = null;
+let toastTimer: number | null = null;
 /** The window-level fullscreen class follows the mounted surface but is applied once. */
 let appliedDockFullscreen = false;
-let browserTabEl: HTMLButtonElement | null = null;
-let browserTabDotEl: HTMLElement | null = null;
-let artifactsTabEl: HTMLButtonElement | null = null;
-let artifactsTabDotEl: HTMLElement | null = null;
 let rightDockTabsEl: HTMLElement | null = null;
+let dockTabStripEl: HTMLElement | null = null;
+let dockHeaderActionsEl: HTMLElement | null = null;
+let dockLauncherEl: HTMLElement | null = null;
+let dockLauncherInputEl: HTMLInputElement | null = null;
+let dockLauncherResultsEl: HTMLElement | null = null;
+let dockLauncherQuery = '';
+let dockLauncherSelectedIdx = -1;
+let dockLauncherShowAllArtifacts = false;
+let dockTabBeforeLauncher: DockTabEntry | null = null;
+let lastDockTabsKey = '';
+let lastDockActionsKey = '';
+let browserStartPromise: Promise<void> | null = null;
+let artifactBodySeq = 0;
 let pluginDockPanelsEl: HTMLElement | null = null;
 let workspaceTrustBannerEl: HTMLElement | null = null;
-/** Plugin dock tab buttons/panels rebuilt from the active contributions on every plugin refresh. */
-let pluginDockNodes: Array<{ key: string; button: HTMLButtonElement; panel: HTMLElement }> = [];
+/** Plugin dock panels rebuilt from the active contributions on every plugin refresh. */
+let pluginDockNodes: Array<{ key: string; title: string; panel: HTMLElement }> = [];
 let artifactsToggleEl: HTMLButtonElement | null = null;
 let artifactPaneEl: HTMLElement | null = null;
-let artifactGalleryEl: HTMLElement | null = null;
-let artifactHeadEl: HTMLElement | null = null;
 let artifactBodyEl: HTMLElement | null = null;
 /** Artifacts produced by a tool call, keyed by callId, so the tool card can show a thumbnail. */
 const artifactByCallId = new Map<string, ArtifactEntry>();
@@ -1185,6 +1207,7 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
   transcript.addEventListener('scroll', () => {
     const distance = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight;
     view.stick = distance < 60;
+    view.savedScrollTop = transcript.scrollTop;
   });
   transcript.addEventListener('click', (event) => {
     const anchor = (event.target as HTMLElement).closest('a');
@@ -1216,6 +1239,10 @@ function ensureSessionView(sessionId: string | null): SessionView {
 
 /** Applies the mounted session's surface: composer draft, dock tab, fullscreen and artifact view. */
 function applySurface(): void {
+  dockLauncherQuery = '';
+  dockLauncherSelectedIdx = -1;
+  dockLauncherShowAllArtifacts = false;
+  if (dockLauncherInputEl) dockLauncherInputEl.value = '';
   if (composerInput) {
     composerInput.value = surface.draft;
     composerAutoGrow?.();
@@ -1543,6 +1570,7 @@ const ICONS = {
   grid: '<circle cx="8" cy="8" r="2.2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/><circle cx="16" cy="16" r="2.2"/>',
   pin: '<line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/>',
   'panel-left': '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/>',
+  'panel-right': '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/>',
   memory: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
@@ -1570,6 +1598,7 @@ const ICONS = {
   lightbulb: '<circle cx="12" cy="9.5" r="5"/><path d="M9.8 15h4.4"/><path d="M10.3 18h3.4"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   file: '<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
@@ -1666,7 +1695,11 @@ function toast(text: string, kind = ''): void {
   })();
   box.textContent = text;
   box.className = `toast ${kind} show`;
-  window.setTimeout(() => box.classList.remove('show'), 2600);
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastTimer = null;
+    box.classList.remove('show');
+  }, 2600);
 }
 
 // ---------- shell ----------
@@ -1873,6 +1906,9 @@ function syncSidebarScope(): void {
 
 function renderSidebar(): void {
   const nav = document.getElementById('nav') as HTMLElement;
+  if (lastRenderedNavRealm !== null && nav.offsetParent !== null) {
+    navScrollByRealm[lastRenderedNavRealm] = nav.scrollTop;
+  }
   const focusedSearch = document.activeElement instanceof HTMLInputElement
     && document.activeElement.classList.contains('sidebar-search-input');
   const searchSelStart = focusedSearch ? (document.activeElement as HTMLInputElement).selectionStart : null;
@@ -2007,6 +2043,8 @@ function renderSidebar(): void {
   syncSidebarScope();
   renderSidebarFooter();
   paintUpdateBadge();
+  lastRenderedNavRealm = state.sessionsTab;
+  nav.scrollTop = navScrollByRealm[state.sessionsTab] ?? 0;
 
   if (focusedSearch) {
     const input = nav.querySelector<HTMLInputElement>('.sidebar-search-input');
@@ -2031,6 +2069,7 @@ function buildSessionsSearch(): HTMLElement {
   };
   input.onkeydown = (event) => {
     if (event.key === 'Escape') {
+      event.preventDefault();
       sidebarSearchQuery = '';
       sidebarFilterOpen = false;
       renderSidebar();
@@ -2062,6 +2101,7 @@ function ensureSidebarResizer(): void {
       if (currentWidth) localStorage.setItem('coreai.sidebarWidth', currentWidth);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      recomputeSidebarLayout();
       scheduleBrowserBounds();
     };
     window.addEventListener('mousemove', onMove);
@@ -2293,7 +2333,7 @@ function openConnectionPopover(anchor: HTMLElement): void {
   connectionPopover = menu;
 
   const onDown = (event: MouseEvent) => {
-    if (!menu.contains(event.target as Node)) closeConnectionPopover();
+    if (!menu.contains(event.target as Node) && !anchor.contains(event.target as Node)) closeConnectionPopover();
   };
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') closeConnectionPopover();
@@ -2308,10 +2348,16 @@ function openConnectionPopover(anchor: HTMLElement): void {
 
 function renderSidebarFooter(): void {
   const footer = document.getElementById('sidebar-footer') as HTMLElement;
-  footer.replaceChildren();
+  const existingPill = footer.querySelector(':scope > .sidebar-update-pill');
+  for (const child of Array.from(footer.children)) {
+    if (child !== existingPill) child.remove();
+  }
+
+  updateUi?.mountPill(footer);
 
   if (isChristmasEnabled()) {
-    const pill = el('div', 'christmas-sidebar-pill');
+    const compactXmas = Boolean(updateUi?.hasPendingUpdate());
+    const pill = el('div', `christmas-sidebar-pill${compactXmas ? ' compact' : ''}`);
     const celebrate = el('button', 'christmas-sidebar-trigger') as HTMLButtonElement;
     celebrate.type = 'button';
     celebrate.title = 'Click for holiday snow & sparkles';
@@ -2609,6 +2655,10 @@ async function pickColorScheme(value: string, items: SchemeItem[]): Promise<void
 }
 
 async function openProfileMenu(anchor: HTMLElement): Promise<void> {
+  if (profileMenu) {
+    closeProfileMenu();
+    return;
+  }
   closeProfileMenu();
   const token = ++profileMenuToken;
   const auth = state.auth;
@@ -2621,28 +2671,8 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
   if (auth?.loginAt) menu.append(el('div', 'profile-menu-sub', `Signed in ${formatWhen(auth.loginAt)}`));
   menu.append(el('div', 'profile-menu-sep'));
 
-  const servers = await window.coreai.authServers().catch(() => [] as AuthServerEntry[]);
-  if (token !== profileMenuToken) return;
-  if (servers.length > 1) {
-    menu.append(el('div', 'profile-menu-sub', 'Environments'));
-    for (const entry of servers) {
-      const item = el('button', `profile-menu-item env${entry.active ? ' active' : ''}`);
-      item.append(el('span', undefined, entry.active ? '●' : '○'));
-      item.append(el('span', undefined, entry.name && entry.name !== auth?.name ? `${hostOf(entry.serverUrl)} · ${entry.name}` : hostOf(entry.serverUrl)));
-      item.title = entry.serverUrl;
-      if (!entry.active) {
-        item.onclick = () => void switchEnvironment(entry.serverUrl);
-      }
-      menu.append(item);
-    }
-    const add = el('button', 'profile-menu-item', '＋ Add environment…');
-    add.onclick = () => {
-      closeProfileMenu();
-      openLoginDialog();
-    };
-    menu.append(add);
-    menu.append(el('div', 'profile-menu-sep'));
-  }
+  const envSlot = el('div', 'profile-env-slot');
+  menu.append(envSlot);
 
   menu.append(el('div', 'profile-menu-sub', 'Studio Themes'));
   const swatchRow = el('div', 'profile-theme-swatches');
@@ -2713,7 +2743,7 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
   profileMenu = menu;
 
   const onDown = (event: MouseEvent) => {
-    if (!menu.contains(event.target as Node)) closeProfileMenu();
+    if (!menu.contains(event.target as Node) && !anchor.contains(event.target as Node)) closeProfileMenu();
   };
   const onKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape') closeProfileMenu();
@@ -2724,6 +2754,27 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
     document.removeEventListener('mousedown', onDown);
     document.removeEventListener('keydown', onKey);
   };
+
+  void window.coreai.authServers().catch(() => [] as AuthServerEntry[]).then((servers) => {
+    if (token !== profileMenuToken || !envSlot.isConnected || servers.length <= 1) return;
+    envSlot.append(el('div', 'profile-menu-sub', 'Environments'));
+    for (const entry of servers) {
+      const item = el('button', `profile-menu-item env${entry.active ? ' active' : ''}`);
+      item.append(el('span', undefined, entry.active ? '●' : '○'));
+      item.append(el('span', undefined, entry.name && entry.name !== auth?.name ? `${hostOf(entry.serverUrl)} · ${entry.name}` : hostOf(entry.serverUrl)));
+      item.title = entry.serverUrl;
+      if (!entry.active) {
+        item.onclick = () => void switchEnvironment(entry.serverUrl);
+      }
+      envSlot.append(item);
+    }
+    const add = el('button', 'profile-menu-item', '＋ Add environment…');
+    add.onclick = () => {
+      closeProfileMenu();
+      openLoginDialog();
+    };
+    envSlot.append(add, el('div', 'profile-menu-sep'));
+  });
 }
 
 /** Environments share the local workspace/sessions; hub, models, proxy and identity follow the active one. */
@@ -3096,12 +3147,13 @@ function renderSessionItems(): void {
   const activeWs = state.workspace;
 
   const orderedWorkspaces: string[] = [];
-  if (activeWs) orderedWorkspaces.push(activeWs);
   for (const summary of state.summaries) {
-    if (summary.path && !orderedWorkspaces.includes(summary.path) && (summary.count > 0 || summary.path === state.info?.defaultWorkspacePath)) {
+    if (summary.path && !orderedWorkspaces.includes(summary.path)
+        && (summary.path === activeWs || summary.count > 0 || summary.path === state.info?.defaultWorkspacePath)) {
       orderedWorkspaces.push(summary.path);
     }
   }
+  if (activeWs && !orderedWorkspaces.includes(activeWs)) orderedWorkspaces.unshift(activeWs);
   if (!orderedWorkspaces.length && state.info?.defaultWorkspacePath) {
     orderedWorkspaces.push(state.info.defaultWorkspacePath);
   }
@@ -3547,6 +3599,7 @@ function renderChatNotifyButton(): void {
   if (!chatNotifyBtn) return;
   const enabled = notifyEnabledForCurrentSession();
   const targetText = notifyTargetDisplayLabel(state.notifyTarget);
+  chatNotifyBtn.hidden = !enabled && !state.notifyTarget;
   chatNotifyBtn.classList.toggle('active', enabled);
   chatNotifyBtn.title = enabled
     ? `Notifications on — ${targetText} (click to turn off)`
@@ -3904,6 +3957,12 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   dismissPluginPage();
   for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
   state.workspace = workspace;
+  const cachedSummary = state.summaries.find((s) => s.path === workspace);
+  state.sessions = (cachedSummary?.recentSessions ?? []).map((r) => ({
+    sessionId: r.sessionId,
+    title: r.title ?? undefined,
+    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
+  }));
   state.capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
   if (token !== connectToken) return;
   state.workspaceTrust = await window.coreai.workspaceTrust(workspace).catch(() => null);
@@ -3912,7 +3971,6 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   if (workspace === state.info?.defaultWorkspacePath) state.defaultExists = true;
   state.sessionId = null;
   state.sessionTitle = '';
-  state.sessions = [];
   sessionRename = null;
   state.pendingSessionIds.clear();
   state.pendingBinding = null;
@@ -4451,8 +4509,10 @@ function buildEmptyStarters(): HTMLElement {
     pill.type = 'button';
     pill.onclick = () => {
       if (!composerInput) return;
-      composerInput.value = prompt;
-      surface.draft = prompt;
+      const existing = composerInput.value.trim();
+      const next = existing ? `${composerInput.value.trimEnd()}\n${prompt}` : prompt;
+      composerInput.value = next;
+      surface.draft = next;
       composerAutoGrow?.();
       syncSendButton();
       composerInput.focus();
@@ -4510,6 +4570,7 @@ function buildChatView(): void {
       if (currentWidth) localStorage.setItem('coreai.dockWidth', currentWidth);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      recomputeSidebarLayout();
       scheduleBrowserBounds();
     };
     window.addEventListener('mousemove', onMove);
@@ -4960,7 +5021,7 @@ function buildBrowserPanel(): HTMLElement {
     if (url && /^https?:/i.test(url)) void window.coreai.openExternal(url);
   });
   browserOpenExternalEl.classList.add('browser-tool-secondary');
-  browserFullscreenEl = browserToolButton('maximize', 'Full screen', () => toggleDockFullscreen());
+  browserFullscreenEl = null;
   browserDotEl = null;
   const stop = browserToolButton('power', 'Stop embedded browser', () => {
     const count = state.browserStatus?.tabs?.length ?? 0;
@@ -4968,7 +5029,7 @@ function buildBrowserPanel(): HTMLElement {
     void stopBrowser();
   });
   stop.classList.add('browser-stop-icon');
-  toolbar.append(browserBackEl, browserForwardEl, browserReloadEl, browserAddressEl, newTabBtn, browserOpenExternalEl, browserFullscreenEl, stop);
+  toolbar.append(browserBackEl, browserForwardEl, browserReloadEl, browserAddressEl, newTabBtn, browserOpenExternalEl, stop);
 
   browserTabsEl = el('div', 'browser-tabs');
 
@@ -4982,7 +5043,7 @@ function buildBrowserPanel(): HTMLElement {
   browserHintEl = hint;
   body.append(frame, hint);
 
-  panel.append(browserTabsEl, body);
+  panel.append(toolbar, browserTabsEl, body);
   browserResizeObserver?.disconnect();
   browserResizeObserver = new ResizeObserver(() => scheduleBrowserBounds());
   browserResizeObserver.observe(frame);
@@ -4991,113 +5052,595 @@ function buildBrowserPanel(): HTMLElement {
   return panel;
 }
 
-/** Chat header right side: one toggle per dock tab (Browser / Artifacts); the dock itself carries the tabs. */
+/** Chat header right side: a single Codex-style quiet panel toggle icon (`◨`) with a subtle status dot. */
 function buildDockToggles(): HTMLElement {
   const group = el('div', 'dock-toggles');
-  browserToggleEl = el('button', 'browser-toggle') as HTMLButtonElement;
-  browserToggleEl.onclick = () => void toggleBrowser();
-  artifactsToggleEl = el('button', 'browser-toggle') as HTMLButtonElement;
-  artifactsToggleEl.onclick = () => toggleArtifactsDock();
-  group.append(browserToggleEl, artifactsToggleEl);
-  renderBrowserToggle(Boolean(state.browserStatus?.running));
-  renderArtifactsToggle();
+  const btn = el('button', 'header-icon-btn right-dock-toggle') as HTMLButtonElement;
+  btn.type = 'button';
+  btn.dataset.role = 'right-dock-toggle';
+  btn.append(icon('panel-right'), el('span', 'dock-toggle-dot'));
+  btn.onclick = () => toggleRightDockSmart();
+  rightDockToggleEl = btn;
+  browserToggleEl = null;
+  artifactsToggleEl = null;
+  group.append(btn);
+  renderRightDockToggle();
   return group;
 }
 
-/** A dock tab carries its label and the same reserved status-dot slot as the header toggles. */
-function dockTab(label: string): { button: HTMLButtonElement; dot: HTMLElement } {
-  const button = el('button', 'right-dock-tab') as HTMLButtonElement;
-  const dot = el('span', 'browser-dot');
-  button.append(el('span', undefined, label), dot);
-  return { button, dot };
+function resolveSmartDockTab(): Exclude<DockKind, 'none'> {
+  if (surface.artifactUnread) return 'artifacts';
+  if (state.sessionId && browserBusy.has(state.sessionId)) return 'browser';
+  if (surface.lastDock) {
+    if (surface.lastDock === 'artifacts') {
+      if (activeArtifact()) return 'artifacts';
+    } else if (!isPluginDockKey(surface.lastDock) || dockTabs(state.plugins).some((tab) => tab.key === surface.lastDock)) {
+      return surface.lastDock;
+    } else {
+      surface.lastDock = null;
+    }
+  }
+  if (surface.openDockTabs.length > 0) {
+    const last = surface.openDockTabs[surface.openDockTabs.length - 1];
+    if (last.kind === 'browser') return 'browser';
+    if (last.kind === 'plugin' && dockTabs(state.plugins).some((tab) => tab.key === last.key)) return last.key;
+    if (last.kind === 'artifact' && findArtifactByPath(last.path)) {
+      surface.activeArtifactPath = last.path;
+      return 'artifacts';
+    }
+  }
+  const hasSessionArtifacts = Boolean(state.sessionId && (sessionArtifacts.get(state.sessionId)?.length ?? 0) > 0);
+  if (hasSessionArtifacts) return 'artifacts';
+  if (state.browserStatus?.running) return 'browser';
+  return 'launcher';
 }
 
-/** The right dock: a tab strip over the embedded browser pane and the (pure DOM) artifact pane. */
+function toggleRightDockSmart(): void {
+  if (surface.dock !== 'none') {
+    if (surface.dock === 'artifacts') surface.artifactDismissedForTurn = true;
+    if (surface.dock === 'browser') surface.browserDismissedForTurn = true;
+    setRightDock('none');
+    return;
+  }
+  const target = resolveSmartDockTab();
+  if (target === 'artifacts') {
+    surface.artifactUnread = false;
+    setRightDock('artifacts');
+    void refreshArtifactBaseline();
+    renderSessionItems();
+  } else {
+    setRightDock(target);
+  }
+}
+
+function renderRightDockToggle(): void {
+  if (!rightDockToggleEl) return;
+  const open = surface.dock !== 'none';
+  const running = Boolean(state.browserStatus?.running);
+  const unread = surface.artifactUnread && surface.dock !== 'artifacts';
+  const dot = rightDockToggleEl.querySelector<HTMLElement>('.dock-toggle-dot');
+  if (dot) {
+    dot.className = `dock-toggle-dot${unread ? ' unread' : running ? ' running' : ''}`;
+  }
+  rightDockToggleEl.classList.toggle('active', open);
+  rightDockToggleEl.setAttribute('aria-expanded', String(open));
+  rightDockToggleEl.title = unread
+    ? 'Toggle side panel · New artifact'
+    : running
+      ? 'Toggle side panel · Browser running'
+      : 'Toggle side panel (Browser & Artifacts)';
+  rightDockToggleEl.setAttribute('aria-label', rightDockToggleEl.title);
+}
+
+const LAUNCHER_FILE_EXT = /\.(md|markdown|txt|html?|json|png|jpe?g|gif|webp|svg|bmp|ico|pdf|mp4|webm|mov|ts|tsx|js|jsx|mjs|css|py|java|kt|go|rs|rb|yml|yaml|toml|csv|tsv|log|sql|sh|xml|zip|dmg|xlsx?|docx?|pptx?)$/i;
+
+function looksLikeUrl(raw: string): boolean {
+  const value = raw.trim();
+  if (!value || /\s/.test(value)) return false;
+  if (/^https?:\/\//i.test(value)) return true;
+  if (/^(localhost|\d{1,3}(?:\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(value)) return true;
+  if (LAUNCHER_FILE_EXT.test(value)) return false;
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+([:/?#].*)?$/i.test(value);
+}
+
+async function openUrlInBrowserTab(raw: string): Promise<void> {
+  const target = raw.trim();
+  if (!target) return;
+  setRightDock('browser');
+  if (!state.browserStatus?.running) {
+    await startBrowser({ openPane: true });
+  }
+  if (state.browserStatus?.running) {
+    await browserAction(() => window.coreai.browserNavigate(target));
+  } else if (browserAddressEl) {
+    browserAddressEl.value = target;
+  }
+}
+
+function pauseArtifactMedia(): void {
+  if (!artifactBodyEl) return;
+  for (const media of Array.from(artifactBodyEl.querySelectorAll<HTMLMediaElement>('video, audio'))) {
+    try { media.pause(); } catch {}
+  }
+}
+
+function activeDockTabEntry(): DockTabEntry | null {
+  if (surface.dock === 'browser') return { kind: 'browser' };
+  if (surface.dock === 'artifacts') {
+    const entry = activeArtifact();
+    return entry ? { kind: 'artifact', path: entry.path } : null;
+  }
+  if (isPluginDockKey(surface.dock)) return { kind: 'plugin', key: surface.dock as `plugin:${string}` };
+  return null;
+}
+
+function activateDockTabEntry(entry: DockTabEntry): void {
+  if (entry.kind === 'browser') {
+    setRightDock('browser');
+    return;
+  }
+  if (entry.kind === 'plugin') {
+    setRightDock(entry.key);
+    return;
+  }
+  if (!findArtifactByPath(entry.path)) {
+    closeDockTab(entry);
+    return;
+  }
+  surface.activeArtifactPath = entry.path;
+  surface.artifactSource = false;
+  surface.artifactUnread = false;
+  if (surface.dock !== 'artifacts') {
+    setRightDock('artifacts');
+    renderArtifactPanel();
+    void refreshArtifactBaseline();
+  } else {
+    renderArtifactPanel();
+  }
+  renderSessionItems();
+  renderRightDockToggle();
+}
+
+function closeDockTab(entry: DockTabEntry): void {
+  const current = activeDockTabEntry();
+  const wasActive = Boolean(current && sameDockTab(current, entry));
+  const { tabs, removedIndex } = removeDockTab(surface.openDockTabs, entry);
+  surface.openDockTabs = tabs;
+  if (entry.kind === 'browser') surface.browserDismissedForTurn = true;
+  if (entry.kind === 'artifact' && !tabs.some((tab) => tab.kind === 'artifact')) {
+    surface.artifactDismissedForTurn = true;
+  }
+  if (!wasActive) {
+    renderDockTabs();
+    return;
+  }
+  if (entry.kind === 'artifact') pauseArtifactMedia();
+  if (tabs.length > 0) {
+    const next = tabs[Math.min(Math.max(0, removedIndex), tabs.length - 1)];
+    activateDockTabEntry(next);
+  } else {
+    setRightDock('launcher');
+  }
+}
+
+function syncOpenDockTabsFor(dock: DockKind): void {
+  if (dock === 'browser') {
+    surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'browser' });
+  } else if (dock === 'artifacts') {
+    const entry = activeArtifact();
+    if (entry) {
+      surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'artifact', path: entry.path });
+    }
+  } else if (isPluginDockKey(dock)) {
+    surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'plugin', key: dock as `plugin:${string}` });
+  }
+}
+
+function openLauncherTab(): void {
+  const prev = activeDockTabEntry();
+  if (prev) dockTabBeforeLauncher = prev;
+  dockLauncherQuery = '';
+  dockLauncherSelectedIdx = -1;
+  if (dockLauncherInputEl) dockLauncherInputEl.value = '';
+  if (surface.dock !== 'launcher') {
+    setRightDock('launcher');
+  } else {
+    renderDockLauncher();
+  }
+  window.requestAnimationFrame(() => dockLauncherInputEl?.focus());
+}
+
+/**
+ * Agy-style New Tab launcher shown when opening `+` or opening the side pane with no active tabs:
+ * centered `Search or enter a URL` pill + quick tools (Browser, Plugins) + Artifacts list with count.
+ */
+function buildDockLauncher(): HTMLElement {
+  const root = el('div', 'dock-launcher');
+  dockLauncherEl = root;
+  const inner = el('div', 'dock-launcher-inner');
+
+  const searchWrap = el('div', 'dock-launcher-search-wrap');
+  const searchIcon = el('span', 'dock-launcher-search-icon');
+  searchIcon.append(icon('search'));
+  const input = el('input', 'dock-launcher-search') as HTMLInputElement;
+  input.type = 'text';
+  input.spellcheck = false;
+  input.placeholder = 'Search or enter a URL';
+  input.setAttribute('aria-label', 'Search side panel or enter a URL');
+  dockLauncherInputEl = input;
+  input.oninput = () => {
+    dockLauncherQuery = input.value;
+    dockLauncherSelectedIdx = -1;
+    renderDockLauncher();
+  };
+  input.onkeydown = (event) => {
+    if (event.isComposing) return;
+    const rows = Array.from(dockLauncherResultsEl?.querySelectorAll<HTMLButtonElement>('.dock-launcher-row') ?? []);
+    if (event.key === 'ArrowDown') {
+      if (!rows.length) return;
+      event.preventDefault();
+      dockLauncherSelectedIdx = (dockLauncherSelectedIdx + 1) % rows.length;
+      syncLauncherSelection(rows);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (!rows.length) return;
+      event.preventDefault();
+      dockLauncherSelectedIdx = dockLauncherSelectedIdx <= 0 ? rows.length - 1 : dockLauncherSelectedIdx - 1;
+      syncLauncherSelection(rows);
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const q = input.value.trim();
+      if (dockLauncherSelectedIdx >= 0 && rows[dockLauncherSelectedIdx]) {
+        rows[dockLauncherSelectedIdx].click();
+        return;
+      }
+      if (looksLikeUrl(q)) {
+        void openUrlInBrowserTab(q);
+        return;
+      }
+      if (rows[0]) {
+        rows[0].click();
+        return;
+      }
+      if (q) void openUrlInBrowserTab(q);
+      return;
+    }
+    if (event.key === 'Escape') {
+      if (input.value) {
+        event.preventDefault();
+        input.value = '';
+        dockLauncherQuery = '';
+        dockLauncherSelectedIdx = -1;
+        renderDockLauncher();
+      } else if (surface.openDockTabs.length > 0) {
+        event.preventDefault();
+        const target = dockTabBeforeLauncher
+          && surface.openDockTabs.some((tab) => sameDockTab(tab, dockTabBeforeLauncher!))
+          ? dockTabBeforeLauncher
+          : surface.openDockTabs[surface.openDockTabs.length - 1];
+        activateDockTabEntry(target);
+      }
+    }
+  };
+  searchWrap.append(searchIcon, input);
+
+  const results = el('div', 'dock-launcher-results');
+  dockLauncherResultsEl = results;
+  inner.append(searchWrap, results);
+  root.append(inner);
+  renderDockLauncher();
+  return root;
+}
+
+function syncLauncherSelection(rows: HTMLButtonElement[]): void {
+  rows.forEach((row, index) => {
+    const on = index === dockLauncherSelectedIdx;
+    row.classList.toggle('selected', on);
+    if (on) row.scrollIntoView({ block: 'nearest' });
+  });
+}
+
+function renderDockLauncher(): void {
+  if (!dockLauncherResultsEl) return;
+  const container = dockLauncherResultsEl;
+  container.replaceChildren();
+
+  const rawQuery = dockLauncherQuery.trim();
+  const q = rawQuery.toLowerCase();
+  const matches = (text: string): boolean => !q || text.toLowerCase().includes(q);
+
+  // If the user typed a URL (or a web query with no local matches), offer a direct Browser action.
+  const allEntriesForWebCheck = currentArtifacts();
+  const hasAnyArtifactMatch = !q || allEntriesForWebCheck.some((entry) => matches(`${entry.name} ${entry.path} ${entry.kind}`));
+  if (looksLikeUrl(rawQuery)) {
+    const urlGroup = el('div', 'dock-launcher-group');
+    const urlRow = el('button', 'dock-launcher-row') as HTMLButtonElement;
+    urlRow.type = 'button';
+    const ic = el('span', 'dock-launcher-row-icon');
+    ic.append(icon('globe'));
+    urlRow.append(
+      ic,
+      el('span', 'dock-launcher-row-label', `Open ${rawQuery}`),
+      el('span', 'dock-launcher-row-meta', 'Browser'),
+    );
+    urlRow.onclick = () => void openUrlInBrowserTab(rawQuery);
+    urlGroup.append(urlRow);
+    container.append(urlGroup);
+  } else if (rawQuery && !hasAnyArtifactMatch && !matches('browser web url preview')) {
+    const webGroup = el('div', 'dock-launcher-group');
+    const webRow = el('button', 'dock-launcher-row') as HTMLButtonElement;
+    webRow.type = 'button';
+    const ic = el('span', 'dock-launcher-row-icon');
+    ic.append(icon('search'));
+    webRow.append(
+      ic,
+      el('span', 'dock-launcher-row-label', `Search the web for "${rawQuery}"`),
+      el('span', 'dock-launcher-row-meta', 'Browser'),
+    );
+    webRow.onclick = () => void openUrlInBrowserTab(rawQuery);
+    webGroup.append(webRow);
+    container.append(webGroup);
+  }
+
+  // Primary tools (Browser + Plugins) — matching Agy's clean top vertical list.
+  const toolsGroup = el('div', 'dock-launcher-group');
+  const browserRunning = Boolean(state.browserStatus?.running);
+  const browserHost = state.browserStatus?.url && state.browserStatus.url !== 'about:blank'
+    ? state.browserStatus.url.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+    : '';
+  if (matches('browser web url preview') || (browserHost && matches(browserHost))) {
+    const browserRow = el('button', 'dock-launcher-row') as HTMLButtonElement;
+    browserRow.type = 'button';
+    const ic = el('span', 'dock-launcher-row-icon');
+    ic.append(icon('globe'));
+    browserRow.append(ic, el('span', 'dock-launcher-row-label', 'Browser'));
+    if (browserRunning) {
+      const live = el('span', 'dock-launcher-live');
+      live.append(el('span', 'dock-tab-dot running'), el('span', undefined, browserHost || 'Live'));
+      browserRow.append(live);
+    }
+    browserRow.onclick = () => setRightDock('browser');
+    toolsGroup.append(browserRow);
+  }
+
+  for (const node of pluginDockNodes) {
+    if (!matches(`${node.title} plugin`)) continue;
+    const row = el('button', 'dock-launcher-row') as HTMLButtonElement;
+    row.type = 'button';
+    const ic = el('span', 'dock-launcher-row-icon');
+    ic.append(icon('plugins'));
+    const chev = el('span', 'dock-launcher-row-chev');
+    chev.append(icon('chevron-right'));
+    row.append(ic, el('span', 'dock-launcher-row-label', node.title), chev);
+    row.onclick = () => setRightDock(node.key as DockKind);
+    toolsGroup.append(row);
+  }
+  if (toolsGroup.childElementCount > 0) container.append(toolsGroup);
+
+  // Artifacts section with count badge + Session/All scope toggle + See all.
+  const allEntries = currentArtifacts();
+  const filtered = q
+    ? allEntries.filter((entry) => matches(`${entry.name} ${entry.path} ${entry.kind}`))
+    : allEntries;
+
+  const artGroup = el('div', 'dock-launcher-group');
+  const head = el('div', 'dock-launcher-head');
+  const headLeft = el('div', 'dock-launcher-head-left');
+  headLeft.append(el('span', 'dock-launcher-head-title', 'Artifacts'));
+  if (allEntries.length > 0) {
+    headLeft.append(el('span', 'dock-launcher-badge', String(allEntries.length)));
+  }
+  head.append(headLeft);
+  if (state.sessionId) {
+    const scope = el('div', 'artifact-scope');
+    const makeScope = (value: ArtifactScope, label: string, title: string): HTMLButtonElement => {
+      const btn = el('button', `artifact-scope-btn${surface.artifactScope === value ? ' active' : ''}`, label) as HTMLButtonElement;
+      btn.type = 'button';
+      btn.title = title;
+      btn.onclick = () => {
+        if (surface.artifactScope === value) return;
+        surface.artifactScope = value;
+        dockLauncherShowAllArtifacts = false;
+        renderArtifactPanel();
+        void refreshArtifactBaseline();
+      };
+      return btn;
+    };
+    scope.append(
+      makeScope('session', 'Session', 'Artifacts from this conversation'),
+      makeScope('workspace', 'All', 'All workspace artifacts'),
+    );
+    head.append(scope);
+  }
+  artGroup.append(head);
+
+  if (filtered.length === 0) {
+    if (q) {
+      artGroup.append(el('div', 'dock-launcher-empty', `No artifacts matching "${rawQuery}"`));
+    } else if (artifactScope() === 'session' && state.artifacts.length > 0) {
+      const showAllRow = el('button', 'dock-launcher-row') as HTMLButtonElement;
+      showAllRow.type = 'button';
+      const ic = el('span', 'dock-launcher-row-icon');
+      ic.append(icon('artifacts'));
+      showAllRow.append(
+        ic,
+        el('span', 'dock-launcher-row-label', `Show all workspace artifacts (${state.artifacts.length})`),
+      );
+      showAllRow.onclick = () => {
+        surface.artifactScope = 'workspace';
+        renderArtifactPanel();
+      };
+      artGroup.append(showAllRow);
+    } else {
+      artGroup.append(el('div', 'dock-launcher-empty', 'Generated documents, images, and HTML previews will appear here.'));
+    }
+  } else {
+    const limit = q || dockLauncherShowAllArtifacts ? filtered.length : 6;
+    for (const entry of filtered.slice(0, limit)) {
+      const row = el('button', 'dock-launcher-row') as HTMLButtonElement;
+      row.type = 'button';
+      row.title = entry.path;
+      const ic = el('span', 'dock-launcher-row-icon');
+      if (artifactIsImage(entry)) {
+        const img = el('img', 'dock-launcher-thumb') as HTMLImageElement;
+        img.src = artifactUrl(entry.path, artifactVersion(entry));
+        img.alt = entry.name;
+        img.loading = 'lazy';
+        img.onerror = () => {
+          if (img.isConnected) img.replaceWith(icon('image'));
+        };
+        ic.append(img);
+      } else {
+        ic.append(icon(entry.kind === 'video' ? 'image' : 'file'));
+      }
+      row.append(
+        ic,
+        el('span', 'dock-launcher-row-label', entry.name),
+        el('span', 'dock-launcher-row-meta', fmtBytes(entry.size)),
+      );
+      row.onclick = () => openArtifactInDock(entry);
+      artGroup.append(row);
+    }
+    if (!q && filtered.length > limit) {
+      const more = el('button', 'dock-launcher-see-all', `See all (${filtered.length})`) as HTMLButtonElement;
+      more.type = 'button';
+      more.onclick = () => {
+        dockLauncherShowAllArtifacts = true;
+        renderDockLauncher();
+      };
+      artGroup.append(more);
+    }
+  }
+  container.append(artGroup);
+
+  const rows = Array.from(container.querySelectorAll<HTMLButtonElement>('.dock-launcher-row'));
+  if (dockLauncherSelectedIdx >= rows.length) dockLauncherSelectedIdx = -1;
+  syncLauncherSelection(rows);
+}
+
+/**
+ * The unified right side pane (Agy-style): one single 44px top tab strip with open tabs + `+`
+ * New Tab launcher, right-aligned contextual actions, and full-height content underneath.
+ */
 function buildRightDock(): HTMLElement {
   const dock = el('div', 'right-dock');
+  dock.addEventListener('animationend', (event) => {
+    if (event.target !== dock) return;
+    dock.classList.remove('dock-animate-in');
+    scheduleBrowserBounds();
+  });
   rightDockEl = dock;
-  const tabs = el('div', 'right-dock-tabs');
-  rightDockTabsEl = tabs;
-  const browserTab = dockTab('Browser');
-  browserTabEl = browserTab.button;
-  browserTabDotEl = browserTab.dot;
-  browserTabEl.onclick = () => void toggleBrowser();
-  const artifactsTab = dockTab('Artifacts');
-  artifactsTabEl = artifactsTab.button;
-  artifactsTabDotEl = artifactsTab.dot;
-  artifactsTabEl.onclick = () => toggleArtifactsDock();
+  const header = el('div', 'right-dock-tabs');
+  rightDockTabsEl = header;
+
+  const strip = el('div', 'dock-tab-strip');
+  dockTabStripEl = strip;
+
+  const actions = el('div', 'dock-header-actions');
+  actions.hidden = true;
+  dockHeaderActionsEl = actions;
+  lastDockActionsKey = '';
+
   const closeBtn = el('button', 'right-dock-close') as HTMLButtonElement;
   closeBtn.type = 'button';
-  closeBtn.title = 'Close panel';
-  closeBtn.setAttribute('aria-label', 'Close panel');
-  closeBtn.append(icon('x'));
+  closeBtn.title = 'Close side panel';
+  closeBtn.setAttribute('aria-label', 'Close side panel');
+  closeBtn.append(icon('panel-right'));
   closeBtn.onclick = () => {
     if (surface.dock === 'artifacts') surface.artifactDismissedForTurn = true;
     if (surface.dock === 'browser') surface.browserDismissedForTurn = true;
     setRightDock('none');
   };
   rightDockCloseEl = closeBtn;
+
   const browserPane = buildBrowserPanel();
-  tabs.append(browserTabEl, artifactsTabEl);
-  if (browserToolbarEl) tabs.append(browserToolbarEl);
-  tabs.append(closeBtn);
+  header.append(strip, actions, closeBtn);
   pluginDockPanelsEl = el('div', 'right-dock-plugin-panels');
-  dock.append(tabs, browserPane, buildArtifactPane(), pluginDockPanelsEl);
+  dock.append(header, buildDockLauncher(), browserPane, buildArtifactPane(), pluginDockPanelsEl);
   renderDock();
   return dock;
 }
 
 function setRightDock(dock: DockKind): void {
-  if (surface.dock === dock) return;
+  if (surface.dock === dock) {
+    if (dock === 'launcher') renderDockLauncher();
+    return;
+  }
+  const wasOpen = surface.dock !== 'none';
+  if (surface.dock === 'artifacts' && dock !== 'artifacts') pauseArtifactMedia();
+  if (dock !== 'none') surface.lastDock = dock;
   surface.dock = dock;
-  if (dock === 'none') setDockFullscreen(false);
+  if (dock === 'none') {
+    setDockFullscreen(false);
+    sidebarDockOverride = null;
+  } else {
+    syncOpenDockTabsFor(dock);
+  }
+  const nextOpen = dock !== 'none';
+  if (wasOpen && !nextOpen) hideBrowserView();
+  if (!wasOpen && nextOpen && rightDockEl) rightDockEl.classList.add('dock-animate-in');
+  if (!nextOpen && rightDockEl) rightDockEl.classList.remove('dock-animate-in');
   renderDock();
+  if (dock === 'launcher') {
+    void refreshArtifactBaseline();
+    window.requestAnimationFrame(() => dockLauncherInputEl?.focus());
+  }
+  if (wasOpen !== nextOpen && rightDockEl) {
+    const seq = ++browserBoundsSeq;
+    if (dockSlideTimer !== null) window.clearTimeout(dockSlideTimer);
+    dockSlideTimer = window.setTimeout(() => {
+      dockSlideTimer = null;
+      rightDockEl?.classList.remove('dock-animate-in');
+      if (seq === browserBoundsSeq) scheduleBrowserBounds();
+    }, 240);
+  }
 }
 
 function renderDock(): void {
   renderPluginDock();
   const open = surface.dock !== 'none';
-  if (rightDockEl) rightDockEl.hidden = !open;
+  if (rightDockEl) {
+    rightDockEl.hidden = !open;
+    rightDockEl.classList.toggle('is-open', open);
+    rightDockEl.dataset.kind = surface.dock;
+  }
   if (dockResizerEl) dockResizerEl.hidden = !open;
+  if (dockLauncherEl) dockLauncherEl.hidden = surface.dock !== 'launcher';
   if (browserPanelEl) browserPanelEl.hidden = surface.dock !== 'browser';
-  if (browserToolbarEl) browserToolbarEl.hidden = surface.dock !== 'browser';
   if (artifactPaneEl) artifactPaneEl.hidden = surface.dock !== 'artifacts';
   for (const node of pluginDockNodes) node.panel.hidden = surface.dock !== node.key;
+  if (surface.dock === 'launcher') renderDockLauncher();
   renderDockTabs();
-  renderBrowserToggle(Boolean(state.browserStatus?.running));
-  renderArtifactsToggle();
+  renderRightDockToggle();
   renderArtifactFullscreenButton();
-  syncSidebarWithRightDock();
+  recomputeSidebarLayout();
   scheduleBrowserBounds();
 }
 
 /**
- * Rebuilds plugin dock tabs from the currently active contributions. A removed or revoked plugin
- * cannot leave a live panel behind: its tab disappears and a selected stale key falls back to none.
+ * Rebuilds plugin dock panels from the currently active contributions. A removed or revoked plugin
+ * cannot leave a live panel behind: its tab is pruned and a stale selection falls back cleanly.
  */
 function renderPluginDock(): void {
-  if (!rightDockTabsEl || !pluginDockPanelsEl) return;
-  for (const node of pluginDockNodes) {
-    node.button.remove();
-    node.panel.remove();
-  }
+  if (!pluginDockPanelsEl) return;
+  for (const node of pluginDockNodes) node.panel.remove();
   pluginDockNodes = [];
   for (const tab of dockTabs(state.plugins)) {
-    const button = el('button', 'right-dock-tab', tab.title) as HTMLButtonElement;
-    button.onclick = () => setRightDock(surface.dock === tab.key ? 'none' : (tab.key as DockKind));
-    const anchor = browserToolbarEl && browserToolbarEl.parentElement === rightDockTabsEl
-      ? browserToolbarEl
-      : (rightDockCloseEl && rightDockCloseEl.parentElement === rightDockTabsEl ? rightDockCloseEl : null);
-    if (anchor) rightDockTabsEl.insertBefore(button, anchor);
-    else rightDockTabsEl.append(button);
     const panel = el('div', 'plugin-dock-panel');
+    panel.hidden = surface.dock !== tab.key;
     panel.append(pluginDockPanel(tab.pluginId, tab.title, tab.blocks));
     pluginDockPanelsEl.append(panel);
-    pluginDockNodes.push({ key: tab.key, button, panel });
+    pluginDockNodes.push({ key: tab.key, title: tab.title, panel });
   }
-  if (isPluginDockKey(surface.dock) && !pluginDockNodes.some((node) => node.key === surface.dock)) {
-    surface.dock = 'none';
-    if (rightDockEl) rightDockEl.hidden = true;
+  const liveKeys = new Set(pluginDockNodes.map((node) => node.key));
+  surface.openDockTabs = surface.openDockTabs.filter((tab) => tab.kind !== 'plugin' || liveKeys.has(tab.key));
+  if (isPluginDockKey(surface.dock) && !liveKeys.has(surface.dock)) {
+    if (surface.lastDock === surface.dock) surface.lastDock = null;
+    surface.dock = surface.openDockTabs.length > 0 ? 'launcher' : 'none';
+    if (rightDockEl) rightDockEl.hidden = surface.dock === 'none';
   }
 }
 
@@ -5143,27 +5686,166 @@ function pluginDockPanel(pluginId: string, title: string, blocks: Array<{ type: 
   return root;
 }
 
+function artifactHasRichPreview(entry: ArtifactEntry): boolean {
+  return artifactIsHtml(entry) || artifactIsMarkdown(entry) || artifactExtension(entry.name) === '.svg';
+}
+
+function dockTabLabel(entry: DockTabEntry): { iconName: keyof typeof ICONS; label: string; title: string; runningDot: boolean } {
+  if (entry.kind === 'browser') {
+    const running = Boolean(state.browserStatus?.running);
+    const rawUrl = state.browserStatus?.url;
+    let host = '';
+    if (rawUrl && rawUrl !== 'about:blank') {
+      try { host = new URL(rawUrl).hostname.replace(/^www\./, ''); } catch { host = ''; }
+    }
+    return {
+      iconName: 'globe',
+      label: host || 'Browser',
+      title: rawUrl && rawUrl !== 'about:blank' ? `Browser · ${rawUrl}` : 'Embedded browser',
+      runningDot: running,
+    };
+  }
+  if (entry.kind === 'plugin') {
+    const plugin = pluginDockNodes.find((node) => node.key === entry.key);
+    const title = plugin?.title ?? 'Plugin';
+    return { iconName: 'plugins', label: title, title, runningDot: false };
+  }
+  const found = currentArtifacts().find((item) => item.path === entry.path)
+    ?? state.artifacts.find((item) => item.path === entry.path);
+  const name = found?.name ?? baseName(entry.path);
+  const isMedia = found ? (artifactIsImage(found) || artifactIsVideo(found)) : /\.(png|jpe?g|gif|webp|svg|mp4|webm|mov)$/i.test(name);
+  return {
+    iconName: isMedia ? 'image' : 'file',
+    label: name,
+    title: entry.path,
+    runningDot: false,
+  };
+}
+
+/** Paints the Agy-style single-row 44px tab strip (`[tab 1] [tab 2] [+] ... [actions] [⛶] [◨]`). */
 function renderDockTabs(): void {
-  const browserOpen = surface.dock === 'browser';
-  const running = Boolean(state.browserStatus?.running);
-  browserTabEl?.classList.toggle('active', browserOpen);
-  if (browserTabEl) {
-    browserTabEl.title = !running
-      ? 'Embedded browser — start it; the agent drives the same tabs'
-      : browserOpen
-        ? 'Collapse the browser pane — the browser keeps running'
-        : 'Expand the browser pane — the browser keeps running';
-  }
-  browserTabDotEl?.classList.toggle('on', running);
   const artifactsOpen = surface.dock === 'artifacts';
-  artifactsTabEl?.classList.toggle('active', artifactsOpen);
-  if (artifactsTabEl) {
-    artifactsTabEl.title = artifactsOpen
-      ? 'Collapse the artifacts pane'
-      : 'Local artifacts — generated images/videos and workspace output';
+  const entry = artifactsOpen ? activeArtifact() : null;
+  if (artifactsOpen && entry) {
+    surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'artifact', path: entry.path });
   }
-  artifactsTabDotEl?.classList.toggle('on', surface.artifactUnread && !artifactsOpen);
-  for (const node of pluginDockNodes) node.button.classList.toggle('active', surface.dock === node.key);
+  const activeEntry = activeDockTabEntry();
+
+  if (dockTabStripEl) {
+    const tabRenderData = surface.openDockTabs.map((tab) => ({
+      tab,
+      info: dockTabLabel(tab),
+      isActive: Boolean(activeEntry && sameDockTab(activeEntry, tab)),
+    }));
+    const tabsKey = `${surface.dock === 'launcher' ? 'L' : 'T'}|${tabRenderData.map((d) => `${d.tab.kind}:${d.tab.kind === 'artifact' ? d.tab.path : d.tab.kind === 'plugin' ? d.tab.key : ''}:${d.info.label}:${d.info.runningDot ? 1 : 0}:${d.isActive ? 1 : 0}`).join('|')}`;
+    if (tabsKey !== lastDockTabsKey) {
+      lastDockTabsKey = tabsKey;
+      dockTabStripEl.replaceChildren();
+      for (const { tab, info, isActive } of tabRenderData) {
+        const item = el('div', `dock-tab${isActive ? ' active' : ''}`);
+        item.setAttribute('role', 'tab');
+        item.setAttribute('aria-selected', String(isActive));
+
+        const trigger = el('button', 'dock-tab-trigger') as HTMLButtonElement;
+        trigger.type = 'button';
+        trigger.title = info.title;
+        const ic = el('span', 'dock-tab-icon');
+        ic.append(icon(info.iconName));
+        trigger.append(ic, el('span', 'dock-tab-label', info.label));
+        if (info.runningDot) trigger.append(el('span', 'dock-tab-dot running'));
+        trigger.onclick = () => activateDockTabEntry(tab);
+
+        const close = el('button', 'dock-tab-close') as HTMLButtonElement;
+        close.type = 'button';
+        close.title = `Close ${info.label}`;
+        close.setAttribute('aria-label', `Close ${info.label}`);
+        close.append(icon('x'));
+        close.onclick = (event) => {
+          event.stopPropagation();
+          closeDockTab(tab);
+        };
+
+        item.append(trigger, close);
+        dockTabStripEl.append(item);
+        if (isActive) item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+
+      const addBtn = el('button', `dock-new-tab-btn${surface.dock === 'launcher' ? ' active' : ''}`) as HTMLButtonElement;
+      addBtn.type = 'button';
+      addBtn.dataset.role = 'dock-new-tab';
+      addBtn.title = 'New tab — Search, URL, Browser & Artifacts';
+      addBtn.setAttribute('aria-label', 'New side panel tab');
+      addBtn.append(icon('plus'));
+      addBtn.onclick = () => openLauncherTab();
+      dockTabStripEl.append(addBtn);
+    }
+  }
+
+  if (dockHeaderActionsEl) {
+    const renderers = artifactsOpen && entry ? artifactRenderers(state.plugins, entry.name) : [];
+    const actionsKey = surface.dock === 'none'
+      ? 'hidden'
+      : `${surface.dock}|${entry?.path ?? ''}|${surface.artifactSource ? 1 : 0}|${renderers.map((r) => `${r.pluginId}:${r.pageId}:${r.title}`).join(',')}`;
+    if (actionsKey !== lastDockActionsKey) {
+      lastDockActionsKey = actionsKey;
+      dockHeaderActionsEl.replaceChildren();
+      artifactFullscreenEl = null;
+      if (surface.dock === 'none') {
+        dockHeaderActionsEl.hidden = true;
+      } else {
+        dockHeaderActionsEl.hidden = false;
+        if (artifactsOpen && entry) {
+          for (const renderer of renderers) {
+            const open = el('button', 'dock-action-pill', renderer.title) as HTMLButtonElement;
+            open.type = 'button';
+            open.title = `Open ${entry.name} in ${renderer.title}`;
+            open.onclick = () => void openPluginPage(renderer.pluginId, renderer.pageId, renderer.title, entry.path);
+            dockHeaderActionsEl.append(open);
+          }
+          if (artifactHasRichPreview(entry) && artifactSupportsSource(entry)) {
+            const toggle = el('button', 'dock-action-pill', surface.artifactSource ? 'Preview' : 'Source') as HTMLButtonElement;
+            toggle.type = 'button';
+            toggle.title = surface.artifactSource ? 'Show rendered preview' : 'View raw source';
+            toggle.onclick = () => {
+              surface.artifactSource = !surface.artifactSource;
+              renderArtifactPanel();
+            };
+            dockHeaderActionsEl.append(toggle);
+          }
+          const copy = el('button', 'artifact-icon-btn') as HTMLButtonElement;
+          copy.type = 'button';
+          copy.title = 'Copy file path';
+          copy.setAttribute('aria-label', 'Copy file path');
+          copy.append(icon('copy'));
+          copy.onclick = async () => {
+            const copied = await window.coreai.copyPath(state.workspace as string, entry.path);
+            if (copied) {
+              copy.replaceChildren(icon('check'));
+              toast('Path copied');
+              window.setTimeout(() => {
+                if (copy.isConnected) copy.replaceChildren(icon('copy'));
+              }, 1200);
+            } else {
+              toast('Could not copy the path', 'error');
+            }
+          };
+          const reveal = el('button', 'artifact-icon-btn') as HTMLButtonElement;
+          reveal.type = 'button';
+          reveal.title = 'Reveal in folder';
+          reveal.setAttribute('aria-label', 'Reveal in folder');
+          reveal.append(icon('folder'));
+          reveal.onclick = () => window.coreai.revealPath(state.workspace as string, entry.path);
+          dockHeaderActionsEl.append(copy, reveal);
+        }
+        const maximize = el('button', 'artifact-icon-btn') as HTMLButtonElement;
+        maximize.type = 'button';
+        artifactFullscreenEl = maximize;
+        maximize.onclick = () => toggleDockFullscreen();
+        renderArtifactFullscreenButton();
+        dockHeaderActionsEl.append(maximize);
+      }
+    }
+  }
 }
 
 function toggleArtifactsDock(): void {
@@ -5179,21 +5861,11 @@ function toggleArtifactsDock(): void {
 }
 
 function renderArtifactsToggle(): void {
-  if (!artifactsToggleEl) return;
-  artifactsToggleEl.title = 'Local artifacts — generated images/videos and workspace output';
-  renderDockToggle(artifactsToggleEl, 'Artifacts', surface.artifactUnread && surface.dock !== 'artifacts');
+  renderRightDockToggle();
 }
 
-/**
- * Both header toggles share the dock tabs' anatomy — label, then a status dot slot — so only the
- * state differs: the dot is lit while the surface is live/unread, and the slot stays reserved
- * when it is not so the controls never change width.
- */
-function renderDockToggle(button: HTMLButtonElement, label: string, active: boolean): void {
-  button.replaceChildren(
-    el('span', 'browser-toggle-label', label),
-    el('span', active ? 'browser-dot on' : 'browser-dot'),
-  );
+function renderBrowserToggle(_running: boolean): void {
+  renderRightDockToggle();
 }
 
 // --- artifacts pane (gallery + preview/source) ------------------------------------------------
@@ -5219,6 +5891,11 @@ async function goneArtifactPaths(workspace: string, candidates: string[]): Promi
   }
 }
 
+function isInternalTaskArtifact(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  return /^(?:\.core-ai\/)?tasks\/[^/]+\.output$/i.test(normalized);
+}
+
 function artifactEntriesFrom(listed: any): ArtifactEntry[] {
   const files: any[] = listed?.files ?? [];
   return files.map((file) => ({
@@ -5229,24 +5906,28 @@ function artifactEntriesFrom(listed: any): ArtifactEntry[] {
     contentType: null,
     createdAt: typeof file.createdAt === 'string' ? file.createdAt : null,
     tool: null,
-  })).filter((entry) => entry.path);
+  })).filter((entry) => entry.path && !isInternalTaskArtifact(entry.path));
 }
 
 function buildArtifactPane(): HTMLElement {
   const pane = el('div', 'artifact-panel');
   artifactPaneEl = pane;
-  artifactHeadEl = el('div', 'artifact-head');
-  artifactGalleryEl = el('div', 'artifact-gallery');
   artifactBodyEl = el('div', 'artifact-preview');
-  pane.append(artifactHeadEl, artifactGalleryEl, artifactBodyEl);
+  pane.append(artifactBodyEl);
   renderArtifactPanel();
   return pane;
+}
+
+function findArtifactByPath(path: string): ArtifactEntry | null {
+  const scoped = currentArtifacts().find((entry) => entry.path === path);
+  if (scoped) return scoped;
+  return state.artifacts.find((entry) => entry.path === path) ?? null;
 }
 
 function activeArtifact(): ArtifactEntry | null {
   const entries = currentArtifacts();
   if (!surface.activeArtifactPath) return entries[0] ?? null;
-  return entries.find((entry) => entry.path === surface.activeArtifactPath) ?? entries[0] ?? null;
+  return findArtifactByPath(surface.activeArtifactPath) ?? entries[0] ?? null;
 }
 
 function artifactUrl(relativePath: string, version?: string | null): string {
@@ -5266,129 +5947,41 @@ function artifactVersion(entry: ArtifactEntry): string {
 
 function renderArtifactPanel(): void {
   if (!artifactPaneEl) return;
-  renderArtifactHead();
-  renderArtifactGallery();
+  renderDockTabs();
   renderArtifactBody();
-}
-
-/** Session / All switch for the artifact list; only meaningful when a conversation exists. */
-function artifactScopeControl(): HTMLElement {
-  const control = el('div', 'artifact-scope');
-  const make = (scope: ArtifactScope, label: string, title: string): HTMLButtonElement => {
-    const button = el('button', `artifact-scope-btn${surface.artifactScope === scope ? ' active' : ''}`, label) as HTMLButtonElement;
-    button.title = title;
-    button.onclick = () => {
-      if (surface.artifactScope === scope) return;
-      surface.artifactScope = scope;
-      renderArtifactPanel();
-      void refreshArtifactBaseline();
-    };
-    return button;
-  };
-  control.append(
-    make('session', 'Session', 'Only artifacts produced in this conversation'),
-    make('workspace', 'All', 'Every artifact in this workspace'),
-  );
-  return control;
-}
-
-function renderArtifactHead(): void {
-  if (!artifactHeadEl) return;
-  artifactHeadEl.replaceChildren();
-  const entry = activeArtifact();
-  if (!entry) {
-    const entries = currentArtifacts();
-    artifactHeadEl.append(el('span', 'artifact-title', entries.length ? 'Artifacts' : 'No artifacts yet'));
-    if (state.sessionId) {
-      const actions = el('div', 'artifact-actions');
-      actions.append(artifactScopeControl());
-      artifactHeadEl.append(actions);
-    }
-    return;
-  }
-  const title = el('span', 'artifact-title', entry.name);
-  title.title = entry.path;
-  artifactHeadEl.append(title);
-  artifactHeadEl.append(el('span', 'artifact-meta', `${entry.kind} · ${artifactContentType(entry)} · ${fmtBytes(entry.size)}`));
-  const actions = el('div', 'artifact-actions');
-  if (state.sessionId) actions.append(artifactScopeControl());
-  for (const renderer of artifactRenderers(state.plugins, entry.name)) {
-    const open = el('button', 'btn small', renderer.title) as HTMLButtonElement;
-    open.title = `Open ${entry.name} in ${renderer.title}`;
-    open.onclick = () => void openPluginPage(renderer.pluginId, renderer.pageId, renderer.title, entry.path);
-    actions.append(open);
-  }
-  if (artifactSupportsSource(entry)) {
-    const toggle = el('button', 'btn small', surface.artifactSource ? 'Preview' : 'Source');
-    toggle.onclick = () => { surface.artifactSource = !surface.artifactSource; renderArtifactPanel(); };
-    actions.append(toggle);
-  }
-  const copy = el('button', 'btn small', 'Copy');
-  copy.title = 'Copy the file path';
-  copy.onclick = async () => {
-    const copied = await window.coreai.copyPath(state.workspace as string, entry.path);
-    if (copied) toast('Path copied');
-    else toast('Could not copy the path', 'error');
-  };
-  const reveal = el('button', 'btn small', 'Reveal');
-  reveal.onclick = () => window.coreai.revealPath(state.workspace as string, entry.path);
-  const maximize = el('button', 'artifact-icon-btn') as HTMLButtonElement;
-  artifactFullscreenEl = maximize;
-  maximize.onclick = () => toggleDockFullscreen();
-  renderArtifactFullscreenButton();
-  actions.append(copy, reveal, maximize);
-  artifactHeadEl.append(actions);
-}
-
-function renderArtifactGallery(): void {
-  if (!artifactGalleryEl) return;
-  artifactGalleryEl.replaceChildren();
-  const entries = currentArtifacts();
-  if (!entries.length) {
-    artifactGalleryEl.hidden = true;
-    return;
-  }
-  artifactGalleryEl.hidden = false;
-  const current = activeArtifact();
-  let selected: HTMLButtonElement | null = null;
-  for (const entry of entries) {
-    const active = current?.path === entry.path;
-    const item = el('button', `artifact-thumb${active ? ' active' : ''}`) as HTMLButtonElement;
-    item.title = entry.name;
-    if (artifactIsImage(entry)) {
-      const img = el('img') as HTMLImageElement;
-      img.src = artifactUrl(entry.path, artifactVersion(entry));
-      img.alt = entry.name;
-      img.loading = 'lazy';
-      img.onerror = () => {
-        if (img.isConnected) img.replaceWith(el('span', 'artifact-thumb-icon', '▤'));
-      };
-      item.append(img);
-    } else {
-      item.append(el('span', 'artifact-thumb-icon', entry.kind === 'video' ? '▶' : '▤'));
-    }
-    item.onclick = () => {
-      surface.activeArtifactPath = entry.path;
-      surface.artifactSource = false;
-      renderArtifactPanel();
-    };
-    artifactGalleryEl.append(item);
-    if (active) selected = item;
-  }
-  // The row is one line and overflows once a session has enough artifacts; a new artifact is
-  // prepended at the left, so without this the browser keeps the old visible range (scroll
-  // anchoring) and the only thing that changed is off-screen — it reads as "not added".
-  selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (surface.dock === 'launcher') renderDockLauncher();
 }
 
 function renderArtifactBody(): void {
   if (!artifactBodyEl) return;
+  const seq = ++artifactBodySeq;
   artifactBodyEl.replaceChildren();
   const entry = activeArtifact();
   if (!entry) {
-    artifactBodyEl.append(el('div', 'notice', artifactScope() === 'session'
-      ? 'No artifacts in this conversation yet.'
-      : 'Generated images and videos appear here as they are created.'));
+    const empty = el('div', 'artifact-empty');
+    const badge = el('div', 'artifact-empty-icon');
+    badge.append(icon('artifacts'));
+    empty.append(
+      badge,
+      el('div', 'artifact-empty-title', artifactScope() === 'session' ? 'No artifacts in this chat' : 'No artifacts yet'),
+      el('div', 'artifact-empty-sub', 'Generated images, documents, HTML previews, and workspace outputs appear here automatically.'),
+    );
+    const emptyActions = el('div', 'artifact-empty-actions');
+    if (artifactScope() === 'session' && state.artifacts.length > 0) {
+      const showAll = el('button', 'btn small', `Show all workspace (${state.artifacts.length})`) as HTMLButtonElement;
+      showAll.type = 'button';
+      showAll.onclick = () => {
+        surface.artifactScope = 'workspace';
+        renderArtifactPanel();
+      };
+      emptyActions.append(showAll);
+    }
+    const openBrowser = el('button', 'btn small', 'Open Browser') as HTMLButtonElement;
+    openBrowser.type = 'button';
+    openBrowser.onclick = () => setRightDock('browser');
+    emptyActions.append(openBrowser);
+    empty.append(emptyActions);
+    artifactBodyEl.append(empty);
     return;
   }
   const url = artifactUrl(entry.path, artifactVersion(entry));
@@ -5397,17 +5990,17 @@ function renderArtifactBody(): void {
       artifactBodyEl.append(el('div', 'notice', 'Source not available for this file type.'));
       return;
     }
-    void renderArtifactSourceText(url, artifactIsJson(entry) ? 'json' : 'text');
+    void renderArtifactSourceText(url, artifactIsJson(entry) ? 'json' : 'text', seq);
     return;
   }
-  // Format dispatch mirrors the server ArtifactDrawer: json / image / video / html / markdown / pdf.
-  if (artifactIsJson(entry)) { void renderArtifactSourceText(url, 'json'); return; }
+  // Format dispatch mirrors the server ArtifactDrawer: json / image / video / html / markdown / pdf / text.
+  if (artifactIsJson(entry)) { void renderArtifactSourceText(url, 'json', seq); return; }
   if (artifactIsImage(entry)) {
     const img = el('img', 'artifact-image') as HTMLImageElement;
     img.src = url;
     img.alt = entry.name;
     img.onerror = () => {
-      if (img.isConnected) artifactBodyEl?.replaceChildren(artifactUnavailable(entry));
+      if (seq === artifactBodySeq && img.isConnected) artifactBodyEl?.replaceChildren(artifactUnavailable(entry));
     };
     artifactBodyEl.append(img);
     return;
@@ -5418,14 +6011,15 @@ function renderArtifactBody(): void {
     video.controls = true;
     video.preload = 'metadata';
     video.onerror = () => {
-      if (video.isConnected) artifactBodyEl?.replaceChildren(artifactUnavailable(entry));
+      if (seq === artifactBodySeq && video.isConnected) artifactBodyEl?.replaceChildren(artifactUnavailable(entry));
     };
     artifactBodyEl.append(video);
     return;
   }
-  if (artifactIsHtml(entry)) { void renderArtifactFrame(entry, url, 'allow-scripts'); return; }
-  if (artifactIsMarkdown(entry)) { void renderArtifactMarkdown(url); return; }
-  if (artifactIsPdf(entry)) { void renderArtifactFrame(entry, url, null); return; }
+  if (artifactIsHtml(entry)) { void renderArtifactFrame(entry, url, 'allow-scripts', seq); return; }
+  if (artifactIsMarkdown(entry)) { void renderArtifactMarkdown(url, seq); return; }
+  if (artifactIsPdf(entry)) { void renderArtifactFrame(entry, url, null, seq); return; }
+  if (artifactSupportsSource(entry)) { void renderArtifactSourceText(url, 'text', seq); return; }
   artifactBodyEl.append(el('div', 'notice', 'Preview not available for this file type.'));
 }
 
@@ -5434,7 +6028,7 @@ function renderArtifactBody(): void {
  * HEAD preflight catches a file deleted after it was listed: an iframe would otherwise render the
  * protocol's "not found" body as if it were the artifact.
  */
-async function renderArtifactFrame(entry: ArtifactEntry, url: string, sandbox: string | null): Promise<void> {
+async function renderArtifactFrame(entry: ArtifactEntry, url: string, sandbox: string | null, seq: number): Promise<void> {
   const target = artifactBodyEl;
   if (!target) return;
   let ok = false;
@@ -5443,7 +6037,7 @@ async function renderArtifactFrame(entry: ArtifactEntry, url: string, sandbox: s
   } catch {
     ok = false;
   }
-  if (target !== artifactBodyEl) return;
+  if (seq !== artifactBodySeq || target !== artifactBodyEl) return;
   target.replaceChildren(ok ? artifactFrame(url, sandbox) : artifactUnavailable(entry));
 }
 
@@ -5473,33 +6067,35 @@ async function readArtifactText(url: string): Promise<string> {
   return response.text();
 }
 
-async function renderArtifactSourceText(url: string, mode: 'json' | 'text'): Promise<void> {
+async function renderArtifactSourceText(url: string, mode: 'json' | 'text', seq: number): Promise<void> {
   const target = artifactBodyEl;
   if (!target) return;
   target.replaceChildren(el('div', 'notice', 'Loading…'));
   try {
     const text = await readArtifactText(url);
-    if (target !== artifactBodyEl) return;
+    if (seq !== artifactBodySeq || target !== artifactBodyEl) return;
     let body = text;
     if (mode === 'json') {
       try { body = JSON.stringify(JSON.parse(text), null, 2); } catch { body = text; }
     }
     target.replaceChildren(el('pre', 'artifact-source', body));
   } catch (error) {
+    if (seq !== artifactBodySeq || target !== artifactBodyEl) return;
     target.replaceChildren(el('div', 'notice error', `Unable to read artifact: ${(error as Error).message}`));
   }
 }
 
-async function renderArtifactMarkdown(url: string): Promise<void> {
+async function renderArtifactMarkdown(url: string, seq: number): Promise<void> {
   const target = artifactBodyEl;
   if (!target) return;
   try {
     const text = await readArtifactText(url);
-    if (target !== artifactBodyEl) return;
+    if (seq !== artifactBodySeq || target !== artifactBodyEl) return;
     const container = el('div', 'artifact-markdown md-body');
     target.replaceChildren(container);
     renderMarkdownInto(container, text);
   } catch (error) {
+    if (seq !== artifactBodySeq || target !== artifactBodyEl) return;
     target.replaceChildren(el('div', 'notice error', `Unable to read artifact: ${(error as Error).message}`));
   }
 }
@@ -5563,8 +6159,12 @@ function openArtifactInDock(entry: ArtifactEntry): void {
   }
   surface.activeArtifactPath = entry.path;
   surface.artifactSource = false;
+  surface.artifactUnread = false;
+  surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'artifact', path: entry.path });
   setRightDock('artifacts');
   renderArtifactPanel();
+  renderSessionItems();
+  renderRightDockToggle();
 }
 
 /**
@@ -5576,6 +6176,7 @@ function applyArtifactEvent(view: SessionView, event: any): void {
   let payload: any;
   try { payload = JSON.parse(event.data ?? '{}'); } catch { return; }
   if (!payload || typeof payload.path !== 'string' || !payload.path) return;
+  if (isInternalTaskArtifact(payload.path)) return;
   const entry: ArtifactEntry = {
     path: payload.path,
     name: typeof payload.name === 'string' && payload.name ? payload.name : baseName(payload.path),
@@ -5661,6 +6262,12 @@ async function refreshArtifactBaseline(): Promise<void> {
   }
   if (sessionId === state.sessionId) {
     const entries = currentArtifacts();
+    const alivePaths = new Set([
+      ...state.artifacts.map((entry) => entry.path),
+      ...(sessionId ? (sessionArtifacts.get(sessionId) ?? []).map((entry) => entry.path) : []),
+    ]);
+    const prevTabCount = surface.openDockTabs.length;
+    surface.openDockTabs = surface.openDockTabs.filter((tab) => tab.kind !== 'artifact' || alivePaths.has(tab.path));
     // Selecting a newly scanned artifact is what the live path does. Without it a refresh leaves
     // the preview on the old file and, once the gallery row overflows, the new entry sits off
     // screen — the pane looks like it ignored the submission.
@@ -5668,10 +6275,16 @@ async function refreshArtifactBaseline(): Promise<void> {
     if (added) surface.activeArtifactPath = added.path;
     // A deleted artifact must not stay the panel's selection: the preview would keep asking for its bytes.
     const selection = surface.activeArtifactPath;
-    if (selection && !entries.some((entry) => entry.path === selection)) surface.activeArtifactPath = null;
-    if (!surface.activeArtifactPath) {
-      if (entries.length) surface.activeArtifactPath = entries[0].path;
+    if (selection && !alivePaths.has(selection)) {
+      surface.activeArtifactPath = null;
+      if (surface.dock === 'artifacts' && surface.openDockTabs.length === 0 && entries.length === 0) {
+        setRightDock('launcher');
+      }
     }
+    if (!surface.activeArtifactPath && entries.length) {
+      surface.activeArtifactPath = entries[0].path;
+    }
+    if (surface.openDockTabs.length !== prevTabCount) renderDockTabs();
   }
   if (artifactListSignature() !== before) renderArtifactPanel();
 }
@@ -5772,6 +6385,10 @@ function scheduleBrowserBounds(): void {
 
 /** Sends null once to hide the native view (deduplicated through browserBoundsValue). */
 function hideBrowserView(): void {
+  if (browserBoundsTimer !== null) {
+    window.cancelAnimationFrame(browserBoundsTimer);
+    browserBoundsTimer = null;
+  }
   if (browserBoundsValue === null) return;
   browserBoundsValue = null;
   void window.coreai.browserSetBounds(null).catch(() => undefined);
@@ -5828,18 +6445,6 @@ function renderBrowserTabs(): void {
 }
 
 /**
- * The single browser button (chat header, rightmost): 'Browser' starts it and the dot marks the
- * running browser; collapsing never stops it.
- */
-function renderBrowserToggle(running: boolean): void {
-  if (!browserToggleEl) return;
-  browserToggleEl.title = running
-    ? 'Expand the browser pane — the browser keeps running'
-    : 'Embedded browser — start it; the agent drives the same tabs';
-  renderDockToggle(browserToggleEl, 'Browser', running);
-}
-
-/**
  * Full screen hides the chat column and the sidebar so the dock owns the window (for pages that read
  * poorly in the half-width split, or to inspect an artifact up close). It applies to whichever tab is
  * active; the browser and its tabs are untouched, and each tab carries its own maximize button.
@@ -5849,8 +6454,10 @@ function setDockFullscreen(fullscreen: boolean): void {
   if (appliedDockFullscreen === fullscreen) return;
   appliedDockFullscreen = fullscreen;
   document.getElementById('app')?.classList.toggle('dock-fullscreen', fullscreen);
+  updateUi?.setSuppressed(state.nav === 'settings' || fullscreen);
   renderBrowserFullscreenButton();
   renderArtifactFullscreenButton();
+  recomputeSidebarLayout();
   scheduleBrowserBounds();
 }
 
@@ -5874,29 +6481,76 @@ function renderArtifactFullscreenButton(): void {
   artifactFullscreenEl.replaceChildren(icon(on ? 'minimize' : 'maximize'));
 }
 
-/** Opening either dock tab narrows the chat column, so the sidebar yields automatically. */
-function syncSidebarWithRightDock(): void {
-  const open = surface.dock !== 'none';
-  if (open === rightDockWasOpen) return;
-  rightDockWasOpen = open;
-  if (open) {
-    if (!state.sidebarCollapsed) {
-      state.sidebarAutoCollapsed = true;
-      setSidebarCollapsed(true);
-    }
-  } else if (state.sidebarAutoCollapsed) {
-    state.sidebarAutoCollapsed = false;
-    setSidebarCollapsed(false);
+function currentSidebarWidthPx(): number {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width').trim();
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 256;
+}
+
+function isRightDockVisibleOnScreen(): boolean {
+  return state.nav === 'sessions'
+    && state.sessionsTab === 'local'
+    && surface.dock !== 'none'
+    && !surface.dockFullscreen;
+}
+
+/**
+ * Recomputes effective sidebar collapse from user preference + narrow-window dock geometry.
+ * On normal/wide windows, opening the right dock keeps the left sidebar open instead of hiding it.
+ */
+function recomputeSidebarLayout(): void {
+  const dockVisible = isRightDockVisibleOnScreen();
+  const resolved = resolveSidebarLayout({
+    userPrefCollapsed: sidebarUserPrefCollapsed,
+    dockOverride: sidebarDockOverride,
+    dockVisible,
+    windowWidth: window.innerWidth,
+    sidebarWidth: currentSidebarWidthPx(),
+    wasAutoCollapsed: state.sidebarAutoCollapsed,
+  });
+  state.sidebarAutoCollapsed = resolved.autoCollapsed;
+  applySidebarCollapsed(resolved.collapsed);
+}
+
+function applySidebarCollapsed(collapsed: boolean): void {
+  const changed = state.sidebarCollapsed !== collapsed;
+  state.sidebarCollapsed = collapsed;
+  const appEl = document.getElementById('app');
+  appEl?.classList.toggle('sidebar-collapsed', collapsed);
+  updateSidebarToggle();
+  if (!changed) return;
+  const seq = ++browserBoundsSeq;
+  scheduleBrowserBounds();
+  if (appEl) {
+    const onEnd = (event: TransitionEvent) => {
+      if (event.target !== appEl || event.propertyName !== 'grid-template-columns') return;
+      appEl.removeEventListener('transitionend', onEnd);
+      if (seq === browserBoundsSeq) scheduleBrowserBounds();
+    };
+    appEl.addEventListener('transitionend', onEnd);
+    window.setTimeout(() => {
+      appEl.removeEventListener('transitionend', onEnd);
+      if (seq === browserBoundsSeq) scheduleBrowserBounds();
+    }, 260);
   }
 }
 
 function setSidebarCollapsed(collapsed: boolean, options: { manual?: boolean } = {}): void {
-  if (options.manual) state.sidebarAutoCollapsed = false;
-  state.sidebarCollapsed = collapsed;
-  document.getElementById('app')?.classList.toggle('sidebar-collapsed', collapsed);
-  updateSidebarToggle();
-  scheduleBrowserBounds();
-  window.setTimeout(() => scheduleBrowserBounds(), 190);
+  if (state.nav === 'settings' && options.manual) return;
+  if (options.manual) {
+    const dockVisible = isRightDockVisibleOnScreen();
+    const narrowWithDock = dockVisible && (state.sidebarAutoCollapsed || window.innerWidth - currentSidebarWidthPx() < 760);
+    if (narrowWithDock) {
+      sidebarDockOverride = collapsed ? 'collapsed' : 'expanded';
+    } else {
+      sidebarDockOverride = null;
+      sidebarUserPrefCollapsed = collapsed;
+      try { localStorage.setItem('coreai.sidebarCollapsed', collapsed ? '1' : '0'); } catch {}
+    }
+    recomputeSidebarLayout();
+    return;
+  }
+  applySidebarCollapsed(collapsed);
 }
 
 function ensureCollapsedControls(): void {
@@ -5950,9 +6604,15 @@ function updateSidebarToggle(): void {
 }
 
 function applyBrowserStatus(status: BrowserStatus | null): void {
+  const prevRunning = Boolean(state.browserStatus?.running);
+  const prevUrl = state.browserStatus?.url ?? '';
   state.browserStatus = status;
   renderBrowserPanel();
   renderDockTabs();
+  renderRightDockToggle();
+  if (surface.dock === 'launcher' && (prevRunning !== Boolean(status?.running) || prevUrl !== (status?.url ?? ''))) {
+    renderDockLauncher();
+  }
 }
 
 async function toggleBrowser(): Promise<void> {
@@ -5965,28 +6625,45 @@ async function toggleBrowser(): Promise<void> {
 
 /** `openPane` is false when a background session starts the browser: it must not appear here. */
 async function startBrowser(options: { openPane: boolean }): Promise<void> {
-  if (state.browserStarting) return;
+  if (browserStartPromise) {
+    await browserStartPromise;
+    if (options.openPane && state.browserStatus?.running && state.nav === 'sessions' && state.sessionsTab === 'local') {
+      setRightDock('browser');
+    }
+    return;
+  }
   state.browserStarting = true;
   if (options.openPane) toast('Starting the embedded browser…');
-  try {
-    applyBrowserStatus(await window.coreai.browserStart());
-    // The pane lives on the session page: a start triggered from elsewhere (an agent autostart
-    // while the user reads another page) must not open the dock under that page.
-    if (options.openPane) {
-      if (state.nav === 'sessions' && state.sessionsTab === 'local') setRightDock('browser');
-      toast('Browser ready — the agent attaches to this pane');
+  browserStartPromise = (async () => {
+    try {
+      applyBrowserStatus(await window.coreai.browserStart());
+      // The pane lives on the session page: a start triggered from elsewhere (an agent autostart
+      // while the user reads another page) must not open the dock under that page.
+      if (options.openPane) {
+        if (state.nav === 'sessions' && state.sessionsTab === 'local') setRightDock('browser');
+        toast('Browser ready — the agent attaches to this pane');
+      }
+    } catch (error) {
+      toast(`Browser start failed: ${cleanIpcError(error)}`);
+    } finally {
+      state.browserStarting = false;
+      browserStartPromise = null;
     }
-  } catch (error) {
-    toast(`Browser start failed: ${cleanIpcError(error)}`);
-  } finally {
-    state.browserStarting = false;
-  }
+  })();
+  await browserStartPromise;
 }
 
 async function stopBrowser(): Promise<void> {
   try {
     applyBrowserStatus(await window.coreai.browserStop());
-    if (surface.dock === 'browser') setRightDock('none');
+    if (surface.dock === 'browser') {
+      const hasOtherTabs = surface.openDockTabs.some((tab) => tab.kind !== 'browser');
+      if (hasOtherTabs) closeDockTab({ kind: 'browser' });
+      else {
+        surface.openDockTabs = removeDockTab(surface.openDockTabs, { kind: 'browser' }).tabs;
+        setRightDock('none');
+      }
+    }
     toast('Browser stopped');
   } catch (error) {
     toast(`Browser stop failed: ${cleanIpcError(error)}`);
@@ -10585,7 +11262,8 @@ async function loadPlugins(): Promise<void> {
   } catch {
     state.plugins = [];
   }
-  renderPluginDock();
+  if (rightDockEl) renderDock();
+  else renderPluginDock();
   if (document.getElementById('nav')) renderSidebar();
 }
 
@@ -12427,10 +13105,6 @@ interface AboutUpdateNodes {
 }
 
 let aboutUpdateNodes: AboutUpdateNodes | null = null;
-/** Version whose install prompt is already shown (or was dismissed), so state repaints cannot re-open it. */
-let updatePromptVersion: string | null = null;
-let updatePromptEl: HTMLElement | null = null;
-let updatePromptClose: (() => void) | null = null;
 
 /**
  * Settings → About: version, update check and the one-click upgrade (design §4.7). The update
@@ -12440,11 +13114,10 @@ let updatePromptClose: (() => void) | null = null;
 function renderAboutSection(): HTMLElement {
   const section = el('div');
   section.append(el('h2', undefined, 'About'));
-  section.append(el('div', 'hint', 'Version and updates. The release feed is checked on startup and every few hours '
-    + 'while the app runs. With “Download updates automatically” ticked, a newer release is fetched in the background '
-    + '(sha512-verified) and you are asked before it installs — installing closes the app and restarts it, so running '
-    + 'agent sessions stop. A separately installed core-ai-cli is refreshed to the bundled engine version on the first '
-    + 'start after an update.'));
+  section.append(el('div', 'hint', 'Version and updates. The release feed is checked on startup and periodically '
+    + '(about every 30 minutes) while the app runs. With “Download updates automatically” ticked, a newer release is '
+    + 'fetched in the background (sha512-verified) and a non-blocking update card lets you restart whenever you are ready. '
+    + 'A separately installed core-ai-cli is refreshed to the bundled engine version on the first start after an update.'));
   const grid = el('dl', 'settings-grid');
   const info = state.info;
   grid.append(el('dt', undefined, 'Version'));
@@ -12539,115 +13212,19 @@ function renderAboutSection(): HTMLElement {
   return section;
 }
 
-/** Stores the pushed state and repaints the About section and the Settings nav badge. */
+/** Stores the pushed state and repaints the About section, sidebar update pill, and non-blocking UpdateCard. */
 function applyUpdateState(next: UpdateState): void {
+  const hadPending = Boolean(updateUi?.hasPendingUpdate());
   state.update = next;
   if (aboutUpdateNodes && aboutUpdateNodes.root.isConnected) paintUpdate(aboutUpdateNodes, next);
-  paintUpdateBadge();
-  promptUpdateInstall(next);
+  updateUi?.applyState(next);
+  const hasPendingNow = Boolean(updateUi?.hasPendingUpdate());
+  if (hadPending !== hasPendingNow) renderSidebarFooter();
 }
 
-/**
- * Runs when a download completes: the installer is ready, but installing stops every running
- * session, so the choice belongs to the user. Choosing "later" leaves the About section with an
- * "Install now" action for whenever they are ready.
- */
-function promptUpdateInstall(current: UpdateState): void {
-  if (current.phase === 'downloaded' && current.latestVersion) {
-    if (updatePromptVersion === current.latestVersion) return;
-    updatePromptVersion = current.latestVersion;
-    openUpdateInstallPrompt(current);
-    return;
-  }
-  if (current.phase !== 'checking' && current.phase !== 'installing') updatePromptVersion = null;
-}
-
-function openUpdateInstallPrompt(current: UpdateState): void {
-  updatePromptClose?.();
-  const version = current.latestVersion ?? '';
-  const overlay = el('div', 'overlay');
-  updatePromptEl = overlay;
-  const dialog = el('div', 'login-dialog');
-  dialog.append(el('div', 'login-title', `Update v${version} is ready to install`));
-  dialog.append(el('div', 'login-hint', 'The installer has been downloaded and verified. Installing now closes '
-    + 'core-ai-desktop and restarts it, so any agent sessions that are still running will stop.'));
-  dialog.append(el('div', 'login-hint', 'Choose “Install later” to keep working — the update stays downloaded, and '
-    + 'Settings → About has an “Install now” button whenever you are ready.'));
-
-  const actions = el('div', 'login-actions');
-  const later = el('button', 'btn', 'Install later') as HTMLButtonElement;
-  const now = el('button', 'btn primary', 'Install now') as HTMLButtonElement;
-  actions.append(later, now);
-  dialog.append(actions);
-  overlay.append(dialog);
-  document.body.append(overlay);
-
-  const close = (): void => {
-    overlay.remove();
-    if (updatePromptEl === overlay) {
-      updatePromptEl = null;
-      updatePromptClose = null;
-    }
-    document.removeEventListener('keydown', onKey);
-  };
-  updatePromptClose = close;
-  const onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') close();
-  };
-  document.addEventListener('keydown', onKey);
-  // A backdrop click is the safe choice: never install by accident.
-  overlay.addEventListener('mousedown', (event) => {
-    if (event.target === overlay) close();
-  });
-  later.onclick = close;
-  later.focus();
-  now.onclick = async () => {
-    now.disabled = true;
-    later.disabled = true;
-    now.textContent = 'Installing…';
-    try {
-      const next = await window.coreai.updateInstall();
-      if (next) applyUpdateState(next);
-      if (next && next.phase !== 'installing') {
-        close();
-        if (next.error) toast(next.error, 'error');
-      }
-    } catch (error) {
-      close();
-      toast(`Update install failed: ${cleanIpcError(error)}`, 'error');
-    }
-  };
-}
-
-/**
- * The Settings row is the only update hint outside the About section: when a newer release is
- * available (the startup check or a manual one said so) the row carries an "Update" badge, so the
- * release is visible without opening Settings. The badge follows the update state — it clears when
- * a later check reports up to date.
- */
 function paintUpdateBadge(): void {
-  const button = settingsNavEl;
-  if (!button || !button.isConnected) return;
-  const current = state.update;
-  const pending = Boolean(current && current.latestVersion
-    && (current.phase === 'available' || current.phase === 'downloading' || current.phase === 'downloaded'));
-  if (!pending) {
-    settingsBadgeEl?.remove();
-    settingsBadgeEl = null;
-    button.title = 'Settings';
-    return;
-  }
-  if (!settingsBadgeEl || !settingsBadgeEl.isConnected) {
-    settingsBadgeEl = el('span', 'nav-badge');
-    button.append(settingsBadgeEl);
-  }
-  const downloaded = current?.phase === 'downloaded';
-  settingsBadgeEl.textContent = downloaded ? 'Install' : current?.phase === 'downloading' ? 'Downloading' : 'Update';
-  button.title = downloaded
-    ? `Settings — update v${current?.latestVersion} downloaded, ready to install`
-    : current?.phase === 'downloading'
-      ? `Settings — downloading update v${current?.latestVersion}`
-      : `Settings — update v${current?.latestVersion} available`;
+  settingsBadgeEl?.remove();
+  settingsBadgeEl = null;
 }
 
 function paintUpdate(nodes: AboutUpdateNodes, current: UpdateState): void {
@@ -12838,6 +13415,8 @@ function renderPluginPagePanel(): HTMLElement {
  * effect immediately — a detached frame reports no rect, which hides the view.
  */
 function mountContent(content: HTMLElement, node?: Node): void {
+  document.getElementById('app')?.classList.toggle('settings-mode', state.nav === 'settings');
+  updateUi?.setSuppressed(state.nav === 'settings' || surface.dockFullscreen || Boolean(state.pluginPage));
   if (!(state.nav === 'sessions' && state.sessionsTab === 'local')) {
     setDockFullscreen(false);
   }
@@ -12846,6 +13425,7 @@ function mountContent(content: HTMLElement, node?: Node): void {
   }
   if (node) content.replaceChildren(node);
   else content.replaceChildren();
+  recomputeSidebarLayout();
   scheduleBrowserBounds();
   if (state.pluginPage) schedulePluginPageBounds();
 }
@@ -12893,7 +13473,6 @@ const usageHost: UsageHost = {
 async function renderContent(): Promise<void> {
   const token = ++contentRenderToken;
   const content = document.getElementById('content') as HTMLElement;
-  document.getElementById('app')?.classList.toggle('settings-mode', state.nav === 'settings');
   const info = state.info ?? (await window.coreai.info());
   state.info = info;
   // Panels load asynchronously; a render the user already navigated away from must not win.
@@ -12901,11 +13480,14 @@ async function renderContent(): Promise<void> {
 
   // The Server tab owns the content area: an active remote conversation, or a picker landing.
   if (state.nav === 'sessions' && state.sessionsTab === 'server') {
+    document.getElementById('app')?.classList.remove('settings-mode');
+    updateUi?.setSuppressed(false);
     dismissPluginPage();
     setDockFullscreen(false);
     for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
     if (remoteSessionActive()) mountRemoteContent(content);
     else mountRemoteHome(content);
+    recomputeSidebarLayout();
     scheduleBrowserBounds();
     return;
   }
@@ -13032,6 +13614,38 @@ function openAppCommandPalette(): void {
       action: () => selectSessionsTab('server'),
     },
     {
+      id: 'act:open-browser',
+      group: 'Actions',
+      label: 'Open Browser panel',
+      meta: 'Local',
+      keywords: 'browser web cdp dock side panel',
+      action: () => {
+        selectSessionsTab('local');
+        setRightDock('browser');
+      },
+    },
+    {
+      id: 'act:open-artifacts',
+      group: 'Actions',
+      label: 'Open Artifacts panel',
+      meta: 'Local',
+      keywords: 'artifacts files preview dock side panel',
+      action: () => {
+        selectSessionsTab('local');
+        surface.artifactUnread = false;
+        setRightDock('artifacts');
+        void refreshArtifactBaseline();
+      },
+    },
+    {
+      id: 'act:notify-session',
+      group: 'Actions',
+      label: notifyEnabledForCurrentSession() ? 'Turn off completion notification' : 'Notify when finished…',
+      meta: state.notifyTarget ? notifyTargetDisplayLabel(state.notifyTarget) : 'IM',
+      keywords: 'bell alert completion notification channel',
+      action: () => void toggleChatNotify(),
+    },
+    {
       id: 'act:frosted-glass',
       group: 'Actions',
       label: state.frostedGlass ? 'Turn off frosted glass' : 'Turn on frosted glass',
@@ -13140,16 +13754,25 @@ function openAppCommandPalette(): void {
 
 function setupGlobalShortcuts(): void {
   const hasBlockingModal = (): boolean => Boolean(document.querySelector('.overlay, .remote-picker-overlay'));
+  const hasOpenFloatingMenu = (): boolean => Boolean(
+    profileMenu || connectionPopover || libraryMenu
+    || document.querySelector('.session-menu, .composer-menu, .chat-context-menu'),
+  );
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      if (state.nav === 'settings' && !hasBlockingModal() && !isCommandPaletteOpen()
-          && !profileMenu && !connectionPopover && !libraryMenu) {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (state.nav === 'settings' && !hasBlockingModal() && !isCommandPaletteOpen() && !hasOpenFloatingMenu()) {
         const tag = (document.activeElement as HTMLElement | null)?.tagName ?? '';
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         event.preventDefault();
         state.nav = lastNonSettingsNav === 'settings' ? 'sessions' : lastNonSettingsNav;
         renderSidebar();
         void renderContent();
+      } else if (updateUi?.isCardOpen() && !hasBlockingModal() && !isCommandPaletteOpen() && !hasOpenFloatingMenu()) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT')) return;
+        event.preventDefault();
+        updateUi.minimizeCard();
       }
       return;
     }
@@ -13207,6 +13830,41 @@ async function bootstrap(): Promise<void> {
   onChristmasChange(() => {
     syncSendButton();
   });
+  updateUi = createUpdateUi({
+    onDownload: () => window.coreai.updateDownload(),
+    onInstall: () => window.coreai.updateInstall(),
+    onRetryCheck: () => window.coreai.updateCheck(),
+    onOpenRelease: (url) => { void window.coreai.openExternal(url); },
+    getRunningSessions: async () => {
+      try {
+        const mainCount = await window.coreai.updateRunningSessions();
+        if (typeof mainCount === 'number' && mainCount > 0) return mainCount;
+      } catch {
+        // fall through to renderer view count
+      }
+      let localRunning = 0;
+      for (const v of views.values()) {
+        if (v.status === 'running') localRunning += 1;
+      }
+      return localRunning;
+    },
+    onToast: (text, kind) => toast(text, kind),
+    onRevealSurface: () => {
+      if (state.pluginPage) {
+        dismissPluginPage();
+        renderSidebar();
+        void renderContent();
+      } else if (surface.dockFullscreen) {
+        setDockFullscreen(false);
+      } else if (state.nav === 'settings') {
+        state.nav = lastNonSettingsNav === 'settings' ? 'sessions' : lastNonSettingsNav;
+        renderSidebar();
+        void renderContent();
+      }
+    },
+  });
+  window.addEventListener('resize', () => recomputeSidebarLayout());
+  recomputeSidebarLayout();
   const savedSidebarWidth = localStorage.getItem('coreai.sidebarWidth');
   const parsedSidebarWidth = savedSidebarWidth ? Number.parseInt(savedSidebarWidth, 10) : NaN;
   if (Number.isFinite(parsedSidebarWidth)) {

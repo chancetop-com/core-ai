@@ -200,8 +200,9 @@ const WINDOW_MIN = { width: 960, height: 600 };
 const UPDATE_CHECK_DELAY_MS = 3_000;
 /** The first scan reads every transcript on disk; let the window and engine have it to themselves first. */
 const USAGE_SCAN_DELAY_MS = 5_000;
-/** A tray-resident app can run for days; releases are picked up without a restart. */
-const UPDATE_RECHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** Periodic background update recheck cadence (30 minutes, with ±5m jitter on timers). */
+const UPDATE_RECHECK_INTERVAL_MS = 30 * 60 * 1000;
+const UPDATE_RECHECK_JITTER_MS = 5 * 60 * 1000;
 const CLI_SYNC_DELAY_MS = 4_000;
 type ColorScheme = 'system' | 'light' | 'dark';
 function normalizeColorScheme(value: unknown): ColorScheme {
@@ -574,6 +575,22 @@ function trackProviderTurnStatus(workspace: string, method: string, params: Reco
   }
   providerRunningSessions.delete(workspace);
   if (providerPendingReload.has(workspace)) void applyProviderReload(workspace, true);
+}
+
+function countRunningSessions(): number {
+  let total = 0;
+  for (const sessions of providerRunningSessions.values()) total += sessions.size;
+  return total;
+}
+
+function triggerThrottledSilentUpdateCheck(): void {
+  if (!updateService) return;
+  const lastCheck = updateService.lastCheckTimestamp();
+  if (lastCheck === 0) return;
+  const phase = updateService.snapshot().phase;
+  if (phase !== 'up-to-date' && phase !== 'error') return;
+  if (Date.now() - lastCheck < UPDATE_RECHECK_INTERVAL_MS) return;
+  void updateService.check({ silent: true });
 }
 
 async function applyProviderReload(workspace: string, notifyAfterReload = false): Promise<boolean> {
@@ -1050,6 +1067,7 @@ function createWindow(): void {
   mainWindow.on('move', scheduleWindowStateSave);
   mainWindow.on('maximize', scheduleWindowStateSave);
   mainWindow.on('unmaximize', scheduleWindowStateSave);
+  mainWindow.on('focus', triggerThrottledSilentUpdateCheck);
   mainWindow.on('close', (event) => {
     flushWindowStateSave();
     // The X button parks the app in the system tray instead of quitting; the tray menu is the way out.
@@ -1961,6 +1979,7 @@ function registerIpc(): void {
   ipcMain.handle('update:check', async () => updateService?.check() ?? null);
   ipcMain.handle('update:download', async () => updateService?.download() ?? null);
   ipcMain.handle('update:install', async () => updateService?.install() ?? null);
+  ipcMain.handle('update:runningSessions', () => countRunningSessions());
   ipcMain.handle('engine:call', async (event, workspace: string, method: string, params: Record<string, unknown>): Promise<CallEnvelope> => {
     if (!isMainFrameSender(event)) return { ok: false, error: { code: 0, message: 'engine calls are only available from the app window' } };
     if (!supervisor) return { ok: false, error: { code: 0, message: 'engine supervisor not ready' } };
@@ -2393,15 +2412,20 @@ else {
     // Delayed so window paint and engine start-up go first, and skipped when the About panel
     // already triggered a check.
     setTimeout(() => {
-      if (updateService?.snapshot().phase === 'idle') void updateService.check();
+      if (updateService?.snapshot().phase === 'idle') void updateService.check({ silent: true });
     }, UPDATE_CHECK_DELAY_MS);
     // The window usually stays open in the tray for days, so a release published after launch
-    // must still be found — and, with auto-download on, fetched without a restart.
-    const updateRecheck = setInterval(() => {
-      const phase = updateService?.snapshot().phase;
-      if (phase !== 'downloading' && phase !== 'installing') void updateService?.check();
-    }, UPDATE_RECHECK_INTERVAL_MS);
-    updateRecheck.unref();
+    // must still be found silently — jitter avoids synchronized GitHub API bursts across a team.
+    const scheduleNextRecheck = (): void => {
+      const jitter = Math.round((Math.random() * 2 - 1) * UPDATE_RECHECK_JITTER_MS);
+      const timer = setTimeout(() => {
+        const phase = updateService?.snapshot().phase;
+        if (phase !== 'downloading' && phase !== 'installing') void updateService?.check({ silent: true });
+        scheduleNextRecheck();
+      }, UPDATE_RECHECK_INTERVAL_MS + jitter);
+      timer.unref();
+    };
+    scheduleNextRecheck();
     // A desktop update also brings a new bundled engine; refresh the standalone CLI after the
     // window and engine start-up have had the disk to themselves.
     setTimeout(() => {

@@ -8,15 +8,26 @@
  */
 
 /** Built-in docks keep their stable keys; plugin docks use `plugin:<pluginId>:<contributionId>`. */
-export type DockKind = 'none' | 'browser' | 'artifacts' | `plugin:${string}`;
+export type DockKind = 'none' | 'launcher' | 'browser' | 'artifacts' | `plugin:${string}`;
+
+/** Tabs currently pinned/open in the right side pane's single-row Agy-style tab bar. */
+export type DockTabEntry =
+  | { kind: 'browser' }
+  | { kind: 'artifact'; path: string }
+  | { kind: 'plugin'; key: `plugin:${string}` };
 
 /** Whether the artifact pane shows the conversation's own files or the whole workspace. */
 export type ArtifactScope = 'session' | 'workspace';
+
 
 export interface SessionSurface {
   /** Composer text not sent yet. */
   draft: string;
   dock: DockKind;
+  /** Most recent non-none dock tab chosen in this session, used when reopening via the single ◨ toggle. */
+  lastDock: Exclude<DockKind, 'none'> | null;
+  /** Open tabs displayed in the right side pane's unified top tab strip. */
+  openDockTabs: DockTabEntry[];
   dockFullscreen: boolean;
   /** Session-scoped artifact list and what it shows; `session` is the default. */
   artifactScope: ArtifactScope;
@@ -34,6 +45,8 @@ export function createSurface(): SessionSurface {
   return {
     draft: '',
     dock: 'none',
+    lastDock: null,
+    openDockTabs: [],
     dockFullscreen: false,
     artifactScope: 'session',
     activeArtifactPath: null,
@@ -41,6 +54,27 @@ export function createSurface(): SessionSurface {
     artifactUnread: false,
     artifactDismissedForTurn: false,
     browserDismissedForTurn: false,
+  };
+}
+
+export function sameDockTab(a: DockTabEntry, b: DockTabEntry): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'artifact' && b.kind === 'artifact') return a.path === b.path;
+  if (a.kind === 'plugin' && b.kind === 'plugin') return a.key === b.key;
+  return true;
+}
+
+export function ensureDockTab(tabs: DockTabEntry[], entry: DockTabEntry): DockTabEntry[] {
+  if (tabs.some((item) => sameDockTab(item, entry))) return tabs;
+  return [...tabs, entry];
+}
+
+export function removeDockTab(tabs: DockTabEntry[], entry: DockTabEntry): { tabs: DockTabEntry[]; removedIndex: number } {
+  const removedIndex = tabs.findIndex((item) => sameDockTab(item, entry));
+  if (removedIndex < 0) return { tabs, removedIndex: -1 };
+  return {
+    tabs: [...tabs.slice(0, removedIndex), ...tabs.slice(removedIndex + 1)],
+    removedIndex,
   };
 }
 

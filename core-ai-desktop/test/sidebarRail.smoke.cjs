@@ -112,7 +112,7 @@ async function main() {
   assert.equal(expanded.sidebar.width, 256, 'expanded sidebar is 256px wide');
   assert.notEqual(expanded.scopeTabs.display, 'none', 'expanded: top-level Local/Cloud switch is shown');
   assert.ok(expanded.scopeTabs.bottom <= expanded.scopeNewChat.top + 1, 'expanded: Local/Cloud switch sits above New chat');
-  assert.equal(expanded.collapsedControls.display, 'none', 'expanded: floating collapsed controls are hidden');
+  assert.equal(expanded.collapsedControls.visibility, 'hidden', 'expanded: floating collapsed controls are hidden');
 
   const waitForWidth = async (width) => {
     for (let i = 0; i < 60; i += 1) {
@@ -124,10 +124,11 @@ async function main() {
 
   await js(`document.getElementById('app').classList.add('sidebar-collapsed')`);
   await waitForWidth(0);
+  await new Promise((resolve) => setTimeout(resolve, 260));
   const collapsed = await js(measure);
   assert.ok(collapsed.sidebar.width <= 0.5, `collapsed sidebar shrinks to 0px (${collapsed.sidebar.width})`);
   assert.equal(collapsed.sidebar.visibility, 'hidden', 'collapsed sidebar is hidden from focus/visibility');
-  assert.equal(collapsed.collapsedControls.display, 'flex', 'collapsed: floating top-left controls are shown');
+  assert.equal(collapsed.collapsedControls.visibility, 'visible', 'collapsed: floating top-left controls are visible');
   assert.notEqual(collapsed.compactTabs.display, 'none', 'collapsed: compact Local/Cloud mini toggle stays visible');
   assert.ok(collapsed.chatTitle.left >= collapsed.collapsedControls.right + 4,
     `collapsed: chat title clears floating controls (${collapsed.chatTitle.left} vs ${collapsed.collapsedControls.right})`);
@@ -140,10 +141,11 @@ async function main() {
 
   await js(`document.getElementById('app').classList.remove('sidebar-collapsed')`);
   await waitForWidth(256);
+  await new Promise((resolve) => setTimeout(resolve, 260));
   const restored = await js(measure);
   assert.equal(restored.sidebar.width, 256, 'expanding restores the 256px sidebar');
   assert.notEqual(restored.scopeTabs.display, 'none', 'expanded again: Local/Cloud switch returns');
-  assert.equal(restored.collapsedControls.display, 'none', 'expanded again: floating controls hide');
+  assert.equal(restored.collapsedControls.visibility, 'hidden', 'expanded again: floating controls hide');
 
   win.destroy();
   console.log('sidebar rail smoke passed');

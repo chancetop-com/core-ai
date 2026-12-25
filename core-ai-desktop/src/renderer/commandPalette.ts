@@ -19,6 +19,7 @@ let filteredItems: CommandPaletteItem[] = [];
 let selectedIndex = 0;
 let closeHook: (() => void) | null = null;
 let disposeGlobalKey: (() => void) | null = null;
+let previouslyFocused: HTMLElement | null = null;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -33,7 +34,9 @@ export function isCommandPaletteOpen(): boolean {
 
 export function closeCommandPalette(): void {
   const hook = closeHook;
+  const restore = previouslyFocused;
   closeHook = null;
+  previouslyFocused = null;
   disposeGlobalKey?.();
   disposeGlobalKey = null;
   overlayEl?.remove();
@@ -44,6 +47,14 @@ export function closeCommandPalette(): void {
   filteredItems = [];
   selectedIndex = 0;
   hook?.();
+  if (restore && restore.isConnected) restore.focus();
+}
+
+function updateSelectedRow(): void {
+  if (!listEl) return;
+  const rows = listEl.querySelectorAll<HTMLElement>('.cmdk-item');
+  rows.forEach((node, index) => node.classList.toggle('selected', index === selectedIndex));
+  rows[selectedIndex]?.scrollIntoView({ block: 'nearest' });
 }
 
 function executeSelected(): void {
@@ -108,6 +119,7 @@ export function openCommandPalette(
   }
   allItems = items;
   selectedIndex = 0;
+  previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   closeHook = hooks?.onClose ?? null;
   hooks?.onOpen?.();
 
@@ -129,13 +141,13 @@ export function openCommandPalette(
       event.preventDefault();
       if (filteredItems.length) {
         selectedIndex = (selectedIndex + 1) % filteredItems.length;
-        renderList();
+        updateSelectedRow();
       }
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (filteredItems.length) {
         selectedIndex = (selectedIndex - 1 + filteredItems.length) % filteredItems.length;
-        renderList();
+        updateSelectedRow();
       }
     } else if (event.key === 'Enter') {
       event.preventDefault();

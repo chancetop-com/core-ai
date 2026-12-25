@@ -5,7 +5,9 @@ import sessionSurfaces from '../dist/test/sessionSurfaces.js';
 const {
   connectionsFromProviderStore,
   createSurface,
+  ensureDockTab,
   mergeConnectionsWithProviderStore,
+  removeDockTab,
   SessionSurfaces,
   legacyProviderForConnection,
   normalizeConnectionId,
@@ -21,6 +23,8 @@ test('a surface starts blank, empty-docked and unflagged', () => {
   assert.deepEqual(createSurface(), {
     draft: '',
     dock: 'none',
+    lastDock: null,
+    openDockTabs: [],
     dockFullscreen: false,
     artifactScope: 'session',
     activeArtifactPath: null,
@@ -29,6 +33,18 @@ test('a surface starts blank, empty-docked and unflagged', () => {
     artifactDismissedForTurn: false,
     browserDismissedForTurn: false,
   });
+});
+
+test('ensureDockTab deduplicates and removeDockTab tracks removed index', () => {
+  let tabs = [];
+  tabs = ensureDockTab(tabs, { kind: 'artifact', path: 'a.md' });
+  tabs = ensureDockTab(tabs, { kind: 'browser' });
+  tabs = ensureDockTab(tabs, { kind: 'artifact', path: 'a.md' });
+  assert.deepEqual(tabs, [{ kind: 'artifact', path: 'a.md' }, { kind: 'browser' }]);
+
+  const removed = removeDockTab(tabs, { kind: 'artifact', path: 'a.md' });
+  assert.equal(removed.removedIndex, 0);
+  assert.deepEqual(removed.tabs, [{ kind: 'browser' }]);
 });
 
 test('a session keeps one surface across lookups; peek does not create one', () => {

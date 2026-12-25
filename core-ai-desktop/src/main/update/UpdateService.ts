@@ -229,6 +229,9 @@ export class UpdateService {
   private checkInFlight: Promise<UpdateState> | null = null;
   private downloadInFlight: Promise<UpdateState> | null = null;
   private installInFlight: Promise<UpdateState> | null = null;
+  private lastCheckAt = 0;
+  private rateLimitedUntil = 0;
+  private checkSilent = false;
   private downloaded: { version: string; path: string; sha512: string; size: number } | null = null;
   private lastProgressAt = 0;
 
@@ -253,10 +256,30 @@ export class UpdateService {
     return { ...this.state };
   }
 
+  lastCheckTimestamp(): number {
+    return this.lastCheckAt;
+  }
+
   /** One in-flight check at a time: the About panel may ask again while a check is running. */
-  check(): Promise<UpdateState> {
-    this.checkInFlight ??= this.runCheck().finally(() => {
+  check(options: { silent?: boolean } = {}): Promise<UpdateState> {
+    const silent = Boolean(options.silent);
+    if (silent && Date.now() < this.rateLimitedUntil) {
+      return Promise.resolve(this.snapshot());
+    }
+    if (this.checkInFlight) {
+      if (!silent && this.checkSilent) {
+        this.checkSilent = false;
+        const p = this.state.phase;
+        if (p !== 'downloading' && p !== 'installing' && p !== 'ready') {
+          this.setState({ phase: 'checking', error: null });
+        }
+      }
+      return this.checkInFlight;
+    }
+    this.checkSilent = silent;
+    this.checkInFlight = this.runCheck().finally(() => {
       this.checkInFlight = null;
+      this.checkSilent = false;
     });
     return this.checkInFlight;
   }
@@ -354,8 +377,29 @@ export class UpdateService {
 
   private async fetchJson(url: string): Promise<unknown> {
     const response = await this.request(url);
-    if (!response.ok) throw new Error(httpMessage(response.status));
+    if (!response.ok) {
+      if (response.status === 403 || response.status === 429) {
+        this.applyRateLimitBackoff(response.headers?.get('retry-after') ?? null);
+      }
+      throw new Error(httpMessage(response.status));
+    }
     return response.json();
+  }
+
+  private applyRateLimitBackoff(retryAfter: string | null): void {
+    const defaultMs = 60 * 60 * 1000;
+    let ms = defaultMs;
+    if (retryAfter) {
+      const secs = Number(retryAfter.trim());
+      if (Number.isFinite(secs) && secs > 0) {
+        ms = secs * 1000;
+      } else {
+        const at = Date.parse(retryAfter);
+        if (Number.isFinite(at) && at > Date.now()) ms = at - Date.now();
+      }
+    }
+    const clamped = Math.max(60 * 1000, Math.min(6 * 60 * 60 * 1000, ms));
+    this.rateLimitedUntil = Math.max(this.rateLimitedUntil, Date.now() + clamped);
   }
 
   private async fetchText(url: string): Promise<string> {
@@ -365,40 +409,59 @@ export class UpdateService {
   }
 
   private async runCheck(): Promise<UpdateState> {
+    this.lastCheckAt = Date.now();
     const wasDownloaded = this.state.phase === 'downloaded';
-    const downloading = this.state.phase === 'downloading';
-    this.setState({ phase: downloading ? 'downloading' : 'checking', error: null });
+    const busyInitially = this.state.phase === 'downloading' || this.state.phase === 'installing' || this.state.phase === 'ready';
+    if (!this.checkSilent && !busyInitially) this.setState({ phase: 'checking', error: null });
     try {
       const release = pickLatestDesktopRelease(await this.fetchReleases());
+      // Re-read live phase after the network await: user may have started downloading/installing
+      // or reached `ready` while a silent check was in flight — never clobber or delete active files.
+      if (this.state.phase === 'downloading' || this.state.phase === 'installing' || this.state.phase === 'ready') {
+        return this.snapshot();
+      }
       this.release = release;
       if (!release) {
-        this.setState({ phase: 'error', latestVersion: null, error: 'No desktop release found on GitHub' });
+        if (!this.checkSilent) this.setState({ phase: 'error', latestVersion: null, error: 'No desktop release found on GitHub' });
         return this.snapshot();
       }
       const asset = pickReleaseAsset(release, this.platform(), this.arch(), this.macInPlaceInstall());
       const hasUpdate = compareVersions(release.version, this.state.currentVersion) > 0;
       // A re-check must not hide an installer the user already downloaded: the update is still
       // pending, so keep the ready-to-install state for the same release.
-      const keepDownloaded = hasUpdate && wasDownloaded && this.downloaded?.version === release.version;
+      const isDownloaded = wasDownloaded || this.state.phase === 'downloaded';
+      const keepDownloaded = hasUpdate && isDownloaded && this.downloaded?.version === release.version;
       if (!keepDownloaded) this.downloaded = null;
       const canMacInPlace = this.macInPlaceInstall() && Boolean(asset?.name.endsWith('.zip'));
-      this.setState({
-        phase: downloading ? 'downloading' : !hasUpdate ? 'up-to-date' : keepDownloaded ? 'downloaded' : 'available',
+      const nextPhase = !hasUpdate ? 'up-to-date' : keepDownloaded ? 'downloaded' : 'available';
+      const nextPatch: Partial<UpdateState> = {
+        phase: nextPhase,
         latestVersion: release.version,
         releaseUrl: release.url,
         assetName: asset?.name ?? null,
         installMode: installModeFor(this.platform(), this.options.isPackaged, Boolean(asset), canMacInPlace),
-      });
+        error: null,
+      };
+      const unchanged = this.checkSilent
+        && this.state.phase === nextPatch.phase
+        && this.state.latestVersion === nextPatch.latestVersion
+        && this.state.assetName === nextPatch.assetName;
+      if (!unchanged) this.setState(nextPatch);
       // Only the pending release's installer is worth keeping: a cached artifact of another
       // version can never be installed, and once this version is latest the cache is empty.
-      if (!downloading) this.cleanupDownloads(hasUpdate ? release.version : null);
+      this.cleanupDownloads(hasUpdate ? release.version : null);
       if (this.state.phase === 'available' && this.autoDownload && this.state.installMode === 'install') void this.download();
     } catch (error) {
-      // A failed re-check keeps the downloaded installer usable, and never interrupts a download —
-      // the downloader owns the state and reports its own outcome.
-      if (!downloading) {
+      const msg = errorMessage(error);
+      if (/\b(?:403|429)\b|rate limit/i.test(msg)) {
+        this.applyRateLimitBackoff(null);
+      }
+      // A failed silent/re-check keeps the prior usable state, and never interrupts an active
+      // download, install, or already-opened DMG (`ready`).
+      const liveBusy = this.state.phase === 'downloading' || this.state.phase === 'installing' || this.state.phase === 'ready';
+      if (!liveBusy && !this.checkSilent) {
         if (wasDownloaded) this.setState({ phase: 'downloaded', error: null });
-        else this.setState({ phase: 'error', error: `Update check failed: ${errorMessage(error)}` });
+        else this.setState({ phase: 'error', error: `Update check failed: ${msg}` });
       }
     }
     return this.snapshot();

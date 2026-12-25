@@ -140,6 +140,7 @@ contextBridge.exposeInMainWorld('coreai', {
   updateCheck: () => ipcRenderer.invoke('update:check'),
   updateDownload: () => ipcRenderer.invoke('update:download'),
   updateInstall: () => ipcRenderer.invoke('update:install'),
+  updateRunningSessions: () => ipcRenderer.invoke('update:runningSessions'),
   pluginsList: () => ipcRenderer.invoke('plugins:list'),
   pluginsContributions: () => ipcRenderer.invoke('plugins:contributions'),
   pluginsInstallFolder: () => ipcRenderer.invoke('plugins:installFolder'),

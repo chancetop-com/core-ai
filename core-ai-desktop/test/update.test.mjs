@@ -508,3 +508,130 @@ test('stageAndQuitWithSquirrel feeds ZIP to updater, runs shutdown hook, and cal
 
   assert.deepEqual(events, ['setFeedURL', 'checkForUpdates', 'beforeQuit', 'quitAndInstall']);
 });
+
+test('silent check skips checking phase, preserves state on transient error, and backs off on 403', async () => {
+  const dir = tempDir();
+  const seenPhases = [];
+  let calls = 0;
+  let mode = 'ok';
+  const service = new UpdateService({
+    currentVersion: '0.1.128',
+    isPackaged: true,
+    platform: 'darwin',
+    arch: 'arm64',
+    macInPlaceInstall: true,
+    autoDownload: false,
+    downloadDir: dir,
+    onState: (next) => seenPhases.push(next.phase),
+    fetchImpl: async () => {
+      calls += 1;
+      if (mode === 'ok') {
+        return new Response(JSON.stringify([
+          { tag_name: 'desktop-v0.1.128', html_url: 'https://example.com/128', assets: [] },
+        ]), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (mode === '403') return new Response('rate limit', { status: 403 });
+      throw new TypeError('offline');
+    },
+  });
+
+  await service.check({ silent: true });
+  assert.equal(service.snapshot().phase, 'up-to-date');
+  assert.equal(seenPhases.includes('checking'), false, 'silent check never flashes checking');
+
+  mode = 'offline';
+  await service.check({ silent: true });
+  assert.equal(service.snapshot().phase, 'up-to-date', 'silent network blip preserves prior up-to-date state');
+
+  mode = '403';
+  await service.check({ silent: true });
+  const callsAfter403 = calls;
+  await service.check({ silent: true });
+  assert.equal(calls, callsAfter403, 'silent check backs off after GitHub 403 rate limit');
+});
+
+test('silent check respects 429 Retry-After and never clobbers an in-flight download', async () => {
+  const dir = tempDir();
+  const payload = Buffer.from('installer-payload');
+  const sha = createHash('sha256').update(payload).digest('hex');
+  const releaseJson = JSON.stringify([
+    {
+      tag_name: 'desktop-v0.1.129',
+      html_url: 'https://example.com/129',
+      assets: [
+        { name: 'core-ai-desktop-mac-arm64.zip', browser_download_url: 'https://example.com/app.zip' },
+        { name: 'latest-mac.yml', browser_download_url: 'https://example.com/latest-mac.yml' },
+      ],
+    },
+  ]);
+
+  let releaseGate;
+  let blockSecondReleasesCall = false;
+  let releaseCalls = 0;
+  let downloadGate;
+  const service = new UpdateService({
+    currentVersion: '0.1.128',
+    isPackaged: true,
+    platform: 'darwin',
+    arch: 'arm64',
+    macInPlaceInstall: true,
+    autoDownload: false,
+    downloadDir: dir,
+    fetchImpl: async (url) => {
+      const target = String(url);
+      if (target.includes('/releases')) {
+        releaseCalls += 1;
+        if (blockSecondReleasesCall) {
+          await new Promise((resolve) => { releaseGate = resolve; });
+        }
+        return new Response(releaseJson, { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (target.endsWith('latest-mac.yml')) {
+        return new Response(`files:\n  - url: core-ai-desktop-mac-arm64.zip\n    sha512: ${createHash('sha512').update(payload).digest('base64')}\n    size: ${payload.length}\n`, { status: 200 });
+      }
+      await new Promise((resolve) => { downloadGate = resolve; });
+      return new Response(payload, { status: 200, headers: { 'content-length': String(payload.length) } });
+    },
+  });
+
+  await service.check();
+  assert.equal(service.snapshot().phase, 'available');
+
+  // Start a silent re-check, then start downloading BEFORE the silent re-check resolves.
+  blockSecondReleasesCall = true;
+  const silentCheckPromise = service.check({ silent: true });
+  await new Promise((r) => setTimeout(r, 10));
+  const downloadPromise = service.download();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(service.snapshot().phase, 'downloading');
+
+  // Now finish the silent check while downloading is active: must NOT reset to available or delete files!
+  releaseGate();
+  await silentCheckPromise;
+  assert.equal(service.snapshot().phase, 'downloading');
+
+  downloadGate();
+  await downloadPromise;
+  assert.equal(service.snapshot().phase, 'downloaded');
+  assert.equal(sha.length, 64);
+
+  // Separate check for HTTP 429 Retry-After backoff
+  let calls429 = 0;
+  const rlService = new UpdateService({
+    currentVersion: '0.1.128',
+    isPackaged: true,
+    platform: 'darwin',
+    arch: 'arm64',
+    macInPlaceInstall: true,
+    autoDownload: false,
+    downloadDir: tempDir(),
+    fetchImpl: async () => {
+      calls429 += 1;
+      return new Response('too many requests', { status: 429, headers: { 'retry-after': '120' } });
+    },
+  });
+  await rlService.check({ silent: true });
+  assert.equal(calls429, 1);
+  await rlService.check({ silent: true });
+  assert.equal(calls429, 1, 'HTTP 429 Retry-After suppresses follow-up silent check');
+});
