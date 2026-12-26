@@ -117,6 +117,11 @@ public abstract class LLMProvider {
         return modalityRegistry;
     }
 
+    /** False when the user pays for the connection as a whole, so a price per token would be made up. */
+    public boolean chargesPerToken() {
+        return true;
+    }
+
     public void setConfig(LLMProviderConfig config) {
         this.config = config;
     }

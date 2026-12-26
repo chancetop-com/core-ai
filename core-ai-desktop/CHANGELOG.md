@@ -7,6 +7,11 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## Unreleased
+
+- **Use your ChatGPT plan.** Sign in under Settings → Models & Gateway → Continue with ChatGPT, and its models appear in the model menu. Chats with them count towards your plan instead of an API bill.
+- The model menu lists the models of every connection, so you can switch between them without going to Settings.
+
 ## 0.1.135 (2026-12-26)
 
 - **Sessions continue after a restart.** Conversations that were still working when you quit, updated or restarted carry on by themselves the next time the app opens.

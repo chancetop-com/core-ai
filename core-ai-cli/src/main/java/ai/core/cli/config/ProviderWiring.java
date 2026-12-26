@@ -4,12 +4,17 @@ import ai.core.bootstrap.BootstrapResult;
 import ai.core.bootstrap.LLMProviderFactory;
 import ai.core.bootstrap.PropertySource;
 import ai.core.cli.auth.AuthConfig;
+import ai.core.cli.auth.ChatGptPlanSignIn;
+import ai.core.cli.utils.PathUtils;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.LLMProviders;
+import ai.core.llm.providers.ChatGptPlanProvider;
 import ai.core.llm.providers.LiteLLMProvider;
 import ai.core.telemetry.LLMTracer;
+
+import java.net.InetSocketAddress;
 
 /**
  * Applies the user-level provider store on top of the legacy properties-based bootstrap. Direct
@@ -51,11 +56,29 @@ public final class ProviderWiring {
             }
             config.setModel(profileModel(profile, props));
             config.setMultiModalModel(null);
-            var provider = new LiteLLMProvider(config, profile.baseUrl.trim(),
-                    profile.apiKey == null ? "" : profile.apiKey);
+            var provider = createProvider(profile, config);
             if (tracer != null) provider.setTracer(tracer);
             providers.addProvider(profile.id, type, provider);
         }
+    }
+
+    /** The desktop app passes on the system's HTTP proxy as {@code host:port}. */
+    static InetSocketAddress openAiProxy(String address) {
+        int colon = address == null ? -1 : address.lastIndexOf(':');
+        if (colon <= 0) return null;
+        try {
+            return InetSocketAddress.createUnresolved(address.substring(0, colon), Integer.parseInt(address.substring(colon + 1)));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static LiteLLMProvider createProvider(LlmProviderProfile profile, LLMProviderConfig config) {
+        if (profile.usesChatGptPlan()) {
+            var proxy = openAiProxy(System.getenv("CORE_AI_OPENAI_PROXY"));
+            return new ChatGptPlanProvider(config, profile.baseUrl.trim(), new ChatGptPlanSignIn(PathUtils.CHATGPT_PLAN, proxy), proxy);
+        }
+        return new LiteLLMProvider(config, profile.baseUrl.trim(), profile.apiKey == null ? "" : profile.apiKey);
     }
 
     private static String profileModel(LlmProviderProfile profile, PropertySource props) {

@@ -31,8 +31,11 @@ export function throwawayHome() {
   return home;
 }
 
-/** `answers` maps an engine method to its fixed result; every other method answers with `{}`. */
-export async function launch({ home, settings, answers = {} }) {
+/**
+ * `answers` maps an engine method to its fixed result; every other method answers with `{}`.
+ * `enginePath` runs a real engine instead of the scripted one.
+ */
+export async function launch({ home, settings, answers = {}, env = {}, enginePath = null }) {
   const userData = path.join(home, 'user-data');
   mkdirSync(userData);
   const trustState = { state: 'trusted', key: 'k', workspaceKey: 'k', fingerprint: 'f', hasExecutableInputs: false, reason: null, engineRestricted: false };
@@ -60,7 +63,7 @@ exec "${process.execPath}" "${path.join(home, 'engine.mjs')}" "$@"
   writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ autoUpdate: false, computerUse: false, browserSkillEnabled: false, releaseNotesSeenVersion: '9999', ...settings }));
 
   const app = spawn(electron, [path.join(here, '..', '..'), '--remote-debugging-port=0'], {
-    env: { ...process.env, HOME: home, ZDOTDIR: home, SHELL: isMac ? '/bin/zsh' : process.env.SHELL, CORE_AI_DESKTOP_USER_DATA: userData, CORE_AI_ENGINE_PATH: engine },
+    env: { ...process.env, HOME: home, ZDOTDIR: home, SHELL: isMac ? '/bin/zsh' : process.env.SHELL, CORE_AI_DESKTOP_USER_DATA: userData, CORE_AI_ENGINE_PATH: enginePath ?? engine, ...env },
     stdio: 'ignore',
   });
   const close = async () => {

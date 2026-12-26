@@ -38,10 +38,11 @@ final class LiteLLMResponsesStreamState {
     private final Choice choice;
     private final AssistantMessage message;
     private final StringBuilder content = new StringBuilder();
-    private final StringBuilder reasoningContent = new StringBuilder();
+    private final ResponsesReasoning reasoning = new ResponsesReasoning();
     private final Map<Integer, ToolState> toolsByOutputIndex = new LinkedHashMap<>();
     private final Map<String, ToolState> toolsByItemId = new LinkedHashMap<>();
     private boolean roleEmitted;
+    private boolean terminated;
 
     LiteLLMResponsesStreamState() {
         message = new AssistantMessage();
@@ -65,11 +66,12 @@ final class LiteLLMResponsesStreamState {
             case "response.output_item.added" -> onOutputItemAdded(eventItem(event), eventOutputIndex(event), callback);
             case "response.function_call_arguments.delta" -> onFunctionArgumentsDelta(event, callback);
             case "response.function_call_arguments.done" -> onFunctionArgumentsDone(event);
+            case "response.reasoning_summary_part.added" -> reasoning.startPart();
             case "response.output_item.done" -> onOutputItemDone(eventItem(event), eventOutputIndex(event));
             case "response.completed" -> onCompleted(responseEvent(event), callback);
             case "response.incomplete" -> finish(FinishReason.LENGTH, callback);
-            case "response.failed" -> throw new LLMStreamException(errorMessage(responseEvent(event), "responses request failed"));
-            case "error" -> throw new LLMStreamException(errorMessage(event, "responses stream error"));
+            case "response.failed" -> throw streamError(responseEvent(event), "responses request failed");
+            case "error" -> throw streamError(event, "responses stream error");
             case null, default -> {
                 if (isReasoningDelta(type)) onReasoningDelta(LiteLLMResponsesUtil.string(event.get("delta")), callback);
             }
@@ -81,9 +83,19 @@ final class LiteLLMResponsesStreamState {
         return response;
     }
 
+    /** Whether the endpoint announced the end of the response, as opposed to the connection just closing. */
+    boolean terminated() {
+        return terminated;
+    }
+
+    /** Reasoning items an endpoint that stores nothing expects back, in the order they were produced. */
+    List<Map<String, Object>> reasoningItems() {
+        return reasoning.encryptedItems();
+    }
+
     void finalizeResponse() {
         message.content = content.toString();
-        message.reasoningContent = reasoningContent.toString();
+        message.reasoningContent = reasoning.text();
         toolsByOutputIndex.values().stream()
                 .sorted(Comparator.comparingInt(state -> state.toolIndex))
                 .forEach(ToolState::syncFunctionCall);
@@ -112,6 +124,16 @@ final class LiteLLMResponsesStreamState {
         return LiteLLMResponsesUtil.intValue(event.get("output_index"));
     }
 
+    private LLMStreamException streamError(Map<String, Object> event, String fallback) {
+        String code = null;
+        if (event != null) {
+            code = event.get("error") instanceof Map<?, ?> error
+                    ? LiteLLMResponsesUtil.string(LiteLLMResponsesUtil.asStringObjectMap(error).get("code"))
+                    : LiteLLMResponsesUtil.string(event.get("code"));
+        }
+        return new LLMStreamException(errorMessage(event, fallback), code);
+    }
+
     private String errorMessage(Map<String, Object> event, String fallback) {
         if (event == null) return fallback;
         if (event.get("error") instanceof Map<?, ?> rawError) {
@@ -132,9 +154,9 @@ final class LiteLLMResponsesStreamState {
         callback.onChunk(delta);
     }
 
-    private void onReasoningDelta(String delta, StreamingCallback callback) {
-        if (delta == null) return;
-        reasoningContent.append(delta);
+    private void onReasoningDelta(String rawDelta, StreamingCallback callback) {
+        if (rawDelta == null) return;
+        var delta = reasoning.append(rawDelta);
         emitReasoningDelta(delta, callback);
         callback.onReasoningChunk(delta);
     }
@@ -177,7 +199,7 @@ final class LiteLLMResponsesStreamState {
         } else if ("message".equals(type)) {
             setFinalTextFromMessageItem(item);
         } else if ("reasoning".equals(type)) {
-            setFinalReasoningFromItem(item);
+            reasoning.complete(item);
         }
     }
 
@@ -222,7 +244,7 @@ final class LiteLLMResponsesStreamState {
             return;
         }
         if ("reasoning".equals(LiteLLMResponsesUtil.string(mappedItem.get("type")))) {
-            setFinalReasoningFromItem(mappedItem);
+            reasoning.complete(mappedItem);
         }
     }
 
@@ -236,32 +258,6 @@ final class LiteLLMResponsesStreamState {
         if (text == null) return;
         content.setLength(0);
         content.append(text);
-    }
-
-    private void setFinalReasoningFromItem(Map<String, Object> item) {
-        var reasoning = reasoningText(item);
-        if (reasoning == null) return;
-        reasoningContent.setLength(0);
-        reasoningContent.append(reasoning);
-    }
-
-    private String reasoningText(Map<String, Object> item) {
-        var text = new StringBuilder();
-        appendReasoningPartText(text, item.get("summary"));
-        appendReasoningPartText(text, item.get("content"));
-        return text.isEmpty() ? null : text.toString();
-    }
-
-    private void appendReasoningPartText(StringBuilder text, Object parts) {
-        if (!(parts instanceof List<?> list)) return;
-        for (var part : list) {
-            if (!(part instanceof Map<?, ?> rawPart)) continue;
-            var partMap = LiteLLMResponsesUtil.asStringObjectMap(rawPart);
-            var type = LiteLLMResponsesUtil.string(partMap.get("type"));
-            if (!"summary_text".equals(type) && !"reasoning_text".equals(type)) continue;
-            var partText = LiteLLMResponsesUtil.string(partMap.get("text"));
-            if (partText != null) text.append(partText);
-        }
     }
 
     private ToolState toolState(Integer outputIndex, String itemId) {
@@ -321,6 +317,7 @@ final class LiteLLMResponsesStreamState {
     }
 
     private void emitTerminal(StreamingCallback callback) {
+        terminated = true;
         finalizeResponse();
         var deltaMap = new LinkedHashMap<String, Object>();
         deltaMap.put("content", "");

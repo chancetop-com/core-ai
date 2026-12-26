@@ -100,7 +100,7 @@ final class LlmProviderValidator {
     private static String validateProtocol(String raw) {
         if (isBlank(raw)) return LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE;
         var protocol = raw.trim();
-        if (!LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE.equals(protocol)) {
+        if (!LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE.equals(protocol) && !LlmProviderProfile.PROTOCOL_CHATGPT_PLAN.equals(protocol)) {
             throw new IllegalArgumentException("unsupported protocol: " + protocol);
         }
         return protocol;

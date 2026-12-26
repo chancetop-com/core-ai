@@ -129,6 +129,9 @@ import {
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { TracePane } from './trace/tracePane';
+import { choiceKey, modelGroups } from './modelMenu';
+import { chatGptPlanCard, planUsageLine, type ChatGptPlanBridge } from './chatgpt/chatGptPlanView';
+import { CHATGPT_PLAN_PROTOCOL, CHATGPT_USAGE_URL } from '../shared/chatGptPlan';
 import { PanelDock } from './panels/panelDock';
 import type { PanelBridge } from './panels/panelHost';
 import { isAppChord, matchPanelTool, PANEL_TOOLS, toolShortcut, type PanelTool } from './panels/panelTools';
@@ -644,7 +647,7 @@ interface ChatBackgroundClearResult {
   settings?: any;
 }
 
-interface CoreAiBridge extends PanelBridge {
+interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge {
   call(workspace: string, method: string, params: Record<string, unknown>): Promise<Envelope>;
   chooseWorkspace(): Promise<string | null>;
   workspaceTrust(workspace: string): Promise<WorkspaceTrustState | null>;
@@ -2253,6 +2256,11 @@ function hasNoProvidersConfigured(): boolean {
   return (state.providers?.profiles?.length ?? 0) === 0;
 }
 
+function usesChatGptPlan(connectionId: string | null | undefined): boolean {
+  const target = normalizeConnectionId(connectionId)?.toLowerCase();
+  return Boolean(target && state.providers?.profiles.some((profile) => profile.id.toLowerCase() === target && profile.protocol === CHATGPT_PLAN_PROTOCOL));
+}
+
 function connectionDisplayName(connectionId: string | null | undefined): string {
   const normalized = normalizeConnectionId(connectionId);
   if (!normalized) return 'unknown';
@@ -2261,6 +2269,7 @@ function connectionDisplayName(connectionId: string | null | undefined): string 
     return serverHost ? `Server (${serverHost})` : 'Server';
   }
   const fromList = state.connections.find((item) => item.connectionId.toLowerCase() === normalized.toLowerCase());
+  if (fromList && usesChatGptPlan(normalized)) return fromList.label;
   if (fromList) return `Direct · ${fromList.label}`;
   const fromStore = state.providers?.profiles.find((item) => item.id.toLowerCase() === normalized.toLowerCase());
   if (fromStore) return `Direct · ${fromStore.label}`;
@@ -2352,7 +2361,7 @@ function openConnectionPopover(anchor: HTMLElement): void {
     item.type = 'button';
     item.append(el('span', 'conn-choice-mark', active ? '●' : '○'));
     const body = el('span', 'conn-choice-body');
-    body.append(el('span', 'conn-choice-name', `Direct · ${profile.label}`));
+    body.append(el('span', 'conn-choice-name', profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label}`));
     const host = profile.endpointHost || hostOf(profile.baseUrl);
     const count = `${profile.models.length} model${profile.models.length === 1 ? '' : 's'}`;
     body.append(el('span', 'conn-choice-meta', host ? `${host} · ${count}` : count));
@@ -3878,26 +3887,20 @@ function renderComposerControls(): void {
 
     const modelPair = el('span', 'control-pair');
     const modelSelect = el('select', 'model-select composer-select') as HTMLSelectElement;
-
-    if (scoped.connection?.kind === 'server' && scoped.models.some((entry) => Boolean(entry.upstreamProvider))) {
-      const unlistedEntries = scoped.unlisted ? scoped.models.slice(0, 1) : [];
-      const listedEntries = scoped.unlisted ? scoped.models.slice(1) : scoped.models;
-      for (const entry of unlistedEntries) appendModelOption(modelSelect, entry);
-      const groups = new Map<string, typeof listedEntries>();
-      for (const entry of listedEntries) {
-        const key = entry.upstreamProvider ?? 'Other';
-        const bucket = groups.get(key) ?? [];
-        bucket.push(entry);
-        groups.set(key, bucket);
+    const groups = modelGroups(state.connections, activeConnectionId, activeModel);
+    const choices = new Map(groups.flatMap((group) => group.choices).map((choice) => [choice.key, choice]));
+    for (const group of groups) {
+      const parent = group.label === null ? modelSelect : el('optgroup');
+      if (group.label !== null) {
+        (parent as HTMLOptGroupElement).label = group.label;
+        modelSelect.append(parent);
       }
-      for (const [groupLabel, entries] of groups) {
-        const optgroup = el('optgroup') as HTMLOptGroupElement;
-        optgroup.label = groupLabel;
-        for (const entry of entries) appendModelOption(optgroup, entry);
-        modelSelect.append(optgroup);
+      for (const choice of group.choices) {
+        const option = el('option', undefined, choice.label);
+        option.value = choice.key;
+        option.title = choice.title;
+        parent.append(option);
       }
-    } else {
-      for (const entry of scoped.models) appendModelOption(modelSelect, entry);
     }
 
     if (scoped.models.length === 0 && scoped.connection?.status === 'degraded') {
@@ -3906,10 +3909,17 @@ function renderComposerControls(): void {
       degradedOpt.disabled = true;
       modelSelect.append(degradedOpt);
     }
-    if (activeModel && scoped.models.some((entry) => entry.model === activeModel)) {
-      modelSelect.value = activeModel;
+    const activeKey = activeConnectionId && activeModel ? choiceKey(scoped.connection?.connectionId ?? activeConnectionId, activeModel) : '';
+    if (choices.has(activeKey)) modelSelect.value = activeKey;
+    else if (choices.size > 0) {
+      // Otherwise the browser would show the first model of the list as the one in use.
+      const current = el('option', undefined, activeModel ?? 'Select a model');
+      current.value = '';
+      current.disabled = true;
+      current.selected = true;
+      modelSelect.prepend(current);
     }
-    modelSelect.disabled = running || scoped.models.length === 0;
+    modelSelect.disabled = running || choices.size === 0;
     modelSelect.title = running
       ? 'Cannot switch model while a turn is running'
       : scoped.connection?.status === 'degraded'
@@ -3918,15 +3928,16 @@ function renderComposerControls(): void {
           ? `Models available on ${connectionDisplayName(scoped.connection.connectionId)}`
           : 'Models for the selected connection';
     modelSelect.onchange = async () => {
-      const pickedModel = modelSelect.value;
-      if (!pickedModel || !activeConnectionId) return;
-      const legacyProvider = legacyProviderForConnection(activeConnectionId);
+      const picked = choices.get(modelSelect.value);
+      if (!picked) return;
+      const { connectionId: pickedConnectionId, model: pickedModel } = picked;
+      const legacyProvider = legacyProviderForConnection(pickedConnectionId);
       if (!state.sessionId) {
-        state.pendingBinding = { connectionId: activeConnectionId, model: pickedModel };
-        state.currentConnectionId = activeConnectionId;
+        state.pendingBinding = { connectionId: pickedConnectionId, model: pickedModel };
+        state.currentConnectionId = pickedConnectionId;
         state.currentModel = pickedModel;
         state.currentProvider = legacyProvider ?? null;
-        await refreshThinkingForConnection(activeConnectionId, null);
+        await refreshThinkingForConnection(pickedConnectionId, null);
         toast(`Model: ${pickedModel} — applies to the new session`);
         renderComposerControls();
         return;
@@ -3934,7 +3945,7 @@ function renderComposerControls(): void {
       const target = state.sessionId;
       const applied = await call('model/set', {
         sessionId: target,
-        connectionId: activeConnectionId,
+        connectionId: pickedConnectionId,
         provider: legacyProvider,
         model: pickedModel,
         scope: 'session',
@@ -3944,9 +3955,10 @@ function renderComposerControls(): void {
         renderComposerControls();
         return;
       }
-      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? activeConnectionId;
+      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? pickedConnectionId;
       state.currentModel = String(applied.model ?? pickedModel);
       state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
+      if (state.currentConnectionId !== activeConnectionId) await refreshThinkingForConnection(state.currentConnectionId, target);
       if (applied.warn) toast(String(applied.warn));
       toast(`Model: ${state.currentModel} — this session`);
       renderComposerControls();
@@ -4004,6 +4016,8 @@ function renderComposerControls(): void {
   stopButton = composerStopBtn;
 
   composerControlsEl.append(left, right);
+  composerEl?.querySelector('.composer-plan-line')?.remove();
+  if (usesChatGptPlan(activeConnectionId)) composerEl?.append(planUsageLine({ openExternal: (url) => void window.coreai.openExternal(url) }));
   syncSendButton();
 }
 
@@ -7922,6 +7936,13 @@ function appendNotice(text: string, kind = '', parent?: HTMLElement | null): voi
   (parent ?? activeSessionView()?.transcript)?.append(notice);
 }
 
+function manageUsageButton(): HTMLElement {
+  const button = el('button', 'btn small notice-action', 'Manage usage') as HTMLButtonElement;
+  button.type = 'button';
+  button.onclick = () => void window.coreai.openExternal(CHATGPT_USAGE_URL);
+  return button;
+}
+
 /**
  * Sized and aligned like the assistant messages; the session owns one plan card — write_todos
  * re-emits the whole list on every update, so the same block is rewritten and kept at the newest
@@ -8997,6 +9018,7 @@ function applySessionEvent(view: SessionView, event: any): void {
       removeApprovalBar(view);
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
       appendNotice(`✗ ${event.message ?? 'error'}`, 'error', view.transcript);
+      if (String(event.message ?? '').includes(CHATGPT_USAGE_URL)) view.transcript.lastElementChild?.append(manageUsageButton());
       if (view.backend === 'local') {
         void refreshSessionList();
         void loadSummaries();
@@ -11910,7 +11932,7 @@ async function renderProvidersSection(): Promise<HTMLElement> {
     },
     ...providers.profiles.map((profile) => ({
       id: profile.id,
-      label: `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
+      label: profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
     })),
   ];
   for (const choice of choices) {
@@ -11937,7 +11959,9 @@ async function renderProvidersSection(): Promise<HTMLElement> {
   section.append(connection);
 
   const list = el('div', 'provider-list');
+  list.append(chatGptPlanCard({ bridge: window.coreai, openExternal: (url) => void window.coreai.openExternal(url), toast }));
   for (const profile of providers.profiles) {
+    if (profile.protocol === CHATGPT_PLAN_PROTOCOL) continue;
     const card = el('div', 'provider-card');
     card.dataset.providerId = profile.id;
     const row = el('div', 'provider-row');

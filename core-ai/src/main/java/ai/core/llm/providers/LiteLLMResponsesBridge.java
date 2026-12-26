@@ -1,7 +1,5 @@
 package ai.core.llm.providers;
 
-import ai.core.agent.CancelReason;
-import ai.core.agent.CancellationException;
 import ai.core.http.GatewayHeaderCodec;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.domain.CompletionRequest;
@@ -18,7 +16,6 @@ import core.framework.util.Strings;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Objects;
 
 final class LiteLLMResponsesBridge {
     private static final int MAX_RETRIES = 3;
@@ -110,7 +107,7 @@ final class LiteLLMResponsesBridge {
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             if (callback.isCancelled()) break;
             try {
-                response = consumeSSEStream(req, callback);
+                response = ResponsesStream.read(client, req, callback).response();
                 break;
             } catch (LLMStreamException e) {
                 // an in-stream error event is a definitive upstream rejection; retrying cannot help
@@ -122,66 +119,14 @@ final class LiteLLMResponsesBridge {
                 if (attempt < MAX_RETRIES && !retrySleep()) break;
             }
         }
-        if (callback.isCancelled() && !hasPartialContent(response)) {
-            // cancelled before any content arrived — signal cancellation instead of a null response
-            throw new CancellationException(CancelReason.USER_CANCELLED);
-        }
-        if (callback.isCancelled()) {
-            var choice = response.choices.getFirst();
-            choice.message.content += "\n\n[interrupted]";
-            choice.finishReason = FinishReason.STOP;
-            // flush partial reasoning to listeners (e.g. server chat history) before the
-            // turn unwinds; onComplete drains the async wrapper so the buffer write lands
-            // before TurnCompleteEvent is dispatched
-            if (!Strings.isBlank(choice.message.reasoningContent)) {
-                callback.onReasoningComplete(choice.message.reasoningContent);
-            }
-            callback.onComplete();
-            return response;
-        }
+        if (callback.isCancelled()) return ResponsesStream.cancelled(response, callback);
         if (response == null) {
             if (lastError != null) {
                 throw lastError;
             }
             throw new RuntimeException("LLM responses stream returned no data, uri=" + req.uri);
         }
-        completeCallbacks(response, callback);
-        return response;
-    }
-
-    private CompletionResponse consumeSSEStream(HTTPRequest req, StreamingCallback callback) {
-        var state = new LiteLLMResponsesStreamState();
-        String providerRequestId;
-        try (var eventSource = client.sse(req)) {
-            callback.setActiveConnection(eventSource);
-            // on the server-proxy endpoint the headers belong to our own server, not to the upstream
-            // provider, so they must not be recorded as provider ids
-            providerRequestId = LLMRetrySupport.isServerProxyEndpoint(req.uri)
-                    ? null : ProviderRequestIds.fromHeaders(eventSource.headers);
-            for (var event : eventSource) {
-                if (callback.isCancelled()) break;
-                for (var payload : LiteLLMResponsesStreamState.responsePayloads(event.data())) {
-                    state.accept(JsonUtil.fromJson(Map.class, payload), callback);
-                }
-            }
-        } finally {
-            state.finalizeResponse();
-        }
-        var response = state.response();
-        response.providerRequestId = providerRequestId;
-        return response;
-    }
-
-    private void completeCallbacks(CompletionResponse response, StreamingCallback callback) {
-        var message = response.choices.getFirst().message;
-        if (!Strings.isBlank(message.reasoningContent)) {
-            callback.onReasoningComplete(message.reasoningContent);
-        }
-        if (message.toolCalls != null && !message.toolCalls.isEmpty()) {
-            message.toolCalls.removeIf(Objects::isNull);
-            callback.onToolComplete(message.toolCalls);
-        }
-        callback.onComplete();
+        return ResponsesStream.completed(response, callback);
     }
 
     private boolean retrySleep() {
@@ -192,11 +137,5 @@ final class LiteLLMResponsesBridge {
             Thread.currentThread().interrupt();
             return false;
         }
-    }
-
-    private boolean hasPartialContent(CompletionResponse response) {
-        if (response == null || response.choices == null || response.choices.isEmpty()) return false;
-        var message = response.choices.getFirst().message;
-        return message != null && (!Strings.isBlank(message.content) || !Strings.isBlank(message.reasoningContent));
     }
 }
