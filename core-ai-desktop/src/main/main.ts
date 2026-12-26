@@ -31,6 +31,7 @@ import {
   without,
   writeAuthEntries,
 } from './auth/AuthStore';
+import { waitForBrowserCallback } from './auth/LoginCallback';
 import { BrowserManager } from './browser/BrowserManager';
 import { ChannelBridge, type ChannelBridgeState } from './channels/ChannelBridge';
 import { type ChannelBinding, resolveBindingWorkspace } from './channels/Bindings';
@@ -745,61 +746,8 @@ function normalizeServerUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, '');
   return /^https?:\/\//.test(trimmed) ? trimmed : '';
 }
-function authPage(title: string, message: string, ok: boolean): string {
-  const color = ok ? '#4ade80' : '#f87171';
-  const mark = ok ? '&#10003;' : '&#10007;';
-  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + title + '</title><style>body{font-family:-apple-system,sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;background:#1a1a2e;color:#e0e0e0}.box{text-align:center;padding:48px}h1{color:' + color + ';margin-bottom:8px}p{color:#888}</style></head><body><div class="box"><h1>' + mark + ' ' + title + '</h1><p>' + message + '</p></div></body></html>';
-}
-function waitForBrowserCallback(serverUrl: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      server.close();
-    };
-    const server = http.createServer((request, response) => {
-      try {
-        const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-        const apiKey = url.searchParams.get('api_key');
-        const error = url.searchParams.get('error');
-        if (error) {
-          response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          response.end(authPage('Login Failed', error, false));
-          finish();
-          reject(new Error(error));
-        } else if (apiKey?.trim()) {
-          response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          response.end(authPage('Login Complete', 'You may close this tab and return to the app.', true));
-          finish();
-          resolve(apiKey.trim());
-        } else {
-          response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-          response.end('missing api_key');
-        }
-      } catch (error) {
-        finish();
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-    const timer = setTimeout(() => {
-      finish();
-      reject(new Error('timed out waiting for browser confirmation'));
-    }, 120_000);
-    server.on('error', (error) => {
-      finish();
-      reject(error);
-    });
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      void shell.openExternal(`${serverUrl}/login?callback=${encodeURIComponent(`http://127.0.0.1:${port}/callback`)}`);
-    });
-  });
-}
 async function loginViaBrowser(serverUrl: string, insecure: boolean): Promise<AuthStatus> {
-  const key = await waitForBrowserCallback(serverUrl);
+  const key = await waitForBrowserCallback(serverUrl, (url) => void shell.openExternal(url));
   const profile = await fetchUserProfile(serverUrl, key, insecure);
   saveAuthEntry(serverUrl, key, profile?.id ?? null, profile?.name ?? null, insecure);
   remoteConversations?.close();
