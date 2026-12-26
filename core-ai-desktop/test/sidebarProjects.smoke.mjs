@@ -26,31 +26,31 @@ const app = await openSidebar({
   open: oldDefault,
   tasks: [{ id: 'task', name: 'Nightly', sessionId: 'gamma-first', workspace: 'gamma' }],
 });
-const { at, clickRow, confirms, failures, heading, projectMenu, projects, realEngine, rowsOf, run, sessionFile, sessionMenu, settings, settles, shot, text, toastText } = app;
+const { at, clickRow, confirms, failures, heading, projectMenu, projects, realEngine, rowsOf, run, say, sessionFile, sessionMenu, settings, settles, shot, text, toastText } = app;
 const pins = () => text('.pinned-row .project-session-title');
 const archiveLabel = () => text('.archived-group .project-folder-name');
 
 try {
-  await settles(projects, [old, 'alpha', 'beta', 'gamma', 'default'], 'the project list');
+  await settles(projects, [old, 'alpha', 'beta', 'gamma'], 'the project list, without today’s empty default');
   await shot('1-start');
 
   // --- the reported case: an empty project from an earlier day, opened last
-  assert.equal(await projectMenu('default'), null, 'today’s default is always listed, so it has no menu');
   assert.deepEqual(await projectMenu(old), ['Pin project', 'Remove from list']);
   await shot('2-project-menu');
   await run('window.__refuse = true; undefined');
   await projectMenu(old, 'Remove from list');
   await sleep(200);
-  assert.deepEqual(await projects(), [old, 'alpha', 'beta', 'gamma', 'default'], 'refusing the question keeps the project');
+  assert.deepEqual(await projects(), [old, 'alpha', 'beta', 'gamma'], 'refusing the question keeps the project');
   await run('window.__refuse = false; undefined');
   await confirms();
   await projectMenu(old, 'Remove from list');
-  await settles(projects, ['alpha', 'beta', 'gamma', 'default'], 'the list without the old default');
+  await settles(projects, ['alpha', 'beta', 'gamma', 'default'], 'the list without the old default, and with today’s, which is open now');
+  assert.equal(await projectMenu('default'), null, 'today’s default comes and goes by itself, so it has no menu');
   const [question] = await confirms();
   assert.ok(question.includes(at(oldDefault)) && question.includes('Nothing is deleted'), question);
   await shot('3-removed');
   await run("document.querySelector('.toast-action').click()");
-  await settles(projects, [old, 'alpha', 'beta', 'gamma', 'default'], 'Undo opens the project again');
+  await settles(projects, [old, 'alpha', 'beta', 'gamma'], 'Undo opens the project again');
   await projectMenu(old, 'Remove from list');
   await settles(projects, ['alpha', 'beta', 'gamma', 'default'], 'the list without the old default');
   assert.ok(existsSync(at(oldDefault)), 'the folder stays on disk');
@@ -111,6 +111,7 @@ try {
   // --- the open project: archiving must not hide older conversations behind the engine's pages
   await clickRow('.session-sub-item', 'alpha talk 14');
   await settles(heading, 'alpha talk 14', 'the conversation');
+  await settles(projects, ['alpha', 'beta', 'gamma'], 'the empty default leaves the list with the user');
   await until(async () => (await rowsOf('alpha')).length === 5, 'the first rows of alpha');
   await sessionMenu('alpha talk 13', 'Pin');
   await settles(pins, ['alpha talk 13'], 'the pinned conversation');
@@ -159,18 +160,18 @@ try {
   await settles(() => rowsOf('gamma'), ['gamma second', 'gamma first'], 'gamma without the archived conversation');
   await confirms();
   await projectMenu('gamma', 'Remove from list');
-  await settles(projects, ['alpha', 'beta', 'default'], 'the list without gamma');
+  await settles(projects, ['alpha', 'beta'], 'the list without gamma');
   assert.ok((await confirms())[0].includes('Its scheduled task stays on'));
   writeFileSync(at('.core-ai/schedules.json'), readFileSync(at('.core-ai/schedules.json'), 'utf8').replace('"enabled":true', '"enabled":false'));
   await run("document.querySelector('.toast-action').click()");
-  await settles(projects, ['alpha', 'beta', 'gamma', 'default'], 'gamma after Undo');
+  await settles(projects, ['alpha', 'beta', 'gamma'], 'gamma after Undo');
   await run('window.__refuse = true; undefined');
   await projectMenu('gamma', 'Remove from list');
   const [askedAgain] = await until(async () => { const asked = await confirms(); return asked.length ? asked : null; }, 'the question');
   assert.ok(!askedAgain.includes('scheduled task'), 'a task that was turned off is not mentioned');
   await run('window.__refuse = false; undefined');
   await projectMenu('gamma', 'Remove from list');
-  await settles(projects, ['alpha', 'beta', 'default'], 'the list without gamma');
+  await settles(projects, ['alpha', 'beta'], 'the list without gamma');
   assert.deepEqual(await pins(), [], 'its pins wait for it');
   assert.ok(!(await rowsOf('Archived')).includes('gamma third'), 'and so does its part of the archive');
   assert.ok(existsSync(sessionFile('gamma', 'gamma second')));
@@ -182,7 +183,7 @@ try {
     await run("document.querySelector('.schedule-table tbody tr').click()");
     await until(() => run("Boolean(document.querySelector('.schedule-drawer'))"), 'its details');
     await clickRow('.schedule-actions .btn', 'Open session');
-    await settles(projects, ['gamma', 'alpha', 'beta', 'default'], 'gamma is back');
+    await settles(projects, ['gamma', 'alpha', 'beta'], 'gamma is back');
     await settles(() => rowsOf('gamma'), ['gamma second', 'gamma first'], 'its conversations');
     await settles(pins, ['gamma second'], 'its pin');
     assert.ok((await rowsOf('Archived')).includes('gamma third'), 'its archived conversation');
@@ -191,13 +192,7 @@ try {
     await clickRow('.archived-group .session-sub-item', 'alpha talk 14');
     await settles(heading, 'alpha talk 14', 'the archived conversation');
     await until(async () => (await run("document.querySelector('.model-select')?.selectedOptions[0]?.textContent ?? ''")).includes('mock'), 'the model');
-    await run(`(() => {
-      const input = document.querySelector('#content .chat textarea');
-      input.focus();
-      input.value = 'please wait';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    })()`);
+    await say('please wait');
     await settles(async () => (await rowsOf('alpha'))[0], 'alpha talk 14', 'a conversation that works again leaves the archive');
     await sessionMenu('alpha talk 14', 'Archive');
     await settles(toastText, 'Could not archive “alpha talk 14”: it is still working. Stop it or wait until it is done', 'the reason it stays');

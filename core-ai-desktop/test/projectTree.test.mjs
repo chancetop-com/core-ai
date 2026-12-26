@@ -6,10 +6,20 @@ import projectTree from '../dist/test/projectTree.js';
 const { archivedRows, sessionPageLimit, visibleProjects } = projectTree;
 const project = (path, count = 0, rest = {}) => ({ path, count, ...rest });
 
-test('an empty project is listed only while it is open, pinned or today’s default', () => {
-  const projects = [project('/empty'), project('/open'), project('/used', 2), project('/today')];
-  assert.deepEqual(visibleProjects(projects, '/open', '/today'), ['/open', '/used', '/today']);
-  assert.deepEqual(visibleProjects([project('/empty', 0, { pinned: true }), ...projects.slice(1)], '/open', '/today'), ['/empty', '/open', '/used', '/today']);
+test('an empty project is listed only while it is open or pinned', () => {
+  const projects = [project('/empty'), project('/open'), project('/used', 2)];
+  assert.deepEqual(visibleProjects(projects, '/open', null), ['/open', '/used']);
+  assert.deepEqual(visibleProjects([project('/empty', 0, { pinned: true }), ...projects.slice(1)], '/open', null), ['/empty', '/open', '/used']);
+});
+
+test('today’s default is listed once it has a conversation, or while the user is in it', () => {
+  const projects = (count, rest) => [project('/used', 2), project('/today', count, rest)];
+  assert.deepEqual(visibleProjects(projects(0), '/used', '/today'), ['/used']);
+  assert.deepEqual(visibleProjects([project('/used', 2)], '/used', '/today'), ['/used'], 'summaries from before midnight');
+  assert.deepEqual(visibleProjects(projects(1), '/used', '/today'), ['/used', '/today']);
+  assert.deepEqual(visibleProjects(projects(0, { archivedSessions: [{ sessionId: 's', title: 'S', archivedAt: 1 }] }), '/used', '/today'), ['/used', '/today']);
+  assert.deepEqual(visibleProjects(projects(0), '/today', '/today'), ['/used', '/today']);
+  assert.deepEqual(visibleProjects(projects(0), null, '/today'), ['/used', '/today'], 'its folder does not exist before the first message');
 });
 
 test('a project whose conversations are all archived stays listed', () => {

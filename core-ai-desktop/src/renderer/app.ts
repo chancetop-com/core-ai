@@ -3367,6 +3367,18 @@ function archivedOf(workspace: string | null): ArchivedRow[] {
   return state.summaries.find((summary) => summary.path === workspace)?.archivedSessions ?? [];
 }
 
+/**
+ * Summaries are read again after a turn. A project left during its first one has a conversation its summary does
+ * not know, and would be taken for empty.
+ */
+function keepFirstSessions(): void {
+  const summary = state.summaries.find((entry) => entry.path === state.workspace);
+  const rows = listedSessions();
+  if (!summary || summary.count > 0 || !rows.length) return;
+  summary.count = rows.length;
+  summary.recentSessions = rows.map((row) => ({ sessionId: row.sessionId, title: row.title ?? null, updatedAt: Date.parse(row.updatedAt ?? '') || 0 }));
+}
+
 /** The rows of a project that is not open, as the main process read them from disk. */
 function recentRows(summary: WorkspaceSummary | undefined): SessionRow[] {
   return (summary?.recentSessions ?? []).map((recent) => ({
@@ -3459,7 +3471,8 @@ function buildProjectRow(wsPath: string, summary: WorkspaceSummary | undefined):
     renderSessionItems();
   };
   line.append(folderRow);
-  // Today's default project is always listed, and tomorrow it is another folder: pinning it would keep the wrong one.
+  // Today's default project leaves the list by itself while it is empty, and tomorrow it is another folder: pinning it
+  // would keep the wrong one.
   if (!isDatedDefaultWorkspace(wsPath) || workspaceLabel(wsPath) !== 'default') {
     line.append(moreButton('Project actions', () => [
       menuItem('pin', pinned ? 'Unpin project' : 'Pin project', () => void setProjectPinned(wsPath, !pinned)),
@@ -4346,6 +4359,7 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   sessionListToken += 1;
   dismissPluginPage();
   for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
+  keepFirstSessions();
   state.workspace = workspace;
   state.sessions = recentRows(state.summaries.find((summary) => summary.path === workspace));
   state.capabilities = [];
@@ -4447,6 +4461,7 @@ async function enterDefaultMode(): Promise<void> {
   connectToken += 1;
   sessionListToken += 1;
   modelStateToken += 1;
+  keepFirstSessions();
   state.workspace = null;
   state.capabilities = [];
   state.workspaceTrust = null;

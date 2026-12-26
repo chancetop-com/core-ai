@@ -7,12 +7,12 @@ import { sleep, until } from './fixtures/desktopApp.mjs';
 import { openSidebar } from './fixtures/sidebarApp.mjs';
 
 const app = await openSidebar({
-  projects: { first: [], alpha: ['alpha one', 'alpha two', 'alpha three'], beta: ['beta one', 'beta two'], gamma: ['gamma one', 'gamma two'], delta: ['delta one', 'delta two'], long: Array.from({ length: 30 }, (_, index) => `long ${index + 1}`) },
+  projects: { first: [], alpha: ['alpha one', 'alpha two', 'alpha three'], beta: ['beta one', 'beta two'], gamma: ['gamma one', 'gamma two'], delta: ['delta one', 'delta two'], long: Array.from({ length: 30 }, (_, index) => `long ${index + 1}`), late: ['late one'] },
   open: 'first',
-  slow: { first: 2_000, alpha: 2_500, beta: 6_000, gamma: 2_500, delta: 2_500 },
+  slow: { first: 2_000, alpha: 2_500, beta: 6_000, gamma: 2_500, delta: 2_500, late: 3_000 },
   scripted: true,
 });
-const { clickRow, failures, projectMenu, projects, rowsOf, run, sessionFile, sessionMenu, settles, toastText } = app;
+const { clickRow, failures, projectMenu, projects, rowsOf, run, say, sessionFile, sessionMenu, settles, toastText } = app;
 
 /** Takes samples until `ms` have passed and fails on the first one that is not as expected. */
 async function holds(probe, expected, ms, what) {
@@ -21,9 +21,9 @@ async function holds(probe, expected, ms, what) {
 
 try {
   // --- removing the open project before its engine is up
-  await settles(projects, ['first', 'alpha', 'beta', 'gamma', 'delta', 'long', 'default'], 'the project list');
+  await settles(projects, ['first', 'alpha', 'beta', 'gamma', 'delta', 'long', 'late'], 'the project list');
   await projectMenu('first', 'Remove from list');
-  await settles(projects, ['alpha', 'beta', 'gamma', 'delta', 'long', 'default'], 'the list without it');
+  await settles(projects, ['alpha', 'beta', 'gamma', 'delta', 'long', 'late', 'default'], 'the list without it');
   await holds(toastText, 'Removed “first” from the listUndo', 3_000, 'the late engine does not talk over the confirmation');
 
   // --- a rename and a deletion in projects that are not open
@@ -32,7 +32,7 @@ try {
   await until(() => run("document.querySelector('.session-sub-row.deleting')?.innerText.trim() === 'delta two'"), 'the row that is being deleted', 1_000);
   assert.equal(await sessionMenu('delta two'), null, 'it offers no second deletion');
   await projectMenu('gamma', 'Pin project');
-  await settles(projects, ['gamma', 'alpha', 'beta', 'delta', 'long', 'default'], 'a change in between');
+  await settles(projects, ['gamma', 'alpha', 'beta', 'delta', 'long', 'late', 'default'], 'a change in between');
   await sessionMenu('gamma renamed', 'Archive');
   await run("document.querySelector('.archived-group .project-folder-row').click()");
   await holds(() => rowsOf('Archived'), ['gamma renamed'], 3_000, 'the new title stays on, also in the archive');
@@ -80,6 +80,17 @@ try {
     rows = (await rowsOf('long')).length;
     assert.deepEqual(await rowsOf('long'), rows < 30 ? [...long(30, 32 - rows), 'long 2'] : long(30, 1), 'newest first');
   }
+
+  // --- the first conversation of the day keeps today's default listed, also when the user leaves before it is done
+  assert.ok(!(await projects()).includes('default'), 'today’s default is empty and not open');
+  await run("(() => { const box = document.querySelector('.workspace-select'); box.value = 'default'; box.dispatchEvent(new Event('change')); })()");
+  await settles(async () => (await projects()).at(-1), 'default', 'today’s default while the user is in it');
+  await until(async () => (await run("document.querySelector('.model-select')?.selectedOptions[0]?.textContent ?? ''")).includes('mock'), 'the model');
+  await say('please wait');
+  await settles(() => rowsOf('default'), ['please wait'], 'its first conversation');
+  await clickRow('.session-sub-item', 'late one');
+  await settles(() => run("document.querySelector('.project-group.current .project-folder-name').textContent"), 'late', 'a project that starts late');
+  await holds(() => rowsOf('default'), ['please wait'], 4_000, 'the conversation the user left stays in sight');
 
   assert.deepEqual(failures, []);
   console.log('sidebar cold engine smoke passed');

@@ -15,17 +15,21 @@ export interface ListedProject {
 }
 
 /**
- * Projects in display order. An empty project is only worth a row when the user is in it, pinned it, or
- * could start in it: today's default project. One whose conversations are all archived is not empty.
+ * Projects in display order. An empty project is only worth a row while the user is in it or has it pinned.
+ * Without an open project the user is in today's default one, whose folder is created with the first message.
+ * One whose conversations are all archived is not empty.
  */
 export function visibleProjects(projects: ListedProject[], active: string | null, defaultPath: string | null): string[] {
+  const open = active ?? defaultPath;
   const shown = projects.filter((project) => project.pinned || project.count > 0 || Boolean(project.archivedSessions?.length)
-    || project.path === active || project.path === defaultPath);
+    || project.path === open);
   const pinned = shown.filter((project) => project.pinned).map((project) => project.path);
   const others = shown.filter((project) => !project.pinned).map((project) => project.path);
-  if (active && !pinned.includes(active) && !others.includes(active)) others.unshift(active);
-  // Past midnight the summaries still are of the day before.
-  if (defaultPath && !pinned.includes(defaultPath) && !others.includes(defaultPath)) others.push(defaultPath);
+  if (open && !pinned.includes(open) && !others.includes(open)) {
+    if (active) others.unshift(open);
+    // Past midnight the summaries still are of the day before.
+    else others.push(open);
+  }
   return [...pinned, ...others];
 }
 

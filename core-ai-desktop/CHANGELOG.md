@@ -7,6 +7,10 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## Unreleased
+
+- **An empty default project no longer takes up room in the sidebar.** Today's default project is listed while you are in it and once it has a conversation. You can always pick it from the project menu below the message box.
+
 ## 0.1.138 (2026-12-26)
 
 - **Choose the model new chats start with.** Settings → Models & Gateway → Default model lists every model you have connected, Antigravity included. When you switch models in a new chat, "Use for new chats" does the same in one click.

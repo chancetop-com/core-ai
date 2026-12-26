@@ -91,6 +91,14 @@ exec "${process.execPath}" "${fileURLToPath(new URL('./sessions-engine.mjs', imp
         input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       })()`);
     },
+    /** Sends a message in the chat on screen. */
+    say: (message) => run(`(() => {
+      const input = document.querySelector('#content .chat textarea');
+      input.focus();
+      input.value = ${JSON.stringify(message)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`),
     confirms: () => run('window.__confirms.splice(0)'),
     toastText: () => run("document.getElementById('toast')?.innerText.replace(/\\s+/g, ' ') ?? ''"),
     heading: () => run("document.querySelector('.hero-title') ? '' : document.querySelector('.chat-title, .chat-header-title')?.textContent ?? '?'"),
