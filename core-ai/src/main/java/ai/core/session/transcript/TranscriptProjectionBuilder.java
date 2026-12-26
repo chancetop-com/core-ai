@@ -1,5 +1,6 @@
 package ai.core.session.transcript;
 
+import ai.core.agent.LiveMessages;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.session.transcript.TranscriptProjection.BlobSink;
@@ -29,6 +30,8 @@ final class TranscriptProjectionBuilder {
     private final BlobSink sink;
     private final List<TranscriptRecord> out = new ArrayList<>();
     private String currentTurnId;
+    private boolean answered;
+    private boolean stopped;
 
     TranscriptProjectionBuilder(List<Message> messages, int start, int end, boolean negative,
                                 long startSeq, BlobSink sink) {
@@ -60,6 +63,7 @@ final class TranscriptProjectionBuilder {
         var text = TranscriptProjection.joinedText(message);
         if (TranscriptProjection.isSystemReminder(text)) {
             notice("system", text);
+            if (!answered && LiveMessages.isStopNote(message)) stopped = true;
             return;
         }
         if (TranscriptProjection.isTaskNotification(text)) {
@@ -81,12 +85,15 @@ final class TranscriptProjectionBuilder {
         record.put("inputs", inputs);
         record.put("message_count_before", (long) index);
         currentTurnId = turnId;
+        answered = false;
+        stopped = false;
     }
 
     private void closeTurn(int index) {
         if (currentTurnId == null) return;
         var record = add(TranscriptKinds.TURN_COMPLETE, currentTurnId);
         record.put("message_count", (long) index);
+        if (stopped) record.put("cancelled", Boolean.TRUE);
         currentTurnId = null;
     }
 
@@ -98,6 +105,7 @@ final class TranscriptProjectionBuilder {
             putText(record, "reasoning", reasoning);
         }
         appendText(message);
+        answered = message.toolCalls == null || message.toolCalls.isEmpty();
         if (message.toolCalls == null) return;
         for (var call : message.toolCalls) {
             toolStart(call);
@@ -128,6 +136,7 @@ final class TranscriptProjectionBuilder {
 
     private void tool(Message message, int index) {
         ensureTurn(index);
+        answered = false;
         var text = message.getJoinedTextContent();
         if (TranscriptProjection.isCompressionTool(message.name)) {
             var notice = add(TranscriptKinds.NOTICE, currentTurnId);

@@ -67,6 +67,7 @@ public class TranscriptRecorder implements AgentEventListener {
     private String currentTurnId;
     private ErrorEvent terminalError;
     private boolean closed;
+    private boolean tookOver;
 
     public TranscriptRecorder(TranscriptStore store, TranscriptMetadata metadata,
                               LongSupplier messageCount, Consumer<TranscriptRecord> sink) {
@@ -87,13 +88,23 @@ public class TranscriptRecorder implements AgentEventListener {
 
     public synchronized TranscriptUsage sessionStart(List<Message> messages, CommittedContextLog contextLog) {
         var result = new TranscriptStartup(store, metadata, messages, contextLog).start();
-        store.appendAll(result.append());
-        for (var record : result.append()) {
+        appendLocked(result.append());
+        tookOver = result.tookOver();
+        return result.seed();
+    }
+
+    /** Whether the turns were written from the messages when the session opened, because no transcript had seen them. */
+    synchronized boolean tookOver() {
+        return tookOver;
+    }
+
+    private void appendLocked(List<TranscriptRecord> records) {
+        store.appendAll(records);
+        for (var record : records) {
             debug(record);
             notifySink(record);
         }
         nextSeq = store.maxSeq() + 1;
-        return result.seed();
     }
 
     public synchronized void beginTurn(List<TranscriptInput> inputs, String source,
@@ -200,11 +211,18 @@ public class TranscriptRecorder implements AgentEventListener {
      * Takes the turn this user message started out of the transcript, and the ones after it.
      *
      * @param messageIndex where the message stood in the model's context
+     * @param finished     whether the context log knew it as part of a finished turn
      * @return the usage of those turns; null when none matches
      */
-    public synchronized TranscriptUsage rewindAsked(String asked, int messageIndex) {
-        var turns = UndoneTurns.of(store.records(), asked, messageIndex);
+    public synchronized TranscriptUsage rewindAsked(String asked, int messageIndex, boolean finished) {
+        var turns = UndoneTurns.of(store.records(), asked, messageIndex, finished);
         return turns.isEmpty() ? null : rewind(turns);
+    }
+
+    /** Up to where a context log answers for this transcript once it holds all the messages. */
+    synchronized Long coveredEventSeq() {
+        if (tookOver) return store.maxSeq();
+        return latestCompletedEventSeq();
     }
 
     public synchronized Long latestCompletedEventSeq() {

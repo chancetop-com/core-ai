@@ -1,5 +1,6 @@
 package ai.core.agent;
 
+import ai.core.llm.providers.MockLLMProvider;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -24,12 +26,34 @@ class LiveMessagesTest {
         return messages.stream().map(Message::getTextContent).toList();
     }
 
+    private static List<Message> stopNotes() {
+        return Stream.of(CancelReason.USER_CANCELLED, CancelReason.REPLACED, CancelReason.TIMEOUT).map(reason -> {
+            var agent = Agent.builder().llmProvider(new MockLLMProvider()).build();
+            AgentInterruptionHandler.injectInterruptionMarker(agent, reason);
+            return agent.getMessages().getLast();
+        }).toList();
+    }
+
     private static void await(CyclicBarrier barrier) {
         try {
             barrier.await();
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Test
+    void lastQuestionIsWhatTheUserAskedNotTheNoteOfAStop() {
+        var messages = LiveMessages.create();
+        assertEquals(-1, LiveMessages.lastQuestion(messages));
+        messages.add(Message.of(RoleType.SYSTEM, "system"));
+        stopNotes().forEach(messages::add);
+        assertEquals(-1, LiveMessages.lastQuestion(messages));
+
+        messages.add(user("asked"));
+        messages.add(Message.of(RoleType.ASSISTANT, "partial"));
+        stopNotes().forEach(messages::add);
+        assertEquals("asked", messages.get(LiveMessages.lastQuestion(messages)).getTextContent());
     }
 
     @Test

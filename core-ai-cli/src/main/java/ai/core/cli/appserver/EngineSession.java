@@ -280,10 +280,7 @@ public class EngineSession {
         requireCoreAiAgent("Undo");
         var node = JsonUtil.OBJECT_MAPPER.createObjectNode();
         var messages = agent.getMessages();
-        int index = messages.size() - 1;
-        while (index >= 0 && messages.get(index).role != RoleType.USER) {
-            index--;
-        }
+        int index = LiveMessages.lastQuestion(messages);
         if (index < 0) {
             node.put("removed", 0);
             return node;
@@ -296,9 +293,10 @@ public class EngineSession {
         }
         var removedCopy = llmContextLogRecorder != null ? List.copyOf(removedMessages) : null;
         removedMessages.clear();
-        if (removedCopy != null) llmContextLogRecorder.rewindRemovedMessages(removedCopy);
+        var finished = removedCopy != null && llmContextLogRecorder.rewindRemovedMessages(removedCopy);
         boolean persisted = TurnPersistence.save(agent, id, LOGGER, "undo");
-        rewindTranscript(index, asked);
+        rewindTranscript(index, asked, finished);
+        if (llmContextLogRecorder != null) llmContextLogRecorder.vouchForTranscript();
         node.put("removed", removed);
         node.put("persisted", persisted);
         return node;
@@ -343,8 +341,8 @@ public class EngineSession {
         return node;
     }
 
-    private void rewindTranscript(int lastUserIndex, String asked) {
-        var usage = recorder.rewindAsked(asked, lastUserIndex);
+    private void rewindTranscript(int lastUserIndex, String asked, boolean finished) {
+        var usage = recorder.rewindAsked(asked, lastUserIndex, finished);
         if (usage == null || usage.isEmpty()) return;
         agent.subtractTokenUsage(usage.toUsage(), usage.costUsd());
     }

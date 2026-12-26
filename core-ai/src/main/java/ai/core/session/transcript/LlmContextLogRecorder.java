@@ -226,6 +226,14 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
         }
     }
 
+    /** To call when an undo is through in the transcript as well. */
+    public void vouchForTranscript() {
+        synchronized (lock) {
+            if (transcriptRecorder == null) return;
+            LlmContextLogReconciler.vouchAfterUndo(sessionsDir, sessionId, transcriptRecorder.store().maxSeq(), this::openOrGetStore);
+        }
+    }
+
     public void rewindLastTurn() {
         synchronized (lock) {
             try {
@@ -345,7 +353,7 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
                 ? List.<Message>of() : LlmContextLogReconciler.extractNonSystem(agent.getMessages());
         if (!existing.isEmpty()) {
             var turnIdByMessageId = new HashMap<String, String>();
-            var eventSeq = transcriptRecorder != null ? transcriptRecorder.latestCompletedEventSeq() : null;
+            var eventSeq = transcriptRecorder != null ? transcriptRecorder.coveredEventSeq() : null;
             for (var written : LlmContextLogReconciler.appendBaseline(existing, eventSeq, openOrGetStore(), turnIdByMessageId)) {
                 persistedByTrackingId.put(written.message().ensureContextTrackingId(), new PersistedRef(
                         written.sourceMessageId(), written.sourceSeq(), turnIdByMessageId.get(written.sourceMessageId())));

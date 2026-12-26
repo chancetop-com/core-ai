@@ -277,6 +277,22 @@ class SessionContinueApiTest {
     }
 
     @Test
+    void undoingAStoppedTurnLeavesTheFinishedOnesAlone() throws InterruptedException {
+        runTurn("first", "answer");
+        runTurn("second", "answer");
+        send("stop me");
+        await(provider.waiting::get, "the model call");
+        session.inProcess().cancelTurn();
+        await(() -> !session.inProcess().hasPendingWork() && session.inProcess().taskRuns().activeSnapshot() == null, "the stop");
+        session.undo();
+        assertEquals(List.of("first", "second"), chat(session));
+        assertEquals(List.of("first", "second"), asked(session));
+        session.undo();
+        assertEquals(List.of("first"), chat(session));
+        assertEquals(List.of("first"), asked(session));
+    }
+
+    @Test
     void undoingAnEditorTurnLeavesTheRestAlone() throws InterruptedException {
         runTurn("first", "answer");
         stopEngine();

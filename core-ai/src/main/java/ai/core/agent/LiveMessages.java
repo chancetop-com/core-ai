@@ -1,6 +1,7 @@
 package ai.core.agent;
 
 import ai.core.llm.domain.Message;
+import ai.core.llm.domain.RoleType;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,6 +37,20 @@ public final class LiveMessages {
         synchronized (live) {
             return new ArrayList<>(live);
         }
+    }
+
+    /** Where the user's newest question stands, or -1. The note that a stop leaves in the conversation is not one. */
+    public static int lastQuestion(List<Message> live) {
+        for (int i = live.size() - 1; i >= 0; i--) {
+            var message = live.get(i);
+            if (message.role == RoleType.USER && !isStopNote(message)) return i;
+        }
+        return -1;
+    }
+
+    /** Whether this is the note that a stop leaves in the conversation for the model. */
+    public static boolean isStopNote(Message message) {
+        return AgentInterruptionHandler.isInterruptionMarker(message);
     }
 
     /**

@@ -8,13 +8,14 @@ import java.util.HashSet;
 import java.util.List;
 
 /**
- * Owns the open-time transcript reconciliation: base projection, dangling turn/steer recovery,
- * gap materialization and the projection reset.
+ * Owns the open-time transcript reconciliation: taking over a conversation that no transcript saw, base
+ * projection, dangling turn/steer recovery, gap materialization and the projection reset.
  *
  * @author stephen
  */
 final class TranscriptStartup {
-    record Result(List<TranscriptRecord> append, TranscriptUsage seed) {
+    /** @param tookOver whether the turns were written from the messages, so they cannot tell if those are up to date */
+    record Result(List<TranscriptRecord> append, TranscriptUsage seed, boolean tookOver) {
     }
 
     private final TranscriptStore store;
@@ -52,6 +53,7 @@ final class TranscriptStartup {
     }
 
     Result start() {
+        if (UndoneTurns.visibleStarts(records).isEmpty() && hasConversation()) return takeOver();
         var base = baseRecord();
         var baseThrough = base == null ? messages.size() : (int) number(base, "projection_through", messages.size());
         var baseFingerprint = base == null ? null : base.text("projection_fingerprint");
@@ -70,14 +72,30 @@ final class TranscriptStartup {
         var covered = isCoveredByContextLog(baseThrough);
         if (covered && !contextLog.unrecorded().isEmpty()) {
             gapFromContextLog();
-        } else if (size < last && !covered) {
+        } else if (!covered && size < lastFinishedCount(baseThrough)) {
             reset(baseThrough, size);
         } else if (size == baseThrough && !fingerprintMatches(baseFingerprint)) {
             writeReset(baseThrough);
         } else if (size > last && !covered) {
             gap(messages, last, size);
         }
-        return new Result(append, seed());
+        return new Result(append, seed(), false);
+    }
+
+    /**
+     * The conversation is older than its transcript, or an editor that wrote none had it: writes it down as turns.
+     * Shown from the messages by position instead, it would claim the places of later turns as soon as the
+     * messages get fewer.
+     */
+    private Result takeOver() {
+        writeReset(0);
+        turns(messages, 0, messages.size());
+        return new Result(append, seed(), true);
+    }
+
+    private boolean hasConversation() {
+        return messages.stream().anyMatch(message -> message.role != RoleType.SYSTEM
+                && !(message.role == RoleType.USER && TranscriptProjection.isSystemReminder(message.getJoinedTextContent())));
     }
 
     private TranscriptRecord baseRecord() {
@@ -150,6 +168,15 @@ final class TranscriptStartup {
     }
 
     private long lastTerminalCount(int baseThrough) {
+        return lastCount(baseThrough, false);
+    }
+
+    /** Stopped and failed turns say nothing about how far the messages should reach: reloading or undoing drops theirs. */
+    private long lastFinishedCount(int baseThrough) {
+        return lastCount(baseThrough, true);
+    }
+
+    private long lastCount(int baseThrough, boolean finishedOnly) {
         long last = baseThrough;
         var rewinds = TranscriptRewind.of(allRecords());
         var compression = lastCompletedCompression();
@@ -160,6 +187,7 @@ final class TranscriptStartup {
         for (var record : allRecords()) {
             if (compression != null && record.seq <= compression.seq) continue;
             if (!isTerminal(record) || rewinds.covers(record.turnId)) continue;
+            if (finishedOnly && leftOut(record)) continue;
             var count = record.number("message_count");
             if (count != null && count > last) last = count;
         }
@@ -231,6 +259,10 @@ final class TranscriptStartup {
         var toIndex = (int) Math.min(to, messages.size());
         if (fromIndex >= toIndex) return;
         writeSessionStart(fromIndex, null, (long) fromIndex);
+        turns(messages, fromIndex, toIndex);
+    }
+
+    private void turns(List<Message> messages, int fromIndex, int toIndex) {
         var startSeq = nextSeq;
         var gap = TranscriptProjection.gap(messages, fromIndex, toIndex, startSeq, store::writeBlob);
         append.addAll(gap);
@@ -289,6 +321,11 @@ final class TranscriptStartup {
         if (TranscriptKinds.TURN_COMPLETE.equals(record.kind)) return true;
         if (!TranscriptKinds.ERROR.equals(record.kind)) return false;
         return Boolean.TRUE.equals(record.bool("terminal"));
+    }
+
+    private static boolean leftOut(TranscriptRecord ending) {
+        if (TranscriptKinds.ERROR.equals(ending.kind)) return true;
+        return Boolean.TRUE.equals(ending.bool("cancelled")) && !Boolean.TRUE.equals(ending.bool("interrupted"));
     }
 
     private static long number(TranscriptRecord record, String field, long fallback) {

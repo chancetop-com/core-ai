@@ -13,9 +13,10 @@ final class UndoneTurns {
     /**
      * @param asked        the user message that was removed from the context
      * @param messageIndex where it stood in the context
+     * @param finished     whether its turn had finished; a stopped or failed one stays in the context until the session is reloaded
      * @return the start of the undone turn and of every turn after it; empty when none matches
      */
-    static List<TranscriptRecord> of(List<TranscriptRecord> records, String asked, int messageIndex) {
+    static List<TranscriptRecord> of(List<TranscriptRecord> records, String asked, int messageIndex, boolean finished) {
         var starts = visibleStarts(records);
         if (starts.isEmpty()) return List.of();
         var before = starts.getLast().number("message_count_before");
@@ -25,14 +26,16 @@ final class UndoneTurns {
             var ending = ending(records, starts.get(i).turnId);
             var leftOut = ending != null && !Boolean.TRUE.equals(ending.bool("interrupted"));
             var hit = asked(starts.get(i), asked);
+            if (hit && !finished) return List.copyOf(starts.subList(i, starts.size()));
             if (hit && (match < 0 || !leftOut)) match = i;
-            // a turn that was cut off may have died before anything of it reached the context
-            if (ending == null || hit && !leftOut) break;
+            // a turn that was cut off may have died before anything of it reached the context, and one that was
+            // written down from the messages later may have failed, which they do not tell
+            if (hit && !leftOut || ending == null && !Boolean.TRUE.equals(starts.get(i).synthetic)) break;
         }
         return match < 0 ? List.of() : List.copyOf(starts.subList(match, starts.size()));
     }
 
-    private static List<TranscriptRecord> visibleStarts(List<TranscriptRecord> records) {
+    static List<TranscriptRecord> visibleStarts(List<TranscriptRecord> records) {
         var rewinds = TranscriptRewind.of(records);
         var starts = new ArrayList<TranscriptRecord>();
         for (var record : records) {

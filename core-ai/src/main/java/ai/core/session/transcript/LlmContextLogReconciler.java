@@ -9,6 +9,8 @@ import ai.core.session.context.SessionContextMessage;
 import ai.core.session.context.SessionContextProjector;
 import ai.core.session.context.SessionContextTurn;
 import ai.core.session.context.SessionContextView;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -28,6 +30,8 @@ import java.util.function.Supplier;
  * @author xander
  */
 final class LlmContextLogReconciler {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LlmContextLogReconciler.class);
+
     static List<List<Message>> splitIntoTurns(List<Message> nonSystemMessages) {
         if (nonSystemMessages == null || nonSystemMessages.isEmpty()) return List.of();
         var turns = new ArrayList<List<Message>>();
@@ -67,7 +71,7 @@ final class LlmContextLogReconciler {
                                        SessionSnapshotReader.LlmLogSnapshot snapshot,
                                        TranscriptRecorder transcriptRecorder) {
         if (liveNonSystem.isEmpty()) return false;
-        var latestEventSeq = transcriptRecorder != null ? transcriptRecorder.latestCompletedEventSeq() : null;
+        var latestEventSeq = transcriptRecorder != null && !transcriptRecorder.tookOver() ? transcriptRecorder.latestCompletedEventSeq() : null;
         if (latestEventSeq != null && snapshot.lastCommittedEventSeq() != null) {
             return latestEventSeq > snapshot.lastCommittedEventSeq();
         }
@@ -94,8 +98,8 @@ final class LlmContextLogReconciler {
             return catchUpFromLiveData(liveNonSystem, projected, snapshot, transcriptRecorder, storeSupplier);
         }
         applyProjectedToAgent(agent, live, projected);
-        if (transcriptRecorder != null && snapshot.lastCommittedEventSeq() == null) {
-            Long eventSeq = transcriptRecorder.latestCompletedEventSeq();
+        if (transcriptRecorder != null && (snapshot.lastCommittedEventSeq() == null || transcriptRecorder.tookOver())) {
+            Long eventSeq = transcriptRecorder.coveredEventSeq();
             if (eventSeq == null) eventSeq = transcriptRecorder.store().maxSeq();
             vouchForTranscript(snapshot, eventSeq, storeSupplier);
         }
@@ -132,7 +136,7 @@ final class LlmContextLogReconciler {
                                                         TranscriptRecorder transcriptRecorder,
                                                         Supplier<LlmContextLogStore> storeSupplier) {
         var turnIdByMsgId = buildTurnIdByMessageId(snapshot);
-        var eventSeq = transcriptRecorder != null ? transcriptRecorder.latestCompletedEventSeq() : null;
+        var eventSeq = transcriptRecorder != null ? transcriptRecorder.coveredEventSeq() : null;
         if (startsWithMessages(liveNonSystem, projected)) {
             if (liveNonSystem.size() == projected.size()) vouchForTranscript(snapshot, eventSeq, storeSupplier);
             return catchUpTrailingTurns(liveNonSystem, projected, eventSeq, storeSupplier, turnIdByMsgId);
@@ -167,6 +171,19 @@ final class LlmContextLogReconciler {
                     SessionContextView.TYPE_AUTO_COMPRESSION, List.of(), keptIds);
         }
         return new ReconcileOutcome(true, matched, turnIdByMsgId);
+    }
+
+    /**
+     * In a conversation that was taken over only the last turn answers for the transcript. When an undo takes back that
+     * one, the turn before it has to, or a later start would compare the number of messages and cut or repeat turns.
+     */
+    static void vouchAfterUndo(Path sessionsDir, String sessionId, long eventSeq, Supplier<LlmContextLogStore> storeSupplier) {
+        try {
+            var snapshot = SessionSnapshotReader.readLlmLog(sessionsDir, sessionId);
+            if (snapshot.lastCommittedEventSeq() == null) vouchForTranscript(snapshot, eventSeq, storeSupplier);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to confirm the transcript after an undo, sessionId={}", sessionId, e);
+        }
     }
 
     /** The transcript was just brought in line with this log; from now on the log answers for it up to here. */

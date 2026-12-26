@@ -205,6 +205,40 @@ class TranscriptRecorderTest {
     }
 
     @Test
+    void historyFromBeforeTheTranscriptDoesNotMoveWithTheMessages() {
+        var store = TranscriptStore.open(dir, "s11");
+        var recorder = new TranscriptRecorder(store, metadata(), () -> 0, null);
+        recorder.sessionStart(List.of(Message.of(RoleType.SYSTEM, "system"), Message.of(RoleType.USER, "old question"),
+                Message.of(RoleType.ASSISTANT, "old answer"), Message.of(RoleType.USER, "older one, never answered")));
+        recorder.close();
+
+        var reopened = TranscriptStore.open(dir, "s11");
+        var result = new TranscriptStartup(reopened, metadata(), List.of(Message.of(RoleType.SYSTEM, "system"), Message.of(RoleType.USER, "new question"),
+                Message.of(RoleType.ASSISTANT, "new answer"), Message.of(RoleType.USER, "newer question"))).start();
+        assertEquals(1, result.append().size(), "nothing but the start of the session");
+        var questions = new TranscriptReader(reopened).visibleRecords().stream().filter(record -> TranscriptKinds.TURN_START.equals(record.kind))
+                .map(record -> record.objects("inputs").getFirst().get("text")).toList();
+        assertEquals(List.of("old question", "older one, never answered"), questions);
+        reopened.close();
+    }
+
+    @Test
+    void stoppedTurnWithMoreMessagesThanAreLeftIsNoReasonToCutTheChat() {
+        var messageCount = new AtomicInteger(5);
+        var store = TranscriptStore.open(dir, "s12");
+        var recorder = new TranscriptRecorder(store, metadata(), messageCount::get, null);
+        recorder.sessionStart(List.of());
+        recorder.beginTurn(List.of(new TranscriptInput("stopped", List.of(), null)), "user", "model", "low");
+        recorder.completeTurn(TurnCompleteEvent.cancelled("s12", ""));
+        recorder.close();
+
+        var reopened = TranscriptStore.open(dir, "s12");
+        var result = new TranscriptStartup(reopened, metadata(), List.of(Message.of(RoleType.SYSTEM, "system"))).start();
+        assertTrue(result.append().stream().noneMatch(record -> TranscriptKinds.REWIND.equals(record.kind)));
+        reopened.close();
+    }
+
+    @Test
     void recordsSteerOrderAndClientTurnIds() {
         var store = TranscriptStore.open(dir, "s5");
         var recorder = new TranscriptRecorder(store, metadata(), () -> 0, record -> {
