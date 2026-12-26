@@ -119,8 +119,7 @@ public class EngineSession {
         node.put("sessionId", id);
         node.put("status", running() ? "running" : "idle");
         node.put("messageCount", agent.getHistory().size());
-        var waiting = approval.toNode();
-        if (waiting != null) node.set("pendingApproval", waiting);
+        approval.describe(node);
         var interrupted = session.hasPendingWork() ? null : interruptedRun();
         if (interrupted != null) {
             var cut = node.putObject("interruptedRun");
@@ -131,7 +130,6 @@ public class EngineSession {
     }
 
     void approve(String callId, ApprovalDecision decision) {
-        approval.answered(callId);
         session.approveToolCall(callId, decision);
     }
 

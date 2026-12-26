@@ -117,7 +117,7 @@ core-ai-cli --continue --fork                   # Branch off the latest session 
 
 Sessions are saved in `~/.core-ai/sessions/` and shared with the desktop app.
 
-Actions that need permission ask you first. `--dangerously-skip-permissions` skips every prompt, so use it only in an isolated environment.
+Actions that need permission ask you first. Subagents ask too: each question names the subagent, and several are asked one after another. If one appears while you are typing, your text comes back once you have answered. `--dangerously-skip-permissions` skips every prompt, so use it only in an isolated environment.
 
 ## Commands in a session {#commands}
 
@@ -169,6 +169,8 @@ Restart, then use `/mcp` to check the connection.
 ```sh
 core-ai-cli --prompt "Summarize the latest release in CHANGELOG.md"
 ```
+
+When nobody can answer, because the command does not run in a terminal, actions that need permission are denied and the output says so. List the tools the script may use in `.core-ai/tool-permissions.json`.
 
 Add `--continue` to build on the previous run:
 

@@ -13,7 +13,19 @@ public class LLMStreamException extends RuntimeException {
     @Serial
     private static final long serialVersionUID = 7182937465019283746L;
 
+    /** The upstream's machine-readable error code, or null when it sent none. */
+    private final String code;
+
     public LLMStreamException(String message) {
+        this(message, null);
+    }
+
+    public LLMStreamException(String message, String code) {
         super(message);
+        this.code = code;
+    }
+
+    public String code() {
+        return code;
     }
 }

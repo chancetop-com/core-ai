@@ -25,6 +25,9 @@ public interface AgentEventListener {
     default void onToolApprovalRequest(ToolApprovalRequestEvent event) {
     }
 
+    default void onToolApprovalResolved(ToolApprovalResolvedEvent event) {
+    }
+
     default void onTurnComplete(TurnCompleteEvent event) {
     }
 

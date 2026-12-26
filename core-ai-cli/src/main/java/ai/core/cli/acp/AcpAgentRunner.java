@@ -28,6 +28,7 @@ import ai.core.cli.a2a.A2ARemoteAgentConfigLoader;
 import ai.core.cli.a2a.A2ARemoteServerConfig;
 import ai.core.cli.appserver.Housekeeping;
 import ai.core.cli.appserver.WorkspaceDirs;
+import ai.core.cli.ui.ApprovalQuestion;
 import ai.core.cli.utils.PathUtils;
 import ai.core.context.CompressionConfig;
 import ai.core.cli.config.LlmProviderStore;
@@ -358,7 +359,7 @@ public class AcpAgentRunner {
             if (event instanceof ToolApprovalRequestEvent approval) {
                 SyncPromptContext ctx = currentContext.get();
                 if (ctx != null) {
-                    boolean allowed = ctx.askPermission("Allow tool: " + approval.toolName + "? Arguments: " + approval.arguments);
+                    boolean allowed = ctx.askPermission(ApprovalQuestion.of(approval).permissionText());
                     permissionGate.respond(approval.callId,
                             allowed ? ApprovalDecision.APPROVE : ApprovalDecision.DENY);
                 } else {

@@ -6,10 +6,16 @@ import org.jline.keymap.KeyMap;
 import org.jline.terminal.Terminal;
 import org.jline.utils.InfoCmp;
 
+import java.io.IOError;
+import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.PrintWriter;
 import java.util.List;
 
 /**
+ * An unexpected picker appears while the user is busy with something else, so keys already on their way are not meant
+ * for it: nothing is preselected and every key but the arrows is ignored until the user has picked a line.
+ *
  * @author stephen
  */
 final class TerminalPicker {
@@ -30,14 +36,20 @@ final class TerminalPicker {
 
     private final Terminal terminal;
     private final PrintWriter writer;
+    private final boolean unexpected;
 
-    TerminalPicker(Terminal terminal, PrintWriter writer) {
+    TerminalPicker(Terminal terminal, PrintWriter writer, boolean unexpected) {
         this.terminal = terminal;
         this.writer = writer;
+        this.unexpected = unexpected;
     }
 
     int pickIndexRaw(List<String> items, int limit) {
-        int selected = 0;
+        int selected = unexpected ? -1 : 0;
+        if (unexpected) {
+            discardPendingKeys();
+            writer.print("  " + AnsiTheme.MUTED + "\u2191/\u2193 to choose, Enter to confirm" + AnsiTheme.RESET);
+        }
         renderPickerList(items, selected, limit);
 
         KeyMap<String> keyMap = buildPickerKeyMap();
@@ -48,21 +60,38 @@ final class TerminalPicker {
             while (true) {
                 String action = bindingReader.readBinding(keyMap);
                 DebugLog.log("picker: action=" + action);
-                if (action == null || PICK_QUIT.equals(action) || PICK_ESC.equals(action)) {
+                boolean picked = selected >= 0;
+                if (action == null || picked && (PICK_QUIT.equals(action) || PICK_ESC.equals(action))) {
                     clearPickerList(limit);
                     return -1;
                 }
-                if (PICK_ENTER.equals(action)) {
+                if (picked && PICK_ENTER.equals(action)) {
                     clearPickerList(limit);
                     return selected;
                 }
-                if (PICK_UP.equals(action)) selected = (selected - 1 + limit) % limit;
+                if (PICK_UP.equals(action)) selected = selected <= 0 ? limit - 1 : selected - 1;
                 if (PICK_DOWN.equals(action)) selected = (selected + 1) % limit;
                 renderPickerList(items, selected, limit);
             }
-        } catch (Exception e) {
+        } catch (RuntimeException | IOError e) {
             DebugLog.log("picker: error reading input: " + e.getMessage());
+            clearPickerList(limit);
             return -1;
+        }
+    }
+
+    private void discardPendingKeys() {
+        var reader = terminal.reader();
+        boolean pending = true;
+        while (pending && !Thread.currentThread().isInterrupted()) {
+            try {
+                pending = reader.read(1L) >= 0;
+            } catch (InterruptedIOException e) {
+                DebugLog.log("picker: dropped the interrupt that closed the input prompt");
+            } catch (IOException e) {
+                DebugLog.log("picker: cannot drop pending keys: " + e.getMessage());
+                pending = false;
+            }
         }
     }
 

@@ -120,7 +120,7 @@ core-ai-cli --continue --fork                   # 从最近一次会话分出新
 
 会话保存在 `~/.core-ai/sessions/`，和桌面端共用。
 
-需要授权的动作会先问你。`--dangerously-skip-permissions` 会跳过所有询问，只在隔离环境里使用。
+需要授权的动作会先问你。子 agent 也会询问：每个问题都写明是哪个子 agent，多个问题逐个出现。如果正在输入时弹出询问，回答后会恢复你已输入的文字。`--dangerously-skip-permissions` 会跳过所有询问，只在隔离环境里使用。
 
 ## 会话里的命令 {#commands}
 
@@ -172,6 +172,8 @@ core-ai-cli --continue --fork                   # 从最近一次会话分出新
 ```sh
 core-ai-cli --prompt "总结 CHANGELOG.md 里最近一个版本的改动"
 ```
+
+如果命令不在终端里运行、没有人能回答，需要授权的动作会被拒绝，并在输出里说明。把脚本要用的工具写进 `.core-ai/tool-permissions.json`。
 
 和 `--continue` 一起用，可以接着上一次的上下文：
 

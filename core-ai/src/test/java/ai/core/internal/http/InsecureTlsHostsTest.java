@@ -90,6 +90,15 @@ class InsecureTlsHostsTest {
     }
 
     @Test
+    void alwaysVerifyCertificateIgnoresConfiguredHosts() {
+        InsecureTlsHosts.configure("*");
+        var client = new PatchedHTTPClientBuilder().alwaysVerifyCertificate().build();
+        var request = new HTTPRequest(HTTPMethod.GET, url("127.0.0.1"));
+
+        assertThatThrownBy(() -> client.execute(request)).isInstanceOf(HTTPClientException.class);
+    }
+
+    @Test
     void matchHostPatterns() {
         InsecureTlsHosts.configure(" *.prod, My-Service ,,");
 

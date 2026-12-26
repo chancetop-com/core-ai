@@ -23,7 +23,7 @@ The former remote mode (`--server`, `--api-key`, `--agent-id`, REPL `/remote`) h
 | `--model <name>` | String | — | Override LLM model for this run |
 | `--prompt <text>` | String | — | Single prompt, exit after response |
 | `--config <path>` | Path | `~/.core-ai/agent.properties` | Config file path |
-| `--dangerously-skip-permissions` | boolean | — | Skip all tool approval prompts |
+| `--dangerously-skip-permissions` | boolean | — | Skip all tool approval prompts. Without it, a `--prompt` run outside a terminal denies tools that need approval, including those of subagents, unless `tool-permissions.json` allows them |
 | `-c`, `--continue` | boolean | — | Resume most recent session |
 | `--resume [session-id]` | String | — | Resume a session: with an id resume that exact session, without one pick from recent sessions (mutually exclusive with `--continue`) |
 | `--workspace <path>` | Path | `.` | Working directory for the session |

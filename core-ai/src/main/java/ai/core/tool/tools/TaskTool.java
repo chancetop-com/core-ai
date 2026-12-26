@@ -17,6 +17,7 @@ import ai.core.context.CompressionLifecycle;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Tool;
 import ai.core.session.BackgroundTaskManager;
+import ai.core.session.ToolCallDeniedException;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameters;
 import ai.core.tool.ToolCallResult;
@@ -243,20 +244,14 @@ public class TaskTool extends ToolCall {
     }
 
     private ToolCallResult runSync(ThreadRun run, Agent agent) {
-        String text;
-        try {
-            text = runAgent(agent, run.call().prompt(), run.subContext());
-        } finally {
-            releaseThread(run, agent);
-        }
-        return ToolCallResult.completed(text + "\n\n" + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext()));
+        return ToolCallResult.completed(runAndCollect(run, agent));
     }
 
     private ToolCallResult launchBackground(ThreadRun run, Agent agent, BackgroundTaskManager taskManager) {
         var submitted = false;
         try {
             var handle = taskManager.submit(run.call().taskId(),
-                    () -> runInBackgroundAndCollect(run, agent), run.context().getCancellationToken(),
+                    () -> runAndCollect(run, agent), run.context().getCancellationToken(),
                     () -> run.registry().abort(run.thread()), run.call().notifyOnCompletion());
             submitted = true;
             taskManager.register(new Task(run.call().taskId(), run.call().description(), run.context().getTaskId(), handle.future(), run.subContext()));
@@ -270,14 +265,21 @@ public class TaskTool extends ToolCall {
         }
     }
 
-    private String runInBackgroundAndCollect(ThreadRun run, Agent agent) {
-        String text;
+    private String runAndCollect(ThreadRun run, Agent agent) {
         try {
-            text = runAgent(agent, run.call().prompt(), run.subContext());
+            return runAndRelease(run, agent) + "\n\n" + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext());
+        } catch (ToolCallDeniedException e) {
+            throw new AgentRuntimeException("SUBAGENT_TOOL_DENIED", e.getMessage() + ". The subagent stopped at this call; its finished steps are kept.\n\n"
+                    + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext()), e);
+        }
+    }
+
+    private String runAndRelease(ThreadRun run, Agent agent) {
+        try {
+            return runAgent(agent, run.call().prompt(), run.subContext());
         } finally {
             releaseThread(run, agent);
         }
-        return text + "\n\n" + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext());
     }
 
     private String runAgent(Agent agent, String prompt, ExecutionContext subContext) {

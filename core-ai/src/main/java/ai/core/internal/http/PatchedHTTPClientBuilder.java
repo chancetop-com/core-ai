@@ -82,6 +82,7 @@ public final class PatchedHTTPClientBuilder {
     private boolean enableFallbackDNSCache = false;
     private String userAgent = "core-ai";
     private boolean trustAll = false;
+    private boolean alwaysVerifyCertificate = false;
     private boolean http1Only = false;
     @Nullable
     private KeyStore trustStore;
@@ -140,8 +141,13 @@ public final class PatchedHTTPClientBuilder {
             } else {
                 var trustManagerFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
                 trustManagerFactory.init(trustStore);
-                trustManager = new HostAwareTrustManager((X509ExtendedTrustManager) trustManagerFactory.getTrustManagers()[0]);
-                builder.hostnameVerifier(HostAwareTrustManager::verifyHostname);
+                var defaultTrustManager = (X509ExtendedTrustManager) trustManagerFactory.getTrustManagers()[0];
+                if (alwaysVerifyCertificate) {
+                    trustManager = defaultTrustManager;
+                } else {
+                    trustManager = new HostAwareTrustManager(defaultTrustManager);
+                    builder.hostnameVerifier(HostAwareTrustManager::verifyHostname);
+                }
             }
             sslContext.init(keyManagers, new TrustManager[]{trustManager}, null);  // lgtm [java/insecure-trustmanager]
             builder.sslSocketFactory(sslContext.getSocketFactory(), trustManager);
@@ -203,6 +209,12 @@ public final class PatchedHTTPClientBuilder {
      */
     public PatchedHTTPClientBuilder trustAll() {
         trustAll = true;
+        return this;
+    }
+
+    /** Ignores {@link InsecureTlsHosts}, for credentials that must only reach a server that proves its identity. */
+    public PatchedHTTPClientBuilder alwaysVerifyCertificate() {
+        alwaysVerifyCertificate = true;
         return this;
     }
 

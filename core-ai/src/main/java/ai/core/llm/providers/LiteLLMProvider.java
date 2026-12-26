@@ -28,12 +28,15 @@ import core.framework.http.HTTPClientException;
 import core.framework.http.HTTPMethod;
 import core.framework.http.HTTPRequest;
 import core.framework.util.Strings;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -78,14 +81,20 @@ public class LiteLLMProvider extends LLMProvider {
     private final LiteLLMStreamConsumer streamConsumer;
 
     public LiteLLMProvider(LLMProviderConfig config, String url, String token) {
+        this(config, url, token, new Transport(false, null));
+    }
+
+    protected LiteLLMProvider(LLMProviderConfig config, String url, String token, Transport transport) {
         super(config);
         this.url = stripTrailingSlashes(url);
         this.token = token;
-        this.client = new PatchedHTTPClientBuilder()
+        var builder = new PatchedHTTPClientBuilder()
                 .connectTimeout(config.getConnectTimeout())
                 .timeout(config.getTimeout())
-                .http1Only(config.isHttp1Only())
-                .build();
+                .http1Only(config.isHttp1Only());
+        if (transport.alwaysVerifyCertificate) builder.alwaysVerifyCertificate();
+        if (transport.proxy != null) builder.proxy(new Proxy(Proxy.Type.HTTP, transport.proxy));
+        this.client = builder.build();
         this.streamConsumer = new LiteLLMStreamConsumer(this.client);
     }
 
@@ -104,6 +113,10 @@ public class LiteLLMProvider extends LLMProvider {
     /** Read-only endpoint view: lets a caller tell platform-mediated traffic from a direct provider. */
     public String endpoint() {
         return url;
+    }
+
+    protected final HTTPClient client() {
+        return client;
     }
 
     @Override
@@ -370,5 +383,12 @@ public class LiteLLMProvider extends LLMProvider {
     private String stripTrailingSlashes(String url) {
         if (url == null) return url;
         return url.replaceAll("/+$", "");
+    }
+
+    /**
+     * @param alwaysVerifyCertificate true verifies the certificate even of a host listed in {@code tls.insecure.hosts}
+     * @param proxy                   the HTTP proxy to connect through, or null to connect directly
+     */
+    protected record Transport(boolean alwaysVerifyCertificate, @Nullable InetSocketAddress proxy) {
     }
 }

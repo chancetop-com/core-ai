@@ -7,6 +7,14 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## 0.1.136 (2026-12-26)
+
+- **Use your ChatGPT plan.** Sign in under Settings → Models & Gateway → Continue with ChatGPT, and its models appear in the model menu. Chats with them count towards your plan instead of an API bill.
+- The model menu lists the models of every connection, so you can switch between them without going to Settings.
+- **Approvals from subagents no longer get lost.** When several subagents ask at once, or ask after the reply has ended, every request stays until you answer it. The approval bar names the subagent and shows how many are waiting.
+- When a session that isn't on screen needs approval, the notice at the top right also counts requests from its subagents.
+- A refused command no longer keeps spinning in the conversation, and reopening a session no longer shows an extra "tool" row.
+
 ## 0.1.135 (2026-12-26)
 
 - **Sessions continue after a restart.** Conversations that were still working when you quit, updated or restarted carry on by themselves the next time the app opens.
