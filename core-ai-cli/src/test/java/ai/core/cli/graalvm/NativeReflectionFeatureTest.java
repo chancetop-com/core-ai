@@ -29,10 +29,11 @@ class NativeReflectionFeatureTest {
     }
 
     @Test
-    void configuredProviderStoreClassesExist() {
+    void configuredStoreClassesExist() {
         for (var className : List.of(
                 "ai.core.cli.config.LlmProviderStore$FileModel",
-                "ai.core.cli.config.LlmProviderProfile")) {
+                "ai.core.cli.config.LlmProviderProfile",
+                "ai.core.cli.appserver.SessionModelStore$Entry")) {
             assertTrue(NativeReflectionFeature.configuredReflectionClassNames().contains(className), className);
             assertNotNull(loadClass(className), className);
         }
