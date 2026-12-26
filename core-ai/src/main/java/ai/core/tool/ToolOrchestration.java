@@ -198,7 +198,7 @@ public class ToolOrchestration {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             errored.set(true);
-            return ToolCallResult.failed("tool call interrupted");
+            return ToolCallWait.interrupted(context, "tool call interrupted");
         } catch (ExecutionException e) {
             errored.set(true);
             var cause = e.getCause();

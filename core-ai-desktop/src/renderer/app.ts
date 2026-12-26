@@ -112,7 +112,7 @@ import {
   type ArtifactScope,
 } from './sessionSurfaces';
 import { parseContinuationNotice, parseScheduledTaskPrompt, toolUseKind, toolUseLabel, type ScheduledTaskPrompt, type ToolUseKind } from './transcript/classify';
-import type { TranscriptPage, TranscriptRecord, RecordAttachment } from './transcript/records';
+import type { TranscriptPage, TranscriptRecord, RecordAttachment, TurnInput } from './transcript/records';
 import {
   emptyModel,
   reduce,
@@ -1188,6 +1188,8 @@ interface SessionView {
   approvalBar: { id: number; root: HTMLElement; position: HTMLElement } | null;
   /** Offers to continue a run that a restart cut off and nothing has continued. */
   interruptedBar: HTMLElement | null;
+  /** A message typed into the running turn is on screen; the next turn's records must not draw it again. */
+  steeredHere: boolean;
   planBlock: HTMLElement | null;
   /** Quick replies and rich cards: both answer with the next user message and lock while a turn runs. */
   cards: Array<{ setBusy: (busy: boolean) => void }>;
@@ -1247,6 +1249,7 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
     pendingTaskStatus: new Map(),
     approvalBar: null,
     interruptedBar: null,
+    steeredHere: false,
     planBlock: null,
     cards: [],
     pendingMemoryRun: null,
@@ -4450,7 +4453,11 @@ async function openSession(sessionId: string): Promise<void> {
         renderHistoryMessages(view, history.messages);
       }
     } else {
-      for (const record of view.pendingRecords.splice(0)) applyTranscriptRecord(view, record);
+      // Records older than the page wait behind "Load earlier"; those on it are recognized by their seq.
+      const oldest = view.transcriptData?.nextBeforeSeq != null ? Math.min(...view.transcriptData.seqs) : -Infinity;
+      for (const record of view.pendingRecords.splice(0)) {
+        if (record.seq >= oldest) applyTranscriptRecord(view, record);
+      }
     }
     view.historyLoading = false;
     view.historyLoaded = true;
@@ -7386,12 +7393,22 @@ function handleSessionRecord(params: any): void {
     view.pendingRecords.push(record);
     return;
   }
-  // Nobody typed this turn's input here, so nothing else shows why the session is working again.
-  if (record.kind === 'turn_start' && Array.isArray(record.inputs)) {
-    const notice = (record.inputs as Array<{ text?: string }>).find((input) => parseContinuationNotice(input.text) !== null);
-    if (notice) addMessageBubble(view, 'user', notice.text ?? '');
-  }
   applyTranscriptRecord(view, record);
+  if (record.kind !== 'turn_start') return;
+  addContinuationInputs(view, record);
+  view.steeredHere = false;
+}
+
+/** Nobody typed what a continued run starts from: the note, and a message the cut-off turn never got to read. */
+function addContinuationInputs(view: SessionView, record: TranscriptRecord): void {
+  const inputs = (Array.isArray(record.inputs) ? record.inputs : []) as TurnInput[];
+  if (!inputs.some((input) => parseContinuationNotice(input.text) !== null)) return;
+  for (const input of inputs) {
+    const text = input.text ?? input.text_preview ?? '';
+    // When only the engine restarted, the message is still on screen where the user sent it.
+    if (view.steeredHere && parseContinuationNotice(text) === null) continue;
+    addMessageBubble(view, 'user', text, transcriptAttachments(input.attachments ?? []), record.ts);
+  }
 }
 
 function renderTranscript(view: SessionView): void {
@@ -7405,6 +7422,7 @@ function renderTranscript(view: SessionView): void {
   view.pendingMemoryRun = null;
   view.planBlock = null;
   view.cards = [];
+  view.steeredHere = false;
   view.transcript.replaceChildren();
   if (data.source !== 'transcript') {
     view.transcript.append(el('div', 'notice transcript-projection',
@@ -7434,7 +7452,7 @@ function renderTranscript(view: SessionView): void {
 function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   const inputs = turn.items.filter((item): item is InputItem => item.kind === 'input');
   for (const input of inputs) {
-    addMessageBubble(view, 'user', input.text ?? '', transcriptAttachments(input), input.ts);
+    addMessageBubble(view, 'user', input.text ?? '', transcriptAttachments(input.attachments), input.ts);
   }
   const text = textItems(turn);
   const reasoning = reasoningItems(turn);
@@ -7729,8 +7747,8 @@ function renderTranscriptCustom(view: SessionView, item: CustomItem): void {
   }
 }
 
-function transcriptAttachments(input: InputItem): PendingAttachment[] {
-  return input.attachments.map((attachment, index) => {
+function transcriptAttachments(attachments: RecordAttachment[]): PendingAttachment[] {
+  return attachments.map((attachment, index) => {
     const mediaType = attachment.mediaType ?? '';
     const kind: PendingAttachment['kind'] = mediaType.startsWith('image/')
       ? 'image'
@@ -8047,6 +8065,7 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
       rollback();
       return;
     }
+    if (steering) view.steeredHere = true;
     syncSendButton();
   } catch (error) {
     rollback();

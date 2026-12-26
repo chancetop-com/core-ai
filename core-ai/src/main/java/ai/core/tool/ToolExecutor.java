@@ -367,7 +367,7 @@ public class ToolExecutor {
             future.cancel(true);
             var asyncThread = threadRef.get();
             if (asyncThread != null) asyncThread.interrupt();
-            return ToolCallResult.failed(Strings.format("tool call interrupted: {}", functionCall.function.name));
+            return ToolCallWait.interrupted(context, Strings.format("tool call interrupted: {}", functionCall.function.name));
         } catch (ExecutionException e) {
             var cause = e.getCause();
             return ToolCallResult.hardFailed(Strings.format("tool call failed<execute>:\n{}, cause:\n{}", JSON.toJSON(functionCall), cause != null ? cause.getMessage() : e.getMessage()), cause instanceof RuntimeException ex ? ex : new RuntimeException(cause != null ? cause : e));

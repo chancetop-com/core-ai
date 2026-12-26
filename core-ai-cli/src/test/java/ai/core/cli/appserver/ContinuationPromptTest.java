@@ -72,6 +72,32 @@ class ContinuationPromptTest {
     }
 
     @Test
+    void aCallNobodyApprovedNeverRan() {
+        asked("user", "q");
+        for (var id : List.of("waiting", "refused", "approved")) {
+            add(TranscriptKinds.TOOL_START).put("callId", id).put("toolName", "run").put("arguments", "{\"id\":\"" + id + "\"}");
+            add(TranscriptKinds.TOOL_APPROVAL).put("callId", id).put("toolName", "run");
+        }
+        add(TranscriptKinds.TOOL_APPROVAL).put("callId", "refused").put("decision", "DENY");
+        add(TranscriptKinds.TOOL_APPROVAL).put("callId", "approved").put("decision", "APPROVE_SESSION");
+        add(TranscriptKinds.TOOL_RESULT).put("callId", "waiting").put("status", "failure");
+        add(TranscriptKinds.TOOL_RESULT).put("callId", "refused").put("status", "failure");
+        var prompt = prompt(Message.of(RoleType.USER, "q"));
+        assertTrue(prompt.contains("{\"id\":\"waiting\"} -> never ran: it was still waiting for the user's approval"), prompt);
+        assertTrue(prompt.contains("{\"id\":\"refused\"} -> never ran: the user refused it"), prompt);
+        assertTrue(prompt.contains("{\"id\":\"approved\"} -> outcome unknown"), prompt);
+    }
+
+    @Test
+    void aSummaryThatNeverFinishedReplacedNothing() {
+        asked("user", "q");
+        call("done", "success");
+        add(TranscriptKinds.COMPRESSION).put("completed", Boolean.FALSE);
+        var prompt = prompt(Message.of(RoleType.USER, "q"));
+        assertTrue(prompt.contains("{\"id\":\"done\"} -> finished successfully"), prompt);
+    }
+
+    @Test
     void aLongRequestTheModelStillSeesIsNotRepeated() {
         var request = "please ".repeat(60) + "do it";
         asked("user", request);
@@ -82,17 +108,24 @@ class ContinuationPromptTest {
     @Test
     void reportsBackgroundTasksWhoseResultNeverReachedTheModel() {
         asked("user", "q");
-        for (var id : List.of("task-stopped", "task-waiting", "task-told", "task-read")) {
-            add(TranscriptKinds.TOOL_RESULT).put("callId", "c-" + id).put("taskId", id).put("status", "async_launched");
+        for (var id : List.of("task-agent", "task-command", "task-waiting", "task-told", "task-read")) {
+            add(TranscriptKinds.TOOL_RESULT).put("callId", "c-" + id).put("taskId", id).put("status", "async_launched")
+                    .put("toolName", "task-agent".equals(id) ? "task" : "run_bash_command");
         }
-        add(TranscriptKinds.TASK_STATUS).put("taskId", "task-stopped").put("status", "cancelled");
+        add(TranscriptKinds.TOOL_RESULT).put("callId", "c-killed").put("taskId", "task-killed").put("status", "async_launched")
+                .put("toolName", "run_bash_command");
+        add(TranscriptKinds.TASK_STATUS).put("taskId", "task-killed").put("status", "cancelled");
+        add(TranscriptKinds.TASK_STATUS).put("taskId", "task-agent").put("status", "cancelled");
         for (var id : List.of("task-waiting", "task-told", "task-read")) {
             add(TranscriptKinds.TASK_STATUS).put("taskId", id).put("status", "completed");
         }
         add(TranscriptKinds.TOOL_RESULT).put("callId", "c-read").put("taskId", "task-read").put("status", "success");
         asked("task_note", "<task-id>task-told</task-id>");
         var prompt = prompt(Message.of(RoleType.USER, "q"));
-        assertTrue(prompt.contains("- task-stopped: stopped"), prompt);
+        assertTrue(prompt.contains("- task-agent: stopped"), prompt);
+        assertTrue(prompt.contains("- task-command: outcome unknown: the command may still be running"), prompt);
+        assertTrue(prompt.contains("- task-killed: stopped before it finished"), prompt);
+        assertTrue(prompt.contains("whether a command is still running, before you start any of them again"), prompt);
         assertTrue(prompt.contains("- task-waiting: finished, but its result was not delivered"), prompt);
         assertFalse(prompt.contains("- task-told"), prompt);
         assertFalse(prompt.contains("- task-read"), prompt);
