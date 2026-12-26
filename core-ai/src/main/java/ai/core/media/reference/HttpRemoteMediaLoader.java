@@ -19,7 +19,6 @@ public class HttpRemoteMediaLoader implements RemoteMediaLoader {
     private final HTTPClient client = new PatchedHTTPClientBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .timeout(Duration.ofSeconds(30))
-            .trustAll()
             .build();
 
     /**

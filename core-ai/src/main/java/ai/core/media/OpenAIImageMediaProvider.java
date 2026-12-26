@@ -37,7 +37,7 @@ public class OpenAIImageMediaProvider implements MediaProvider {
     public OpenAIImageMediaProvider(String baseUrl, String apiKey) {
         this.baseUrl = stripTrailingSlashes(baseUrl);
         this.apiKey = apiKey;
-        client = new PatchedHTTPClientBuilder().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofMinutes(5)).trustAll().build();
+        client = new PatchedHTTPClientBuilder().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofMinutes(5)).build();
     }
 
     @Override

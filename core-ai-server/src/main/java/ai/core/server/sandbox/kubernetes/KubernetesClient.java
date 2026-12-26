@@ -15,7 +15,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -54,11 +53,7 @@ public class KubernetesClient {
         this.apiServer = apiServer.trim().replaceAll("/+$", "");
         this.namespace = namespace;
         this.tokenResolver = tokenResolver;
-        this.httpClient = HTTPClient.builder()
-                .trustAll()
-                .connectTimeout(Duration.ofSeconds(10))
-                .timeout(Duration.ofSeconds(timeoutSeconds))
-                .build();
+        this.httpClient = KubernetesHttpClient.create(timeoutSeconds);
     }
 
     private String resolveToken() {

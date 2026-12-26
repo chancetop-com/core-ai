@@ -53,6 +53,7 @@ const targets = [
   { entryPoints: ['src/main/attachments/AttachmentStager.ts'], outfile: 'dist/test/attachmentStager.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/artifacts/artifactPath.ts'], outfile: 'dist/test/artifactPath.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/auth/AuthStore.ts'], outfile: 'dist/test/authStore.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/auth/LoginCallback.ts'], outfile: 'dist/test/loginCallback.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/remote/RemoteConversationClient.ts'], outfile: 'dist/test/remoteConversation.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/home/HomeDataClient.ts'], outfile: 'dist/test/homeData.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/usage/UsageStore.ts'], outfile: 'dist/test/usageStore.js', platform: 'node', target: 'node20', format: 'cjs' },

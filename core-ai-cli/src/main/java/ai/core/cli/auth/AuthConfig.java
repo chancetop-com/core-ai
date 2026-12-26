@@ -1,5 +1,6 @@
 package ai.core.cli.auth;
 
+import ai.core.internal.http.InsecureTlsHosts;
 import ai.core.utils.JsonUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import core.framework.api.json.Property;
@@ -12,6 +13,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * author cyril
@@ -77,6 +81,15 @@ public record AuthConfig(@Property(name = "server_url") String serverUrl,
             LOGGER.warn("Failed to load auth config: {}", e.getMessage());
             return new ArrayList<>();
         }
+    }
+
+    /** Hosts of the servers signed in to with the TLS opt-in; every other host keeps certificate verification. */
+    public static Set<String> insecureHosts() {
+        return loadAll().stream()
+                .filter(AuthConfig::insecure)
+                .map(config -> InsecureTlsHosts.hostOf(config.serverUrl()))
+                .filter(Objects::nonNull)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     @edu.umd.cs.findbugs.annotations.SuppressFBWarnings("NP_NULL_ON_SOME_PATH_FROM_RETURN_VALUE")

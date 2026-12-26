@@ -55,7 +55,7 @@ class SkillListCommand extends HubCommandBase {
         var rows = new ArrayList<Map<String, Object>>();
         for (var row : skills) {
             var marker = row.local().marker();
-            var server = marker == null ? null : serverDigests.get(marker.qualifiedName());
+            var server = marker == null || !serverAvailable ? null : serverDigests.get(marker.qualifiedName());
             String state = SkillStatus.of(marker, row.local().digest(),
                     server != null ? server.digest() : null, serverAvailable);
             rows.add(rowJson(row, marker, state, server));

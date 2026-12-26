@@ -425,6 +425,7 @@ MCP 服务器由管理员注册，启动时加载，通过 `McpClientManager` �
 
 | 属性 | 默认值 | 说明 |
 |------|--------|------|
+| `tls.insecure.hosts` | — | 环境变量 `TLS_INSECURE_HOSTS`。不校验 TLS 证书的主机，逗号分隔，`*` 匹配任意字符（如 `my-service,*.prod`）。集群内的 core-ng 服务用自签名证书，需要列在这里；Kubernetes API 用挂载的集群 CA 校验，不用列 |
 | `litellm.api.base` | — | LiteLLM 代理 URL |
 | `litellm.api.key` | — | LiteLLM API 密钥 |
 | `openai.api.base` | — | OpenAI API 基础 URL |

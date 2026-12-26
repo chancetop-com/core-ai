@@ -22,6 +22,7 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedTrustManager;
 import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -81,6 +82,7 @@ public final class PatchedHTTPClientBuilder {
     private boolean enableFallbackDNSCache = false;
     private String userAgent = "core-ai";
     private boolean trustAll = false;
+    private boolean alwaysVerifyCertificate = false;
     private boolean http1Only = false;
     @Nullable
     private KeyStore trustStore;
@@ -130,20 +132,25 @@ public final class PatchedHTTPClientBuilder {
     }
 
     private void configureHTTPS(OkHttpClient.Builder builder) {
-        if (!trustAll && trustStore == null && keyManagers == null) return;
         try {
             SSLContext sslContext = SSLContext.getInstance("TLS");
-            TrustManager[] trustManagers;
+            X509TrustManager trustManager;
             if (trustAll) {
-                trustManagers = new TrustManager[]{new DefaultTrustManager()};
+                trustManager = new DefaultTrustManager();
                 builder.hostnameVerifier((hostname, sslSession) -> true);
             } else {
                 var trustManagerFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
                 trustManagerFactory.init(trustStore);
-                trustManagers = trustManagerFactory.getTrustManagers();
+                var defaultTrustManager = (X509ExtendedTrustManager) trustManagerFactory.getTrustManagers()[0];
+                if (alwaysVerifyCertificate) {
+                    trustManager = defaultTrustManager;
+                } else {
+                    trustManager = new HostAwareTrustManager(defaultTrustManager);
+                    builder.hostnameVerifier(HostAwareTrustManager::verifyHostname);
+                }
             }
-            sslContext.init(keyManagers, trustManagers, null);  // lgtm [java/insecure-trustmanager]
-            builder.sslSocketFactory(sslContext.getSocketFactory(), (X509TrustManager) trustManagers[0]);
+            sslContext.init(keyManagers, new TrustManager[]{trustManager}, null);  // lgtm [java/insecure-trustmanager]
+            builder.sslSocketFactory(sslContext.getSocketFactory(), trustManager);
         } catch (NoSuchAlgorithmException | KeyManagementException | KeyStoreException e) {
             throw new Error(e);
         }
@@ -196,8 +203,18 @@ public final class PatchedHTTPClientBuilder {
         return this;
     }
 
+    /**
+     * Accepts any certificate from any host. Prefer {@link InsecureTlsHosts}, which limits the opt-out to
+     * the self-signed hosts and keeps every other connection verified.
+     */
     public PatchedHTTPClientBuilder trustAll() {
         trustAll = true;
+        return this;
+    }
+
+    /** Ignores {@link InsecureTlsHosts}, for credentials that must only reach a server that proves its identity. */
+    public PatchedHTTPClientBuilder alwaysVerifyCertificate() {
+        alwaysVerifyCertificate = true;
         return this;
     }
 

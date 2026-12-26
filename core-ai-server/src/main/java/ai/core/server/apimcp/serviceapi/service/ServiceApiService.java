@@ -10,6 +10,7 @@ import ai.core.api.server.serviceapi.ServiceAdditionalView;
 import ai.core.api.server.serviceapi.ServiceApiView;
 import ai.core.api.server.serviceapi.TypeAdditionalView;
 import ai.core.api.server.serviceapi.UpdateApiRequest;
+import ai.core.internal.http.PatchedHTTPClientBuilder;
 import ai.core.server.apimcp.serviceapi.domain.FieldAdditional;
 import ai.core.server.apimcp.serviceapi.domain.OperationAdditional;
 import ai.core.server.apimcp.serviceapi.domain.PathParamAdditional;
@@ -18,7 +19,6 @@ import ai.core.server.apimcp.serviceapi.domain.ServiceApi;
 import ai.core.server.apimcp.serviceapi.domain.TypeAdditional;
 import ai.core.utils.JsonUtil;
 import core.framework.async.Executor;
-import core.framework.http.HTTPClient;
 import core.framework.http.HTTPMethod;
 import core.framework.http.HTTPRequest;
 import core.framework.inject.Inject;
@@ -107,8 +107,7 @@ public class ServiceApiService {
     }
 
     private String fetchPayload(String url) {
-        var client = HTTPClient.builder()
-                .trustAll()
+        var client = new PatchedHTTPClientBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .timeout(Duration.ofSeconds(30))
                 .build();

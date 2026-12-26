@@ -92,7 +92,7 @@ public class LiteLLMProvider extends LLMProvider {
                 .connectTimeout(config.getConnectTimeout())
                 .timeout(config.getTimeout())
                 .http1Only(config.isHttp1Only());
-        if (!transport.verifyCertificate) builder.trustAll();
+        if (transport.alwaysVerifyCertificate) builder.alwaysVerifyCertificate();
         if (transport.proxy != null) builder.proxy(new Proxy(Proxy.Type.HTTP, transport.proxy));
         this.client = builder.build();
         this.streamConsumer = new LiteLLMStreamConsumer(this.client);
@@ -386,9 +386,9 @@ public class LiteLLMProvider extends LLMProvider {
     }
 
     /**
-     * @param verifyCertificate false accepts any server certificate, for gateways with a self-signed one
-     * @param proxy             the HTTP proxy to connect through, or null to connect directly
+     * @param alwaysVerifyCertificate true verifies the certificate even of a host listed in {@code tls.insecure.hosts}
+     * @param proxy                   the HTTP proxy to connect through, or null to connect directly
      */
-    protected record Transport(boolean verifyCertificate, @Nullable InetSocketAddress proxy) {
+    protected record Transport(boolean alwaysVerifyCertificate, @Nullable InetSocketAddress proxy) {
     }
 }

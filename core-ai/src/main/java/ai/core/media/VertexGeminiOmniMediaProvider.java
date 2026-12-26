@@ -40,7 +40,7 @@ public class VertexGeminiOmniMediaProvider implements MediaProvider {
         if (location == null || location.isBlank()) throw new IllegalArgumentException("Vertex location is required");
         this.interactionsUrl = rootUrl(baseUrl) + "/projects/" + projectId + "/locations/" + location + "/interactions";
         this.accessTokenProvider = accessTokenProvider;
-        this.client = new PatchedHTTPClientBuilder().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofMinutes(5)).trustAll().build();
+        this.client = new PatchedHTTPClientBuilder().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofMinutes(5)).build();
     }
 
     @Override

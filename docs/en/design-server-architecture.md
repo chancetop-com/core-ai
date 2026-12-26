@@ -427,6 +427,7 @@ MCP servers are registered by admins, loaded on startup, and shared across all a
 
 | Property | Default | Description |
 |----------|---------|-------------|
+| `tls.insecure.hosts` | — | Set with `TLS_INSECURE_HOSTS`. Comma-separated hosts whose TLS certificate is not verified, `*` matches any characters (`my-service,*.prod`). Needed for core-ng services inside the cluster, which use a self-signed certificate. The Kubernetes API is verified with the mounted cluster CA and needs no entry |
 | `litellm.api.base` | — | LiteLLM proxy URL |
 | `litellm.api.key` | — | LiteLLM API key |
 | `openai.api.base` | — | OpenAI API base URL |

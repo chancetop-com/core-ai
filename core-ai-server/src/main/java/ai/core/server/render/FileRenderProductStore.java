@@ -1,5 +1,6 @@
 package ai.core.server.render;
 
+import ai.core.internal.http.PatchedHTTPClientBuilder;
 import ai.core.server.file.FileService;
 import ai.core.server.gateway.GatewayMediaHandle;
 import ai.core.server.gateway.MediaJobService;
@@ -27,10 +28,9 @@ public class FileRenderProductStore implements RenderProductStore {
     private static final java.util.regex.Pattern FILE_BY_API_TOKEN = java.util.regex.Pattern.compile("^/api/public/artifacts/([^/?#]+)/content$");
     private static final java.util.regex.Pattern FILE_BY_SPA_TOKEN = java.util.regex.Pattern.compile("^/shared/artifacts/([^/?#]+)(?:/content)?$");
 
-    private final HTTPClient httpClient = HTTPClient.builder()
+    private final HTTPClient httpClient = new PatchedHTTPClientBuilder()
         .connectTimeout(Duration.ofSeconds(10))
         .timeout(Duration.ofMinutes(5))
-        .trustAll()
         .build();
 
     @Inject
