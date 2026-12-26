@@ -523,6 +523,8 @@ function applyApproval(model: TranscriptModel, record: TranscriptRecord): void {
     existing.approval = typeof record.decision === 'string' ? record.decision : 'pending';
     return;
   }
+  // A background subagent's call is not recorded between turns, its approval decision is.
+  if (typeof record.decision === 'string') return;
   turn.items.push({
     seq: record.seq,
     key: `${record.seq}:0`,

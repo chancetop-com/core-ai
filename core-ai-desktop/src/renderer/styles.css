@@ -2404,6 +2404,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 }
 
 .approval-bar .approval-title { color: var(--amber); font-size: 12.5px; margin-bottom: 6px; }
+.approval-position { margin-left: 8px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .approval-bar pre { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 

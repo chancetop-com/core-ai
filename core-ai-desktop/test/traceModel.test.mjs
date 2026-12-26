@@ -186,6 +186,15 @@ test('a call without a result is running, denied or cut off depending on its tur
   assert.equal(callOf(buildTrace(records, false), 'a').status, 'denied');
 });
 
+test('a refused call stays denied when the engine closes it with a failure', () => {
+  const { records, add } = log();
+  add(1000, 'turn_start', user('go'));
+  add(2000, 'tool_start', { callId: 'a', toolName: 'run_bash_command' });
+  add(2001, 'tool_approval', { callId: 'a', decision: 'DENY' });
+  add(2002, 'tool_result', { callId: 'a', toolName: 'run_bash_command', status: 'failure', result: 'denied: run_bash_command' });
+  assert.equal(callOf(buildTrace(records, true), 'a').status, 'denied');
+});
+
 test('subagent calls nest under the call that spawned them and never end the main reply', () => {
   const { records, add } = log();
   add(1000, 'turn_start', user('go'));

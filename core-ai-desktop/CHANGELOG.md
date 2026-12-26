@@ -11,6 +11,9 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 - **Use your ChatGPT plan.** Sign in under Settings → Models & Gateway → Continue with ChatGPT, and its models appear in the model menu. Chats with them count towards your plan instead of an API bill.
 - The model menu lists the models of every connection, so you can switch between them without going to Settings.
+- **Approvals from subagents no longer get lost.** When several subagents ask at once, or ask after the reply has ended, every request stays until you answer it. The approval bar names the subagent and shows how many are waiting.
+- When a session that isn't on screen needs approval, the notice at the top right also counts requests from its subagents.
+- A refused command no longer keeps spinning in the conversation, and reopening a session no longer shows an extra "tool" row.
 
 ## 0.1.135 (2026-12-26)
 

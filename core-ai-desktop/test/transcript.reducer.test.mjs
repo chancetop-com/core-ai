@@ -249,3 +249,14 @@ test('a turn a restart cut off never borrows the answer of the turn before it', 
   assert.equal(model.turns[0].summary.interrupted, true);
   assert.equal(model.turns[0].items.some((item) => item.kind === 'text'), false);
 });
+
+test('a decision for a call that was never recorded adds no tool row', () => {
+  const model = reduceAll([
+    { seq: 1, turn_id: 't1', kind: 'turn_start', source: 'user', inputs: [{ text: 'go' }] },
+    { seq: 2, turn_id: 't1', kind: 'tool_start', callId: 'p', toolName: 'task' },
+    { seq: 3, turn_id: 't1', kind: 'tool_result', callId: 'p', toolName: 'task', status: 'async_launched' },
+    { seq: 4, turn_id: 't1', kind: 'turn_complete' },
+    { seq: 5, turn_id: null, kind: 'tool_approval', callId: 'c', decision: 'APPROVE' },
+  ]);
+  assert.deepEqual(model.turns[0].items.filter((item) => item.kind === 'tool').map((item) => item.name), ['task']);
+});

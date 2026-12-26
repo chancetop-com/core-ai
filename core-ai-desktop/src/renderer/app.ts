@@ -812,9 +812,16 @@ declare global {
 }
 
 interface WaitingApproval {
+  id: number;
   workspace: string;
   sessionId: string;
+  callId: string;
   toolName: string;
+  arguments: string | null;
+  suggestedPattern: string | null;
+  /** The subagent that asks; null for the session's own agent. */
+  taskId: string | null;
+  taskName: string | null;
   title: string | null;
 }
 
@@ -1177,8 +1184,8 @@ interface SessionView {
   toolMap: Map<string, UiTool>;
   taskMap: Map<string, UiTask>;
   pendingTaskStatus: Map<string, string>;
-  approvalBar: HTMLElement | null;
-  pendingApproval: { callId: string; toolName: string } | null;
+  /** The bar of the session's oldest waiting approval; the others follow once it is answered. */
+  approvalBar: { id: number; root: HTMLElement; position: HTMLElement } | null;
   /** Offers to continue a run that a restart cut off and nothing has continued. */
   interruptedBar: HTMLElement | null;
   planBlock: HTMLElement | null;
@@ -1239,7 +1246,6 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
     taskMap: new Map(),
     pendingTaskStatus: new Map(),
     approvalBar: null,
-    pendingApproval: null,
     interruptedBar: null,
     planBlock: null,
     cards: [],
@@ -1317,6 +1323,7 @@ function showSessionView(view: SessionView): void {
     surface = surfaces.get(view.sessionId);
   }
   if (sessionStackEl && view.root.parentElement !== sessionStackEl) sessionStackEl.append(view.root);
+  renderApprovalBar(view);
   // A detached view measures as empty; mount is the first moment its long messages can fold.
   refreshUserMessageCollapses(view);
   if (switched) applySurface();
@@ -1563,7 +1570,6 @@ function finalizeInterruptedTurn(view: SessionView): void {
     clock.chip.classList.add('failed');
   }
   resetStreaming(view);
-  removeApprovalBar(view);
   setViewStatus(view, 'idle');
 }
 
@@ -3168,11 +3174,8 @@ function applyResumeStatus(view: SessionView, resumed: any): void {
   applyOpenState(view, resumed);
 }
 
-/** Puts back what was announced only once: an approval the turn is parked on, or a run left interrupted. */
+/** Puts back what was announced only once: a run left interrupted. */
 function applyOpenState(view: SessionView, resumed: any): void {
-  if (resumed?.pendingApproval && view.status === 'running') {
-    if (view.pendingApproval?.callId !== resumed.pendingApproval.callId) showApprovalBar(view, resumed.pendingApproval);
-  }
   if (resumed?.interruptedRun?.taskRunId && view.status !== 'running') showInterruptedBar(view, String(resumed.interruptedRun.taskRunId));
   else removeInterruptedBar(view);
 }
@@ -4600,7 +4603,7 @@ function renderChatTabs(): void {
   }
   const view = findSessionView(sessionId);
   tracePane.show(sessionId, view?.status === 'running');
-  tracePane.setApproval(view?.pendingApproval?.toolName ?? null);
+  syncTraceApproval();
 }
 
 function disposeTracePane(): void {
@@ -7402,7 +7405,6 @@ function renderTranscript(view: SessionView): void {
   view.pendingMemoryRun = null;
   view.planBlock = null;
   view.cards = [];
-  removeApprovalBar(view);
   view.transcript.replaceChildren();
   if (data.source !== 'transcript') {
     view.transcript.append(el('div', 'notice transcript-projection',
@@ -7629,7 +7631,6 @@ function renderRemoteHistory(view: SessionView, messages: RemoteMessage[], befor
   view.pendingMemoryRun = null;
   view.planBlock = null;
   view.cards = [];
-  removeApprovalBar(view);
   view.transcript.replaceChildren();
   if (before) view.transcript.append(before);
   for (const turn of remoteHistoryModel(messages as RemoteHistoryMessage[]).turns) {
@@ -8659,7 +8660,6 @@ function updateToolResult(view: SessionView, event: any): void {
   updateToolsLabel(view);
   const artifact = view.backend === 'local' ? artifactByCallId.get(event.callId) : undefined;
   if (artifact) appendToolThumbnail(tool, artifact);
-  if (view.pendingApproval?.callId === event.callId) removeApprovalBar(view);
   scrollTranscript(view);
 }
 
@@ -8685,40 +8685,60 @@ function appendToolThumbnail(tool: UiTool, entry: ArtifactEntry): void {
   body.append(thumb);
 }
 
-function showApprovalBar(view: SessionView, event: any): void {
-  removeApprovalBar(view);
-  view.pendingApproval = { callId: event.callId, toolName: event.toolName };
-  const bar = el('div', 'approval-bar');
-  bar.append(el('div', 'approval-title', `⚠ ${event.toolName} needs approval${event.suggestedPattern ? ` · suggested rule ${event.suggestedPattern}` : ''}`));
-  bar.append(el('pre', undefined, prettyJson(event.arguments)));
+function approvalsOf(sessionId: string | null): WaitingApproval[] {
+  return waitingApprovals.filter((approval) => approval.workspace === state.workspace && approval.sessionId === sessionId);
+}
+
+/** Shows the session's oldest waiting approval, one at a time; answering it brings up the next. */
+function renderApprovalBar(view: SessionView): void {
+  if (view.backend !== 'local') return;
+  const waiting = approvalsOf(view.sessionId);
+  if (view.approvalBar?.id !== waiting[0]?.id) {
+    view.approvalBar?.root.remove();
+    view.approvalBar = waiting[0] ? buildApprovalBar(waiting[0]) : null;
+    if (view.approvalBar) view.root.append(view.approvalBar.root);
+  }
+  if (view.approvalBar) view.approvalBar.position.textContent = waiting.length > 1 ? `1 of ${waiting.length}` : '';
+  if (view.sessionId === state.sessionId) syncTraceApproval();
+}
+
+function buildApprovalBar(approval: WaitingApproval): NonNullable<SessionView['approvalBar']> {
+  const root = el('div', 'approval-bar');
+  const asker = approval.taskName ?? approval.taskId;
+  const rule = approval.suggestedPattern ? ` · suggested rule ${approval.suggestedPattern}` : '';
+  const title = el('div', 'approval-title', `⚠ ${asker ? `Subagent “${asker}” · ` : ''}${approval.toolName} needs approval${rule}`);
+  const position = el('span', 'approval-position');
+  title.append(position);
   const actions = el('div', 'approval-actions');
-  const buttons: Array<[string, string]> = [
+  const setDisabled = (disabled: boolean): void => {
+    for (const button of actions.querySelectorAll('button')) button.disabled = disabled;
+  };
+  const choices: Array<[string, string]> = [
     ['Allow once', 'APPROVE'],
     ['Allow for session', 'APPROVE_SESSION'],
     ['Always allow', 'APPROVE_ALWAYS'],
     ['Deny', 'DENY'],
     ['Always deny', 'DENY_ALWAYS'],
   ];
-  for (const [label, decision] of buttons) {
+  for (const [label, decision] of choices) {
     const button = el('button', `btn small${decision.startsWith('DENY') ? ' danger' : ''}`, label);
     button.onclick = async () => {
-      for (const sibling of actions.querySelectorAll('button')) (sibling as HTMLButtonElement).disabled = true;
-      await call('session/approve', { sessionId: view.sessionId, callId: event.callId, decision });
-      removeApprovalBar(view);
+      setDisabled(true);
+      const answered = await call('session/approve', { sessionId: approval.sessionId, callId: approval.callId, decision });
+      if (!answered) setDisabled(false);
     };
     actions.append(button);
   }
-  bar.append(actions);
-  view.approvalBar = bar;
-  view.root.append(bar);
-  if (view.sessionId === state.sessionId) tracePane?.setApproval(event.toolName);
+  root.append(title, el('pre', undefined, prettyJson(approval.arguments)), actions);
+  // The next request lands where the last one was answered: a double click must not answer both.
+  setDisabled(true);
+  setTimeout(() => setDisabled(false), APPROVAL_ARM_MS);
+  return { id: approval.id, root, position };
 }
 
-function removeApprovalBar(view: SessionView): void {
-  view.approvalBar?.remove();
-  view.approvalBar = null;
-  view.pendingApproval = null;
-  if (view.sessionId === state.sessionId) tracePane?.setApproval(null);
+function syncTraceApproval(): void {
+  const waiting = approvalsOf(state.sessionId);
+  tracePane?.setApproval(waiting[0]?.toolName ?? null, waiting.length - 1);
 }
 
 /** Mirrors the setting, so texts about restarts tell what will really happen. */
@@ -8847,6 +8867,7 @@ function handleSessionEvent(event: any): void {
 }
 
 let waitingApprovals: WaitingApproval[] = [];
+const APPROVAL_ARM_MS = 500;
 
 /** An unanswered approval ends its turn after a few minutes, so sessions that are not on screen stay listed. */
 function renderApprovalNotice(): void {
@@ -8857,12 +8878,17 @@ function renderApprovalNotice(): void {
   if (!waiting.length) return;
   const notice = el('div', 'approval-notice');
   notice.id = 'approval-notice';
+  const listed = new Set<string>();
   for (const approval of waiting) {
+    const session = `${approval.workspace}\n${approval.sessionId}`;
+    if (listed.has(session)) continue;
+    listed.add(session);
+    const others = waiting.filter((other) => other.workspace === approval.workspace && other.sessionId === approval.sessionId).length - 1;
     const local = approval.workspace === state.workspace;
     const row = el('button', 'approval-notice-row') as HTMLButtonElement;
     row.type = 'button';
     row.append(el('span', 'approval-notice-title', approval.title || 'A session'),
-      el('span', 'approval-notice-detail', `${approval.toolName} needs approval${local ? '' : ` · ${projectDisplayName(approval.workspace)}`}`));
+      el('span', 'approval-notice-detail', `${approval.toolName} needs approval${others ? ` · ${others} more` : ''}${local ? '' : ` · ${projectDisplayName(approval.workspace)}`}`));
     row.onclick = () => void openWorkspaceSession(approval.workspace, approval.sessionId);
     notice.append(row);
   }
@@ -8926,7 +8952,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       break;
     }
     case 'tool_start':
-      if (view.pendingApproval) removeApprovalBar(view);
       if (view.backend === 'local') {
         trackBrowserUse(view, event);
         maybeAutoStartBrowser(view, event);
@@ -8937,9 +8962,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       if (view.backend === 'local') trackBrowserUse(view, event);
       updateToolResult(view, event);
       break;
-    case 'tool_approval_request':
-      if (view.backend === 'local') showApprovalBar(view, event);
-      break;
     case 'turn_complete': {
       const assistantWrapper = view.streaming?.bubble.parentElement ?? null;
       if (view.backend === 'local') clearBrowserUse(view);
@@ -8947,7 +8969,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       const hasContent = hasAssistantContent(assistantWrapper, view.streaming);
       finishTurnStatus(view, event);
       resetStreaming(view);
-      removeApprovalBar(view);
       // A turn that produced nothing leaves no bubble behind — the send-time placeholder goes away
       // and its summary (if any) falls back to a transcript line.
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
@@ -9015,7 +9036,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       const hasContent = hasAssistantContent(assistantWrapper, view.streaming);
       failTurnStatus(view);
       resetStreaming(view);
-      removeApprovalBar(view);
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
       appendNotice(`✗ ${event.message ?? 'error'}`, 'error', view.transcript);
       if (String(event.message ?? '').includes(CHATGPT_USAGE_URL)) view.transcript.lastElementChild?.append(manageUsageButton());
@@ -14562,6 +14582,7 @@ async function bootstrap(): Promise<void> {
   const showApprovals = (approvals: WaitingApproval[]): void => {
     waitingApprovals = approvals;
     renderApprovalNotice();
+    for (const view of views.values()) renderApprovalBar(view);
   };
   window.coreai.onApprovalsWaiting(showApprovals);
   void window.coreai.approvalsWaiting().then(showApprovals).catch(() => undefined);
