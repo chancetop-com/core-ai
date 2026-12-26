@@ -15,13 +15,25 @@ export interface ModelGroup {
   /** Null for models that need no heading because there is nothing to tell them apart from. */
   label: string | null;
   choices: ModelChoice[];
+  /** Listed, so people find them, but not for the chat that is open. */
+  disabled?: boolean;
 }
+
+/** Connections that bring their own agent, which cannot take over a chat another one has begun. */
+export interface AgentConnections {
+  ids: ReadonlySet<string>;
+  /** Whether the open chat has a first message. */
+  chatStarted: boolean;
+}
+
+const NO_AGENTS: AgentConnections = { ids: new Set(), chatStarted: false };
 
 export function choiceKey(connectionId: string, model: string): string {
   return `${connectionId.toLowerCase()}\n${model}`;
 }
 
-export function modelGroups(connections: ConnectionOption[], activeConnectionId: string | null, activeModel: string | null): ModelGroup[] {
+export function modelGroups(connections: ConnectionOption[], activeConnectionId: string | null, activeModel: string | null, agents: AgentConnections = NO_AGENTS): ModelGroup[] {
+  const agentOf = (id: string | undefined): string | null => (id && agents.ids.has(id.toLowerCase()) ? id.toLowerCase() : null);
   const active = scopedModelsForConnection(connections, activeConnectionId, activeModel);
   const others = connections.filter((connection) => connection !== active.connection && connection.models.length > 0 && connection.status !== 'missing');
   const groups: ModelGroup[] = [];
@@ -30,7 +42,10 @@ export function modelGroups(connections: ConnectionOption[], activeConnectionId:
     if (active.unlisted) groups.push({ label: null, choices: [choice(active.connection, active.models[0])] });
     groups.push(...groupsOf(active.connection, active.unlisted ? active.models.slice(1) : active.models, others.length > 0));
   }
-  for (const connection of others) groups.push(...groupsOf(connection, connection.models, true));
+  for (const connection of others) {
+    const other = agents.chatStarted && active.connection !== null && agentOf(connection.connectionId) !== agentOf(active.connection.connectionId);
+    groups.push(...groupsOf(connection, connection.models, true).map((group) => (other ? { ...group, label: `${group.label} — new chats only`, disabled: true } : group)));
+  }
   return groups.filter((group) => group.choices.length > 0);
 }
 

@@ -21,6 +21,8 @@ public class LlmProviderProfile {
     public static final String PROTOCOL_OPENAI_COMPATIBLE = "openai-compatible";
     /** Runs on the user's ChatGPT plan; the sign-in is kept in its own file instead of {@link #apiKey}. */
     public static final String PROTOCOL_CHATGPT_PLAN = "chatgpt-plan";
+    /** Chats run in the user's Antigravity CLI, which is an agent of its own and not a source of model answers. */
+    public static final String PROTOCOL_ANTIGRAVITY = "antigravity";
     private static final String DEFAULT_CHAT_MODEL = "gpt-4o";
 
     public static LlmProviderProfile preset(LLMProviderType type) {
@@ -126,6 +128,11 @@ public class LlmProviderProfile {
 
     public boolean usesChatGptPlan() {
         return PROTOCOL_CHATGPT_PLAN.equals(protocol);
+    }
+
+    /** Such a connection can only be picked for a chat; nothing else may use its models. */
+    public boolean runsOwnAgent() {
+        return PROTOCOL_ANTIGRAVITY.equals(protocol);
     }
 
     public String effectiveDefaultModel() {

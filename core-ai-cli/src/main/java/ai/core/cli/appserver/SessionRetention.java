@@ -1,5 +1,6 @@
 package ai.core.cli.appserver;
 
+import ai.core.cli.antigravity.AntigravitySessions;
 import ai.core.session.SessionLock;
 import ai.core.session.transcript.LlmContextLogStore;
 import ai.core.session.transcript.TranscriptStore;
@@ -15,7 +16,8 @@ import java.util.Set;
 final class SessionRetention {
     private static final Logger LOGGER = LoggerFactory.getLogger(SessionRetention.class);
 
-    static void retain(EngineBootstrap bootstrap, SessionTitleStore titles, EngineSessionModels models) {
+    static void retain(EngineBootstrap bootstrap, SessionTitleStore titles, EngineSessionModels models,
+                       AntigravitySessions antigravity) {
         var infos = bootstrap.sessionManager.listSessions();
         var titleIds = titles.ids();
         var modelIds = models.ids();
@@ -31,6 +33,7 @@ final class SessionRetention {
         }
         titles.retainOnly(liveIds);
         models.retainOnly(liveIds);
+        antigravity.retainOnly(liveIds);
         retainTranscripts(bootstrap);
     }
 

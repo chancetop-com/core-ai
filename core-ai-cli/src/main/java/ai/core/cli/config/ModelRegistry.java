@@ -37,6 +37,7 @@ public class ModelRegistry {
                 var connectionId = normalizeConnectionId(profile.id);
                 if (providers.getProviderById(connectionId) == null) continue;
                 profileIds.add(connectionId);
+                if (profile.runsOwnAgent()) continue;
                 var type = profile.providerTypeOrNull();
                 var label = profile.labelOrType();
                 for (var model : profile.models) {

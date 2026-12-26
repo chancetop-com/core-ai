@@ -117,6 +117,8 @@ const targets = [
   { entryPoints: ['src/main/chatgpt/ChatGptAccounts.ts'], outfile: 'dist/test/chatGptAccounts.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/chatgpt/idToken.ts'], outfile: 'dist/test/idToken.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/chatgpt/endpoints.ts'], outfile: 'dist/test/chatGptEndpoints.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/antigravity/Antigravity.ts'], outfile: 'dist/test/antigravity.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/antigravity/agySignIn.ts'], outfile: 'dist/test/agySignIn.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/modelMenu.ts'], outfile: 'dist/test/modelMenu.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/remoteProtocol.ts'], outfile: 'dist/test/remoteProtocol.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', platform: 'browser', target: 'chrome120', format: 'iife' },

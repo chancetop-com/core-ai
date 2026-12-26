@@ -36,6 +36,7 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 - **用自己的密钥**：打开 **Settings → Models & Gateway**，添加服务商、密钥和模型。密钥保存在本机的 `~/.core-ai/llm-providers.json`。
 - **用团队的模型**：在 **Hub** 登录 Server，直接选它提供的模型。
 - **用 ChatGPT 套餐**：见下面的说明。
+- **用 Antigravity**：对话交给本机的 Antigravity CLI 完成，见下面的说明。
 
 对话框下方可以随时切换模型。配了多个来源时，菜单按来源分组，全部列在一起。
 
@@ -54,6 +55,24 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 - 想换账号，点 **Add account**。
 - 登录失效后，卡片会提示重新登录。不想再用的话，点 **Remove** 去掉这个连接。
 - 部分账号、工作区或地区可能不能用，由 OpenAI 决定。
+
+### 在 Antigravity 里对话 {#antigravity}
+
+有 Google 套餐并且装了 Antigravity CLI（`agy`）的话，可以在桌面端里直接用它对话：
+
+1. 按 [Google 的说明](https://antigravity.google/docs/getting-started?tab=cli)安装 `agy`。
+2. 打开 **Settings → Models & Gateway**，在 **Use Antigravity** 卡片上点 **Connect**。`agy` 还没登录时，会打开浏览器让你登录 Google，把页面最后显示的代码粘贴回来即可。
+3. 新建对话，在对话框下方选 **Antigravity** 分组里的模型。
+
+这和其他来源不同：Google 允许别的应用做 Antigravity 的界面，但不允许把它当成模型接口。所以这种对话由 `agy` 自己完成，用的是它的工具、设置和历史，桌面端负责显示过程和审批。
+
+- 对话开始以后不能在 Antigravity 和其他模型之间切换，需要新建对话。
+- Skills、记忆、MCP、子代理、撤销、压缩和分支这些 core-ai 的功能，在这种对话里不可用。
+- 用量计入你的 Google 套餐，剩余额度见 **Usage** 页面顶部的 **Plans**。额度用完时，对话会停下来，并显示恢复时间。
+- `agy` 要运行命令或改文件时，照样在桌面端里审批。审批方式和已保存的规则同样有效。
+- 项目自带 Antigravity 的 hooks、MCP 服务、插件或 agent 时，启动前会先问你，因为它们会直接在本机运行命令。选 **Always allow** 后，这些文件有变化才会再问。
+- 桌面端不读取也不保存 Google 的登录凭据。点 **Disconnect** 只是从桌面端移除；要退出 Antigravity 本身，在终端运行 `agy logout`。
+- Antigravity 不能设为默认连接，因为记忆、子代理等功能需要一个模型。
 
 <span class="legacy-anchor" id="界面要点"></span>
 
@@ -152,7 +171,7 @@ Computer use 让 Agent 截图、点击和输入，适合没有命令行也没有
 
 页面顶部的 **Plans** 显示本机 Claude Code、Codex 和 Antigravity 订阅的剩余额度和重置时间，登录了哪个就显示哪个，一个都没有登录时不显示。数据由这些工具自己的命令行提供，桌面端不读取它们的登录凭据。
 
-用 Server 模型的本地会话在两边都会出现，不要把两个数相加。费用是按模型单价估算的，不是账单。用 ChatGPT 套餐的请求只记 token，不计费用。
+用 Server 模型的本地会话在两边都会出现，不要把两个数相加。费用是按模型单价估算的，不是账单。用 ChatGPT 套餐或 Antigravity 的请求只记 token，不计费用。
 
 ## 扩展能力 {#extend}
 

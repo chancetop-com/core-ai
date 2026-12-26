@@ -52,6 +52,19 @@ contextBridge.exposeInMainWorld('coreai', {
       ipcRenderer.removeListener('chatgpt:changed', listener);
     };
   },
+  antigravityStatus: () => ipcRenderer.invoke('antigravity:status'),
+  antigravityConnect: () => ipcRenderer.invoke('antigravity:connect'),
+  antigravitySubmitCode: (code: string) => ipcRenderer.invoke('antigravity:submitCode', code),
+  antigravityCancel: () => ipcRenderer.invoke('antigravity:cancel'),
+  antigravityRefresh: () => ipcRenderer.invoke('antigravity:refresh'),
+  antigravityDisconnect: () => ipcRenderer.invoke('antigravity:disconnect'),
+  onAntigravityChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('antigravity:changed', listener);
+    return () => {
+      ipcRenderer.removeListener('antigravity:changed', listener);
+    };
+  },
   providers: {
     list: () => ipcRenderer.invoke('providers:list'),
     save: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:save', payload),

@@ -20,6 +20,9 @@ final class LlmProviderValidator {
     private static final int MAX_ID_LENGTH = 64;
     private static final Set<String> RESERVED_IDS = Set.of("server", "litellm", "llm", "llmprovider", "core-ai");
 
+    private static final Set<String> PROTOCOLS = Set.of(LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE,
+            LlmProviderProfile.PROTOCOL_CHATGPT_PLAN, LlmProviderProfile.PROTOCOL_ANTIGRAVITY);
+
     static boolean isReservedId(String id) {
         if (id == null) return false;
         return RESERVED_IDS.contains(id.trim().toLowerCase(Locale.ROOT));
@@ -100,7 +103,7 @@ final class LlmProviderValidator {
     private static String validateProtocol(String raw) {
         if (isBlank(raw)) return LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE;
         var protocol = raw.trim();
-        if (!LlmProviderProfile.PROTOCOL_OPENAI_COMPATIBLE.equals(protocol) && !LlmProviderProfile.PROTOCOL_CHATGPT_PLAN.equals(protocol)) {
+        if (!PROTOCOLS.contains(protocol)) {
             throw new IllegalArgumentException("unsupported protocol: " + protocol);
         }
         return protocol;

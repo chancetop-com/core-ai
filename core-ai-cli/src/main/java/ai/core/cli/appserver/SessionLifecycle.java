@@ -94,6 +94,7 @@ final class SessionLifecycle {
             try {
                 sidecars.titles().remove(id);
                 sidecars.models().remove(id);
+                sidecars.antigravity().remove(id);
                 sidecars.titleResolver().invalidate(id);
                 TurnPersistence.clear(id);
                 var removedTasks = bootstrap.scheduledTaskStore.list(id);

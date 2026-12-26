@@ -4,6 +4,7 @@
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ANTIGRAVITY_PROTOCOL } from '../../shared/antigravity';
 import { CHATGPT_PLAN_PROTOCOL } from '../../shared/chatGptPlan';
 
 export const STORE_VERSION = 2;
@@ -674,10 +675,13 @@ export function effectiveDefaultConnection(
     }
   }
 
-  const firstDirect = store.profiles.find((profile) => Boolean(profile.id?.trim() && profile.baseUrl?.trim()));
-  if (firstDirect) return directDefaultResult(firstDirect, 'first_direct');
+  const direct = store.profiles.filter((profile) => Boolean(profile.id?.trim() && profile.baseUrl?.trim()));
+  // Memory, subagents and the like need a model, so an agent of its own is the default only without one.
+  const firstModel = direct.find((profile) => profile.protocol !== ANTIGRAVITY_PROTOCOL);
+  if (firstModel) return directDefaultResult(firstModel, 'first_direct');
 
   if (signedIn) return serverDefaultResult(store, serverHost, 'signed_in_server');
+  if (direct.length > 0) return directDefaultResult(direct[0], 'first_direct');
 
   return {
     connectionId: null,
@@ -726,7 +730,7 @@ function validateId(raw: string | null | undefined, existingProfiles: LlmProvide
 function validateProtocol(raw: string | null | undefined): string {
   const protocol = blankToNull(raw);
   if (!protocol) return PROTOCOL_OPENAI_COMPATIBLE;
-  if (protocol !== PROTOCOL_OPENAI_COMPATIBLE && protocol !== CHATGPT_PLAN_PROTOCOL) throw new Error(`unsupported protocol: ${protocol}`);
+  if (![PROTOCOL_OPENAI_COMPATIBLE, CHATGPT_PLAN_PROTOCOL, ANTIGRAVITY_PROTOCOL].includes(protocol)) throw new Error(`unsupported protocol: ${protocol}`);
   return protocol;
 }
 
@@ -960,11 +964,13 @@ export function setDefaultConnection(store: ProviderStoreFile, connection: strin
   if (!matched) {
     throw new Error(`provider is not configured: ${connection}`);
   }
+  if (matched.protocol === ANTIGRAVITY_PROTOCOL) throw new Error('Antigravity can only be picked for a chat');
   store.default = matched.id;
 }
 
 /** Fallback used when the selected default profile disappears. */
 export function fallbackConnection(store: ProviderStoreFile, signedIn: boolean): string | null {
-  if (store.profiles.length > 0) return store.profiles[0].id;
+  const model = store.profiles.find((profile) => profile.protocol !== ANTIGRAVITY_PROTOCOL);
+  if (model) return model.id;
   return signedIn ? 'server' : null;
 }

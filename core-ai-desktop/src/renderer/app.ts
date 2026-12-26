@@ -129,9 +129,11 @@ import {
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { TracePane } from './trace/tracePane';
-import { choiceKey, modelGroups } from './modelMenu';
+import { choiceKey, modelGroups, type AgentConnections } from './modelMenu';
 import { chatGptPlanCard, planUsageLine, type ChatGptPlanBridge } from './chatgpt/chatGptPlanView';
 import { CHATGPT_PLAN_PROTOCOL, CHATGPT_USAGE_URL } from '../shared/chatGptPlan';
+import { antigravityCard, antigravityLine, type AntigravityBridge } from './antigravity/antigravityView';
+import { ANTIGRAVITY_PROTOCOL } from '../shared/antigravity';
 import { PanelDock } from './panels/panelDock';
 import type { PanelBridge } from './panels/panelHost';
 import { isAppChord, matchPanelTool, PANEL_TOOLS, toolShortcut, type PanelTool } from './panels/panelTools';
@@ -647,7 +649,7 @@ interface ChatBackgroundClearResult {
   settings?: any;
 }
 
-interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge {
+interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge, AntigravityBridge {
   call(workspace: string, method: string, params: Record<string, unknown>): Promise<Envelope>;
   chooseWorkspace(): Promise<string | null>;
   workspaceTrust(workspace: string): Promise<WorkspaceTrustState | null>;
@@ -2265,9 +2267,22 @@ function hasNoProvidersConfigured(): boolean {
   return (state.providers?.profiles?.length ?? 0) === 0;
 }
 
-function usesChatGptPlan(connectionId: string | null | undefined): boolean {
+function connectionProtocol(connectionId: string | null | undefined): string | null {
   const target = normalizeConnectionId(connectionId)?.toLowerCase();
-  return Boolean(target && state.providers?.profiles.some((profile) => profile.id.toLowerCase() === target && profile.protocol === CHATGPT_PLAN_PROTOCOL));
+  return state.providers?.profiles.find((profile) => profile.id.toLowerCase() === target)?.protocol ?? null;
+}
+
+function usesChatGptPlan(connectionId: string | null | undefined): boolean {
+  return connectionProtocol(connectionId) === CHATGPT_PLAN_PROTOCOL;
+}
+
+function usesAntigravity(connectionId: string | null | undefined): boolean {
+  return connectionProtocol(connectionId) === ANTIGRAVITY_PROTOCOL;
+}
+
+function agentConnections(): AgentConnections {
+  const ids = (state.providers?.profiles ?? []).filter((profile) => profile.protocol === ANTIGRAVITY_PROTOCOL).map((profile) => profile.id.toLowerCase());
+  return { ids: new Set(ids), chatStarted: Boolean(state.sessionId && activeSessionView()?.transcript.querySelector('.msg.user')) };
 }
 
 function connectionDisplayName(connectionId: string | null | undefined): string {
@@ -2278,7 +2293,7 @@ function connectionDisplayName(connectionId: string | null | undefined): string 
     return serverHost ? `Server (${serverHost})` : 'Server';
   }
   const fromList = state.connections.find((item) => item.connectionId.toLowerCase() === normalized.toLowerCase());
-  if (fromList && usesChatGptPlan(normalized)) return fromList.label;
+  if (fromList && (usesChatGptPlan(normalized) || usesAntigravity(normalized))) return fromList.label;
   if (fromList) return `Direct · ${fromList.label}`;
   const fromStore = state.providers?.profiles.find((item) => item.id.toLowerCase() === normalized.toLowerCase());
   if (fromStore) return `Direct · ${fromStore.label}`;
@@ -2365,6 +2380,8 @@ function openConnectionPopover(anchor: HTMLElement): void {
   }
 
   for (const profile of providers?.profiles ?? []) {
+    // It is picked per chat, in the model menu.
+    if (profile.protocol === ANTIGRAVITY_PROTOCOL) continue;
     const active = effective.connectionId?.toLowerCase() === profile.id.toLowerCase();
     const item = el('button', `profile-menu-item conn-choice${active ? ' active' : ''}`) as HTMLButtonElement;
     item.type = 'button';
@@ -3893,12 +3910,13 @@ function renderComposerControls(): void {
 
     const modelPair = el('span', 'control-pair');
     const modelSelect = el('select', 'model-select composer-select') as HTMLSelectElement;
-    const groups = modelGroups(state.connections, activeConnectionId, activeModel);
+    const groups = modelGroups(state.connections, activeConnectionId, activeModel, agentConnections());
     const choices = new Map(groups.flatMap((group) => group.choices).map((choice) => [choice.key, choice]));
     for (const group of groups) {
       const parent = group.label === null ? modelSelect : el('optgroup');
       if (group.label !== null) {
         (parent as HTMLOptGroupElement).label = group.label;
+        (parent as HTMLOptGroupElement).disabled = group.disabled === true;
         modelSelect.append(parent);
       }
       for (const choice of group.choices) {
@@ -3973,7 +3991,8 @@ function renderComposerControls(): void {
     right.append(modelPair);
   }
 
-  if (composerThinkingEl) {
+  // Antigravity's models come in variants per thinking level, so there is nothing to set beside them.
+  if (composerThinkingEl && !usesAntigravity(activeConnectionId)) {
     const thinkingSelect = el('select', 'thinking-select composer-select') as HTMLSelectElement;
     const efforts = activeModelEfforts;
     const levels = efforts.length ? [...efforts] : ['none', 'low', 'high', 'max'];
@@ -4024,6 +4043,7 @@ function renderComposerControls(): void {
   composerControlsEl.append(left, right);
   composerEl?.querySelector('.composer-plan-line')?.remove();
   if (usesChatGptPlan(activeConnectionId)) composerEl?.append(planUsageLine({ openExternal: (url) => void window.coreai.openExternal(url) }));
+  else if (usesAntigravity(activeConnectionId)) composerEl?.append(antigravityLine());
   syncSendButton();
 }
 
@@ -11969,7 +11989,7 @@ async function renderProvidersSection(): Promise<HTMLElement> {
         : 'core-ai server (sign in first)',
       disabled: !providers.signedIn,
     },
-    ...providers.profiles.map((profile) => ({
+    ...providers.profiles.filter((profile) => profile.protocol !== ANTIGRAVITY_PROTOCOL).map((profile) => ({
       id: profile.id,
       label: profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
     })),
@@ -11999,8 +12019,9 @@ async function renderProvidersSection(): Promise<HTMLElement> {
 
   const list = el('div', 'provider-list');
   list.append(chatGptPlanCard({ bridge: window.coreai, openExternal: (url) => void window.coreai.openExternal(url), toast }));
+  list.append(antigravityCard({ bridge: window.coreai, openExternal: (url) => void window.coreai.openExternal(url), toast }));
   for (const profile of providers.profiles) {
-    if (profile.protocol === CHATGPT_PLAN_PROTOCOL) continue;
+    if (profile.protocol === CHATGPT_PLAN_PROTOCOL || profile.protocol === ANTIGRAVITY_PROTOCOL) continue;
     const card = el('div', 'provider-card');
     card.dataset.providerId = profile.id;
     const row = el('div', 'provider-row');

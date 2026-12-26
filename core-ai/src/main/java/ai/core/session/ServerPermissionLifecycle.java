@@ -1,5 +1,6 @@
 package ai.core.session;
 
+import ai.core.agent.CancellationToken;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.api.server.session.AgentEvent;
@@ -79,16 +80,9 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
 
     @Override
     public void beforeTool(FunctionCall functionCall, ExecutionContext executionContext) {
-        var callId = functionCall.id;
-        var toolName = functionCall.function.name;
-        var arguments = functionCall.function.arguments;
-
-        logger.debug("beforeTool: tool={}, callId={}", toolName, callId);
-
-        boolean largeArgs = arguments != null && arguments.length() > LARGE_ARGUMENTS_SIZE;
-        var argMap = parseArguments(arguments);
-        dispatchStartEvent(callId, toolName, arguments, argMap, executionContext, largeArgs);
-
+        logger.debug("beforeTool: tool={}, callId={}", functionCall.function.name, functionCall.id);
+        toolStarted(functionCall, executionContext);
+        var argMap = parseArguments(functionCall.function.arguments);
         try {
             authorize(functionCall, argMap, executionContext);
         } catch (ToolCallDeniedException e) {
@@ -97,24 +91,70 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         }
     }
 
-    private void authorize(FunctionCall functionCall, Map<String, Object> argMap, ExecutionContext executionContext) {
-        var callId = functionCall.id;
-        var toolName = functionCall.function.name;
-        if (shouldSkipApproval(toolName, argMap)) return;
-
-        String pattern = PermissionRule.buildPattern(toolName, argMap);
-        var request = ToolApprovalRequestEvent.of(sessionId, callId, toolName, functionCall.function.arguments, pattern);
-        request.taskId = executionContext.getTaskId();
-        request.taskName = executionContext.getTaskName();
-        var decision = requestApproval(request, executionContext);
-        logger.debug("approval received: tool={}, callId={}, decision={}", toolName, callId, decision);
-        if (decision == null) throw ToolCallDeniedException.unanswered(toolName, APPROVAL_TIMEOUT_MINUTES);
-        applyDecision(decision, toolName, pattern);
+    /** Announces a call without checking it, for an agent that asks separately and only where its own rules need it. */
+    public void toolStarted(FunctionCall functionCall, ExecutionContext executionContext) {
+        var arguments = functionCall.function.arguments;
+        boolean largeArgs = arguments != null && arguments.length() > LARGE_ARGUMENTS_SIZE;
+        dispatchStartEvent(functionCall.id, functionCall.function.name, arguments, parseArguments(arguments), executionContext, largeArgs);
     }
 
-    private ApprovalDecision requestApproval(ToolApprovalRequestEvent request, ExecutionContext executionContext) {
-        if (!permissionGate.prepare(request.callId)) throw ToolCallDeniedException.cancelled(request.toolName);
-        logger.debug("dispatching approval request: tool={}, callId={}, taskId={}", request.toolName, request.callId, request.taskId);
+    /**
+     * Decides about a call another agent asks permission for. Unlike in {@link #beforeTool}, a refusal concerns this
+     * call only: the turn goes on, and the other agent decides what to do without it and reports how the call ended.
+     *
+     * @param alwaysAsk the call needs the user's own look, so saved rules do not answer for them
+     */
+    public boolean permitted(FunctionCall functionCall, ExecutionContext executionContext, boolean alwaysAsk) {
+        var toolName = functionCall.function.name;
+        var argMap = parseArguments(functionCall.function.arguments);
+        try {
+            if ((autoApproveAll || !alwaysAsk) && shouldSkipApproval(toolName, argMap)) return true;
+            settle(functionCall, argMap, requestApproval(functionCall, argMap, executionContext, true));
+            return true;
+        } catch (ToolCallDeniedException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Asks whatever the rules and the approval policy say, and leaves it to the caller what the answer means.
+     *
+     * @return the answer; {@link ApprovalDecision#DENY} when nobody gave one in time
+     */
+    public ApprovalDecision ask(FunctionCall functionCall, ExecutionContext executionContext) {
+        try {
+            var decision = requestApproval(functionCall, parseArguments(functionCall.function.arguments), executionContext, true);
+            return decision == null ? ApprovalDecision.DENY : decision;
+        } catch (ToolCallDeniedException e) {
+            return ApprovalDecision.DENY;
+        }
+    }
+
+    private void authorize(FunctionCall functionCall, Map<String, Object> argMap, ExecutionContext executionContext) {
+        if (shouldSkipApproval(functionCall.function.name, argMap)) return;
+        settle(functionCall, argMap, requestApproval(functionCall, argMap, executionContext, executionContext.isSubagent()));
+    }
+
+    private void settle(FunctionCall functionCall, Map<String, Object> argMap, ApprovalDecision decision) {
+        var toolName = functionCall.function.name;
+        logger.debug("approval received: tool={}, callId={}, decision={}", toolName, functionCall.id, decision);
+        if (decision == null) throw ToolCallDeniedException.unanswered(toolName, APPROVAL_TIMEOUT_MINUTES);
+        applyDecision(decision, toolName, PermissionRule.buildPattern(toolName, argMap));
+    }
+
+    /**
+     * @param outlivesRefusal whether the asking agent goes on without the call; otherwise a refusal ends its turn
+     * @return null when nobody answered in time
+     */
+    private ApprovalDecision requestApproval(FunctionCall functionCall, Map<String, Object> argMap,
+                                             ExecutionContext executionContext, boolean outlivesRefusal) {
+        var toolName = functionCall.function.name;
+        var request = ToolApprovalRequestEvent.of(sessionId, functionCall.id, toolName, functionCall.function.arguments,
+                PermissionRule.buildPattern(toolName, argMap));
+        request.taskId = executionContext.getTaskId();
+        request.taskName = executionContext.getTaskName();
+        if (!permissionGate.prepare(request.callId)) throw ToolCallDeniedException.cancelled(toolName);
+        logger.debug("dispatching approval request: tool={}, callId={}, taskId={}", toolName, request.callId, request.taskId);
         try {
             dispatcher.accept(request);
         } catch (RuntimeException e) {
@@ -122,20 +162,19 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
             throw e;
         }
 
-        var decision = awaitDecision(request.callId, executionContext);
+        var decision = awaitDecision(request.callId, executionContext.getCancellationToken(), outlivesRefusal);
         var interrupted = Thread.interrupted();
         dispatcher.accept(ToolApprovalResolvedEvent.of(request, decision == null ? ApprovalDecision.DENY : decision));
         if (executionContext.isSubagent() && (interrupted || executionContext.isCancelled())) {
-            throw ToolCallDeniedException.cancelled(request.toolName);
+            throw ToolCallDeniedException.cancelled(toolName);
         }
         return decision;
     }
 
-    private ApprovalDecision awaitDecision(String callId, ExecutionContext executionContext) {
+    private ApprovalDecision awaitDecision(String callId, CancellationToken token, boolean outlivesRefusal) {
         long timeoutMs = TimeUnit.MINUTES.toMillis(APPROVAL_TIMEOUT_MINUTES);
-        var token = executionContext.getCancellationToken();
-        if (token == null || !executionContext.isSubagent()) return permissionGate.waitForApproval(callId, timeoutMs, token);
-        // a refusal cancels the token it is given, and a subagent outlives a refusal
+        if (token == null || !outlivesRefusal) return permissionGate.waitForApproval(callId, timeoutMs, token);
+        // a refusal cancels the token it is given, so an agent that outlives it gets one for this request only
         var requestToken = token.createChild();
         try {
             return permissionGate.waitForApproval(callId, timeoutMs, requestToken);

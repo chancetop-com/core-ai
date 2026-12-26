@@ -3,6 +3,7 @@ package ai.core.cli.appserver;
 import ai.core.api.server.session.ApprovalDecision;
 import ai.core.cli.CliAppHelper;
 import ai.core.cli.agent.CliAgent;
+import ai.core.cli.antigravity.AntigravityChats;
 import ai.core.cli.helper.HelperConfigStore;
 import ai.core.cli.memory.MemoryTriggerService;
 import ai.core.llm.LLMProviderType;
@@ -24,6 +25,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -66,6 +68,7 @@ public class EngineSessionRegistry {
     private final HostRequestBridge hostRequests;
     private final SessionTitleStore titles;
     private final EngineSessionModels models;
+    private final AntigravityChats antigravity;
     private final Map<String, EngineSession> sessions = new ConcurrentHashMap<>();
     private final SessionTitleResolver titleResolver;
     private final SessionLifecycle lifecycle;
@@ -83,13 +86,14 @@ public class EngineSessionRegistry {
         this.titles = new SessionTitleStore(bootstrap.sessionsDir);
         this.models = new EngineSessionModels(bootstrap.result.llmProviders, bootstrap.providerStore, bootstrap.sessionsDir);
         this.titleResolver = new SessionTitleResolver(titles, bootstrap.sessionManager, sessions);
-        var sidecars = new SessionSidecars(titles, models, titleResolver);
+        this.antigravity = new AntigravityChats(bootstrap.workspace, bootstrap.sessionsDir, bootstrap.sessionPersistence);
+        var sidecars = new SessionSidecars(titles, models, titleResolver, antigravity.sessions());
         this.lifecycle = new SessionLifecycle(bootstrap, sessions, sidecars, () -> scheduler, sinkSupplier);
         if (bootstrap.memoryEnabled) {
             MemoryTriggerService.getInstance(bootstrap.workspace).addActivityListener(
                 new MemoryActivityReporter(sessions::values)::publish);
         }
-        SessionRetention.retain(bootstrap, titles, models);
+        SessionRetention.retain(bootstrap, titles, models, antigravity.sessions());
     }
 
     public void setApprovalPolicy(String policy) {
@@ -130,8 +134,9 @@ public class EngineSessionRegistry {
             var lock = acquired.lock();
             EngineSession session = null;
             try {
+                if (models.isAntigravity(requestedConnection)) models.pin(id, requestedConnection, requestedModel);
                 session = build(id, false, lock);
-                if (requestedConnection != null || requestedModel != null) {
+                if (!session.runsOwnAgent() && (requestedConnection != null || requestedModel != null)) {
                     models.pinInitialModel(session, id, requestedConnection, requestedModel);
                 }
             } catch (RuntimeException e) {
@@ -168,18 +173,20 @@ public class EngineSessionRegistry {
             return existing;
         }
         if (!bootstrap.sessionPersistence.exists(id)) throw sessionNotFound(id);
+        var session = open(id, true);
+        var raced = sessions.putIfAbsent(id, session);
+        if (raced == null) return session;
+        session.close();
+        raced.touch();
+        return raced;
+    }
+
+    private EngineSession open(String id, boolean load) {
         var acquire = SessionLock.tryAcquire(bootstrap.sessionsDir, id, "engine");
         if (acquire instanceof SessionLock.AcquireResult.Busy busy) throw SessionLifecycle.sessionBusy(busy);
         var lock = ((SessionLock.AcquireResult.Acquired) acquire).lock();
         try {
-            var session = build(id, true, lock);
-            var raced = sessions.putIfAbsent(id, session);
-            if (raced != null) {
-                session.close();
-                raced.touch();
-                return raced;
-            }
-            return session;
+            return build(id, load, lock);
         } catch (RuntimeException e) {
             lock.close();
             throw e;
@@ -299,7 +306,20 @@ public class EngineSessionRegistry {
     /** Applies a model switch by connection id to one session (or unpinned live sessions). */
     public List<String> applyModel(String model, String connectionId, String sessionId) {
         var targets = resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
+        if (sessionId != null && models.usesAntigravity(sessionId) != models.isAntigravity(connectionId)) {
+            return changeAgent(targets, model, connectionId, sessionId);
+        }
         return models.applyModel(targets, model, connectionId, sessionId);
+    }
+
+    /** Antigravity keeps a chat's history itself, so a chat can only move to or from it before its first message. */
+    private List<String> changeAgent(List<EngineSession> targets, String model, String connectionId, String sessionId) {
+        if (targets.isEmpty() || targets.getFirst().started()) throw models.agentFixed(connectionId);
+        models.applyModel(List.of(), model, connectionId, sessionId);
+        sessions.remove(sessionId);
+        targets.getFirst().close();
+        sessions.put(sessionId, open(sessionId, false));
+        return List.of(sessionId);
     }
 
     /** The per-session model sidecar entry, if the user picked a model for this session. */
@@ -321,7 +341,9 @@ public class EngineSessionRegistry {
                     "no LLM provider is configured; add a direct provider in Settings → Model providers "
                             + "(or sign in to core-ai-server) and retry");
         }
-        var agent = CliAgent.of(agentConfig(sessionId));
+        var connection = models.resolveStoredConnection(models.stored(sessionId));
+        var runner = connection != null && AntigravityChats.isAntigravity(connection.provider()) ? antigravity.open(sessionId) : null;
+        var agent = runner == null ? CliAgent.of(agentConfig(sessionId)) : antigravity.agent(sessionId, runner, connection.provider());
         if (load && agent.hasPersistenceProvider()) {
             switch (SessionLoads.load(bootstrap.sessionPersistence, sessionId)) {
                 case SessionLoad.Ok ok -> agent.restore(sessionId, ok.domain());
@@ -337,8 +359,7 @@ public class EngineSessionRegistry {
         }
         var recovered = load && InterruptedTurnRecovery.recover(bootstrap.sessionsDir, sessionId, agent);
         models.applyStored(sessionId, agent);
-        var sink = sinkSupplier.get();
-        var notification = sink != null ? sink : NOOP_SINK;
+        var notification = Objects.requireNonNullElse(sinkSupplier.get(), NOOP_SINK);
         var store = TranscriptStore.open(bootstrap.sessionsDir, sessionId);
         var metadata = new TranscriptMetadata(bootstrap.workspace.toString(), VersionUtil.getCurrentVersion(), clientType,
             agent::getModel, null);
@@ -347,19 +368,18 @@ public class EngineSessionRegistry {
         var contextLog = load ? CommittedContextLog.read(bootstrap.sessionsDir, sessionId) : CommittedContextLog.NONE;
         var seed = recorder.sessionStart(agent.getMessages(), contextLog);
         agent.seedTokenUsage(seed.toUsage(), seed.costUsd());
-        var inProcess = new InProcessAgentSession(sessionId, agent, "full".equals(approvalPolicy), permissionStore(),
-            false, recorder);
+        var inProcess = new InProcessAgentSession(sessionId, agent, "full".equals(approvalPolicy), permissionStore(), false, recorder);
         var approval = PendingApproval.attach(inProcess);
         inProcess.onEvent(new EventBridge(sessionId, notification));
         inProcess.onEvent(recorder);
-        DesktopSessionTools.install(bootstrap.workspace, agent, this);
-        var localSdkBrokerEnabled = Boolean.parseBoolean(bootstrap.props.property("agent.sdk.broker.enabled")
-                        .orElse(System.getenv().getOrDefault("CORE_AI_SDK_BROKER", "false")));
-        if (sdkBroker != null && (localSdkBrokerEnabled || !agent.getExecutionContext().getSkillCapabilities().isEmpty())) {
-            var brokerUrl = sdkBroker.bind(sessionId);
-            agent.getExecutionContext().setProcessEnvironment(Map.of("CORE_AI_HUB", brokerUrl, "CORE_AI_SESSION_ID", sessionId));
+        if (runner != null) {
+            runner.bind(inProcess.permissions());
+        } else {
+            DesktopSessionTools.install(bootstrap.workspace, agent, this);
+            if (sdkBroker != null) sdkBroker.bindTo(agent, sessionId, bootstrap.props);
         }
         var engineSession = new EngineSession(sessionId, agent, inProcess, lock, recorder, approval);
+        engineSession.setOwnAgent(runner);
         engineSession.setLlmContextLogRecorder(LlmContextLogRecorder.attach(bootstrap.sessionsDir, sessionId, inProcess, recorder, load));
         engineSession.setLifecycle(new SessionLifecycleSource(sessionId, inProcess, bootstrap.sessionsDir, sinkSupplier));
         if (recovered) engineSession.save();

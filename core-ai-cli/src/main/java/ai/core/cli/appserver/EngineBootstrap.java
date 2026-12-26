@@ -11,6 +11,7 @@ import ai.core.cli.a2a.A2ARemoteAgentConfigLoader;
 import ai.core.cli.a2a.A2ARemoteServerConfig;
 import ai.core.cli.agent.CliSubagentModelResolver;
 import ai.core.cli.agent.CliToolPolicy;
+import ai.core.cli.antigravity.AntigravityChats;
 import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.auth.RuntimeAuthConfig;
 import ai.core.cli.config.LlmProviderStore;
@@ -186,6 +187,7 @@ public class EngineBootstrap {
     private LlmProviderStore initializeProviders(BootstrapResult result) {
         var store = LlmProviderStore.load();
         ProviderWiring.apply(store, result, props);
+        AntigravityChats.register(store, result.llmProviders);
         registerAuthListener(result);
         CliAppHelper.configureInlineImages(result, props);
         ProviderWiring.applyDefault(store, result.llmProviders, props);

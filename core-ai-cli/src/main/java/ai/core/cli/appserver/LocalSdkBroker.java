@@ -1,6 +1,8 @@
 package ai.core.cli.appserver;
 
+import ai.core.agent.Agent;
 import ai.core.api.server.session.CustomEvent;
+import ai.core.bootstrap.PropertySource;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.sandbox.SandboxConstants;
 import ai.core.skill.SkillCapability;
@@ -51,6 +53,15 @@ public final class LocalSdkBroker implements AutoCloseable {
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         this.server.createContext(PREFIX, this::handle);
         this.server.start();
+    }
+
+    /** Skills of the session call the SDK through this broker, when it is switched on or a skill asks for it. */
+    void bindTo(Agent agent, String sessionId, PropertySource props) {
+        var enabled = Boolean.parseBoolean(props.property("agent.sdk.broker.enabled")
+                .orElse(System.getenv().getOrDefault("CORE_AI_SDK_BROKER", "false")));
+        var context = agent.getExecutionContext();
+        if (!enabled && context.getSkillCapabilities().isEmpty()) return;
+        context.setProcessEnvironment(Map.of("CORE_AI_HUB", bind(sessionId), "CORE_AI_SESSION_ID", sessionId));
     }
 
     public String bind(String sessionId) {

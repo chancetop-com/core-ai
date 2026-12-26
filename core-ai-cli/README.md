@@ -17,6 +17,7 @@ shipped as a GraalVM native binary.
 | `ai.core.cli.memory` | Session memory and knowledge extraction |
 | `ai.core.cli.skill` / `plugin` / `hook` | Skills, plugins and lifecycle hooks |
 | `ai.core.cli.acp` / `a2a` | Agent Client Protocol (stdio) and remote agent calls |
+| `ai.core.cli.antigravity` | Chats of the desktop app that run in the user's Antigravity CLI (ACP client) |
 | `ai.core.cli.upgrade` | Self-update from GitHub releases |
 
 ## Build

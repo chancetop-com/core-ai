@@ -9,6 +9,7 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 ## Unreleased
 
+- **Chat in Antigravity.** With Google's Antigravity CLI (agy) installed, connect it under Settings → Models & Gateway and pick one of its models in a new chat. Antigravity does the work on your Google plan, and you approve its commands and edits here.
 - A session that continues after a restart is told which command was cut off and which background commands may still be running, so it checks before running them again. A message you sent just before the restart stays in the chat.
 - Fixed a rare error when stopping a reply.
 - **Denying one action no longer ends a subagent.** It skips that action, finishes the rest of its task and says what it left out. The same goes for a request nobody answers. Denying the main agent still ends the reply.

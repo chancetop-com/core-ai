@@ -87,6 +87,7 @@ public class InProcessAgentSession implements AgentSession {
     private final String sessionId;
     private final Agent agent;
     private final PermissionGate permissionGate;
+    private final ServerPermissionLifecycle permissions;
     private final SessionCommandQueue commandQueue;
     private final SessionTurnInput turnInput;
     private final TurnDriver turnDriver;
@@ -142,8 +143,8 @@ public class InProcessAgentSession implements AgentSession {
         }
         var streaming = new SessionStreamingCallback(sessionId, this::dispatch, context, this::onLlmFirstToken);
         agent.setStreamingCallback(agent.hasStructuredOrOutcomeGuard() ? new GuardedStreamingCallback(streaming) : streaming);
-        var permissionLifecycle = new ServerPermissionLifecycle(sessionId, this::dispatch, permissionGate, autoApproveAll, permissionStore, toolTypeResolver());
-        agent.addLifecycle(permissionLifecycle);
+        this.permissions = new ServerPermissionLifecycle(sessionId, this::dispatch, permissionGate, autoApproveAll, permissionStore, toolTypeResolver());
+        agent.addLifecycle(permissions);
         agent.addLifecycle(new PlanUpdateLifecycle(this::dispatch));
         agent.setAuthenticated(true);
         this.customEventEmitter = new SessionCustomEventEmitter(sessionId, this::dispatch, turnActive::get);
@@ -165,6 +166,11 @@ public class InProcessAgentSession implements AgentSession {
     }
     public Agent agent() {
         return agent;
+    }
+
+    /** Reports tool calls and asks for approvals on behalf of a {@link ai.core.agent.TurnRunner}. */
+    public ServerPermissionLifecycle permissions() {
+        return permissions;
     }
 
     public TaskRunCoordinator taskRuns() {

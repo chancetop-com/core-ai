@@ -2,6 +2,7 @@ package ai.core.cli.config;
 
 import ai.core.bootstrap.BootstrapResult;
 import ai.core.bootstrap.PropertiesFileSource;
+import ai.core.cli.antigravity.AntigravityChats;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.LLMProviders;
@@ -60,6 +61,32 @@ class ProviderWiringTest {
         assertNotNull(provider);
         assertEquals("deepseek-reasoner", provider.config.getModel());
         assertNull(provider.config.getMultiModalModel());
+    }
+
+    @Test
+    void antigravityIsOnlyAConnectionForChats() {
+        var store = store();
+        var antigravity = LlmProviderProfile.preset("custom");
+        antigravity.id = "antigravity";
+        antigravity.protocol = LlmProviderProfile.PROTOCOL_ANTIGRAVITY;
+        antigravity.baseUrl = "https://antigravity.google";
+        antigravity.models = List.of("gemini-4-neon-high");
+        store.saveProfile(antigravity);
+        var props = new PropertiesFileSource(new Properties());
+
+        var terminal = new LLMProviders();
+        ProviderWiring.applyProfiles(store, terminal, props, null);
+        assertNull(terminal.getProviderById("antigravity"), "the terminal does not offer it");
+
+        var engine = new LLMProviders();
+        AntigravityChats.register(store, engine);
+        assertEquals("antigravity", ProviderWiring.resolveDefaultConnection(store, engine, props, false), "nothing else is there");
+        assertEquals(List.of(), new ModelRegistry(engine, props, store).getAllModels(), "subagents must not pick its models");
+
+        store.saveProfile(LlmProviderProfile.preset(LLMProviderType.DEEPSEEK));
+        store.setDefaultConnection("antigravity");
+        ProviderWiring.applyProfiles(store, engine, props, null);
+        assertEquals("deepseek", ProviderWiring.resolveDefaultConnection(store, engine, props, false));
     }
 
     @Test

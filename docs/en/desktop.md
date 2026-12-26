@@ -36,6 +36,7 @@ Pick one, or combine them:
 - **Your own key**: open **Settings → Models & Gateway** and add a provider, key and model. Keys are stored on your machine in `~/.core-ai/llm-providers.json`.
 - **Your team's models**: sign in to Server from **Hub** and choose from the models it provides.
 - **Your ChatGPT plan**: see below.
+- **Antigravity**: the Antigravity CLI on your machine does the work in the chat, see below.
 
 You can switch models at any time below the message box. With more than one source, the menu lists all of them, grouped by source.
 
@@ -54,6 +55,24 @@ While you use one of these models, **Using ChatGPT plan** is shown below the mes
 - To use another account, select **Add account**.
 - When the sign-in expires, the card asks you to sign in again. Select **Remove** if you no longer want the connection.
 - OpenAI decides which accounts, workspaces and regions can use this.
+
+### Chat in Antigravity {#antigravity}
+
+With a Google plan and the Antigravity CLI (`agy`) installed, you can use it for chats in the app:
+
+1. Install `agy` as [Google describes](https://antigravity.google/docs/getting-started?tab=cli).
+2. Open **Settings → Models & Gateway** and select **Connect** on the **Use Antigravity** card. If `agy` is not signed in yet, a browser opens for you to sign in to Google. Paste the code from the last page back into the app.
+3. Start a new chat and pick a model from the **Antigravity** group below the message box.
+
+This differs from the other sources. Google allows other apps to be a window for Antigravity, but not to use it as a source of model answers. So `agy` does the work in these chats, with its own tools, settings and history, and the app shows what happens and asks for your approval.
+
+- Once a chat has begun, it can't switch between Antigravity and other models. Start a new chat instead.
+- Core AI's skills, memory, MCP servers, subagents, undo, compaction and forks aren't available in these chats.
+- The usage counts towards your Google plan. **Plans** at the top of the **Usage** page shows what is left. When it is used up, the chat stops and tells you when it resets.
+- You approve commands and file changes in the app as usual. Your approval policy and saved rules apply.
+- If a project brings its own Antigravity hooks, MCP servers, plugins or agents, you are asked before Antigravity starts, because they run commands on your machine directly. After **Always allow**, you are asked again only when those files change.
+- The app doesn't read or store your Google sign-in. **Disconnect** only removes Antigravity from the app. To sign out of Antigravity itself, run `agy logout` in a terminal.
+- Antigravity can't be the default connection, because memory, subagents and similar features need a model.
 
 <span class="legacy-anchor" id="what-the-window-offers"></span>
 
@@ -152,7 +171,7 @@ Open **Library → Usage** to see the tokens, requests, success rate and estimat
 
 **Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool you are signed in to. It is hidden when there is none. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials.
 
-Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill. Requests on a ChatGPT plan are counted in tokens only.
+Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill. Requests on a ChatGPT plan or in Antigravity are counted in tokens only.
 
 ## Add capabilities {#extend}
 

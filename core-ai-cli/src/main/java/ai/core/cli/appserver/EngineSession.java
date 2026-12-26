@@ -3,6 +3,7 @@ package ai.core.cli.appserver;
 import ai.core.agent.Agent;
 import ai.core.agent.LiveMessages;
 import ai.core.api.server.session.ApprovalDecision;
+import ai.core.cli.antigravity.AntigravityAgent;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.InProcessAgentSession;
 import ai.core.session.SessionLock;
@@ -32,6 +33,10 @@ public class EngineSession {
     private static final int DEFAULT_HISTORY_LIMIT = 100;
     private static final int MAX_HISTORY_LIMIT = 500;
 
+    static RpcException notInAntigravity(String action) {
+        return RpcException.business("NOT_IN_ANTIGRAVITY", action + " is not available in a chat that runs in Antigravity");
+    }
+
     private final String id;
     private final Agent agent;
     private final InProcessAgentSession session;
@@ -41,6 +46,7 @@ public class EngineSession {
     private final PendingApproval approval;
     private LlmContextLogRecorder llmContextLogRecorder;
     private SessionLifecycleSource lifecycle;
+    private AntigravityAgent ownAgent;
     private volatile long lastActivityMillis = System.currentTimeMillis();
 
     EngineSession(String id, Agent agent, InProcessAgentSession session,
@@ -65,6 +71,19 @@ public class EngineSession {
 
     void setLlmContextLogRecorder(LlmContextLogRecorder llmContextLogRecorder) {
         this.llmContextLogRecorder = llmContextLogRecorder;
+    }
+
+    void setOwnAgent(AntigravityAgent ownAgent) {
+        this.ownAgent = ownAgent;
+    }
+
+    /** Whether Antigravity does the work and keeps the history the model sees. */
+    boolean runsOwnAgent() {
+        return ownAgent != null;
+    }
+
+    private void requireCoreAiAgent(String action) {
+        if (runsOwnAgent()) throw notInAntigravity(action);
     }
 
     void touch() {
@@ -185,6 +204,7 @@ public class EngineSession {
         try {
             session.close();
         } finally {
+            if (ownAgent != null) ownAgent.close();
             if (lifecycle != null) lifecycle.close();
             if (llmContextLogRecorder != null) llmContextLogRecorder.close();
             TurnPersistence.clear(id);
@@ -225,6 +245,7 @@ public class EngineSession {
     }
 
     public ObjectNode compact() {
+        requireCoreAiAgent("Compacting");
         var node = JsonUtil.OBJECT_MAPPER.createObjectNode();
         var messages = LiveMessages.snapshot(agent.getMessages());
         var compression = agent.getCompression();
@@ -256,6 +277,7 @@ public class EngineSession {
     }
 
     public ObjectNode undo() {
+        requireCoreAiAgent("Undo");
         var node = JsonUtil.OBJECT_MAPPER.createObjectNode();
         var messages = agent.getMessages();
         int index = messages.size() - 1;

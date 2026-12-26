@@ -94,6 +94,8 @@ import { installArgs, UpdateService } from './update/UpdateService';
 import { isMacAppSignedForAutoUpdate, stageAndQuitWithSquirrel } from './update/MacAutoUpdate';
 import { WindowParker } from './window/WindowParker';
 import { PanelIpc } from './panels/panelIpc';
+import { Antigravity } from './antigravity/Antigravity';
+import { startAgySignIn } from './antigravity/agySignIn';
 import { ChatGptPlan } from './chatgpt/ChatGptPlan';
 import { httpProxyOf, loopbackOverride } from './chatgpt/endpoints';
 import {
@@ -711,6 +713,35 @@ function registerChatGptIpc(): void {
     await chatGptPlan.refreshModels();
     return chatGptPlan.status();
   });
+}
+
+const antigravity = new Antigravity({
+  resolve: () => resolveExecutable('agy'),
+  run: runCli,
+  startSignIn: startAgySignIn,
+  // A test signs in by itself; the person at this computer should not see a browser window.
+  openBrowser: (url) => void (process.env.CORE_AI_ANTIGRAVITY_NO_BROWSER === '1' ? undefined : shell.openExternal(url)),
+  loadStore: () => loadProviderStore(),
+  saveStore: (store) => saveProviderStore(store),
+  serverSignedIn: () => authStatus().loggedIn,
+  onConnectionChanged: async () => notifyProvidersChanged('antigravity', await reloadEnginesForProviderChange()),
+  onStatus: () => send('antigravity:changed', null),
+});
+
+function registerAntigravityIpc(): void {
+  const guarded = (channel: string, action: (text: string) => unknown): void => {
+    ipcMain.handle(channel, (event, text: unknown) => (isMainFrameSender(event) ? action(typeof text === 'string' ? text : '') : null));
+  };
+  guarded('antigravity:status', () => antigravity.status());
+  guarded('antigravity:connect', async () => {
+    const result = await antigravity.connect();
+    showMainWindow();
+    return result;
+  });
+  guarded('antigravity:submitCode', (code) => antigravity.submitCode(code));
+  guarded('antigravity:cancel', () => antigravity.cancel());
+  guarded('antigravity:refresh', () => antigravity.refresh());
+  guarded('antigravity:disconnect', () => antigravity.disconnect());
 }
 
 function savedProviderKey(store: ReturnType<typeof loadProviderStore>['store'], idOrType: string | null | undefined): string | null {
@@ -2167,6 +2198,7 @@ function registerIpc(): void {
   });
   panelIpc.register();
   registerChatGptIpc();
+  registerAntigravityIpc();
   ipcMain.handle('artifacts:base', (_event, workspace: string) => artifactBase(String(workspace ?? '')));
   // The renderer keeps live artifact entries the engine's scan does not cover yet; this tells it which
   // of those still exist, so a file deleted from the workspace drops out instead of leaving a broken preview.
@@ -2463,6 +2495,7 @@ else {
     });
     // Which models a plan includes changes over time; nothing waits for the answer.
     void chatGptPlan.refreshModels();
+    void antigravity.refresh();
     builtinSkills = new BuiltinSkills({
       skillsRoot: resolveSkillsRoot(),
       desktopVersion: clientVersion,
@@ -2556,6 +2589,7 @@ else {
           ...(cuaManager?.engineEnv(settings.computerUse === true) ?? {}),
           ...(await pluginHost?.engineEnv() ?? {}),
           CORE_AI_CLI_BIN: enginePath,
+          CORE_AI_AGY_BIN: resolveExecutable('agy') ?? '',
           ...(await openAiProxyEnv()),
           CORE_AI_BROWSER_TOOL: resolveExecutable('browser-use') ? 'ready' : 'missing',
           CORE_AI_SDK_BROKER: settings.sdkBrokerEnabled === true ? 'true' : 'false',

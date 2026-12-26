@@ -1,5 +1,6 @@
 // "Models by source": every model name under the source that served it — the connections this app's
 // chats ran on, then the other coding tools on this computer. Tokens are the unit they share.
+import { ANTIGRAVITY_PROTOCOL } from '../../shared/antigravity';
 import type { PlanId } from '../../shared/planQuota';
 import type { ToolModelUsage, ToolUsageReport } from '../../shared/toolUsage';
 import { formatCount, totalTokens, type UsageEnvelope, type UsageRange, type UsageSource, type UsageTotals } from '../../shared/usage';
@@ -28,7 +29,10 @@ export function sourcesCard(
   let failed: string | null = null;
   const draw = (): void => {
     const tools = loadTools && latest?.range === range ? latest.report : null;
-    const rows = [...sources.map(connectionRow), ...toolRows(tools?.rows ?? [])].sort((a, b) => totalTokens(b) - totalTokens(a));
+    // agy records the chats it runs for this app like any other, so they would be listed twice.
+    const recorded = tools?.rows.some((row) => row.tool === 'antigravity') === true;
+    const connections = recorded ? sources.filter((source) => source.key !== ANTIGRAVITY_PROTOCOL) : sources;
+    const rows = [...connections.map(connectionRow), ...toolRows(tools?.rows ?? [], connections.length < sources.length)].sort((a, b) => totalTokens(b) - totalTokens(a));
     const head = el('div', 'usage-card-head');
     head.append(el('h3', undefined, 'Models by source'));
     if (loadTools && !failed && tools?.scanning !== false) head.append(el('span', 'usage-card-note', 'Reading records…'));
@@ -65,14 +69,14 @@ function connectionRow(source: UsageSource): SourceRow {
   };
 }
 
-function toolRows(usage: ToolModelUsage[]): SourceRow[] {
+function toolRows(usage: ToolModelUsage[], withOwnChats: boolean): SourceRow[] {
   const tools = new Map<PlanId, ToolModelUsage[]>();
   for (const row of usage) tools.set(row.tool, [...tools.get(row.tool) ?? [], row]);
   return [...tools].map(([tool, rows]) => {
     const sum = (pick: (row: Counts) => number): number => rows.reduce((total, row) => total + pick(row), 0);
     return {
       name: TOOL_NAMES[tool],
-      note: 'its own sessions',
+      note: tool === 'antigravity' && withOwnChats ? 'its own sessions and chats here' : 'its own sessions',
       requests: sum((row) => row.requests),
       inputTokens: sum((row) => row.inputTokens),
       outputTokens: sum((row) => row.outputTokens),

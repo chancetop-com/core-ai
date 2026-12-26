@@ -1,6 +1,7 @@
 package ai.core.cli.appserver;
 
 import ai.core.agent.Agent;
+import ai.core.cli.antigravity.AntigravityChats;
 import ai.core.cli.config.LlmProviderStore;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderType;
@@ -127,6 +128,28 @@ class EngineSessionModels {
             if (byEnum != null) return byEnum;
         }
         return null;
+    }
+
+    /** Whether the chat runs in Antigravity instead of core-ai's own agent. */
+    boolean usesAntigravity(String sessionId) {
+        var resolved = resolveStoredConnection(stored(sessionId));
+        return resolved != null && AntigravityChats.isAntigravity(resolved.provider());
+    }
+
+    boolean isAntigravity(String connectionId) {
+        return AntigravityChats.isAntigravity(providers.getProviderById(SessionModelStore.normalizeConnectionId(connectionId)));
+    }
+
+    RpcException agentFixed(String connectionId) {
+        return RpcException.business("AGENT_FIXED", isAntigravity(connectionId)
+                ? "This chat runs on another model. Start a new chat to use Antigravity."
+                : "This chat runs in Antigravity. Start a new chat to use another model.");
+    }
+
+    /** Remembers the pick for a chat that is still to be built. */
+    void pin(String sessionId, String connectionId, String model) {
+        var id = SessionModelStore.normalizeConnectionId(connectionId);
+        store.set(sessionId, model != null && !model.isBlank() ? model.trim() : providers.getProviderById(id).config.getModel(), id);
     }
 
     void pinInitialModel(EngineSession session, String sessionId, String requestedConnection, String requestedModel) {

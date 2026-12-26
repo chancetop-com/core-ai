@@ -1,6 +1,7 @@
 package ai.core.cli.appserver;
 
 import ai.core.cli.CliAppHelper;
+import ai.core.cli.antigravity.AntigravityChats;
 import ai.core.session.SessionLock;
 import ai.core.session.transcript.LocalSessionForker;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -34,6 +35,8 @@ final class SessionForkApi {
             bootstrap.requireTrusted("forking a session with an initial prompt");
         }
         var live = registry.find(sourceId);
+        var connection = registry.resolveStoredConnection(registry.storedModel(sourceId));
+        if (connection != null && AntigravityChats.isAntigravity(connection.provider())) throw EngineSession.notInAntigravity("Forking");
         if (live != null) {
             live.save();
         } else if (!bootstrap.sessionPersistence.exists(sourceId)) {

@@ -40,7 +40,7 @@ public final class ProviderWiring {
     public static void applyProfiles(LlmProviderStore store, LLMProviders providers, PropertySource props,
                                      LLMTracer tracer) {
         for (var profile : store.profiles()) {
-            if (profile == null || !profile.hasEndpoint()) continue;
+            if (profile == null || !profile.hasEndpoint() || profile.runsOwnAgent()) continue;
             var type = profile.providerTypeOrNull();
             var base = LLMProviderFactory.baseConfig(props);
             base.removeReasoningEffort();
@@ -111,7 +111,8 @@ public final class ProviderWiring {
     /**
      * Authoritative default connection resolution:
      * {@code store.default} -> legacy {@code active.provider} -> first direct profile -> signed-in
-     * {@code server} -> first registered connection.
+     * {@code server} -> first registered connection. A connection with its own agent is the default only when there is
+     * no other: memory, subagents and the like need a model.
      */
     public static String resolveDefaultConnection(LlmProviderStore store, LLMProviders providers,
                                                   PropertySource props, boolean signedIn) {
@@ -120,7 +121,7 @@ public final class ProviderWiring {
         var legacy = legacyConnection(store, props, providers, signedIn);
         if (legacy != null) return legacy;
         for (var profile : store.profiles()) {
-            if (profile != null && profile.id != null && !profile.id.isBlank()
+            if (profile != null && profile.id != null && !profile.id.isBlank() && !profile.runsOwnAgent()
                     && providers.getProviderById(profile.id) != null) {
                 return profile.id;
             }
@@ -151,7 +152,7 @@ public final class ProviderWiring {
             return signedIn && hasServerProvider(providers) ? SERVER_CONNECTION_ID : null;
         }
         var profile = store.resolveProfile(target);
-        if (profile.isEmpty()) return null;
+        if (profile.isEmpty() || profile.get().runsOwnAgent()) return null;
         return providers.getProviderById(profile.get().id) != null ? profile.get().id : null;
     }
 

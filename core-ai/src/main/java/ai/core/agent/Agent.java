@@ -73,6 +73,7 @@ public class Agent extends Node<Agent> {
     List<CompletionGuard> completionGuards = List.of();
     AgentHarnessOptions harnessOptions = AgentHarnessOptions.defaults();
     ResponseFormat responseFormat;
+    TurnRunner turnRunner;
     List<SubAgentToolCall> subAgents = new ArrayList<>();
     // Span context of the LLM call whose response triggered the current tool execution, scoped to THIS agent.
     // Kept per-agent (not on the shared ExecutionContext) so a parent agent and its sub-agents each track
@@ -134,7 +135,9 @@ public class Agent extends Node<Agent> {
     }
 
     private void commandOrLoops(String query, Map<String, Object> variables) {
-        if (SlashCommandParser.isSlashCommand(query)) {
+        if (turnRunner != null) {
+            ExternalTurn.run(this, query);
+        } else if (SlashCommandParser.isSlashCommand(query)) {
             chatCommand(query, variables);
         } else if (isAtMention(query)) {
             chatAtMention(query, variables);
@@ -462,6 +465,10 @@ public class Agent extends Node<Agent> {
         return llmProvider;
     }
 
+    public void setTurnRunner(TurnRunner turnRunner) {
+        this.turnRunner = turnRunner;
+    }
+
     public Compression getCompression() {
         return compression;
     }
@@ -555,6 +562,7 @@ public class Agent extends Node<Agent> {
      * from the session's trace view.
      */
     public String continueWithInjectedMessage() {
+        if (turnRunner != null) return ExternalTurn.answer(this, AgentHelper.lastUserMessageText(getMessages()));
         var activeTracer = (AgentTracer) getTracer();
         if (activeTracer == null) {
             return runTurnsLoop(AgentHelper.lastUserMessageText(getMessages()), (m, t) -> ModelGateway.handLLM(this, m, t));

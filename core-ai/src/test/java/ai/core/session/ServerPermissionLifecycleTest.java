@@ -222,6 +222,30 @@ class ServerPermissionLifecycleTest {
         assertTrue(gate.prepare("call-1"), "an expired request must free its id");
     }
 
+    @Test
+    void refusingAnotherAgentsCallLeavesTheTurnRunning() throws InterruptedException {
+        var gate = new PermissionGate();
+        var events = new CopyOnWriteArrayList<AgentEvent>();
+        var lifecycle = new ServerPermissionLifecycle("s-1", event -> {
+            events.add(event);
+            if (event instanceof ToolApprovalRequestEvent request) {
+                // answered while the call is parked, as a person would
+                CompletableFuture.delayedExecutor(100, TimeUnit.MILLISECONDS)
+                        .execute(() -> gate.respond(request.callId, ApprovalDecision.DENY));
+            }
+        }, gate, true, null, null);
+        var context = subagent("task-1", "reviewer");
+        var call = FunctionCall.of("call-1", "function", "run_bash_command", "{\"command\":\"ls\"}");
+
+        assertTrue(lifecycle.permitted(call, context, true), "full access answers for the user");
+        assertTrue(events.isEmpty());
+        assertEquals(ApprovalDecision.DENY, lifecycle.ask(call, context));
+        assertFalse(context.getCancellationToken().isCancelled());
+        assertEquals("reviewer", ((ToolApprovalRequestEvent) events.getFirst()).taskName);
+        assertEquals(ApprovalDecision.DENY, ((ToolApprovalResolvedEvent) events.getLast()).decision);
+        assertEquals(2, events.size(), "the other agent reports how its call ended");
+    }
+
     private ExecutionContext subagent(String taskId, String taskName) {
         return ExecutionContext.builder().sessionId("subagent:" + taskId).taskId(taskId).taskName(taskName)
                 .cancellationToken(CancellationToken.create()).build();

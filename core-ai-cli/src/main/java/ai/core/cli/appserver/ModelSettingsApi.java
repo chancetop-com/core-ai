@@ -127,6 +127,9 @@ class ModelSettingsApi {
         var signedIn = isSignedIn(deps.authSupplier().get());
 
         var connectionId = resolveSetConnectionId(model, requestedConnectionId, requestedProvider, sessionId, signedIn);
+        if (sessionId == null && deps.providerStore().profile(connectionId).filter(LlmProviderProfile::runsOwnAgent).isPresent()) {
+            throw RpcException.business("NOT_A_DEFAULT", "Antigravity can only be picked for a chat, because memory and subagents need a model");
+        }
         var applied = deps.sessions().applyModel(model, connectionId, sessionId);
         if (sessionId == null) {
             persistDefaultModel(connectionId, model);

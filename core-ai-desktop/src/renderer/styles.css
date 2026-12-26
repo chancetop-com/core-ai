@@ -4415,6 +4415,15 @@ html[data-mode="light"] {
 .chatgpt-plan-accounts { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
 .chatgpt-plan-account { display: flex; align-items: center; gap: 8px; }
 /* Black on light and white on dark, the two button formats OpenAI provides. */
+.plan-card { padding: 12px; }
+.plan-card[hidden] { display: none; }
+.plan-card .provider-actions { flex-wrap: wrap; margin-top: 10px; }
+.plan-card .hint { margin-top: 8px; }
+.plan-card-error { margin-top: 8px; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
+.plan-card-code { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.plan-card .provider-meta { word-break: normal; overflow-wrap: break-word; }
+.plan-card-code .settings-input { flex: 1 1 220px; width: auto; min-width: 0; }
+
 .chatgpt-continue { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #000; color: #fff; font: 500 13.5px/20px var(--font-sans); cursor: pointer; }
 .chatgpt-continue:hover { background: #222; }
 .chatgpt-logo { width: 18px; height: 18px; flex: 0 0 auto; background: url("chatgpt-logo-white.svg") center / contain no-repeat; }
