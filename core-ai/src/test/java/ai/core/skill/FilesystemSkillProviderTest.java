@@ -33,22 +33,40 @@ class FilesystemSkillProviderTest {
     }
 
     @Test
+    void readsParentRelativePathInsideTheProviderRoot(@TempDir Path root) throws IOException {
+        writeSiblingSkills(root);
+
+        assertEquals("# TikTok audit", readResource(root, "../ads/references/tiktok-audit.md"));
+    }
+
+    @Test
     void doesNotReadAboveTheProviderRoot(@TempDir Path base) throws IOException {
         var root = base.resolve("skills");
-        var skillDir = root.resolve("ads-tiktok");
-        Files.createDirectories(skillDir);
-        Files.writeString(skillDir.resolve("SKILL.md"), """
-            ---
-            name: ads-tiktok
-            description: Audit TikTok Ads
-            ---
-            """);
+        writeSiblingSkills(root);
         Files.writeString(base.resolve("secret.txt"), "secret");
 
-        var provider = new FilesystemSkillProvider("local", root.toString(), 1);
-        var skill = provider.listSkills().getFirst();
+        assertReadFails(root, "secret.txt");
+        assertReadFails(root, "../../../secret.txt");
+        assertReadFails(root, "../ads/../../../secret.txt");
+        assertReadFails(root, base.resolve("secret.txt").toString());
+    }
 
-        var error = assertThrows(SkillLoadException.class, () -> provider.readResource(skill, "secret.txt"));
+    @Test
+    void doesNotFollowSymlinksOutOfTheProviderRoot(@TempDir Path base) throws IOException {
+        var root = base.resolve("skills");
+        writeSiblingSkills(root);
+        var outside = Files.createDirectories(base.resolve("outside"));
+        Files.writeString(outside.resolve("secret.txt"), "secret");
+        var namespace = root.resolve("AgriciDaniel");
+        Files.createSymbolicLink(namespace.resolve("ads-tiktok").resolve("linked.txt"), outside.resolve("secret.txt"));
+        Files.createSymbolicLink(namespace.resolve("linked"), outside);
+
+        assertReadFails(root, "linked.txt");
+        assertReadFails(root, "linked/secret.txt");
+    }
+
+    private void assertReadFails(Path root, String resourcePath) {
+        var error = assertThrows(SkillLoadException.class, () -> readResource(root, resourcePath), resourcePath);
         assertTrue(error.getMessage().contains("failed to read resource"));
     }
 
@@ -75,10 +93,14 @@ class FilesystemSkillProviderTest {
     }
 
     private String readSiblingResource(Path root) {
+        return readResource(root, "ads/references/tiktok-audit.md");
+    }
+
+    private String readResource(Path root, String resourcePath) {
         var provider = new FilesystemSkillProvider("local", root.toString(), 1);
         var skill = provider.listSkills().stream()
             .filter(candidate -> "ads-tiktok".equals(candidate.getName()))
             .findFirst().orElseThrow();
-        return provider.readResource(skill, "ads/references/tiktok-audit.md");
+        return provider.readResource(skill, resourcePath);
     }
 }

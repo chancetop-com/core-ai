@@ -60,17 +60,34 @@ public class FilesystemSkillProvider implements SkillProvider {
             throw new SkillLoadException("skill has no directory: " + skill.getName());
         }
         var direct = Path.of(skill.getSkillDir(), resourcePath);
-        var content = readFile(direct);
-        if (content != null) return content;
-        var shared = readFromSharedRoot(skill.getSkillDir(), resourcePath);
-        if (shared != null) return shared;
+        var root = realRoot();
+        if (root != null) {
+            var content = readWithinRoot(direct, root);
+            if (content == null) content = readFromSharedRoot(root, skill.getSkillDir(), resourcePath);
+            if (content != null) return content;
+        }
         throw new SkillLoadException("failed to read resource: " + direct);
     }
 
-    private String readFile(Path file) {
+    // SkillLoader reports skill directories below the real root, so every comparison uses the real root as well
+    private Path realRoot() {
+        if (path == null) return null;
+        try {
+            return Path.of(path).toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The resource path comes from the model, so check where the file really is: neither {@code ..} segments
+     * nor symlinks may lead outside the provider root.
+     */
+    private String readWithinRoot(Path file, Path root) {
         if (!Files.isRegularFile(file)) return null;
         try {
-            return Files.readString(file, StandardCharsets.UTF_8);
+            var real = file.toRealPath();
+            return real.startsWith(root) ? Files.readString(real, StandardCharsets.UTF_8) : null;
         } catch (IOException e) {
             throw new SkillLoadException("failed to read resource: " + file, e);
         }
@@ -82,22 +99,13 @@ public class FilesystemSkillProvider implements SkillProvider {
      * ancestor of the skill directory, bounded by the provider root so a skill cannot read outside the
      * tree it was discovered in.
      */
-    private String readFromSharedRoot(String skillDir, String resourcePath) {
-        if (path == null) return null;
-        Path root;
-        Path dir;
-        try {
-            // SkillLoader reports skill directories below the real root, so resolve symlinks here as well
-            root = Path.of(path).toRealPath();
-            dir = Path.of(skillDir).toAbsolutePath().normalize();
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
+    private String readFromSharedRoot(Path root, String skillDir, String resourcePath) {
+        var dir = Path.of(skillDir).toAbsolutePath().normalize();
         if (!dir.startsWith(root)) return null;
         for (var ancestor = dir.getParent(); ancestor != null && ancestor.startsWith(root); ancestor = ancestor.getParent()) {
             var candidate = ancestor.resolve(resourcePath).normalize();
             if (!candidate.startsWith(root)) continue;
-            var content = readFile(candidate);
+            var content = readWithinRoot(candidate, root);
             if (content != null) return content;
         }
         return null;
