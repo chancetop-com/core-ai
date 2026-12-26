@@ -32,7 +32,8 @@ subprojects {
 
     tasks.named<Test>("test") {
         useJUnitPlatform()
-        failFast = true
+        // stop early on a developer machine, but let CI report every failure in one run
+        failFast = !providers.environmentVariable("CI").isPresent
         testLogging.showStandardStreams = true
         testLogging.exceptionFormat = TestExceptionFormat.FULL
         doFirst {

@@ -93,6 +93,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.build == 'true'
     strategy:
+      # one platform failing must not hide the result of the others
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -122,14 +124,20 @@ jobs:
           cache-dependency-path: core-ai-desktop/package-lock.json
 
       - name: Install dependencies
+        id: install
         working-directory: core-ai-desktop
         run: npm ci
 
-      - name: Run desktop checks
+      # Two steps on purpose: PowerShell only reports the last command of a step, so a failing
+      # `npm test` followed by a passing `npm run check` used to count as success on Windows.
+      - name: Type check
         working-directory: core-ai-desktop
-        run: |
-          npm test
-          npm run check
+        run: npm run check
+
+      - name: Run tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: core-ai-desktop
+        run: npm test
 
       - name: Stage the pinned engine
         working-directory: core-ai-desktop

@@ -56,4 +56,4 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Check core libraries
-        run: ./gradlew :core-ai-api:check :core-ai:ciCheck :core-ai-vectorstore-milvus:check :core-ai-vectorstore-hnswlib:check --no-daemon --stacktrace
+        run: ./gradlew :core-ai-api:check :core-ai:ciCheck :core-ai-vectorstore-milvus:check :core-ai-vectorstore-hnswlib:check --continue --no-daemon --stacktrace

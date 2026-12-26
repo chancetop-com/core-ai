@@ -1,0 +1,59 @@
+name: Desktop Check
+
+# Runs the release gate of the desktop on every change, so a release never is the first time it runs.
+# macOS is left to the release: its hosted runners are scarce and can queue for 15 minutes.
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'core-ai-desktop/**'
+      - '!core-ai-desktop/VERSION'
+      - '.github/workflows/desktop-check.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'core-ai-desktop/**'
+      - '!core-ai-desktop/VERSION'
+      - '.github/workflows/desktop-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: core-ai-desktop/package-lock.json
+
+      - name: Install dependencies
+        id: install
+        working-directory: core-ai-desktop
+        run: npm ci
+
+      # Two steps on purpose: PowerShell only reports the last command of a step.
+      - name: Type check
+        working-directory: core-ai-desktop
+        run: npm run check
+
+      - name: Run tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: core-ai-desktop
+        run: npm test

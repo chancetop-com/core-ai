@@ -1,0 +1,40 @@
+name: Rerun Unacquired Jobs
+
+# GitHub gives up on a job after about 15 minutes without a free macOS runner, which fails the whole
+# release although nothing is wrong with it. Rerun exactly those jobs; real failures are left alone.
+# A rerun that completes raises workflow_run again, so it is retried here and still releases the desktop.
+
+on:
+  workflow_run:
+    workflows: ["Release CLI", "Release Desktop"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run to inspect; only prints the decision'
+        required: true
+        type: string
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rerun jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+        run: bash .github/scripts/rerun-unacquired.sh

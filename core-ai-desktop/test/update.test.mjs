@@ -451,7 +451,7 @@ test('ad-hoc macOS does not auto-open DMG during background check or re-check', 
 });
 
 test('hasDeveloperIdSignature and resolveMacAppBundle distinguish Developer ID apps from ad-hoc builds', () => {
-  assert.equal(resolveMacAppBundle('/Applications/core-ai-desktop.app/Contents/MacOS/core-ai-desktop'), '/Applications/core-ai-desktop.app');
+  assert.equal(resolveMacAppBundle('/Applications/core-ai-desktop.app/Contents/MacOS/core-ai-desktop'), path.resolve('/Applications/core-ai-desktop.app'));
   assert.equal(resolveMacAppBundle('/usr/local/bin/electron'), null);
   assert.equal(hasDeveloperIdSignature('Authority=Developer ID Application: Canqiang Xu (QURMUHMD8B)\nAuthority=Developer ID Certification Authority\n'), true);
   assert.equal(hasDeveloperIdSignature('Signature=adhoc\n'), false);

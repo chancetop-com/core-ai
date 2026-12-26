@@ -15,6 +15,8 @@ on:
 jobs:
   build:
     strategy:
+      # one platform failing must not hide the result of the others
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -55,7 +57,7 @@ jobs:
           cache-read-only: false
 
       - name: Run CLI release checks
-        run: ${{ matrix.gradlew }} :core-ai-cli:releaseCheck
+        run: ${{ matrix.gradlew }} :core-ai-cli:releaseCheck --continue
 
       - name: Native compile CLI (Linux, glibc 2.31)
         if: matrix.target == 'linux'

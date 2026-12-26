@@ -1,0 +1,73 @@
+name: CLI Check
+
+# Runs the release gate of the CLI on every change, so a release never is the first time it runs.
+# macOS is left to the release: its hosted runners are scarce and can queue for 15 minutes.
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'core-ai-cli/**'
+      - '!core-ai-cli/src/main/resources/VERSION'
+      - 'core-ai/**'
+      - 'core-ai-api/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'buildSrc/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/cli-check.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'core-ai-cli/**'
+      - '!core-ai-cli/src/main/resources/VERSION'
+      - 'core-ai/**'
+      - 'core-ai-api/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle.properties'
+      - 'buildSrc/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/workflows/cli-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            gradlew: ./gradlew
+          - os: windows-latest
+            gradlew: .\gradlew.bat
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # the native-image tests need the GraalVM classes, so use the same JDK as the release
+      - name: Set up GraalVM JDK 25
+        uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: '25'
+          distribution: 'graalvm-community'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run CLI release checks
+        run: ${{ matrix.gradlew }} :core-ai-cli:releaseCheck --continue
