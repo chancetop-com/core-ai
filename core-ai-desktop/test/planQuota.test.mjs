@@ -10,7 +10,7 @@ import quotaModule from '../dist/test/planQuota.js';
 const { PLAN_READERS } = readersModule;
 const { PlanQuotaService } = serviceModule;
 const { runCli } = sessionModule;
-const { percentLeft, resetText, windowLabel } = quotaModule;
+const { percentLeft, resetText, showsPlan, windowLabel } = quotaModule;
 
 const reader = (id) => PLAN_READERS.find((entry) => entry.id === id);
 const ran = (stdout, extra = {}) => ({ code: 0, stdout: typeof stdout === 'string' ? stdout : JSON.stringify(stdout), stderr: '', timedOut: false, ...extra });
@@ -192,7 +192,7 @@ test('a failed refresh keeps the last good reading for a while and does not retr
 });
 
 test('only installed tools are listed, and an unknown plan reads nothing', async () => {
-  assert.deepEqual(service([good(1)]).instance.installed(), [{ id: 'codex', name: 'Codex', signIn: 'codex login' }]);
+  assert.deepEqual(service([good(1)]).instance.installed(), [{ id: 'codex', name: 'Codex' }]);
   assert.deepEqual(service([good(1)], false).instance.installed(), []);
   assert.equal(await service([good(1)]).instance.read('../codex', true), null);
 });
@@ -225,6 +225,17 @@ test('a hung or missing command ends instead of hanging the page', async () => {
 });
 
 // ---------- wording ----------
+
+test('a tool is on the page for its plan, not for being installed', () => {
+  const ok = { state: 'ok', tier: null, blocked: false, groups: [] };
+  for (const known of [true, false]) {
+    assert.equal(showsPlan(ok, known), true);
+    assert.equal(showsPlan({ state: 'signed_out' }, known), false);
+    assert.equal(showsPlan({ state: 'no_limits' }, known), false);
+    assert.equal(showsPlan({ state: 'error', message: 'x' }, known), true, 'a failure is said, not hidden');
+    assert.equal(showsPlan(null, known), known, 'while it is being read, only a plan seen before holds its place');
+  }
+});
 
 test('what is left is never rounded into "full" or "empty"', () => {
   assert.deepEqual([0, 0.4, 39, 99.6, 100, 130].map(percentLeft), ['100%', '99%', '61%', '<1%', '0%', '0%']);

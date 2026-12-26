@@ -6,8 +6,6 @@ export type PlanId = 'claude' | 'codex' | 'antigravity';
 export interface PlanInfo {
   id: PlanId;
   name: string;
-  /** Command that signs the CLI in, for the user to run themselves. */
-  signIn: string;
 }
 
 export interface PlanWindow {
@@ -39,6 +37,15 @@ export interface PlanQuota {
   fetchedAt: number;
   /** Set when a refresh failed and `reading` is the last good one. */
   refreshError: string | null;
+}
+
+/**
+ * Whether a tool belongs on the page. Having its CLI installed says nothing about having a plan, so it
+ * appears once its allowance is known. Until then `known` decides: whether it had one the last time.
+ */
+export function showsPlan(reading: PlanReading | null, known: boolean): boolean {
+  if (!reading) return known;
+  return reading.state === 'ok' || reading.state === 'error';
 }
 
 const HOUR = 60;

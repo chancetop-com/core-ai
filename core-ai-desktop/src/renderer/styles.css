@@ -3987,6 +3987,7 @@ html[data-mode="light"] { --usage-cached: #00b894; --usage-input: #257de0; --usa
 .usage-plan-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; gap: 12px; }
 .usage-plan { display: grid; gap: 10px; transition: opacity 120ms ease; }
 .usage-plan.loading { opacity: 0.55; }
+.usage-plan[hidden] { display: none; }
 .usage-plan-head { display: flex; align-items: center; gap: 8px; }
 .usage-plan-head h4 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
 .usage-plan-tier { font-size: 12px; color: var(--muted); }

@@ -1,6 +1,6 @@
 // "Plans" on the Usage page: what is left of the coding subscriptions signed in on this computer.
 // It sits above the filters because neither the period nor the project applies to it.
-import { percentLeft, resetText, type PlanId, type PlanInfo, type PlanQuota, type PlanWindow } from '../../shared/planQuota';
+import { percentLeft, resetText, showsPlan, type PlanId, type PlanInfo, type PlanQuota, type PlanWindow } from '../../shared/planQuota';
 
 export interface PlanBridge {
   plansList(): Promise<PlanInfo[]>;
@@ -9,6 +9,8 @@ export interface PlanBridge {
 
 const LOW_PERCENT_LEFT = 20;
 const COUNTDOWN_MS = 60_000;
+/** The tools that had an allowance last time, so their cards can hold their place while it is read again. */
+const KNOWN_PLANS_KEY = 'coreai.usage.plans';
 
 /** Fills itself in: the CLIs take seconds, and the rest of the page must not wait for them. */
 export function planSection(bridge: PlanBridge): HTMLElement {
@@ -23,14 +25,18 @@ export function planSection(bridge: PlanBridge): HTMLElement {
 function mount(root: HTMLElement, plans: PlanInfo[], bridge: PlanBridge): void {
   const quotas = new Map<PlanId, PlanQuota | null>();
   const loading = new Set<PlanId>();
+  const known = knownPlans();
   const cards = new Map(plans.map((plan) => [plan.id, el('div', 'usage-card usage-plan')]));
   const refresh = el('button', 'btn small', 'Refresh');
   refresh.type = 'button';
 
   const draw = (plan: PlanInfo): void => {
-    const card = cards.get(plan.id);
-    card?.replaceChildren(...planCard(plan, quotas.get(plan.id) ?? null, loading.has(plan.id)));
-    card?.classList.toggle('loading', loading.has(plan.id) && quotas.has(plan.id));
+    const card = cards.get(plan.id) as HTMLElement;
+    const quota = quotas.get(plan.id) ?? null;
+    card.hidden = !showsPlan(quota?.reading ?? null, known.has(plan.id));
+    card.replaceChildren(...planCard(plan, quota, loading.has(plan.id)));
+    card.classList.toggle('loading', loading.has(plan.id) && quotas.has(plan.id));
+    root.hidden = [...cards.values()].every((entry) => entry.hidden);
     refresh.disabled = loading.size > 0;
     refresh.textContent = loading.size > 0 ? 'Refreshing…' : 'Refresh';
   };
@@ -41,6 +47,7 @@ function mount(root: HTMLElement, plans: PlanInfo[], bridge: PlanBridge): void {
       void bridge.plansRead(plan.id, force).catch(() => null).then((quota) => {
         loading.delete(plan.id);
         quotas.set(plan.id, quota);
+        remember(known, plan.id, quota);
         draw(plan);
       });
     }
@@ -57,7 +64,6 @@ function mount(root: HTMLElement, plans: PlanInfo[], bridge: PlanBridge): void {
   const grid = el('div', 'usage-plan-grid');
   grid.append(...cards.values());
   root.replaceChildren(head, grid);
-  root.hidden = false;
   load(false);
 
   // Only the countdown moves by itself; new numbers are fetched when someone asks for them.
@@ -65,6 +71,23 @@ function mount(root: HTMLElement, plans: PlanInfo[], bridge: PlanBridge): void {
     if (!root.isConnected) window.clearInterval(countdown);
     else for (const plan of plans) draw(plan);
   }, COUNTDOWN_MS);
+}
+
+function knownPlans(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(KNOWN_PLANS_KEY) ?? '[]');
+    return new Set(Array.isArray(stored) ? stored : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** A failed reading proves nothing either way, so it changes nothing. */
+function remember(known: Set<string>, id: PlanId, quota: PlanQuota | null): void {
+  if (!quota || quota.reading.state === 'error') return;
+  if (quota.reading.state === 'ok') known.add(id);
+  else known.delete(id);
+  localStorage.setItem(KNOWN_PLANS_KEY, JSON.stringify([...known]));
 }
 
 function planCard(plan: PlanInfo, quota: PlanQuota | null, loading: boolean): HTMLElement[] {
@@ -76,13 +99,8 @@ function planCard(plan: PlanInfo, quota: PlanQuota | null, loading: boolean): HT
     if (reading.blocked) head.append(el('span', 'usage-plan-blocked', 'Limit reached'));
   }
   if (!reading) return [head, note(loading ? 'Checking…' : 'Could not check this plan.')];
-  if (reading.state === 'signed_out') {
-    const hint = note('Not signed in. Run ');
-    hint.append(el('code', undefined, plan.signIn), ' in a terminal, then refresh.');
-    return [head, hint];
-  }
-  if (reading.state === 'no_limits') return [head, note('This account has no plan limits to show.')];
   if (reading.state === 'error') return [head, note(reading.message)];
+  if (reading.state !== 'ok') return [head];
   const content: HTMLElement[] = [head];
   const now = Date.now();
   for (const group of reading.groups) {

@@ -28,7 +28,7 @@ export class PlanQuotaService {
   installed(): PlanInfo[] {
     return this.options.readers
       .filter((reader) => this.options.resolve(reader.executable) !== null)
-      .map(({ id, name, signIn }) => ({ id, name, signIn }));
+      .map(({ id, name }) => ({ id, name }));
   }
 
   async read(id: unknown, force: boolean): Promise<PlanQuota | null> {

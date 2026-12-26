@@ -20,9 +20,9 @@ const FIVE_HOURS = 300;
 const WEEK = 10_080;
 
 export const PLAN_READERS: readonly PlanReader[] = [
-  { id: 'claude', name: 'Claude Code', executable: 'claude', signIn: 'claude auth login', read: readClaude },
-  { id: 'codex', name: 'Codex', executable: 'codex', signIn: 'codex login', read: readCodex },
-  { id: 'antigravity', name: 'Antigravity', executable: 'agy', signIn: 'agy login', read: readAntigravity },
+  { id: 'claude', name: 'Claude Code', executable: 'claude', read: readClaude },
+  { id: 'codex', name: 'Codex', executable: 'codex', read: readCodex },
+  { id: 'antigravity', name: 'Antigravity', executable: 'agy', read: readAntigravity },
 ];
 
 // ---------- Claude Code ----------

@@ -133,7 +133,7 @@ Open **Library → Usage** to see the tokens, requests, success rate and estimat
   **Models by source** lists every model under the source that served it: each core-ai connection, plus Claude Code, Codex and Antigravity on this machine. Those three are read from their local session records, model names and token counts only.
 - **Cloud account**: the usage Server recorded for your account, per day and per model. Requires signing in.
 
-**Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool installed on this machine. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials, and its chats don't use these subscriptions.
+**Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool you are signed in to. It is hidden when there is none. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials, and its chats don't use these subscriptions.
 
 Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill.
 
