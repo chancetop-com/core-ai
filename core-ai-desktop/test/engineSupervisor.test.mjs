@@ -59,6 +59,19 @@ test('discards a dead engine entry and respawns it on the next call', async () =
   await supervisor.shutdownAll();
 });
 
+test('renaming or deleting a session leaves an engine with another approval policy running', async () => {
+  const { supervisor, logs } = createSupervisor();
+  const workspace = path.dirname(fakeEngine);
+  const spawned = () => logs.filter((line) => line.startsWith('engine spawned:')).length;
+  await supervisor.call(workspace, 'echo', {}, 'ask');
+  await supervisor.call(workspace, 'session/rename', {}, 'full').catch(() => undefined);
+  await supervisor.call(workspace, 'session/delete', {}, 'full').catch(() => undefined);
+  assert.equal(spawned(), 1);
+  await supervisor.call(workspace, 'echo', {}, 'full');
+  assert.equal(spawned(), 2, 'every other call gets an engine with the new policy');
+  await supervisor.shutdownAll();
+});
+
 test('concurrent first calls share a single engine spawn', async () => {
   const { supervisor, logs } = createSupervisor({
     extraEnv: async () => {

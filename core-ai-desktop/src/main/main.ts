@@ -74,7 +74,7 @@ import {
 } from './providers/ProviderStore';
 import { BuiltinSkills } from './skills/BuiltinSkills';
 import { browserUseStatus, installBrowserUse, installOcg, isNewerVersion, latestCuaVersion, ocgStatus, resolveExecutable, runOcg, runtimeSearchDirs, withExecutableOnPath } from './skills/RuntimeTools';
-import { EngineSupervisor } from './engine/EngineSupervisor';
+import { EngineSupervisor, normalizeWorkspaceKey } from './engine/EngineSupervisor';
 import { McpLogRedactor } from './mcp/mcpSanitizer';
 import { McpService } from './mcp/mcpService';
 import { McpStore } from './mcp/mcpStore';
@@ -87,7 +87,9 @@ import type { PluginView } from '../shared/pluginManifest';
 import { WaitingApprovals, type WaitingApproval } from './sessions/WaitingApprovals';
 import { RunLedger } from './sessions/RunLedger';
 import { RunResumer } from './sessions/RunResumer';
-import { ScheduleWaker } from './schedule/ScheduleWaker';
+import { ScheduleWaker, scheduledWorkspaces } from './schedule/ScheduleWaker';
+import { ArchivedSessions, type ArchivedSession } from './sessions/ArchivedSessions';
+import { listProjects, normalizeProjects, openProject, pinProject, removeProject, restoreProject, sameWorkspace, type ProjectSettings } from './sessions/ProjectList';
 import { listWorkspaceSessions, readFirstUserTextFromLlmLog, sessionExistsInDir, sessionsDirOf } from './sessions/sessionDirs';
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
 import { installArgs, UpdateService } from './update/UpdateService';
@@ -117,6 +119,8 @@ interface DesktopSettings {
   lastWorkspace?: string;
   approvalPolicy?: string;
   workspaces?: string[];
+  /** Projects kept at the top of the sidebar however long ago they were opened. */
+  pinnedWorkspaces?: string[];
   colorScheme?: string;
   theme?: string;
   lastLightTheme?: string;
@@ -164,7 +168,23 @@ interface DesktopSettings {
 }
 interface CallEnvelope { ok: boolean; result?: unknown; error?: { code: number; message: string; data?: Record<string, unknown> } }
 interface WorkspaceRecentSession { sessionId: string; title: string | null; updatedAt: number }
-interface WorkspaceSessionSummary { path: string; count: number; latestSessionId: string | null; latestTitle: string | null; latestUpdatedAt: number; recentSessions?: WorkspaceRecentSession[] }
+/** Counts and lists leave archived sessions out; those come on their own. */
+interface WorkspaceSessionSummary {
+  path: string;
+  count: number;
+  latestSessionId: string | null;
+  latestTitle: string | null;
+  latestUpdatedAt: number;
+  recentSessions?: WorkspaceRecentSession[];
+  archivedSessions: ArchivedSession[];
+}
+interface ProjectSummary extends WorkspaceSessionSummary {
+  pinned: boolean;
+  /** What goes on in the project whether or not it is listed: scheduled tasks that are on, and channels routed to it. */
+  scheduledTasks: number;
+  channels: string[];
+}
+type ActionResult = { ok: true } | { ok: false; error: string };
 declare const __APP_VERSION__: string;
 
 const clientVersion = __APP_VERSION__;
@@ -196,6 +216,11 @@ let ocgAdmin: OcgHttpPort | null = null;
 let channelKeepAwakeId: number | null = null;
 let tray: Tray | null = null;
 let settings: DesktopSettings = {};
+let archivedSessions: ArchivedSessions | null = null;
+/** The project list as it was before each removal of this run, so that a removal can be undone. */
+const beforeRemoval = new Map<string, ProjectSettings>();
+/** Restored in this run: listed even when they are older than the ones a project that is not open shows. */
+const restoredSessions = new Set<string>();
 let quitting = false;
 /** Teardown before an update is handed over: 'running' until every service and engine has stopped. */
 let updateTeardown: 'none' | 'running' | 'done' = 'none';
@@ -311,20 +336,17 @@ function normalizeSettings(loaded: DesktopSettings): DesktopSettings {
   result.chatMessageOpacity = normalizeChatMessageOpacity(result.chatMessageOpacity);
   result.notifyTarget = normalizeNotifyTarget(result.notifyTarget);
   result.notifySessions = normalizeNotifySessions(result.notifySessions);
-  const list = Array.isArray(result.workspaces) ? result.workspaces.filter((entry): entry is string => typeof entry === 'string') : [];
-  if (result.lastWorkspace && !list.includes(result.lastWorkspace)) list.unshift(result.lastWorkspace);
-  result.workspaces = list.slice(0, 8);
-  return result;
+  return Object.assign(result, normalizeProjects(result));
 }
 function rememberWorkspace(workspace: string): void {
-  settings.workspaces = [workspace, ...(settings.workspaces ?? []).filter((entry) => entry !== workspace)].slice(0, 8);
-  settings.lastWorkspace = workspace;
+  Object.assign(settings, openProject(settings, workspace));
   saveSettings();
 }
 function localDateString(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
+function schedulesFile(): string { return path.join(os.homedir(), '.core-ai', 'schedules.json'); }
 function defaultWorkspacePath(): string { return path.join(os.homedir(), '.core-ai', 'workspaces', localDateString()); }
 function defaultWorkspace(): string {
   const workspace = defaultWorkspacePath();
@@ -510,19 +532,23 @@ function readSessionTitle(workspace: string, sessionId: string): string | null {
   return readRenamedSessionTitle(workspace, sessionId) ?? readFirstUserText(workspace, sessionId);
 }
 function summarizeWorkspace(workspace: string): WorkspaceSessionSummary {
-  const summary: WorkspaceSessionSummary = { path: workspace, count: 0, latestSessionId: null, latestTitle: null, latestUpdatedAt: 0, recentSessions: [] };
+  const summary: WorkspaceSessionSummary = {
+    path: workspace, count: 0, latestSessionId: null, latestTitle: null, latestUpdatedAt: 0, recentSessions: [], archivedSessions: [],
+  };
   if (!existsSync(workspace)) return summary;
   try {
     const sessionsDir = sessionsDirOf(workspace);
     const entries = listWorkspaceSessions(sessionsDir);
-    summary.count = entries.length;
-    const sorted = [...entries].sort((a, b) => b.updatedAt - a.updatedAt);
+    const { listed, archived } = archivedSessions?.split(entries) ?? { listed: entries, archived: [] };
+    summary.count = listed.length;
+    summary.archivedSessions = archived;
+    const sorted = [...listed].sort((a, b) => b.updatedAt - a.updatedAt);
     if (sorted[0]) {
       summary.latestUpdatedAt = sorted[0].updatedAt;
       summary.latestSessionId = sorted[0].id;
       summary.latestTitle = readSessionTitle(workspace, sorted[0].id);
     }
-    summary.recentSessions = sorted.slice(0, 15).map((entry, idx) => ({
+    summary.recentSessions = sorted.filter((entry, idx) => idx < 15 || restoredSessions.has(entry.id)).map((entry, idx) => ({
       sessionId: entry.id,
       title: idx === 0 ? summary.latestTitle : readSessionTitle(workspace, entry.id),
       updatedAt: entry.updatedAt,
@@ -532,11 +558,19 @@ function summarizeWorkspace(workspace: string): WorkspaceSessionSummary {
   }
   return summary;
 }
-function buildWorkspaceSummaries(): WorkspaceSessionSummary[] {
-  const workspaces = [...(settings.workspaces ?? [])];
-  const fallback = defaultWorkspacePath();
-  if (!workspaces.includes(fallback)) workspaces.push(fallback);
-  return workspaces.map(summarizeWorkspace);
+function buildWorkspaceSummaries(): ProjectSummary[] {
+  const scheduled = scheduledWorkspaces(schedulesFile());
+  return listProjects(settings, defaultWorkspacePath()).map(({ path: workspace, pinned }) => ({
+    ...summarizeWorkspace(workspace),
+    pinned,
+    scheduledTasks: scheduled.get(normalizeWorkspaceKey(workspace)) ?? 0,
+    channels: channelsRoutedTo(workspace),
+  }));
+}
+function channelsRoutedTo(workspace: string): string[] {
+  if (settings.channelsBridgeEnabled !== true) return [];
+  const bound = (settings.channelBindings ?? []).filter((binding) => binding?.workspace?.trim() && sameWorkspace(binding.workspace, workspace));
+  return [...new Set(bound.map((binding) => binding.match?.channel).filter((channel): channel is string => Boolean(channel)))];
 }
 function authStatus(): AuthStatus { return authStatusOf(loadAuthEntries()); }
 function listAuthServers(): AuthServerEntry[] { return authServersOf(loadAuthEntries()); }
@@ -585,6 +619,8 @@ function trackProviderTurnStatus(workspace: string, method: string, params: Reco
     return;
   }
   if (!sessionId) return;
+  // Whoever started the turn (the user, a message, a scheduled task), a working session has to be in sight.
+  if (status === 'running' && archivedSessions?.remove(sessionId)) send('sessions:unarchived', { workspace, sessionId });
   const running = providerRunningSessions.get(workspace) ?? new Set<string>();
   if (status === 'running') running.add(sessionId);
   else running.delete(sessionId);
@@ -594,6 +630,25 @@ function trackProviderTurnStatus(workspace: string, method: string, params: Reco
   }
   providerRunningSessions.delete(workspace);
   if (providerPendingReload.has(workspace)) void applyProviderReload(workspace, true);
+}
+
+/** Why a project, or one session of it, cannot be put away now; null when nothing in it is going on. */
+function busyReason(workspace: string, sessionId?: string): string | null {
+  const subject = (id: string): string => {
+    if (sessionId) return 'it';
+    const title = readSessionTitle(workspace, id);
+    return title ? `“${title}”` : 'a conversation in it';
+  };
+  // Asked first: such a session does not get done by waiting. Background subagents ask after the turn has ended.
+  const waiting = waitingApprovals.list()
+    .find((approval) => sameWorkspace(approval.workspace, workspace) && (!sessionId || approval.sessionId === sessionId));
+  if (waiting) return `${subject(waiting.sessionId)} is waiting for your approval`;
+  for (const [running, sessions] of providerRunningSessions) {
+    if (!sameWorkspace(running, workspace)) continue;
+    const working = sessionId ? [...sessions].find((id) => id === sessionId) : [...sessions][0];
+    if (working) return `${subject(working)} is still working. Stop it or wait until it is done`;
+  }
+  return null;
 }
 
 function countRunningSessions(): number {
@@ -880,16 +935,15 @@ function canonicalWorkspaceKey(workspace: string): string {
     return path.resolve(workspace);
   }
 }
-/** Only workspaces the app has recorded (chosen by the user or the daily default) may start an engine. */
+/**
+ * Only workspaces the app has recorded (chosen by the user or the daily default) may start an engine. One that
+ * left the list still counts while something of it goes on without the list: an engine this process started, or
+ * scheduled tasks, which the user has to be able to open and turn off.
+ */
 function isKnownWorkspace(workspace: string): boolean {
   if (typeof workspace !== 'string' || !workspace) return false;
-  const normalize = (value: string): string => {
-    const resolved = path.resolve(value);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-  const target = normalize(workspace);
-  if (target === normalize(defaultWorkspacePath())) return true;
-  return (settings.workspaces ?? []).some((entry) => typeof entry === 'string' && normalize(entry) === target);
+  if ([defaultWorkspacePath(), ...(settings.workspaces ?? [])].some((entry) => sameWorkspace(entry, workspace))) return true;
+  return supervisor?.isRunning(workspace) === true || scheduledWorkspaces(schedulesFile()).has(normalizeWorkspaceKey(workspace));
 }
 /**
  * Probes the engine's `app-server --help` once in the background; an older engine simply keeps
@@ -1258,7 +1312,7 @@ function configureBackgroundScheduling(): void {
   if (!scheduleWaker && supervisor) {
     scheduleWaker = new ScheduleWaker({
       knownWorkspaces: () => [...(settings.workspaces ?? []), defaultWorkspacePath()],
-      schedulesFile: path.join(os.homedir(), '.core-ai', 'schedules.json'),
+      schedulesFile: schedulesFile(),
       sessionFileExists: (workspace, sessionId) => sessionExistsInDir(sessionsDirOf(workspace), sessionId),
       isRunning: (workspace) => supervisor?.isRunning(workspace) ?? false,
       ensureRunning: (workspace) => supervisor?.ensureRunning(workspace, settings.approvalPolicy ?? 'ask') ?? Promise.resolve(),
@@ -1408,13 +1462,63 @@ function normalizeRemoteAttachments(raw: unknown): RemoteAttachment[] {
   return attachments;
 }
 
+/** Everything the sidebar menus change about projects and archived sessions. */
+function registerProjectIpc(): void {
+  const guarded = (channel: string, action: (workspace: string, ...args: unknown[]) => ActionResult): void => {
+    ipcMain.handle(channel, (event, workspace: unknown, ...args: unknown[]): ActionResult => {
+      if (!isMainFrameSender(event)) return { ok: false, error: 'only available from the app window' };
+      if (typeof workspace !== 'string' || !isKnownWorkspace(workspace)) return { ok: false, error: 'unknown workspace' };
+      return action(workspace, ...args);
+    });
+  };
+  guarded('workspace:pin', (workspace, pinned) => {
+    if (pinned === true && !existsSync(workspace)) return { ok: false, error: 'its folder does not exist' };
+    Object.assign(settings, pinProject(settings, workspace, pinned === true));
+    saveSettings();
+    return { ok: true };
+  });
+  guarded('workspace:remove', (workspace) => {
+    if (sameWorkspace(workspace, defaultWorkspacePath())) return { ok: false, error: 'today’s default project always stays in the list' };
+    const busy = busyReason(workspace);
+    if (busy) return { ok: false, error: busy };
+    beforeRemoval.set(normalizeWorkspaceKey(workspace), normalizeProjects(settings));
+    Object.assign(settings, removeProject(settings, workspace));
+    saveSettings();
+    return { ok: true };
+  });
+  ipcMain.handle('workspace:undoRemove', (event, workspace: unknown): ActionResult => {
+    const before = isMainFrameSender(event) && typeof workspace === 'string' && workspace
+      ? beforeRemoval.get(normalizeWorkspaceKey(workspace)) : undefined;
+    if (!before) return { ok: false, error: 'it was not removed since the app started' };
+    Object.assign(settings, restoreProject(settings, before, workspace as string));
+    saveSettings();
+    return { ok: true };
+  });
+  guarded('session:archive', (workspace, sessionId, archive) => {
+    if (typeof sessionId !== 'string' || !sessionId || !archivedSessions) return { ok: false, error: 'unknown conversation' };
+    if (archive !== true) {
+      if (!archivedSessions.restore(sessionId)) return { ok: false, error: 'the change could not be saved' };
+      restoredSessions.add(sessionId);
+      return { ok: true };
+    }
+    const busy = busyReason(workspace, sessionId);
+    if (busy) return { ok: false, error: busy };
+    if (!sessionExistsInDir(sessionsDirOf(workspace), sessionId)) return { ok: false, error: 'it has not been saved yet' };
+    return archivedSessions.add(sessionId, readSessionTitle(workspace, sessionId)) ? { ok: true } : { ok: false, error: 'the change could not be saved' };
+  });
+  ipcMain.handle('session:busy', (event, workspace: unknown, sessionId: unknown): boolean =>
+    isMainFrameSender(event) && typeof workspace === 'string' && typeof sessionId === 'string' && sessionId !== ''
+      && busyReason(workspace, sessionId) !== null);
+}
+
 function registerIpc(): void {
+  registerProjectIpc();
   ipcMain.handle('app:info', () => ({
     enginePath: resolveEnginePath(), engineExists: existsSync(resolveEnginePath()), desktopVersion: clientVersion,
     engineVersion: readEngineManifest(resolveEnginePath())?.version ?? null,
     electron: process.versions.electron, node: process.versions.node, userData: app.getPath('userData'), homedir: os.homedir(),
     defaultWorkspacePath: defaultWorkspacePath(), defaultExists: existsSync(defaultWorkspacePath()), startupWorkspace: resolveStartupWorkspace(),
-    schedulesFile: path.join(os.homedir(), '.core-ai', 'schedules.json'), packaged: app.isPackaged, platform: process.platform,
+    schedulesFile: schedulesFile(), packaged: app.isPackaged, platform: process.platform,
   }));
   ipcMain.handle('settings:get', () => settings);
   ipcMain.handle('settings:set', async (_event, patch: DesktopSettings) => {
@@ -1483,7 +1587,8 @@ function registerIpc(): void {
     return { ok: true, settings };
   });
   ipcMain.handle('workspace:choose', async () => {
-    const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    // The folders of earlier default projects are inside ~/.core-ai, which the picker leaves out otherwise.
+    const result = await dialog.showOpenDialog({ properties: ['openDirectory', 'showHiddenFiles'] });
     if (result.canceled || !result.filePaths.length) return null;
     rememberWorkspace(result.filePaths[0]);
     return settings.lastWorkspace;
@@ -2104,8 +2209,12 @@ function registerIpc(): void {
       const result = await supervisor.call(workspace, method, params ?? {}, settings.approvalPolicy ?? 'ask');
       settleApproval?.();
       if (method === 'session/delete' && Array.isArray(params?.sessionIds)) {
-        for (const id of params.sessionIds) waitingApprovals.sessionDeleted(workspace, String(id));
+        for (const id of params.sessionIds) {
+          waitingApprovals.sessionDeleted(workspace, String(id));
+          archivedSessions?.remove(String(id));
+        }
       }
+      if (method === 'session/rename') archivedSessions?.retitle(String(params?.sessionId ?? ''), String(params?.title ?? '').trim());
       if (method === 'session/continue') followManualContinue(workspace, result as Record<string, unknown> | null);
       return { ok: true, result };
     } catch (error) {
@@ -2557,6 +2666,10 @@ else {
       void syncBundledCli().catch((error: Error) => console.error(`[cli] sync failed: ${error.message}`));
     }, CLI_SYNC_DELAY_MS);
     const mcpStore = new McpStore(path.join(app.getPath('userData'), 'mcp'));
+    archivedSessions = new ArchivedSessions({
+      file: path.join(app.getPath('userData'), 'sessions', 'archived.json'),
+      log: (line) => console.error(`[archive] ${line}`),
+    });
     const ledger = new RunLedger({
       file: path.join(app.getPath('userData'), 'sessions', 'active-runs.json'),
       log: (line) => console.error(`[resume] ${line}`),

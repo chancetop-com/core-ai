@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { normalizeWorkspaceKey } from '../engine/EngineSupervisor';
 
 export interface ScheduleWakerOptions {
   schedulesFile?: string;
@@ -19,6 +20,23 @@ interface ScheduledTaskRecord {
   workspace?: string;
   enabled?: boolean;
   nextRunAt?: string;
+}
+
+/** Workspaces with scheduled tasks, by normalized path, and how many of those tasks are on. */
+export function scheduledWorkspaces(file: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  let tasks: unknown;
+  try {
+    tasks = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return counts; // nothing scheduled yet
+  }
+  for (const task of Array.isArray(tasks) ? tasks as Array<ScheduledTaskRecord | null> : []) {
+    if (!task || typeof task.workspace !== 'string' || !task.workspace) continue;
+    const key = normalizeWorkspaceKey(task.workspace);
+    counts.set(key, (counts.get(key) ?? 0) + (task.enabled === false ? 0 : 1));
+  }
+  return counts;
 }
 
 export class ScheduleWaker {

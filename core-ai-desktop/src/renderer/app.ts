@@ -72,6 +72,7 @@ import {
   syncChristmasFromSettings,
   triggerChristmasBurst,
 } from './christmas';
+import { archivedRows, sessionPageLimit, visibleProjects, type ArchivedRow, type ListedProject } from './projectTree';
 import { resolveSidebarLayout } from './sidebarPolicy';
 import { isRemoteVideoLink, resolveRemoteUrl } from './remoteMedia';
 import { createUpdateUi, type UpdateUiController } from './updateCard';
@@ -237,13 +238,17 @@ interface Envelope {
   error?: { code: number; message: string; data?: Record<string, unknown> };
 }
 
-interface WorkspaceSummary {
-  path: string;
-  count: number;
+type ActionResult = { ok: true } | { ok: false; error: string };
+
+interface WorkspaceSummary extends ListedProject {
   latestSessionId: string | null;
   latestTitle: string | null;
   latestUpdatedAt: number;
   recentSessions?: Array<{ sessionId: string; title: string | null; updatedAt: number }>;
+  /** Scheduled tasks of the project that are on. */
+  scheduledTasks?: number;
+  /** Chat channels whose messages go to this project. */
+  channels?: string[];
 }
 
 interface AuthStatus {
@@ -656,6 +661,13 @@ interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge, AntigravityBridge
   workspaceSetTrust(workspace: string, trusted: boolean): Promise<{ ok: boolean; trust?: WorkspaceTrustState | null; error?: string }>;
   defaultWorkspace(): Promise<string>;
   workspaceSummaries(): Promise<WorkspaceSummary[]>;
+  workspacePin(workspace: string, pinned: boolean): Promise<ActionResult>;
+  workspaceRemove(workspace: string): Promise<ActionResult>;
+  /** Puts a project removed since the app started back in the list. */
+  workspaceUndoRemove(workspace: string): Promise<ActionResult>;
+  sessionArchive(workspace: string, sessionId: string, archived: boolean): Promise<ActionResult>;
+  sessionBusy(workspace: string, sessionId: string): Promise<boolean>;
+  onSessionUnarchived(callback: (payload: { workspace: string; sessionId: string }) => void): () => void;
   mcpList(workspace: string): Promise<McpListResult>;
   mcpSave(workspace: string, request: McpSaveRequest): Promise<McpMutationResult>;
   mcpSetEnabled(workspace: string, id: string, enabled: boolean): Promise<McpMutationResult>;
@@ -1004,7 +1016,7 @@ let tracePane: TracePane | null = null;
 /** Created with the first chat view and kept: running terminals outlive the view around them. */
 let panelDock: PanelDock | null = null;
 /** In-progress sidebar rename; the draft survives a list refresh so a running turn cannot eat it. */
-let sessionRename: { sessionId: string; value: string; select: boolean } | null = null;
+let sessionRename: { workspace: string; sessionId: string; previous: string; value: string; select: boolean } | null = null;
 let sessionMenu: HTMLElement | null = null;
 let disposeSessionMenu: (() => void) | null = null;
 let composerEl: HTMLElement | null = null;
@@ -1655,6 +1667,8 @@ const ICONS = {
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   'more-horizontal': '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  archive: '<rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><line x1="10" y1="13" x2="14" y2="13"/>',
+  restore: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
   trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   changes: '<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="12" y1="7" x2="12" y2="13"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="9" y1="17" x2="15" y2="17"/>',
   terminal: '<polyline points="5 7 10 12 5 17"/><line x1="13" y1="17" x2="19" y2="17"/>',
@@ -1737,7 +1751,12 @@ async function call(method: string, params: Record<string, unknown> = {}): Promi
     toast('The default workspace is not created yet — it appears on first use, or pick a folder below');
     return null;
   }
-  const envelope = await window.coreai.call(state.workspace, method, params);
+  return callIn(state.workspace, method, params);
+}
+
+/** Like `call`, for a project that is not the open one; its engine starts when it has to. */
+async function callIn(workspace: string, method: string, params: Record<string, unknown> = {}): Promise<any | null> {
+  const envelope = await window.coreai.call(workspace, method, params);
   if (envelope.ok) return envelope.result ?? {};
   const message = envelope.error?.message ?? 'engine call failed';
   toast(`✗ ${method}: ${message}`, 'error');
@@ -1750,7 +1769,7 @@ async function callEnvelope(method: string, params: Record<string, unknown> = {}
   return window.coreai.call(state.workspace, method, params);
 }
 
-function toast(text: string, kind = ''): void {
+function toast(text: string, kind = '', action?: { label: string; run: () => void }): void {
   const box = document.getElementById('toast') ?? (() => {
     const node = el('div', 'toast');
     node.id = 'toast';
@@ -1759,11 +1778,33 @@ function toast(text: string, kind = ''): void {
   })();
   box.textContent = text;
   box.className = `toast ${kind} show`;
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
+  keepClearOfNativeView(box);
+  const hide = (): void => {
     toastTimer = null;
     box.classList.remove('show');
-  }, 2600);
+    box.querySelector('.toast-action')?.remove();
+  };
+  if (action) {
+    const button = el('button', 'toast-action', action.label) as HTMLButtonElement;
+    button.type = 'button';
+    button.onclick = () => {
+      hide();
+      action.run();
+    };
+    box.append(button);
+  }
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(hide, action ? 10_000 : 2600);
+}
+
+/** The browser panel and plugin pages are native views that paint above the page and take its clicks. */
+function keepClearOfNativeView(box: HTMLElement): void {
+  const plugin = state.pluginPage?.token ? document.querySelector('.plugin-page-panel') : null;
+  const rect = (state.pluginPage ? plugin : browserBoundsValue ? browserBodyEl : null)?.getBoundingClientRect();
+  // A panel that is just being closed has no size any more, and one across the window leaves no room beside it.
+  const left = rect && rect.width > 1 && rect.height > 1 && rect.left >= 200 ? rect.left : null;
+  box.style.right = left === null ? '' : `${Math.round(window.innerWidth - left + 18)}px`;
+  box.style.maxWidth = left === null ? '' : `${Math.min(460, Math.round(left - 36))}px`;
 }
 
 // ---------- shell ----------
@@ -1784,6 +1825,9 @@ let sidebarMoreOpen = false;
 let activeSettingsTab: SettingsTabKey = 'general';
 const collapsedProjects = new Set<string>();
 const expandedProjects = new Set<string>();
+const ARCHIVED_PAGE_SIZE = 10;
+let archivedOpen = false;
+let archivedShown = ARCHIVED_PAGE_SIZE;
 
 function loadPinnedSessions(): PinnedEntry[] {
   try {
@@ -1819,6 +1863,27 @@ function togglePinSession(entry: PinnedEntry): void {
   }
   savePinnedSessions();
   renderSidebar();
+}
+
+function renameSessionPin(sessionId: string, title: string): void {
+  if (!isPinnedSession('local', sessionId)) return;
+  pinnedSessions = pinnedSessions.map((entry) => entry.kind === 'local' && entry.id === sessionId ? { ...entry, title } : entry);
+  savePinnedSessions();
+  renderSidebar();
+}
+
+/** A conversation that was archived or deleted has no place at the top of the sidebar. */
+function dropSessionPin(sessionId: string): void {
+  if (!isPinnedSession('local', sessionId)) return;
+  pinnedSessions = pinnedSessions.filter((entry) => entry.kind !== 'local' || entry.id !== sessionId);
+  savePinnedSessions();
+  renderSidebar();
+}
+
+/** Pins of a project that left the list wait for it to come back: they could not be opened meanwhile. */
+function isListedProject(workspace: string | undefined): boolean {
+  if (!workspace || workspace === state.workspace || !state.summaries.length) return true;
+  return state.summaries.some((summary) => summary.path === workspace);
 }
 
 function projectDisplayName(workspace: string): string {
@@ -1987,7 +2052,7 @@ function renderSidebar(): void {
   }
 
   const modePinned = pinnedSessions.filter((entry) =>
-    (state.sessionsTab === 'server' ? entry.kind === 'cloud' : entry.kind === 'local')
+    (state.sessionsTab === 'server' ? entry.kind === 'cloud' : entry.kind === 'local' && isListedProject(entry.workspace))
     && (!sidebarSearchQuery.trim() || entry.title.toLowerCase().includes(sidebarSearchQuery.trim().toLowerCase())),
   );
   if (modePinned.length > 0) {
@@ -3028,7 +3093,16 @@ async function reloadSessionList(button: HTMLButtonElement): Promise<void> {
   }
 }
 
+/** The app may have been running since yesterday, when the default project was another folder. */
+async function refreshDefaultProject(): Promise<void> {
+  const info = await window.coreai.info().catch(() => null);
+  if (!info || !state.info) return;
+  state.info.defaultWorkspacePath = info.defaultWorkspacePath;
+  state.defaultExists = info.defaultExists === true;
+}
+
 async function loadSummaries(): Promise<void> {
+  await refreshDefaultProject();
   try {
     state.summaries = (await window.coreai.workspaceSummaries()) ?? [];
   } catch {
@@ -3231,97 +3305,58 @@ function runningSessionsAfterUpdate(): string {
   return continueInterrupted ? 'continue after the restart' : 'are interrupted and wait for you to continue them';
 }
 
+/** Sessions of the open project outside the archive; the engine lists the archived ones as well. */
+function listedSessions(): SessionRow[] {
+  const archived = new Set(archivedOf(state.workspace).map((row) => row.sessionId));
+  return state.sessions.filter((session) => !archived.has(session.sessionId)).map(withPendingTitle);
+}
+
+/** Names given to conversations whose engine has not confirmed them yet; every reload still brings the old ones. */
+const pendingTitles = new Map<string, string>();
+/** Conversations being deleted: another project's engine may have to start for it, which takes seconds. */
+const deletingSessions = new Set<string>();
+
+function withPendingTitle<T extends { sessionId: string }>(session: T): T {
+  const title = pendingTitles.get(session.sessionId);
+  return title === undefined ? session : { ...session, title };
+}
+
+function archivedOf(workspace: string | null): ArchivedRow[] {
+  return state.summaries.find((summary) => summary.path === workspace)?.archivedSessions ?? [];
+}
+
+/** The rows of a project that is not open, as the main process read them from disk. */
+function recentRows(summary: WorkspaceSummary | undefined): SessionRow[] {
+  return (summary?.recentSessions ?? []).map((recent) => ({
+    sessionId: recent.sessionId,
+    title: recent.title ?? undefined,
+    updatedAt: recent.updatedAt ? new Date(recent.updatedAt).toISOString() : undefined,
+  }));
+}
+
 function renderSessionItems(): void {
   if (!sessionItemsEl) return;
   closeSessionMenu();
   sessionItemsEl.replaceChildren();
 
   const query = sidebarSearchQuery.trim().toLowerCase();
-  const activeWs = state.workspace;
-
-  const orderedWorkspaces: string[] = [];
-  for (const summary of state.summaries) {
-    if (summary.path && !orderedWorkspaces.includes(summary.path)
-        && (summary.path === activeWs || summary.count > 0 || summary.path === state.info?.defaultWorkspacePath)) {
-      orderedWorkspaces.push(summary.path);
-    }
-  }
-  if (activeWs && !orderedWorkspaces.includes(activeWs)) orderedWorkspaces.unshift(activeWs);
-  if (!orderedWorkspaces.length && state.info?.defaultWorkspacePath) {
-    orderedWorkspaces.push(state.info.defaultWorkspacePath);
-  }
+  const matches = (title: string, workspace: string): boolean =>
+    !query || `${title} ${projectDisplayName(workspace)}`.toLowerCase().includes(query);
 
   let anyVisible = false;
-  for (const wsPath of orderedWorkspaces) {
-    const isActiveWs = wsPath === activeWs;
+  for (const wsPath of visibleProjects(state.summaries, state.workspace, state.info?.defaultWorkspacePath ?? null)) {
+    const isActiveWs = wsPath === state.workspace;
     const summary = state.summaries.find((s) => s.path === wsPath);
-    const allRows: Array<{ activeRow?: SessionRow; recent?: { sessionId: string; title: string | null; updatedAt: number } }> = isActiveWs
-      ? state.sessions.map((s) => ({ activeRow: s }))
-      : (summary?.recentSessions ?? []).map((r) => ({ recent: r }));
-
-    const filtered = query
-      ? allRows.filter((item) => {
-          const title = item.activeRow ? (item.activeRow.title || item.activeRow.sessionId) : (item.recent?.title || item.recent?.sessionId || '');
-          return `${title} ${projectDisplayName(wsPath)}`.toLowerCase().includes(query);
-        })
-      : allRows;
-
-    if (query && filtered.length === 0) continue;
+    const rows = (isActiveWs ? listedSessions() : recentRows(summary).map(withPendingTitle))
+      .filter((session) => matches(session.title || session.sessionId, wsPath));
+    if (query && rows.length === 0) continue;
     anyVisible = true;
-
-    const group = el('div', `project-group${isActiveWs ? ' current' : ''}`);
-    const collapsed = !query && collapsedProjects.has(wsPath);
-    const folderRow = el('button', `project-folder-row${isActiveWs ? ' current' : ''}`) as HTMLButtonElement;
-    folderRow.type = 'button';
-    folderRow.title = wsPath;
-    folderRow.append(icon('folder'), el('span', 'project-folder-name', projectDisplayName(wsPath)));
-    folderRow.onclick = () => {
-      if (collapsedProjects.has(wsPath)) collapsedProjects.delete(wsPath);
-      else collapsedProjects.add(wsPath);
-      renderSessionItems();
-    };
-    group.append(folderRow);
-
-    if (!collapsed) {
-      if (filtered.length === 0) {
-        group.append(el('div', 'project-empty-hint', 'No conversations yet'));
-      } else {
-        const expanded = Boolean(query) || expandedProjects.has(wsPath);
-        const shown = expanded ? filtered : filtered.slice(0, 5);
-        for (const item of shown) {
-          if (item.activeRow) {
-            group.append(buildSessionRow(item.activeRow));
-          } else if (item.recent) {
-            const r = item.recent;
-            const row = el('div', 'project-session-row');
-            const btn = el('button', 'project-session-btn') as HTMLButtonElement;
-            btn.type = 'button';
-            btn.append(el('span', 'project-session-title', r.title || r.sessionId));
-            btn.title = `${r.title || r.sessionId}\n${wsPath}`;
-            btn.onclick = () => {
-              void openWorkspaceSession(wsPath, r.sessionId);
-            };
-            row.append(btn);
-            group.append(row);
-          }
-        }
-        if (!expanded && filtered.length > 5) {
-          const showMore = el('button', 'project-show-more', 'Show more') as HTMLButtonElement;
-          showMore.type = 'button';
-          showMore.onclick = () => {
-            expandedProjects.add(wsPath);
-            renderSessionItems();
-          };
-          group.append(showMore);
-        } else if (isActiveWs && expanded && state.hasMoreSessions && !query) {
-          const loadMore = el('button', 'project-show-more', 'Load more…') as HTMLButtonElement;
-          loadMore.type = 'button';
-          loadMore.onclick = () => void loadMoreSessions();
-          group.append(loadMore);
-        }
-      }
-    }
-    sessionItemsEl.append(group);
+    sessionItemsEl.append(buildProjectGroup(wsPath, summary, rows, Boolean(query)));
+  }
+  const archived = archivedRows(state.summaries).map(withPendingTitle).filter((row) => matches(row.title || row.sessionId, row.workspace));
+  if (archived.length) {
+    anyVisible = true;
+    sessionItemsEl.append(buildArchivedGroup(archived, Boolean(query)));
   }
 
   if (!anyVisible && query) {
@@ -3338,6 +3373,174 @@ function renderSessionItems(): void {
   }
 }
 
+function buildProjectGroup(wsPath: string, summary: WorkspaceSummary | undefined, rows: SessionRow[], searching: boolean): HTMLElement {
+  const isActiveWs = wsPath === state.workspace;
+  const group = el('div', `project-group${isActiveWs ? ' current' : ''}`);
+  group.append(buildProjectRow(wsPath, summary));
+  if (!searching && collapsedProjects.has(wsPath)) return group;
+  if (rows.length === 0) {
+    group.append(el('div', 'project-empty-hint', summary?.archivedSessions?.length ? 'All conversations are archived' : 'No conversations yet'));
+    return group;
+  }
+  const expanded = searching || expandedProjects.has(wsPath);
+  const hasMore = isActiveWs && state.hasMoreSessions;
+  for (const session of expanded ? rows : rows.slice(0, 5)) group.append(buildSessionRow(session, wsPath));
+  if (!expanded && (rows.length > 5 || hasMore)) {
+    group.append(showMoreButton('Show more', () => {
+      expandedProjects.add(wsPath);
+      renderSessionItems();
+      if (rows.length <= 5) void loadMoreSessions();
+    }));
+  } else if (expanded && hasMore && !searching) {
+    group.append(showMoreButton('Load more…', () => void loadMoreSessions()));
+  }
+  return group;
+}
+
+function showMoreButton(label: string, onClick: () => void): HTMLButtonElement {
+  const button = el('button', 'project-show-more', label) as HTMLButtonElement;
+  button.type = 'button';
+  button.onclick = onClick;
+  return button;
+}
+
+function buildProjectRow(wsPath: string, summary: WorkspaceSummary | undefined): HTMLElement {
+  const pinned = summary?.pinned === true;
+  const line = el('div', 'project-folder-line');
+  const folderRow = el('button', `project-folder-row${wsPath === state.workspace ? ' current' : ''}`) as HTMLButtonElement;
+  folderRow.type = 'button';
+  folderRow.title = wsPath;
+  folderRow.append(icon('folder'), el('span', 'project-folder-name', projectDisplayName(wsPath)));
+  folderRow.onclick = () => {
+    if (collapsedProjects.has(wsPath)) collapsedProjects.delete(wsPath);
+    else collapsedProjects.add(wsPath);
+    renderSessionItems();
+  };
+  line.append(folderRow);
+  // Today's default project is always listed, and tomorrow it is another folder: pinning it would keep the wrong one.
+  if (!isDatedDefaultWorkspace(wsPath) || workspaceLabel(wsPath) !== 'default') {
+    line.append(moreButton('Project actions', () => [
+      menuItem('pin', pinned ? 'Unpin project' : 'Pin project', () => void setProjectPinned(wsPath, !pinned)),
+      menuItem('x', 'Remove from list', () => void removeProject(wsPath)),
+    ]));
+  }
+  if (pinned) {
+    const unpin = el('button', 'project-row-action pinned') as HTMLButtonElement;
+    unpin.type = 'button';
+    unpin.title = 'Unpin project';
+    unpin.append(icon('pin'));
+    unpin.onclick = () => void setProjectPinned(wsPath, false);
+    line.append(unpin);
+  }
+  return line;
+}
+
+async function setProjectPinned(workspace: string, pinned: boolean): Promise<void> {
+  const changed = await window.coreai.workspacePin(workspace, pinned);
+  if (!changed.ok) {
+    toast(`Could not ${pinned ? 'pin' : 'unpin'} “${projectDisplayName(workspace)}”: ${changed.error}`, 'error');
+    return;
+  }
+  toast(pinned ? 'Project pinned to the top of the list' : 'Project unpinned');
+  await loadSummaries();
+}
+
+async function removeProject(workspace: string): Promise<void> {
+  const name = projectDisplayName(workspace);
+  // Tasks and channels change on other pages, so the row may know less than the question has to say.
+  await loadSummaries();
+  const summary = state.summaries.find((entry) => entry.path === workspace);
+  const question = [`Remove “${name}” from the list?`,
+    `Nothing is deleted. To bring the project and its conversations back, open its folder again:\n${workspace}`];
+  const tasks = summary?.scheduledTasks ?? 0;
+  if (tasks === 1) question.push('Its scheduled task stays on. You can turn it off under Library → Scheduled tasks.');
+  if (tasks > 1) question.push(`Its ${tasks} scheduled tasks stay on. You can turn them off under Library → Scheduled tasks.`);
+  if (summary?.channels?.length) question.push(`Messages from ${summary.channels.join(', ')} still go to this project. You can change that under Settings → Channels.`);
+  if (!window.confirm(question.join('\n\n'))) return;
+  const removed = await window.coreai.workspaceRemove(workspace);
+  if (!removed.ok) {
+    toast(`Could not remove “${name}”: ${removed.error}`, 'error');
+    return;
+  }
+  collapsedProjects.delete(workspace);
+  expandedProjects.delete(workspace);
+  state.workspaces = state.workspaces.filter((entry) => entry !== workspace);
+  state.summaries = state.summaries.filter((entry) => entry.path !== workspace);
+  const wasOpen = state.workspace === workspace;
+  toast(`Removed “${name}” from the list`, '', { label: 'Undo', run: () => void undoRemoveProject(workspace, wasOpen) });
+  await refreshDefaultProject();
+  if (state.workspace === workspace) {
+    if (state.defaultExists) await connect(state.info.defaultWorkspacePath);
+    else await enterDefaultMode();
+    return;
+  }
+  await showProjectListChange();
+}
+
+async function undoRemoveProject(workspace: string, reopen: boolean): Promise<void> {
+  const restored = await window.coreai.workspaceUndoRemove(workspace);
+  if (!restored.ok) {
+    toast(`Could not bring “${projectDisplayName(workspace)}” back: ${restored.error}`, 'error');
+    return;
+  }
+  if (reopen) await connect(workspace);
+  else await showProjectListChange();
+}
+
+/** The project list changed without another project being opened: the sidebar and the composer's menu follow. */
+async function showProjectListChange(): Promise<void> {
+  state.workspaces = (await window.coreai.getSettings())?.workspaces ?? state.workspaces;
+  await loadSummaries();
+  renderSidebar();
+  renderComposerControls();
+}
+
+/** Conversations the user put away, out of every listed project. */
+function buildArchivedGroup(rows: Array<ArchivedRow & { workspace: string }>, searching: boolean): HTMLElement {
+  const group = el('div', 'project-group archived-group');
+  const open = searching || archivedOpen;
+  const toggle = el('button', 'project-folder-row') as HTMLButtonElement;
+  toggle.type = 'button';
+  toggle.title = 'Archived conversations';
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.append(icon('archive'), el('span', 'project-folder-name', `Archived · ${rows.length}`));
+  toggle.onclick = () => {
+    archivedOpen = !archivedOpen;
+    archivedShown = ARCHIVED_PAGE_SIZE;
+    renderSessionItems();
+  };
+  group.append(toggle);
+  if (!open) return group;
+  for (const row of rows.slice(0, archivedShown)) group.append(buildArchivedRow(row));
+  if (rows.length > archivedShown) {
+    group.append(showMoreButton('Show more', () => {
+      archivedShown += ARCHIVED_PAGE_SIZE;
+      renderSessionItems();
+    }));
+  }
+  return group;
+}
+
+function buildArchivedRow(archived: ArchivedRow & { workspace: string }): HTMLElement {
+  const session: SessionRow = { sessionId: archived.sessionId, title: archived.title ?? undefined };
+  const active = state.nav === 'sessions' && session.sessionId === state.sessionId;
+  if (deletingSessions.has(session.sessionId)) return buildDeletingRow(session);
+  const row = el('div', `session-sub-row${active ? ' active' : ''}`);
+  const item = el('button', 'session-sub-item') as HTMLButtonElement;
+  item.type = 'button';
+  item.title = `${session.title || session.sessionId}\n${projectDisplayName(archived.workspace)} · archived ${fmtTime(new Date(archived.archivedAt).toISOString())}`;
+  item.append(el('span', 'session-title', session.title || session.sessionId));
+  item.onclick = () => {
+    if (session.sessionId !== state.sessionId) void openWorkspaceSession(archived.workspace, session.sessionId);
+    else void showConversationView();
+  };
+  row.append(item, moreButton('Archived conversation actions', () => [
+    menuItem('restore', 'Restore', () => void setSessionArchived(session, archived.workspace, false)),
+    menuItem('trash', 'Delete', () => void deleteSession(session, archived.workspace), 'danger'),
+  ]));
+  return row;
+}
+
 function sessionStateLabel(state?: string): string {
   switch (state) {
     case 'corrupt': return 'file corrupted';
@@ -3347,7 +3550,19 @@ function sessionStateLabel(state?: string): string {
   }
 }
 
-function buildSessionRow(session: SessionRow): HTMLElement {
+function buildDeletingRow(session: SessionRow): HTMLElement {
+  const row = el('div', 'session-sub-row deleting');
+  const item = el('button', 'session-sub-item') as HTMLButtonElement;
+  item.type = 'button';
+  item.disabled = true;
+  item.title = 'Deleting…';
+  item.append(el('span', 'session-spin'), el('span', 'session-title', session.title || session.sessionId));
+  row.append(item);
+  return row;
+}
+
+function buildSessionRow(session: SessionRow, workspace: string): HTMLElement {
+  if (deletingSessions.has(session.sessionId)) return buildDeletingRow(session);
   const active = state.nav === 'sessions' && session.sessionId === state.sessionId;
   const row = el('div', `session-sub-row${active ? ' active' : ''}`);
   if (sessionRename?.sessionId === session.sessionId) {
@@ -3403,24 +3618,45 @@ function buildSessionRow(session: SessionRow): HTMLElement {
   const updatedAt = fmtTime(session.updatedAt);
   if (updatedAt) tooltip.push(updatedAt);
   if (session.status === 'running') tooltip.push('running');
+  if (workspace !== state.workspace) tooltip.push(workspace);
   item.title = tooltip.join('\n');
   item.onclick = () => {
     if (broken) {
       toast(`Session cannot be opened: ${sessionStateLabel(session.state)}`, 'error');
       return;
     }
-    if (session.sessionId !== state.sessionId) void openSession(session.sessionId);
+    if (session.sessionId !== state.sessionId) void openWorkspaceSession(workspace, session.sessionId);
     else void showConversationView();
   };
-  const more = el('button', 'session-more');
-  more.title = 'Session actions';
+  row.append(item, moreButton('Session actions', () => sessionMenuItems(session, workspace)));
+  return row;
+}
+
+/** The "…" of a sidebar row; the menu is built when it opens, so it never offers a stale choice. */
+function moreButton(title: string, items: () => HTMLElement[]): HTMLElement {
+  const more = el('button', 'session-more') as HTMLButtonElement;
+  more.type = 'button';
+  more.title = title;
+  more.setAttribute('aria-label', title);
+  more.setAttribute('aria-haspopup', 'menu');
   more.append(icon('more-horizontal'));
   more.onclick = (event) => {
     event.stopPropagation();
-    openSessionMenu(more, session);
+    openSidebarMenu(more, items());
   };
-  row.append(item, more);
-  return row;
+  return more;
+}
+
+function menuItem(iconName: keyof typeof ICONS, label: string, action: () => void, kind = ''): HTMLElement {
+  const item = el('button', `session-menu-item${kind ? ` ${kind}` : ''}`) as HTMLButtonElement;
+  item.type = 'button';
+  item.setAttribute('role', 'menuitem');
+  item.append(icon(iconName), el('span', undefined, label));
+  item.onclick = () => {
+    closeSessionMenu();
+    action();
+  };
+  return item;
 }
 
 function closeSessionMenu(): void {
@@ -3430,48 +3666,30 @@ function closeSessionMenu(): void {
   disposeSessionMenu = null;
 }
 
-/** Per-row actions menu; anchored beside the row so it never covers the list. */
-function openSessionMenu(anchor: HTMLElement, session: SessionRow): void {
-  closeSessionMenu();
-  const menu = el('div', 'session-menu');
-  const pinned = isPinnedSession('local', session.sessionId);
-  const pinItem = el('button', 'session-menu-item');
-  pinItem.append(icon('pin'), el('span', undefined, pinned ? 'Unpin' : 'Pin'));
-  pinItem.onclick = () => {
-    closeSessionMenu();
-    togglePinSession({
+function sessionMenuItems(session: SessionRow, workspace: string): HTMLElement[] {
+  const remove = menuItem('trash', 'Delete', () => void deleteSession(session, workspace), 'danger');
+  const items = session.persistenceFailed ? [menuItem('refresh', 'Retry save', () => void retrySessionSave(session.sessionId))] : [];
+  if (session.state && session.state !== 'ok') return [...items, remove];
+  return [
+    ...items,
+    menuItem('pin', isPinnedSession('local', session.sessionId) ? 'Unpin' : 'Pin', () => togglePinSession({
       kind: 'local',
       id: session.sessionId,
       title: session.title || session.sessionId,
-      workspace: state.workspace ?? undefined,
-    });
-  };
-  const rename = el('button', 'session-menu-item');
-  rename.append(icon('pencil'), el('span', undefined, 'Rename'));
-  rename.onclick = () => {
-    closeSessionMenu();
-    startSessionRename(session.sessionId);
-  };
-  const remove = el('button', 'session-menu-item danger');
-  remove.append(icon('trash'), el('span', undefined, 'Delete'));
-  remove.onclick = () => {
-    closeSessionMenu();
-    void deleteSession(session);
-  };
-  if (session.persistenceFailed) {
-    const retry = el('button', 'session-menu-item');
-    retry.append(el('span', undefined, 'Retry save'));
-    retry.onclick = () => {
-      closeSessionMenu();
-      void retrySessionSave(session.sessionId);
-    };
-    menu.append(retry);
-  }
-  if (session.state && session.state !== 'ok') {
-    menu.append(remove);
-  } else {
-    menu.append(pinItem, rename, remove);
-  }
+      workspace,
+    })),
+    menuItem('pencil', 'Rename', () => startSessionRename(session, workspace)),
+    menuItem('archive', 'Archive', () => void setSessionArchived(session, workspace, true)),
+    remove,
+  ];
+}
+
+/** Per-row actions menu; anchored beside the row so it never covers the list. */
+function openSidebarMenu(anchor: HTMLElement, items: HTMLElement[]): void {
+  closeSessionMenu();
+  const menu = el('div', 'session-menu');
+  menu.setAttribute('role', 'menu');
+  menu.append(...items);
   document.body.append(menu);
   const rect = anchor.getBoundingClientRect();
   let left = rect.right + 6;
@@ -3486,19 +3704,33 @@ function openSessionMenu(anchor: HTMLElement, session: SessionRow): void {
     if (!menu.contains(event.target as Node)) closeSessionMenu();
   };
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') closeSessionMenu();
+    // Whatever else has the focus keeps its keys.
+    if (event.key !== 'Escape' && !menu.contains(document.activeElement)) return;
+    if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      closeSessionMenu();
+      anchor.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      items[(items.indexOf(document.activeElement as HTMLElement) + step + items.length) % items.length]?.focus();
+    }
   };
   document.addEventListener('mousedown', onDown);
   document.addEventListener('keydown', onKey);
+  // The menu sits at the end of the page, so without this Tab would have to pass everything in between.
+  items[0]?.focus();
+  anchor.setAttribute('aria-expanded', 'true');
   disposeSessionMenu = () => {
+    anchor.setAttribute('aria-expanded', 'false');
     document.removeEventListener('mousedown', onDown);
     document.removeEventListener('keydown', onKey);
   };
 }
 
-function startSessionRename(sessionId: string): void {
-  const session = state.sessions.find((row) => row.sessionId === sessionId);
-  sessionRename = { sessionId, value: session?.title ?? '', select: true };
+function startSessionRename(session: SessionRow, workspace: string): void {
+  const previous = session.title ?? '';
+  sessionRename = { workspace, sessionId: session.sessionId, previous, value: previous, select: true };
   renderSessionItems();
 }
 
@@ -3513,13 +3745,16 @@ async function commitSessionRename(sessionId: string): Promise<void> {
   const pending = sessionRename;
   if (!pending || pending.sessionId !== sessionId) return;
   sessionRename = null;
+  const { workspace } = pending;
   const title = pending.value.trim();
-  const session = state.sessions.find((row) => row.sessionId === sessionId);
-  if (!title || title === (session?.title ?? '')) {
+  if (!title || title === pending.previous) {
     renderSessionItems();
     return;
   }
-  const renamed = await call('session/rename', { sessionId, title });
+  // Another project's engine may have to start first, so the row does not wait for the answer.
+  pendingTitles.set(sessionId, title);
+  renderSessionItems();
+  const renamed = await callIn(workspace, 'session/rename', { sessionId, title });
   if (renamed) {
     const row = state.sessions.find((candidate) => candidate.sessionId === sessionId);
     if (row) row.title = title;
@@ -3527,8 +3762,11 @@ async function commitSessionRename(sessionId: string): Promise<void> {
       state.sessionTitle = title;
       updateChatHeader();
     }
-    void loadSummaries();
+    renameSessionPin(sessionId, title);
+    await loadSummaries();
   }
+  // A second rename may have been typed while this one was on its way.
+  if (pendingTitles.get(sessionId) === title) pendingTitles.delete(sessionId);
   renderSessionItems();
 }
 
@@ -3543,36 +3781,74 @@ async function retrySessionSave(sessionId: string): Promise<void> {
   toast(result.persisted ? 'Session saved' : 'Session still could not be saved', result.persisted ? '' : 'error');
 }
 
-async function deleteSession(session: SessionRow): Promise<void> {
-  const name = session.title || session.sessionId;
-  const details = session.status === 'running' ? '\n\nIts turn is still running and is cancelled.' : '';
+async function deleteSession(session: SessionRow, workspace: string): Promise<void> {
+  const { sessionId } = session;
+  const name = session.title || sessionId;
+  const busy = session.status === 'running' || await window.coreai.sessionBusy(workspace, sessionId).catch(() => false);
+  const details = busy ? '\n\nIts turn is still running and is cancelled.' : '';
   if (!window.confirm(`Delete session “${name}”?\n\nThis removes the conversation from disk.${details}`)) return;
-  const deleted = await call('session/delete', { sessionIds: [session.sessionId] });
-  if (!deleted) return;
-  if (sessionRename?.sessionId === session.sessionId) sessionRename = null;
-  const wasOpen = state.sessionId === session.sessionId;
-  state.sessions = state.sessions.filter((row) => row.sessionId !== session.sessionId);
-  state.pendingSessionIds.delete(session.sessionId);
-  surfaces.delete(session.sessionId);
-  sessionArtifacts.delete(session.sessionId);
-  browserBusy.delete(session.sessionId);
-  browserCalls.delete(session.sessionId);
-  sessionStatus.delete(session.sessionId);
-  const view = findSessionView(session.sessionId);
-  if (view) disposeSessionView(view);
+  if (deletingSessions.has(sessionId)) return;
+  deletingSessions.add(sessionId);
   renderSessionItems();
-  if (wasOpen) {
-    if (state.nav === 'sessions') {
-      await startNewConversation();
-    } else {
-      state.sessionId = null;
-      state.sessionTitle = '';
-      updateChatHeader();
-    }
+  const deleted = await callIn(workspace, 'session/delete', { sessionIds: [sessionId] });
+  if (!deleted) {
+    deletingSessions.delete(sessionId);
+    renderSessionItems();
+    return;
   }
+  if (sessionRename?.sessionId === sessionId) sessionRename = null;
+  state.sessions = state.sessions.filter((row) => row.sessionId !== sessionId);
+  state.pendingSessionIds.delete(sessionId);
+  surfaces.delete(sessionId);
+  sessionArtifacts.delete(sessionId);
+  browserBusy.delete(sessionId);
+  browserCalls.delete(sessionId);
+  sessionStatus.delete(sessionId);
+  const view = findSessionView(sessionId);
+  if (view) disposeSessionView(view);
+  dropSessionPin(sessionId);
+  renderSessionItems();
+  await leaveSession(sessionId);
   toast(`Deleted “${name}”`);
-  void loadSummaries();
-  void refreshSessionList();
+  // The rows of a project that is not open come from disk, so the mark stays until they were read again.
+  void loadSummaries().then(() => {
+    deletingSessions.delete(sessionId);
+    renderSessionItems();
+  });
+  if (workspace === state.workspace) void refreshSessionList();
+}
+
+/** The conversation on screen was deleted or put away: the chat goes back to a blank one. */
+async function leaveSession(sessionId: string): Promise<void> {
+  if (state.sessionId !== sessionId) return;
+  if (state.nav === 'sessions') {
+    await startNewConversation();
+    return;
+  }
+  state.sessionId = null;
+  state.sessionTitle = '';
+  updateChatHeader();
+}
+
+async function setSessionArchived(session: SessionRow, workspace: string, archived: boolean): Promise<void> {
+  const name = session.title || session.sessionId;
+  const changed = await window.coreai.sessionArchive(workspace, session.sessionId, archived);
+  if (!changed.ok) {
+    toast(`Could not ${archived ? 'archive' : 'restore'} “${name}”: ${changed.error}`, 'error');
+    return;
+  }
+  if (archived) dropSessionPin(session.sessionId);
+  await loadSummaries();
+  if (archived) await leaveSession(session.sessionId);
+  toast(`${archived ? 'Archived' : 'Restored'} “${name}”`);
+  if (workspace !== state.workspace) return;
+  // The engine's listing did not change. Reading it again would throw a long list back to its first page.
+  if (!archived && !state.sessions.some((row) => row.sessionId === session.sessionId)) {
+    restoredRows.add(session.sessionId);
+    state.sessions = [...state.sessions, session];
+    renderSessionItems();
+  }
+  if (state.hasMoreSessions && listedSessions().length < SECTION_PAGE_SIZE) void loadMoreSessions();
 }
 
 let composerMenu: HTMLElement | null = null;
@@ -3790,7 +4066,11 @@ function renderComposerControls(): void {
       return;
     }
     if (value === 'default') {
-      if (state.workspace && state.workspace === state.info?.defaultWorkspacePath) return;
+      await refreshDefaultProject();
+      if (state.workspace && state.workspace === state.info?.defaultWorkspacePath) {
+        renderComposerControls();
+        return;
+      }
       if (state.defaultExists) {
         await connect(state.info.defaultWorkspacePath);
       } else if (state.workspace) {
@@ -4052,15 +4332,11 @@ let defaultWorkspaceInFlight: Promise<void> | null = null;
 
 async function connect(workspace: string, keepDraftView: SessionView | null = null): Promise<void> {
   const token = ++connectToken;
+  sessionListToken += 1;
   dismissPluginPage();
   for (const drawer of document.querySelectorAll('.schedule-drawer')) drawer.remove();
   state.workspace = workspace;
-  const cachedSummary = state.summaries.find((s) => s.path === workspace);
-  state.sessions = (cachedSummary?.recentSessions ?? []).map((r) => ({
-    sessionId: r.sessionId,
-    title: r.title ?? undefined,
-    updatedAt: r.updatedAt ? new Date(r.updatedAt).toISOString() : undefined,
-  }));
+  state.sessions = recentRows(state.summaries.find((summary) => summary.path === workspace));
   state.capabilities = [];
   state.workspaceTrust = null;
   if (workspace === state.info?.defaultWorkspacePath) state.defaultExists = true;
@@ -4098,7 +4374,7 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   sessionArtifacts.clear();
   applyComposerStatus('idle');
   if (!state.workspaces.includes(workspace)) {
-    state.workspaces = [workspace, ...state.workspaces].slice(0, 8);
+    state.workspaces = [workspace, ...state.workspaces];
   }
   renderSidebar();
   // Everything below waits for the engine, and a cold one takes seconds to start: put the chat on
@@ -4106,11 +4382,13 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   // after this point may reset the conversation or rebuild its window.
   if (state.nav === 'sessions') void renderContent();
 
-  state.capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
+  const capabilities = await window.coreai.engineCapabilities(workspace).catch(() => []);
   if (token !== connectToken) return;
+  state.capabilities = capabilities;
   void refreshVoiceState();
-  state.workspaceTrust = await window.coreai.workspaceTrust(workspace).catch(() => null);
+  const trust = await window.coreai.workspaceTrust(workspace).catch(() => null);
   if (token !== connectToken) return;
+  state.workspaceTrust = trust;
   updateChatHeader();
   const settings = await window.coreai.getSettings();
   if (token !== connectToken) return;
@@ -4122,6 +4400,8 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   renderComposerControls();
   await loadSummaries();
   if (token !== connectToken) return;
+  // Opening a new project can push out the oldest one, and its pinned conversations with it.
+  renderSidebar();
   await loadSessions(true);
   if (token !== connectToken) return;
   await refreshModelState();
@@ -4134,7 +4414,9 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
 
 function knownSessionTitle(sessionId: string): string | undefined {
   return state.sessions.find((session) => session.sessionId === sessionId)?.title
-    ?? pinnedSessions.find((entry) => entry.kind === 'local' && entry.id === sessionId)?.title;
+    ?? pinnedSessions.find((entry) => entry.kind === 'local' && entry.id === sessionId)?.title
+    ?? archivedRows(state.summaries).find((row) => row.sessionId === sessionId)?.title
+    ?? undefined;
 }
 
 /** Opens the session right away instead of showing a blank chat until the workspace's engine is up. */
@@ -4149,6 +4431,9 @@ async function openWorkspaceSession(workspace: string, sessionId: string): Promi
 }
 
 async function enterDefaultMode(): Promise<void> {
+  // A project that is still being opened, and a listing of it, must not write into the blank window later.
+  connectToken += 1;
+  sessionListToken += 1;
   state.workspace = null;
   state.capabilities = [];
   state.workspaceTrust = null;
@@ -4211,27 +4496,43 @@ let sessionListToken = 0;
 /** Live statuses from status_change events win over a listing that was computed before they arrived. */
 const sessionStatus = new Map<string, string>();
 
+/** Rows a restore put at the end of the open project's list, until the page they belong to has been loaded. */
+const restoredRows = new Set<string>();
+
 async function loadSessions(reset: boolean): Promise<void> {
   const token = ++sessionListToken;
-  const params: Record<string, unknown> = { limit: SECTION_PAGE_SIZE };
-  if (!reset && state.sessionCursor) params.cursor = state.sessionCursor;
-  const listed = await call('session/list', params);
-  if (!listed || token !== sessionListToken) return;
-  const rows: SessionRow[] = listed.sessions ?? [];
+  const { workspace } = state;
+  if (!workspace) return;
+  const archived = new Set(archivedOf(workspace).map((row) => row.sessionId));
+  const limit = sessionPageLimit(SECTION_PAGE_SIZE, archived.size);
+  const rows: SessionRow[] = [];
+  let cursor: string | null = reset ? null : state.sessionCursor;
+  do {
+    const listed = await callIn(workspace, 'session/list', cursor ? { limit, cursor } : { limit });
+    if (!listed || token !== sessionListToken) return;
+    rows.push(...listed.sessions ?? []);
+    cursor = listed.nextCursor ?? null;
+    // A page of nothing but archived sessions would look like the end of the list.
+  } while (cursor && rows.filter((row) => !archived.has(row.sessionId)).length < SECTION_PAGE_SIZE);
   if (reset) {
     const pending = await pendingSessionRows(rows);
     if (token !== sessionListToken) return;
     state.sessions = [...pending, ...rows];
+    restoredRows.clear();
   } else {
-    const known = new Set(state.sessions.map((session) => session.sessionId));
-    state.sessions = [...state.sessions, ...rows.filter((row) => !known.has(row.sessionId))];
+    const paged = new Set(rows.map((row) => row.sessionId));
+    const waiting = state.sessions.filter((row) => restoredRows.has(row.sessionId) && !paged.has(row.sessionId));
+    const inPlace = state.sessions.filter((row) => !restoredRows.has(row.sessionId));
+    const known = new Set(inPlace.map((session) => session.sessionId));
+    state.sessions = [...inPlace, ...rows.filter((row) => !known.has(row.sessionId)), ...waiting];
+    for (const sessionId of paged) restoredRows.delete(sessionId);
   }
   for (const row of state.sessions) {
     const live = sessionStatus.get(row.sessionId);
     if (live) row.status = live;
   }
-  state.sessionCursor = listed.nextCursor ?? null;
-  state.hasMoreSessions = Boolean(listed.nextCursor);
+  state.sessionCursor = cursor;
+  state.hasMoreSessions = Boolean(cursor);
   renderSessionItems();
 }
 
@@ -8849,6 +9150,7 @@ function promoteSessionRow(row: SessionRow): boolean {
   if (index <= 0) return false;
   state.sessions.splice(index, 1);
   state.sessions.unshift(row);
+  restoredRows.delete(row.sessionId);
   return true;
 }
 
@@ -14142,6 +14444,7 @@ async function renderContent(): Promise<void> {
 }
 
 function openAppCommandPalette(): void {
+  closeSessionMenu();
   const items: CommandPaletteItem[] = [
     {
       id: 'act:new-local',
@@ -14306,7 +14609,7 @@ function openAppCommandPalette(): void {
     });
   }
 
-  for (const session of state.sessions.slice(0, 12)) {
+  for (const session of listedSessions().slice(0, 12)) {
     items.push({
       id: `loc:${session.sessionId}`,
       group: 'Local sessions',
@@ -14657,6 +14960,11 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  window.coreai.onSessionUnarchived((payload) => {
+    void loadSummaries().then(() => {
+      if (payload?.workspace === state.workspace) void refreshSessionList();
+    });
+  });
   window.coreai.onChannelSession((payload) => {
     if (!payload || payload.workspace !== state.workspace) return;
     // The bridge persists a session only after its first turn; keep its row visible meanwhile.

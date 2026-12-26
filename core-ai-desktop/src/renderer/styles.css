@@ -951,7 +951,7 @@ input.switch:checked::after { transform: translateX(16px); background: var(--cta
   pointer-events: none;
 }
 
-.session-sub-row:hover .session-more, .session-more:focus-visible { opacity: 1; pointer-events: auto; }
+.session-sub-row:hover .session-more, .project-folder-line:hover .session-more, .session-more:focus-visible { opacity: 1; pointer-events: auto; }
 .session-more:hover { background: var(--bg-panel); color: var(--text); }
 .session-more .ic { width: 14px; height: 14px; }
 
@@ -3427,7 +3427,7 @@ html.os-mac #app.settings-mode .settings-subnav { padding-top: 48px; }
 .project-session-btn, .session-sub-item { height: 30px; padding: 0 10px 0 24px; border-radius: 8px; font-size: 13px; line-height: 20px; }
 .project-show-more { padding: 4px 10px 4px 24px; font-size: 12px; }
 .project-session-row.active, .session-sub-row.active, .remote-sidebar-row.active, .nav-item.active { background: var(--selected); }
-.project-session-row:hover, .session-sub-row:hover, .nav-item:hover, .project-folder-row:hover { background: var(--hover); }
+.project-session-row:hover, .session-sub-row:hover, .nav-item:hover, .project-folder-row:hover, .project-folder-line:hover { background: var(--hover); }
 #sidebar-footer { border-top: 1px solid var(--border); padding: 8px 8px 10px; gap: 4px; }
 .toast { background: var(--bg-panel); box-shadow: var(--shadow-float); }
 
@@ -3491,6 +3491,17 @@ html.os-mac #app.settings-mode .settings-subnav { padding-top: 48px; }
 }
 .project-folder-row .ic { width: 15px; height: 15px; color: var(--muted); stroke-width: 1.75; flex: 0 0 auto; }
 .project-folder-row:hover { background: var(--hover); }
+.project-folder-line { display: flex; align-items: center; border-radius: 8px; transition: background 120ms ease; }
+.project-folder-line .project-folder-row { flex: 1; min-width: 0; }
+.project-folder-line .project-folder-row:hover { background: transparent; }
+.session-sub-row.deleting { opacity: 0.5; }
+.session-sub-row.deleting .session-sub-item { cursor: default; }
+.toast-action {
+  margin-left: 12px; padding: 0; border: 0; background: transparent; color: var(--accent);
+  font: inherit; font-weight: 500; cursor: pointer; pointer-events: auto;
+}
+.toast-action:hover { text-decoration: underline; }
+.archived-group .project-folder-row { color: var(--muted); font-weight: 400; }
 .project-folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .project-session-row {

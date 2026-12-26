@@ -10,6 +10,19 @@ contextBridge.exposeInMainWorld('coreai', {
   workspaceSetTrust: (workspace: string, trusted: boolean) => ipcRenderer.invoke('workspace:setTrust', workspace, trusted),
   defaultWorkspace: () => ipcRenderer.invoke('workspace:default'),
   workspaceSummaries: () => ipcRenderer.invoke('workspaces:summaries'),
+  workspacePin: (workspace: string, pinned: boolean) => ipcRenderer.invoke('workspace:pin', workspace, pinned),
+  workspaceRemove: (workspace: string) => ipcRenderer.invoke('workspace:remove', workspace),
+  workspaceUndoRemove: (workspace: string) => ipcRenderer.invoke('workspace:undoRemove', workspace),
+  sessionArchive: (workspace: string, sessionId: string, archived: boolean) =>
+    ipcRenderer.invoke('session:archive', workspace, sessionId, archived),
+  sessionBusy: (workspace: string, sessionId: string) => ipcRenderer.invoke('session:busy', workspace, sessionId),
+  onSessionUnarchived: (callback: (payload: { workspace: string; sessionId: string }) => void) => {
+    const listener = (_event: unknown, payload: { workspace: string; sessionId: string }) => callback(payload);
+    ipcRenderer.on('sessions:unarchived', listener);
+    return () => {
+      ipcRenderer.removeListener('sessions:unarchived', listener);
+    };
+  },
   mcpList: (workspace: string) => ipcRenderer.invoke('mcp:list', workspace),
   mcpSave: (workspace: string, request: Record<string, unknown>) => ipcRenderer.invoke('mcp:save', workspace, request),
   mcpSetEnabled: (workspace: string, id: string, enabled: boolean) => ipcRenderer.invoke('mcp:setEnabled', workspace, id, enabled),

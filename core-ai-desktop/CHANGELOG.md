@@ -11,6 +11,10 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 - **WeChat, QQ and other chat apps say when an approval is waiting.** If a task you sent from your phone stops at an action that needs your approval, the chat tells you to answer it on the computer instead of going quiet.
 - When a task from a chat app is cancelled or its action is denied, the chat says so. It could receive the answer to an earlier message instead, or nothing.
+- **Tidy up your projects.** The "…" next to a project pins it to the top of the list or removes it. Pinned projects stay however many others you open. Removing deletes nothing: open the folder again and its conversations are back. Today's default project is always listed.
+- **Archive conversations.** Archive in a conversation's "…" menu takes it out of the list; it moves to Archived below your projects, where you can read, restore or delete it. It comes back by itself when it starts working again.
+- Conversations of projects that aren't open now have the same "…" menu, so you can pin, rename, archive or delete them without opening the project first.
+- Renaming a pinned conversation now also renames it in the Pinned section.
 
 ## 0.1.137 (2026-12-26)
 

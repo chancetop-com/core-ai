@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ScheduleWaker } from '../dist/test/scheduleWaker.js';
+import { ScheduleWaker, scheduledWorkspaces } from '../dist/test/scheduleWaker.js';
 
 function fixture(t, tasks) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'schedule-waker-'));
@@ -63,4 +63,17 @@ test('malformed schedule file is ignored without waking engines', async (t) => {
   const waker = new ScheduleWaker({ schedulesFile: file, knownWorkspaces: () => [workspace], isRunning: () => false, ensureRunning: async () => { wakes += 1; } });
   await waker.tick();
   assert.equal(wakes, 0);
+});
+
+test('workspaces with scheduled tasks are counted, tasks that are off without adding to the count', (t) => {
+  const { workspace, file } = fixture(t, []);
+  const other = path.join(path.dirname(workspace), 'other');
+  writeFileSync(file, JSON.stringify([
+    { id: 'a', workspace, enabled: true }, { id: 'b', workspace: `${workspace}${path.sep}` }, { id: 'c', workspace, enabled: false },
+    { id: 'd', workspace: other, enabled: false }, { id: 'legacy', sessionId: 's1' }, null,
+  ]));
+  assert.deepEqual([...scheduledWorkspaces(file).values()], [2, 0]);
+  assert.deepEqual(scheduledWorkspaces(path.join(path.dirname(file), 'missing.json')), new Map());
+  writeFileSync(file, '{broken');
+  assert.deepEqual(scheduledWorkspaces(file), new Map());
 });

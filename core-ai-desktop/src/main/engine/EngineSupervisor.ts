@@ -48,6 +48,12 @@ interface EngineState {
 const CALL_TIMEOUTS: Record<string, number> = { 'speech/transcribe': 10 * 60_000 };
 const DEFAULT_MCP_RPC_TIMEOUT_MS = 10_000;
 
+/**
+ * Methods that run no tools, so an engine with an older approval policy can serve them. The sidebar sends them to
+ * projects that are not open: replacing that engine would cut off whatever else is running there.
+ */
+const POLICY_FREE_METHODS = new Set(['session/rename', 'session/delete']);
+
 export function normalizeWorkspaceKey(workspace: string): string {
   const resolved = path.resolve(workspace);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -101,7 +107,9 @@ export class EngineSupervisor {
   }
 
   async call(workspace: string, method: string, params: Record<string, unknown> = {}, approvalPolicy = 'ask'): Promise<unknown> {
-    return (await this.acquire(workspace, approvalPolicy)).client.call(method, params, CALL_TIMEOUTS[method]);
+    const running = POLICY_FREE_METHODS.has(method) ? this.engines.get(normalizeWorkspaceKey(workspace)) : undefined;
+    const policy = running?.client.isRunning ? running.approvalPolicy : approvalPolicy;
+    return (await this.acquire(workspace, policy)).client.call(method, params, CALL_TIMEOUTS[method]);
   }
 
   async restart(workspace: string): Promise<void> {
