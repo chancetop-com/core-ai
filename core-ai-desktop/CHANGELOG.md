@@ -7,14 +7,11 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
-## Unreleased
-
-- **What's new.** After an update the app shows what changed. The full history is in Settings → About & Diagnostics.
-
 ## 0.1.135 (2026-12-26)
 
 - **Sessions continue after a restart.** Conversations that were still working when you quit, updated or restarted carry on by themselves the next time the app opens.
 - Agents now ask for approval in cases that used to slip through, such as some shell commands, web requests and changes to the permission file.
+- **What's new.** After an update the app shows what changed. The full history is in Settings → About & Diagnostics.
 
 ## 0.1.134 (2026-12-26)
 
