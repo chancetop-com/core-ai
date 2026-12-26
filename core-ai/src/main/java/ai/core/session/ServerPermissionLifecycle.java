@@ -115,7 +115,12 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     private ApprovalDecision requestApproval(ToolApprovalRequestEvent request, ExecutionContext executionContext) {
         if (!permissionGate.prepare(request.callId)) return ApprovalDecision.DENY;
         logger.debug("dispatching approval request: tool={}, callId={}, taskId={}", request.toolName, request.callId, request.taskId);
-        dispatcher.accept(request);
+        try {
+            dispatcher.accept(request);
+        } catch (RuntimeException e) {
+            permissionGate.abandon(request.callId);
+            throw e;
+        }
 
         var decision = permissionGate.waitForApproval(request.callId, TimeUnit.MINUTES.toMillis(APPROVAL_TIMEOUT_MINUTES),
                 executionContext.getCancellationToken());

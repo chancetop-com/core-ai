@@ -13,8 +13,8 @@ import java.util.Set;
 /**
  * One tool approval as the terminal asks it. {@code asker} names the subagent that wants to run the tool and is null
  * for the session's own agent, whose call is already on screen right above the question. A subagent's call is not, so
- * the headline spells it out, a shell command in full; control characters are made visible there, otherwise a command
- * could hide itself.
+ * the headline spells it out, a shell command in full. Control and formatting characters are made visible wherever the
+ * command is shown, otherwise it could hide itself.
  *
  * @author xander
  */
@@ -40,7 +40,11 @@ public record ApprovalQuestion(String toolName, String arguments, String suggest
     }
 
     private static String visible(String text) {
-        return text.replaceAll("[\\p{Cntrl}&&[^\n\t]]", "\uFFFD").replace("\n", "\n    ");
+        return printable(text).replace("\n", "\n    ");
+    }
+
+    private static String printable(String text) {
+        return text == null ? null : text.replaceAll("[\\p{Cc}\\p{Cf}&&[^\n\t]]", "\uFFFD");
     }
 
     public String permissionText() {
@@ -58,7 +62,7 @@ public record ApprovalQuestion(String toolName, String arguments, String suggest
         if (FILE_WRITERS.contains(toolName)) {
             return List.of("Yes", "Yes, allow all edits during this session", "No");
         }
-        var pattern = truncatePattern(suggestedPattern, MAX_PATTERN_LENGTH);
+        var pattern = truncatePattern(printable(suggestedPattern), MAX_PATTERN_LENGTH);
         return List.of("Yes", "Yes, and don't ask again for: " + pattern, "No", "No, and always deny: " + pattern);
     }
 
@@ -80,7 +84,7 @@ public record ApprovalQuestion(String toolName, String arguments, String suggest
     }
 
     ApprovalDecision denyUnanswered(PrintWriter writer) {
-        writer.println("  " + AnsiTheme.WARNING + "Denied " + toolName + ": nobody can answer in this run. "
+        writer.println("  " + AnsiTheme.WARNING + "Denied " + toolName + ": this run is not in a terminal, so nobody can answer. "
                 + "Allow the tool in .core-ai/tool-permissions.json or use --dangerously-skip-permissions." + AnsiTheme.RESET);
         writer.flush();
         return ApprovalDecision.DENY;

@@ -16,7 +16,7 @@ import java.util.concurrent.TimeoutException;
  * two subagents can ask under the same id: {@code prepare} holds the later one back until the earlier one
  * is settled, otherwise the answer to one command would release the other. It returns false when the
  * calling agent was cancelled while it waited. {@code waitForApproval} returns null when nobody answered
- * in time.
+ * in time. A request that could not be delivered is given up with {@code abandon}, otherwise its call id stays taken.
  *
  * @author stephen
  */
@@ -70,6 +70,11 @@ public class PermissionGate {
             }
             release(callId);
         }
+    }
+
+    public void abandon(String callId) {
+        logger.debug("approval request was not delivered, callId={}", callId);
+        release(callId);
     }
 
     private void release(String callId) {

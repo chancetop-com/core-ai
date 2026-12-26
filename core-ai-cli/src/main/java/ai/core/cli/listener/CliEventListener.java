@@ -23,7 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * While a turn runs, a background thread watches the terminal for ESC and Ctrl+C. It has to be off whenever a dialog
- * reads the keyboard, so it is started and stopped only between dialogs or by the dialog itself.
+ * reads the keyboard, so it is started and stopped only between dialogs or by the dialog itself. Every thread has a
+ * stop flag of its own: questions can follow each other so closely that a thread is stopped before it began to read.
  *
  * @author stephen
  */
@@ -50,6 +51,7 @@ public class CliEventListener extends BaseEventListener {
     private volatile long turnOutputBefore;
     private volatile long turnCachedBefore;
     private Thread escReaderThread;
+    private AtomicBoolean escReaderActive;
     private Attributes savedTerminalAttributes;
     private boolean spinnerPaused;
 
@@ -222,6 +224,7 @@ public class CliEventListener extends BaseEventListener {
     }
 
     private void startEscReader() {
+        escReaderActive = new AtomicBoolean(true);
         var ttyFile = new File("/dev/tty");
         if (ttyFile.exists()) {
             LOGGER.debug("ESC reader: using /dev/tty");
@@ -238,11 +241,12 @@ public class CliEventListener extends BaseEventListener {
     }
 
     private void startJLineEscReader(org.jline.terminal.Terminal terminal) {
+        var active = escReaderActive;
         escReaderThread = new Thread(() -> {
             try {
                 var reader = terminal.reader();
                 LOGGER.debug("ESC reader: started, reader class={}", reader.getClass().getName());
-                while (turnRunning.get() && !Thread.currentThread().isInterrupted()) {
+                while (turnRunning.get() && active.get()) {
                     int ch = reader.read(50L);
                     if (ch == ESC || ch == CTRL_C) {
                         if (ch == CTRL_C) {
@@ -295,10 +299,10 @@ public class CliEventListener extends BaseEventListener {
     }
 
     private void startTtyEscReader(File ttyFile) {
+        var active = escReaderActive;
         escReaderThread = new Thread(() -> {
             stty("-icanon", "-echo", "-isig");
-            boolean cancelled = pollCancelKey(ttyFile);
-            Thread.interrupted();
+            boolean cancelled = pollCancelKey(ttyFile, active);
             stty("sane");
             if (cancelled) {
                 LOGGER.debug("cancel key pressed (tty), cancelling turn");
@@ -311,10 +315,10 @@ public class CliEventListener extends BaseEventListener {
 
     @SuppressWarnings("PMD.AvoidFileStream")
     @edu.umd.cs.findbugs.annotations.SuppressFBWarnings("IOI_USE_OF_FILE_STREAM_CONSTRUCTORS")
-    private boolean pollCancelKey(File ttyFile) {
+    private boolean pollCancelKey(File ttyFile, AtomicBoolean active) {
         try (var ttyIn = new FileInputStream(ttyFile)) {
             byte[] buf = new byte[8];
-            while (turnRunning.get() && !Thread.currentThread().isInterrupted()) {
+            while (turnRunning.get() && active.get()) {
                 if (ttyIn.available() > 0) {
                     int n = ttyIn.read(buf);
                     if (n == 1 && (buf[0] == ESC || buf[0] == CTRL_C)) {
@@ -334,13 +338,10 @@ public class CliEventListener extends BaseEventListener {
 
     private void stopEscReader() {
         if (escReaderThread == null) return;
-        escReaderThread.interrupt();
-        try {
-            escReaderThread.join(ESC_READER_STOP_MILLIS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
+        escReaderActive.set(false);
+        var reader = escReaderThread;
         escReaderThread = null;
+        finish(() -> reader.join(ESC_READER_STOP_MILLIS));
         if (new File("/dev/tty").exists()) {
             stty("sane");
         }
@@ -351,13 +352,35 @@ public class CliEventListener extends BaseEventListener {
             var cmd = new String[args.length + 1];
             cmd[0] = "stty";
             System.arraycopy(args, 0, cmd, 1, args.length);
-            new ProcessBuilder(cmd)
+            var process = new ProcessBuilder(cmd)
                     .redirectInput(new File("/dev/tty"))
                     .redirectOutput(new File("/dev/tty"))
-                    .start()
-                    .waitFor();
-        } catch (IOException | InterruptedException e) {
+                    .start();
+            finish(process::waitFor);
+        } catch (IOException e) {
             LOGGER.debug("stty failed: {}", e.getMessage());
         }
+    }
+
+    /**
+     * Waits to the end even when the asking subagent is cancelled meanwhile, since a terminal mode that changes later
+     * would hit the next reader, and leaves the interrupt for the dialog to see.
+     */
+    private void finish(Wait wait) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                wait.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    @FunctionalInterface
+    private interface Wait {
+        void await() throws InterruptedException;
     }
 }

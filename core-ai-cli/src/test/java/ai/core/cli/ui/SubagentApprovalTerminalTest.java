@@ -164,6 +164,35 @@ class SubagentApprovalTerminalTest {
     }
 
     @Test
+    void subagentCancelledWhileItsQuestionOpensIsNeverAsked() throws Exception {
+        ui.dialogs().onDialog(() -> Thread.currentThread().interrupt(), () -> { });
+
+        ask("call-1", "job A", "rm -rf build");
+        await(() -> decisions.containsKey("call-1"));
+
+        assertEquals(ApprovalDecision.DENY, decisions.get("call-1"));
+        assertEquals(0, questions());
+    }
+
+    @Test
+    void pasteUnderWayIsCompleteBeforeTheQuestionIsShown() throws Exception {
+        var input = CompletableFuture.supplyAsync(ui::readInput);
+        await(() -> output().contains("❯"));
+        type("\u001B[200~line one\nline two");
+        Thread.sleep(50);
+        ask("call-1", "job A", "echo a");
+        Thread.sleep(50);
+        type("\nline three\u001B[201~");
+
+        await(() -> output().contains(LAST_OPTION));
+        assertFalse(input.isDone(), "a part of the paste was submitted");
+        type(DOWN + ENTER);
+        await(() -> decisions.containsKey("call-1"));
+        type(ENTER);
+        assertEquals("line one\nline two\nline three", input.get());
+    }
+
+    @Test
     void theOwnAgentIsStillAnsweredWithEnter() throws Exception {
         ask("call-1", null, "echo main");
         await(() -> output().contains(LAST_OPTION));

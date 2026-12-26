@@ -83,7 +83,7 @@ final class TerminalPicker {
     private void discardPendingKeys() {
         var reader = terminal.reader();
         boolean pending = true;
-        while (pending) {
+        while (pending && !Thread.currentThread().isInterrupted()) {
             try {
                 pending = reader.read(1L) >= 0;
             } catch (InterruptedIOException e) {

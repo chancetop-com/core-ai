@@ -17,8 +17,8 @@ import java.util.function.UnaryOperator;
  * user may be typing at the input prompt or answering somebody else.
  * <ul>
  *   <li>{@code dialog} runs a question alone, in arrival order. It takes the keyboard from the input prompt and
- *       returns the {@code cancelled} value when the asking thread is interrupted before its turn. The question is
- *       told whether it is unexpected, i.e. the user was busy with something else when it was asked.</li>
+ *       returns the {@code cancelled} value when the asking thread is interrupted before the question is shown. The
+ *       question is told whether it is unexpected, i.e. the user was busy with something else when it was asked.</li>
  *   <li>{@code prompt} reads a line of input, gives way to dialogs, and then resumes with the text typed so far.</li>
  *   <li>{@code output} prints session output; while a dialog is open it is held back and printed afterwards, so it
  *       cannot tear the question apart.</li>
@@ -55,7 +55,7 @@ public final class DialogGate {
     public <T> T dialog(Function<Boolean, T> question, T cancelled) {
         boolean unexpected = requestKeyboard();
         try {
-            return askInTurn(question, unexpected);
+            return askInTurn(question, unexpected, cancelled);
         } catch (InterruptedException e) {
             LOGGER.debug("dialog cancelled before it was shown");
             return cancelled;
@@ -101,20 +101,21 @@ public final class DialogGate {
         }
     }
 
-    private <T> T askInTurn(Function<Boolean, T> question, boolean unexpected) throws InterruptedException {
+    private <T> T askInTurn(Function<Boolean, T> question, boolean unexpected, T cancelled) throws InterruptedException {
         dialogs.lockInterruptibly();
         try {
             awaitPromptReader();
-            return ask(question, unexpected);
+            return ask(question, unexpected, cancelled);
         } finally {
             dialogs.unlock();
         }
     }
 
-    private <T> T ask(Function<Boolean, T> question, boolean unexpected) {
+    private <T> T ask(Function<Boolean, T> question, boolean unexpected, T cancelled) {
         holdOutput();
         try {
             beforeDialog.run();
+            if (Thread.currentThread().isInterrupted()) return cancelled;
             return question.apply(unexpected);
         } finally {
             afterDialog.run();

@@ -14,6 +14,7 @@ import ai.core.llm.domain.FunctionCall;
 import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -25,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -193,6 +195,23 @@ class ServerPermissionLifecycleTest {
         var denied = assertThrows(ToolCallDeniedException.class, () -> lifecycle.beforeTool(call, context()));
         assertEquals("denied: run_bash_command, a saved permission rule always denies it", denied.getMessage());
         assertEquals(denied.getMessage(), ((ToolResultEvent) events.getLast()).result);
+    }
+
+    @Test
+    void requestThatCannotBeDeliveredDoesNotBlockTheNextCallWithItsId() {
+        var gate = new PermissionGate();
+        var requests = new ArrayList<ToolApprovalRequestEvent>();
+        var lifecycle = new ServerPermissionLifecycle("s-1", event -> {
+            if (!(event instanceof ToolApprovalRequestEvent request)) return;
+            requests.add(request);
+            if (requests.size() == 1) throw new IllegalStateException("the client went away");
+            gate.respond(request.callId, ApprovalDecision.APPROVE);
+        }, gate, false, null, null);
+        var call = FunctionCall.of("bash:0", "function", "run_bash_command", "{}");
+
+        assertThrows(IllegalStateException.class, () -> lifecycle.beforeTool(call, context()));
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> lifecycle.beforeTool(call, context()));
+        assertEquals(2, requests.size());
     }
 
     @Test

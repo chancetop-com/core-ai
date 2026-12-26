@@ -54,6 +54,17 @@ class ApprovalQuestionTest {
     }
 
     @Test
+    void neitherHeadlineNorOptionsCarryHiddenCharacters() {
+        var command = "rm -rf build \u009B2K\u202E\u001B[1A";
+        var question = new ApprovalQuestion("run_bash_command", "{\"command\":\"" + command.replace("\u001B", "\\u001b") + "\"}",
+                "run_bash_command(" + command + ")", "job\u001B[2K");
+        var shown = question.headline() + String.join("", question.options());
+
+        assertTrue(shown.contains("rm -rf build"));
+        assertFalse(shown.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' || Character.getType(c) == Character.FORMAT), shown);
+    }
+
+    @Test
     void mapsEveryOptionToItsDecision() {
         var shell = question("run_bash_command", "{}", null, null);
         assertEquals("[APPROVE, APPROVE_ALWAYS, DENY, DENY_ALWAYS]", decisions(shell));
@@ -90,7 +101,7 @@ class ApprovalQuestionTest {
         var screen = new StringWriter();
         question("run_bash_command", "{}", "sa-1", "job").denyUnanswered(new PrintWriter(screen, true));
 
-        assertTrue(screen.toString().contains("Denied run_bash_command: nobody can answer in this run."));
+        assertTrue(screen.toString().contains("Denied run_bash_command: this run is not in a terminal, so nobody can answer."));
         assertTrue(screen.toString().contains("--dangerously-skip-permissions"));
     }
 
