@@ -103,13 +103,14 @@ class AcpPromptQueueTest {
     @Test
     void stopThatIsHandledLateDoesNotMeanThePromptThatCameAfterIt() {
         var pressedAt = System.nanoTime();
-        queue.run(() -> {
+        var stopsWhileRunning = queue.run(() -> {
             queue.stop(pressedAt);
-            assertEquals(0, stops.get());
+            var late = stops.get();
             queue.stop();
-            assertEquals(1, stops.get());
-            return "ran";
-        }, "stopped");
+            return List.of(late, stops.get());
+        }, List.of());
+
+        assertEquals(List.of(0, 1), stopsWhileRunning);
     }
 
     @Test

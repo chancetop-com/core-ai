@@ -49,7 +49,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -93,7 +92,7 @@ final class EditorSessions {
     /** What the user asked as the model still knows it, without the notes that a stop leaves. */
     static List<String> asked(Agent agent) {
         return agent.getMessages().stream().filter(message -> message.role == RoleType.USER).map(Message::getTextContent)
-                .filter(Objects::nonNull).filter(text -> !text.startsWith("<system-reminder>")).toList();
+                .filter(text -> text != null && !text.startsWith("<system-reminder>")).toList();
     }
 
     final SyncPromptContext editor = Mockito.mock(SyncPromptContext.class);
