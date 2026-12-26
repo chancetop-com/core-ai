@@ -1267,7 +1267,10 @@ function configureBackgroundScheduling(): void {
     scheduleWaker.start();
   }
 }
-const waitingApprovals = new WaitingApprovals(() => send('approvals:waiting', approvalsForWindow()));
+const waitingApprovals = new WaitingApprovals(() => {
+  send('approvals:waiting', approvalsForWindow());
+  channelBridge?.onApprovalsWaiting(waitingApprovals.list());
+});
 
 function approvalsForWindow(): Array<WaitingApproval & { title: string | null }> {
   return waitingApprovals.list().map((approval) => ({ ...approval, title: readSessionTitle(approval.workspace, approval.sessionId) }));

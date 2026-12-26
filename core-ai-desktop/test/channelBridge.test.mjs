@@ -30,13 +30,14 @@ function message(overrides = {}) {
   };
 }
 
-function makeBridge(t, { messages, engine, progressDelayMs, store, sessionTitle, firstUserText, stageMedia }) {
+function makeBridge(t, { messages, engine, progressDelayMs, approvalNoticeIntervalMs, store, sessionTitle, firstUserText, stageMedia, history = [], onSend }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'coreai-bridge-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const queue = [...messages];
   const replies = [];
   const acks = [];
   const sends = [];
+  const repliesBeforeSend = [];
   const engineSends = [];
   const created = [];
   const renames = [];
@@ -55,7 +56,10 @@ function makeBridge(t, { messages, engine, progressDelayMs, store, sessionTitle,
       return { ok: true, data: {} };
     },
     send: async (channel, to, text, accountId) => {
+      const refused = await onSend?.(text);
+      if (refused) return { ok: false, error: refused };
       sends.push({ channel, to, text, accountId });
+      repliesBeforeSend.push(replies.length);
       return { ok: true, data: {} };
     },
   };
@@ -83,7 +87,7 @@ function makeBridge(t, { messages, engine, progressDelayMs, store, sessionTitle,
       }
       return { accepted: admission !== 'rejected', queued: false, ...(admission ? { admission } : {}) };
     }
-    if (method === 'session/history') return { messages: [] };
+    if (method === 'session/history') return { messages: history };
     if (method === 'session/rename') {
       renames.push(params);
       return { sessionId: params.sessionId };
@@ -102,11 +106,15 @@ function makeBridge(t, { messages, engine, progressDelayMs, store, sessionTitle,
     ...(firstUserText ? { firstUserText } : {}),
     ...(stageMedia ? { stageMedia } : {}),
     ...(progressDelayMs === undefined ? {} : { progressDelayMs }),
+    approvalNoticeDelayMs: 40,
+    approvalNoticeIntervalMs: approvalNoticeIntervalMs ?? 0,
     onState: (state) => states.push(state),
     onSession: () => undefined,
     log: () => undefined,
   });
-  return { bridge, replies, acks, sends, engineSends, created, states, renames };
+  // a failed assertion must not leave the inbox loop running, which would keep the test process alive
+  t.after(() => bridge.stop());
+  return { bridge, replies, acks, sends, repliesBeforeSend, engineSends, created, states, renames };
 }
 
 async function waitFor(predicate, timeoutMs = 2_000) {
@@ -413,4 +421,200 @@ test('a user-renamed session title is never overwritten by the upgrade', async (
   await waitFor(() => replies.length === 1);
   bridge.stop();
   assert.equal(renames.length, 0);
+});
+
+const waitingIn = (...sessionIds) => sessionIds.map((sessionId) => ({ workspace: 'D:/work', sessionId }));
+const approvalNotices = (sends) => sends.filter((sent) => sent.text.startsWith('正在等待桌面批准'));
+
+test('the phone hears once that its task waits for an approval, before it gets the answer', async (t) => {
+  const { bridge, replies, sends, engineSends } = makeBridge(t, { messages: [message()], engine: { autoComplete: false }, progressDelayMs: 5 });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await waitFor(() => approvalNotices(sends).length === 1);
+  assert.deepEqual(sends.map((sent) => sent.text.slice(0, 8)), ['收到，正在处理…', '正在等待桌面批准']);
+  assert.deepEqual([sends[1].channel, sends[1].to, sends[1].accountId], ['openclaw-weixin', 'peer@im.wechat', 'acct']);
+
+  // a second subagent asks while the first request is still open: that is the same wait
+  bridge.onApprovalsWaiting(waitingIn('s_1', 's_1'));
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(120);
+  assert.equal(approvalNotices(sends).length, 1);
+
+  bridge.onApprovalsWaiting([]);
+  complete(bridge, 'm_1', '完成');
+  await waitFor(() => replies.length === 1);
+  assert.equal(replies[0].text, '完成');
+  bridge.stop();
+});
+
+test('an approval answered right away does not disturb the phone', async (t) => {
+  const { bridge, sends, engineSends } = makeBridge(t, { messages: [message()], engine: { autoComplete: false } });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(10);
+  bridge.onApprovalsWaiting([]);
+  await sleep(100);
+  assert.deepEqual(approvalNotices(sends), []);
+  bridge.stop();
+});
+
+test('approvals nobody on the phone waits for stay on the desktop', async (t) => {
+  const { bridge, replies, sends, engineSends } = makeBridge(t, { messages: [message()], engine: { autoComplete: false } });
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting([{ workspace: 'D:/work', sessionId: 's_other' }, { workspace: 'D:/elsewhere', sessionId: 's_1' }]);
+  await sleep(100);
+  complete(bridge, 'm_1', '完成');
+  await waitFor(() => replies.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(100);
+  assert.deepEqual(approvalNotices(sends), []);
+  bridge.stop();
+});
+
+test('a message that finds its session already waiting for an approval is told so', async (t) => {
+  const { bridge, sends } = makeBridge(t, { messages: [message()], engine: { admission: 'queued', autoComplete: false } });
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  bridge.start();
+  await waitFor(() => approvalNotices(sends).length === 1);
+  bridge.stop();
+});
+
+test('the next wait is announced again, but not more often than the interval allows', async (t) => {
+  const { bridge, sends, engineSends } = makeBridge(t, { messages: [message()], engine: { autoComplete: false }, approvalNoticeIntervalMs: 250 });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await waitFor(() => approvalNotices(sends).length === 1);
+  bridge.onApprovalsWaiting([]);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(120);
+  assert.equal(approvalNotices(sends).length, 1, 'too early for another one');
+  await waitFor(() => approvalNotices(sends).length === 2);
+  bridge.stop();
+});
+
+test('switching the bridge off takes a pending notice with it', async (t) => {
+  const { bridge, sends, engineSends } = makeBridge(t, { messages: [message()], engine: { autoComplete: false } });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  bridge.stop();
+  await sleep(100);
+  assert.deepEqual(approvalNotices(sends), []);
+});
+
+function turnStarted(bridge, ...messageIds) {
+  bridge.onEngineEvent('D:/work', 'session/record', {
+    sessionId: 's_1',
+    record: { kind: 'turn_start', inputs: messageIds.map((id) => ({ client_turn_id: id })) },
+  });
+}
+
+function cancelled(bridge, turnId) {
+  bridge.onEngineEvent('D:/work', 'session/event', { sessionId: 's_1', event: { type: 'turn_complete', output: '', cancelled: true, turn_id: turnId } });
+}
+
+test('a notice on its way is delivered before the answer', async (t) => {
+  const { bridge, replies, sends, repliesBeforeSend, engineSends } = makeBridge(t, {
+    messages: [message()], engine: { autoComplete: false }, onSend: () => sleep(150),
+  });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(90);
+  const sending = sends.length === 0;
+  bridge.onApprovalsWaiting([]);
+  complete(bridge, 'm_1', '完成');
+  await waitFor(() => replies.length === 1);
+  assert.ok(sending, 'the turn ended while the notice was being sent');
+  assert.equal(approvalNotices(sends).length, 1);
+  assert.deepEqual(repliesBeforeSend, [0], 'no reply had been posted yet');
+  bridge.stop();
+});
+
+test('a notice held up behind the processing hint is dropped once the approval is answered', async (t) => {
+  let release;
+  const hint = new Promise((resolve) => { release = resolve; });
+  const { bridge, replies, sends, engineSends } = makeBridge(t, {
+    messages: [message()], engine: { autoComplete: false }, progressDelayMs: 1, onSend: (text) => (text.startsWith('收到') ? hint : undefined),
+  });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(120);
+  bridge.onApprovalsWaiting([]);
+  complete(bridge, 'm_1', '完成');
+  release();
+  await waitFor(() => replies.length === 1);
+  assert.deepEqual(approvalNotices(sends), []);
+  bridge.stop();
+});
+
+test('a notice the chat service did not take is sent again', async (t) => {
+  let failures = 1;
+  const { bridge, sends, engineSends } = makeBridge(t, {
+    messages: [message()], engine: { autoComplete: false }, onSend: () => (failures-- > 0 ? 'offline' : undefined),
+  });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await waitFor(() => approvalNotices(sends).length === 1);
+  bridge.stop();
+});
+
+test('a steered message counts as waiting only once it runs as its own turn', async (t) => {
+  const { bridge, sends, replies, engineSends } = makeBridge(t, {
+    messages: [message(), message({ id: 'm_2', text: '换个做法' })],
+    engine: { autoComplete: false, admission: (params) => (params.turnId === 'm_2' ? 'steered' : undefined) },
+  });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  running(bridge);
+  await waitFor(() => replies.length === 1);
+  complete(bridge, 'm_1', '完成');
+  await waitFor(() => replies.length === 2);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(120);
+  assert.deepEqual(approvalNotices(sends), [], 'the turn it joined has answered');
+
+  turnStarted(bridge, 'm_2');
+  await waitFor(() => approvalNotices(sends).length === 1);
+  bridge.onApprovalsWaiting([]);
+  cancelled(bridge, 'm_2');
+  await waitFor(() => sends.at(-1).text === '已取消。');
+  bridge.stop();
+});
+
+test('messages that start a turn together leave nobody waiting once it is answered', async (t) => {
+  const { bridge, sends, replies, engineSends } = makeBridge(t, {
+    messages: [message(), message({ id: 'm_2', text: '还有这个' })],
+    engine: { autoComplete: false, admission: (params) => (params.turnId === 'm_2' ? 'queued' : undefined) },
+  });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  running(bridge);
+  await waitFor(() => engineSends.length === 2 && replies.length === 1);
+  turnStarted(bridge, 'm_1', 'm_2');
+  complete(bridge, 'm_1', '完成');
+  await waitFor(() => replies.length === 2);
+  bridge.onApprovalsWaiting(waitingIn('s_1'));
+  await sleep(120);
+  assert.deepEqual(approvalNotices(sends), []);
+  bridge.stop();
+});
+
+test('a cancelled turn is not answered with the reply to an earlier message', async (t) => {
+  const { bridge, replies, engineSends } = makeBridge(t, {
+    messages: [message()], engine: { autoComplete: false }, history: [{ role: 'user', text: '早先的问题' }, { role: 'assistant', text: '早先的回答' }],
+  });
+  bridge.start();
+  await waitFor(() => engineSends.length === 1);
+  cancelled(bridge, 'm_1');
+  await waitFor(() => replies.length === 1);
+  assert.equal(replies[0].text, '已取消。');
+  bridge.stop();
 });

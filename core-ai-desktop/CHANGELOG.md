@@ -7,6 +7,11 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## Unreleased
+
+- **WeChat, QQ and other chat apps say when an approval is waiting.** If a task you sent from your phone stops at an action that needs your approval, the chat tells you to answer it on the computer instead of going quiet.
+- When a task from a chat app is cancelled or its action is denied, the chat says so. It could receive the answer to an earlier message instead, or nothing.
+
 ## 0.1.137 (2026-12-26)
 
 - **Chats on a ChatGPT plan work again.** They waited for minutes and then failed with "invalid sse response".

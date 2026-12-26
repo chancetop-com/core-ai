@@ -161,6 +161,8 @@ Computer use lets the agent take screenshots, click and type, which helps with s
 
 Connect QQ, WeChat, Telegram, DingTalk or Discord in **Settings → Channels & Tasks**. This relies on the OCG service running on your machine. See [Skills](/en/skills) for how to install it.
 
+When a task sent from your phone stops at an action that needs approval before it has replied, the chat says so after a few seconds. You approve it on the computer; without an answer it is denied after a few minutes. The message does not say what the action is. Requests from background subagents after the reply appear only on the computer.
+
 ## Check your usage {#usage}
 
 Open **Library → Usage** to see the tokens, requests, success rate and estimated cost.

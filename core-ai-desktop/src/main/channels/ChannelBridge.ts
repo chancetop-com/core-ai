@@ -5,6 +5,7 @@
 // P1 replaces the CLI polling with the versioned OCG HTTP client and adds
 // bindings/authorization/journaling.
 import type { StagedAttachment } from '../attachments/AttachmentStager';
+import { ApprovalNotices, type WaitingSession } from './ApprovalNotices';
 import { BridgeStore, type BridgeSessionRecord } from './BridgeStore';
 import { CHANNEL_REQUEST_PREFIX } from '../sessions/RunLedger';
 import type { OcgInboundMessage, OcgResult } from './OcgCli';
@@ -58,6 +59,9 @@ export interface ChannelBridgeOptions {
   /** Delay before the "processing" hint; a turn that finishes sooner sends no hint. */
   progressDelayMs?: number;
   progressText?: string;
+  /** How long an approval waits before the phone hears about it, and the shortest time between two notices. */
+  approvalNoticeDelayMs?: number;
+  approvalNoticeIntervalMs?: number;
   onState: (state: ChannelBridgeState) => void;
   onSession: (event: ChannelSessionEvent) => void;
   log: (line: string) => void;
@@ -73,6 +77,7 @@ interface PendingTurn {
   workspace: string;
   sessionId: string;
   turnId: string;
+  message: OcgInboundMessage;
   promise: Promise<TurnOutcome>;
   settle: (outcome: TurnOutcome) => void;
   detach: () => void;
@@ -81,6 +86,10 @@ interface PendingTurn {
 /** A message the engine took without opening a turn for it; a turn of its own may still follow. */
 interface AbsorbedMessage {
   message: OcgInboundMessage;
+  workspace: string;
+  sessionId: string;
+  /** Its sender waits for a turn of its own; a steered one is answered by the turn it joined, unless that missed it. */
+  awaitsTurn: boolean;
   expiresAt: number;
 }
 
@@ -108,6 +117,8 @@ const PROGRESS_DELAY_MS = 2_500;
 const PROGRESS_TEXT = '收到，正在处理…';
 const STEERED_REPLY = '收到，已并入当前任务。';
 const QUEUED_REPLY = '收到，正在排队处理。';
+const APPROVAL_TEXT = '正在等待桌面批准：有一步操作需要确认，请在电脑上的 core-ai 里处理。几分钟内没有处理会自动拒绝。';
+const CANCELLED_TEXT = '已取消。';
 const MEDIA_FAILED_TEXT = '附件接收失败，请重试。';
 const TITLE_TEXT_MAX = 32;
 
@@ -150,11 +161,18 @@ export class ChannelBridge {
   private readonly claimed = new Set<string>();
   private readonly progressTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly progressWork = new Map<string, Promise<void>>();
+  private readonly approvalNotices: ApprovalNotices;
   private running = false;
   private state: ChannelBridgeState;
 
   constructor(private readonly options: ChannelBridgeOptions) {
     this.store = new BridgeStore(options.storeFile);
+    this.approvalNotices = new ApprovalNotices({
+      awaitedMessage: (workspace, sessionId) => this.awaitedMessage(workspace, sessionId),
+      send: (message, current) => this.sendApprovalNotice(message, current),
+      delayMs: options.approvalNoticeDelayMs,
+      intervalMs: options.approvalNoticeIntervalMs,
+    });
     this.state = {
       enabled: false,
       running: false,
@@ -185,6 +203,7 @@ export class ChannelBridge {
     this.options.origins?.clearAll();
     for (const timer of this.progressTimers.values()) clearTimeout(timer);
     this.progressTimers.clear();
+    this.approvalNotices.stop();
     this.absorbed.clear();
     this.claimed.clear();
     // Unanswered turns are left to OCG's lease expiry: the message is redelivered and handled afresh.
@@ -194,8 +213,14 @@ export class ChannelBridge {
     this.emit();
   }
 
+  /** Called with every session that waits for an approval, in every workspace, whenever that changes. */
+  onApprovalsWaiting(waiting: readonly WaitingSession[]): void {
+    this.approvalNotices.update(waiting);
+  }
+
   /** Called from EngineSupervisor's notification fan-out, for every workspace. */
   onEngineEvent(workspace: string, method: string, params: Record<string, unknown>): void {
+    if (method === 'session/record') this.onTurnRecorded(params.record as Record<string, unknown> | undefined);
     if (method !== 'session/event') return;
     const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
     const event = params.event as Record<string, unknown> | undefined;
@@ -226,11 +251,25 @@ export class ChannelBridge {
     this.absorbed.delete(turnId);
     if (type === 'turn_complete') {
       const output = typeof event.output === 'string' ? event.output.trim() : '';
-      if (output) void this.deliverAbsorbed(absorbed, output);
+      if (output || event.cancelled === true) void this.deliverAbsorbed(absorbed, output || CANCELLED_TEXT);
     } else {
       const detail = typeof event.message === 'string' ? event.message : 'engine error';
       void this.deliverAbsorbed(absorbed, `处理失败：${truncate(detail, 200)}`);
     }
+  }
+
+  /**
+   * Tells which accepted messages got a turn of their own after all. Messages that start a turn together are answered
+   * under the first one's id, so the others have nothing left to wait for.
+   */
+  private onTurnRecorded(record: Record<string, unknown> | undefined): void {
+    if (record?.kind !== 'turn_start' || !Array.isArray(record.inputs)) return;
+    const [first, ...joined] = record.inputs.map((input) => String((input as Record<string, unknown> | null)?.client_turn_id ?? ''));
+    for (const id of joined) this.absorbed.delete(id);
+    const started = this.absorbed.get(first);
+    if (!started || started.awaitsTurn) return;
+    started.awaitsTurn = true;
+    this.approvalNotices.refresh();
   }
 
   /** Older engines (and command-level errors) do not tag an event with a turn id. */
@@ -379,7 +418,7 @@ export class ChannelBridge {
     await this.waitTurnStart(sessionId);
     if (!this.running) return;
     this.beginTurnStart(sessionId);
-    const waiter = this.createWaiter(sessionId, workspace, message.id);
+    const waiter = this.createWaiter(sessionId, workspace, message);
     let admission: string | undefined;
     try {
       const result = await this.options.callEngine(workspace, 'session/send', {
@@ -403,7 +442,7 @@ export class ChannelBridge {
       this.releaseTurnStart(sessionId);
       // A queued message can be drained together with another one and lose its turn id, so it
       // gets the same treatment as a steered message: a receipt now, its answer by turn id later.
-      await this.absorb(message, workspace, sessionId, title, admission === 'steered' ? STEERED_REPLY : QUEUED_REPLY);
+      await this.absorb(message, workspace, sessionId, title, admission === 'queued');
       return;
     }
     if (admission === 'rejected') {
@@ -438,10 +477,9 @@ export class ChannelBridge {
       return;
     }
     let reply = (outcome.output ?? '').trim();
-    if (!reply) reply = await this.lastAssistantText(sessionId, workspace);
-    if (!reply) {
-      reply = outcome.cancelled ? '已取消。' : '这一轮没有产出。';
-    }
+    // the last text of a cancelled turn without output would be the answer to an earlier message
+    if (!reply && outcome.cancelled) reply = CANCELLED_TEXT;
+    if (!reply) reply = await this.lastAssistantText(sessionId, workspace) || '这一轮没有产出。';
     await this.replyAndFinish(message, reply, false, workspace, sessionId, title);
   }
 
@@ -456,9 +494,10 @@ export class ChannelBridge {
     workspace: string,
     sessionId: string,
     title: string,
-    receipt: string,
+    queued: boolean,
   ): Promise<void> {
-    this.absorbed.set(message.id, { message, expiresAt: Date.now() + ABSORBED_TTL_MS });
+    const receipt = queued ? QUEUED_REPLY : STEERED_REPLY;
+    this.absorbed.set(message.id, { message, workspace, sessionId, awaitsTurn: queued, expiresAt: Date.now() + ABSORBED_TTL_MS });
     this.pruneAbsorbed();
     await this.cancelProgress(message.id);
     const result = await this.options.ocg.reply(message.id, receipt, false, this.options.consumer, `${message.id}:1`);
@@ -473,6 +512,7 @@ export class ChannelBridge {
     this.state = { ...this.state, lastReplyAt: Date.now(), activeSessionId: this.idleIfNoTurns(sessionId) };
     this.emit();
     this.options.log(`accepted ${message.id} without its own turn yet (${receipt})`);
+    this.approvalNotices.refresh();
     this.options.origins?.clear(message.id);
     if (sessionId) {
       this.options.onSession({ kind: 'replied', sessionId, workspace, title, sessionKey: this.sessionKeyOf(message) });
@@ -483,6 +523,7 @@ export class ChannelBridge {
   private async deliverAbsorbed(entry: AbsorbedMessage, text: string): Promise<void> {
     const to = entry.message.target;
     if (!to) return;
+    await this.cancelProgress(entry.message.id);
     const result = await this.options.ocg.send(entry.message.channel, to, text, entry.message.accountId);
     if (!result.ok) {
       this.options.log(`answer for ${entry.message.id} send failed: ${result.error ?? 'unknown error'}`);
@@ -586,6 +627,27 @@ export class ChannelBridge {
     if (!result.ok) this.options.log(`progress ${message.id} failed: ${result.error ?? 'unknown error'}`);
   }
 
+  /** The message a person still waits for in this session; every message of a session comes from the same chat. */
+  private awaitedMessage(workspace: string, sessionId: string): OcgInboundMessage | null {
+    if (!this.running) return null;
+    this.pruneAbsorbed();
+    const waiting = [...this.pending.values(), ...[...this.absorbed.values()].filter((entry) => entry.awaitsTurn)];
+    return waiting.find((entry) => entry.sessionId === sessionId && entry.workspace === workspace)?.message ?? null;
+  }
+
+  /** Follows the "processing" hint and, like it, is out before the answer is posted. */
+  private sendApprovalNotice(message: OcgInboundMessage, current: () => boolean): Promise<boolean> {
+    const earlier = this.progressWork.get(message.id) ?? Promise.resolve();
+    const work = earlier.then(async () => {
+      if (!message.target || !current()) return true;
+      const result = await this.options.ocg.send(message.channel, message.target, APPROVAL_TEXT, message.accountId);
+      if (!result.ok) this.options.log(`approval notice ${message.id} failed: ${result.error ?? 'unknown error'}`);
+      return result.ok;
+    }).catch(() => false);
+    this.progressWork.set(message.id, work.then(() => undefined));
+    return work;
+  }
+
   private async stageInboundMedia(
     message: OcgInboundMessage,
     sessionId: string,
@@ -636,13 +698,15 @@ export class ChannelBridge {
     return { sessionId, title };
   }
 
-  private createWaiter(sessionId: string, workspace: string, turnId: string): PendingTurn {
+  private createWaiter(sessionId: string, workspace: string, message: OcgInboundMessage): PendingTurn {
+    const turnId = message.id;
     let resolvePromise: (outcome: TurnOutcome) => void = () => undefined;
     const promise = new Promise<TurnOutcome>((resolve) => { resolvePromise = resolve; });
     const turn: PendingTurn = {
       workspace,
       sessionId,
       turnId,
+      message,
       promise,
       settle: () => undefined,
       detach: () => undefined,
@@ -661,6 +725,7 @@ export class ChannelBridge {
       remove();
     };
     this.pending.set(turnId, turn);
+    this.approvalNotices.refresh();
     return turn;
   }
 
