@@ -192,6 +192,8 @@ In an editor that supports the [Agent Client Protocol](https://agentclientprotoc
 core-ai-cli --acp-agent
 ```
 
+Editor conversations also appear in the terminal and in Desktop, and you can continue them there. To go on with an earlier session in the editor, start a new session and enter `/resume <sessionId>` first: it continues a copy, and the original stays as it is.
+
 <span class="legacy-anchor" id="连接-server"></span>
 
 ## Call resources on Server {#connect-server}

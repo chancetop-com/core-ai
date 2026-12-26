@@ -11,6 +11,7 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 - **Links in a chat open next to it.** Selecting a link opens the page in a new tab of the side panel's browser, so you can read it beside the conversation. ⌘-click (Ctrl+click on Windows and Linux) opens it in your default browser instead. To always use that one, change Settings → General → Open chat links in.
 - **An empty default project no longer takes up room in the sidebar.** Today's default project is listed while you are in it and once it has a conversation. You can always pick it from the project menu below the message box.
+- **Conversations from your code editor show up as they happened.** Undone messages stay gone, and stopped or failed replies, tool calls, times and token use are shown like in any other session. This needs the new CLI in the editor.
 - Going on with an older conversation from the editor no longer shows your new questions twice.
 - **Undo after a stopped reply takes back that message.** Undoing twice used to hide the finished answer before it, although the model still remembered it.
 

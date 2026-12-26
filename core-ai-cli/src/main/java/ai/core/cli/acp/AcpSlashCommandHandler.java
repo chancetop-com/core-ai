@@ -85,7 +85,7 @@ class AcpSlashCommandHandler {
             case "/export" -> handleExport(parts, session, agent);
             case "/skills" -> handleSkills();
             case "/mcp" -> handleMcp();
-            case "/memory" -> handleMemory(parts);
+            case "/memory" -> handleMemory(parts, session);
             case "/sessions" -> handleSessions(session);
             case "/resume" -> handleResume(parts, session, agent);
             default -> null;
@@ -196,17 +196,16 @@ class AcpSlashCommandHandler {
 
     private String handleUndo(Agent agent, AcpSession session) {
         var msgs = agent.getMessages();
-        int idx = msgs.size() - 1;
-        while (idx >= 0 && msgs.get(idx).role != RoleType.USER) idx--;
+        int idx = LiveMessages.lastQuestion(msgs);
         if (idx < 0) return "Nothing to undo.";
         int removed = msgs.size() - idx;
         var removedMessages = msgs.subList(idx, msgs.size());
         for (var message : removedMessages) {
             agent.removeHistory(message);
         }
-        var removedCopy = session.llmRecorder() != null ? List.copyOf(removedMessages) : null;
+        var removedCopy = List.copyOf(removedMessages);
         removedMessages.clear();
-        if (removedCopy != null) session.llmRecorder().rewindRemovedMessages(removedCopy);
+        session.recorder().undone(removedCopy, idx);
         boolean persisted = TurnPersistence.save(agent, session.sessionId(), LOGGER, "undo");
         return "Undone " + removed + " message(s)." + (persisted ? "" : " The session could not be saved.");
     }
@@ -217,8 +216,8 @@ class AcpSlashCommandHandler {
         if (compression == null || msgs.size() <= 4) return "Nothing to compact.";
         int before = msgs.size();
         int beforeTokens = MessageTokenCounterUtil.count(msgs);
-        var compressed = compression.forceCompress(msgs, session.sessionId(), agent.getExecutionContext().getSandbox());
-        if (compressed.equals(msgs)) return nothingToCompact(compression);
+        var compressed = session.stoppable(() -> compression.forceCompress(msgs, session.sessionId(), agent.getExecutionContext().getSandbox()));
+        if (compressed.equals(msgs)) return agent.isCancelled() ? "Stopped. Nothing was compacted." : nothingToCompact(compression);
         LiveMessages.replaceFirst(agent.getMessages(), before, compressed);
         boolean persisted = TurnPersistence.save(agent, session.sessionId(), LOGGER, "compact");
         int afterTokens = MessageTokenCounterUtil.count(agent.getMessages());
@@ -230,6 +229,19 @@ class AcpSlashCommandHandler {
     private String nothingToCompact(ai.core.context.Compression compression) {
         var reason = compression.getLastFailure();
         return reason != null ? "Nothing to compact (" + reason + ")." : "Nothing to compact.";
+    }
+
+    /** The editor will ask for this session by its own id again, so the other one is copied into it and stays as it is. */
+    private String continueFrom(String target, AcpSession session, Agent agent) {
+        try {
+            if (!session.recorder().continueFrom(target)) {
+                return "/resume only works before the first message. Start a new session and use it there.";
+            }
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to resume session, sessionId={}, target={}", session.sessionId(), target, e);
+            return "Failed to resume session " + target + ": " + e.getMessage();
+        }
+        return "Resumed session: " + target + " (" + agent.getHistory().size() + " messages loaded).";
     }
 
     private String handleExport(String[] parts, AcpSession session, Agent agent) {
@@ -286,13 +298,13 @@ class AcpSlashCommandHandler {
         return sbn.toString();
     }
 
-    private String handleMemory(String[] parts) {
+    private String handleMemory(String[] parts, AcpSession session) {
         var args = parts.length > 1 && !parts[1].isBlank() ? parts[1].trim() : "";
         if ("enable".equals(args)) return updateMemoryEnabledConfig(true);
         if ("disable".equals(args)) return updateMemoryEnabledConfig(false);
         if (args.startsWith("search ")) return memorySearch(args.substring(7).trim());
         if ("maintain deep".equals(args)) {
-            var result = MemoryTriggerService.getInstance(workspace).maintenance().runCurator();
+            var result = session.stoppable(() -> MemoryTriggerService.getInstance(workspace).maintenance().runCurator());
             if (result == null) return "Memory maintenance is already running.";
             return "Memory curator " + (result.completed() ? "completed" : "failed")
                     + (result.index() == null ? "" : formatMaintenance(result.index()));
@@ -343,9 +355,8 @@ class AcpSlashCommandHandler {
         if (target.equals(session.sessionId())) return "Already in this session.";
         var load = SessionLoads.load(session.persistence(), target);
         switch (load) {
-            case SessionLoad.Ok ok -> {
-                agent.restore(target, ok.domain());
-                return "Resumed session: " + target + " (" + agent.getHistory().size() + " messages loaded).";
+            case SessionLoad.Ok ignored -> {
+                return continueFrom(target, session, agent);
             }
             case SessionLoad.Missing ignored -> {
                 return "Session not found: " + target;

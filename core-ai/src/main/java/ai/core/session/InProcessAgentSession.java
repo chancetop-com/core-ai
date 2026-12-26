@@ -12,7 +12,6 @@ import ai.core.api.server.session.AgentEvent;
 import ai.core.api.server.session.AgentEventListener;
 import ai.core.api.server.session.AgentSession;
 import ai.core.api.server.session.ApprovalDecision;
-import ai.core.api.server.session.CompressionEvent;
 import ai.core.api.server.session.ErrorEvent;
 import ai.core.api.server.session.LlmFirstTokenEvent;
 import ai.core.api.server.session.SessionStatus;
@@ -21,7 +20,6 @@ import ai.core.api.server.session.TaskStatusEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
-import ai.core.context.CompressionReport;
 import ai.core.session.lifecycle.TaskRunCoordinator;
 import ai.core.session.lifecycle.TaskRunOutcome;
 import ai.core.session.transcript.TranscriptInput;
@@ -150,7 +148,7 @@ public class InProcessAgentSession implements AgentSession {
         if (recorder != null) {
             context.getCustomVariables().put(TranscriptRecorder.CONTEXT_KEY, recorder);
         }
-        setupCompressionListener();
+        SessionEventDispatcher.forwardCompression(agent, sessionId, this::dispatch);
         // Skip loading when skipLoad is true (session already loaded by caller)
     }
 
@@ -271,7 +269,7 @@ public class InProcessAgentSession implements AgentSession {
         var turnDeadline = SessionTurnWatchdog.schedule(turnToken, sessionId, turnActive::get);
         announceTurn();
 
-        var before = turnUsageBefore();
+        var before = SessionTurnUsage.before(agent);
         try {
             dispatchBatch(batch, before, turnId);
         } catch (ToolCallDeniedException e) {
@@ -359,14 +357,6 @@ public class InProcessAgentSession implements AgentSession {
         agent.applyRetentionBudget();
         footprint.refresh();
         taskRuns.pendingWorkChanged();
-    }
-
-    private SessionTurnUsage.Before turnUsageBefore() {
-        var usage = agent.getCurrentTokenUsage();
-        return new SessionTurnUsage.Before(usage.getPromptTokens(), usage.getCompletionTokens(),
-                agent.getCurrentCostUsd(),
-                usage.getPromptTokensDetails() != null ? usage.getPromptTokensDetails().cachedTokens : 0,
-                usage.getCacheCreationTokens());
     }
 
     private void beginUserTurn(List<SessionCommandQueue.QueuedMessage> values) {
@@ -783,26 +773,6 @@ public class InProcessAgentSession implements AgentSession {
             taskRuns.notificationQueued(taskId, 0L, false);
         }
         dispatch(TaskStatusEvent.of(sessionId, taskId, status, toolName));
-    }
-
-    private void setupCompressionListener() {
-        var compression = agent.getCompression();
-        if (compression == null) return;
-        compression.addListener(report -> {
-            var event = compressionEvent(report);
-            if (event != null) dispatch(event);
-        });
-    }
-
-    /**
-     * A compression that started and was then given up on leaves the conversation untouched, so there
-     * is nothing for a client to show.
-     */
-    private CompressionEvent compressionEvent(CompressionReport report) {
-        if (report.phase() == CompressionReport.Phase.SKIPPED) return null;
-        return CompressionEvent.of(sessionId, report.beforeCount(), report.afterCount(), report.completed())
-            .withContext(report.contextTokens(), report.afterContextTokens(), report.maxContextTokens(),
-                report.triggerThreshold());
     }
 
     /**

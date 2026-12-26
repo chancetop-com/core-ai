@@ -1,5 +1,6 @@
 package ai.core.session;
 
+import ai.core.agent.Agent;
 import ai.core.api.server.session.AgentEvent;
 import ai.core.api.server.session.AgentEventListener;
 import ai.core.api.server.session.AgentWaitEvent;
@@ -22,13 +23,26 @@ import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
+import ai.core.context.CompressionReport;
+
+import java.util.function.Consumer;
 
 /**
  * @author stephen
  */
-final class SessionEventDispatcher {
+public final class SessionEventDispatcher {
+    /** Reports what the agent's compression does as session events; one that had nothing to do is not worth an event. */
+    public static void forwardCompression(Agent agent, String sessionId, Consumer<AgentEvent> dispatcher) {
+        var compression = agent.getCompression();
+        if (compression == null) return;
+        compression.addListener(report -> {
+            if (report.phase() == CompressionReport.Phase.SKIPPED) return;
+            dispatcher.accept(CompressionEvent.of(sessionId, report.beforeCount(), report.afterCount(), report.completed())
+                    .withContext(report.contextTokens(), report.afterContextTokens(), report.maxContextTokens(), report.triggerThreshold()));
+        });
+    }
 
-    static void dispatch(AgentEventListener listener, AgentEvent event) {
+    public static void dispatch(AgentEventListener listener, AgentEvent event) {
         switch (event) {
             case TextChunkEvent e -> listener.onTextChunk(e);
             case ReasoningChunkEvent e -> listener.onReasoningChunk(e);

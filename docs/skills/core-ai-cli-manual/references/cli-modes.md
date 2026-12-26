@@ -143,7 +143,7 @@ Available in ACP mode (`core-ai-cli --acp-agent`):
 | `/skills` | List installed skill directories |
 | `/mcp` | Local MCP status |
 | `/sessions` | List saved sessions |
-| `/resume <id>` | Resume a saved session |
+| `/resume <id>` | Continue a copy of a saved session; only before the first message of a new one |
 
 ACP mode does not run the startup skill provisioner and does not read `agent.todo.v2.enabled` or `agent.memory.prompt.extraction`.
 

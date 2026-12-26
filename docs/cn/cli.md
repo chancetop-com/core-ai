@@ -195,6 +195,8 @@ core-ai-cli --time-limit-seconds 300 --cost-budget-usd 0.5 --prompt "跑一遍�
 core-ai-cli --acp-agent
 ```
 
+编辑器里的会话也会出现在终端和 Desktop 里，可以在那边接着聊。想在编辑器里继续之前的会话，先新建一个会话，再输入 `/resume <会话 ID>`：接着聊的是一份副本，原来的会话保持不变。
+
 <span class="legacy-anchor" id="连接-server"></span>
 
 ## 调用 Server 上的资源 {#connect-server}

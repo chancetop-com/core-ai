@@ -13,6 +13,13 @@ import ai.core.session.transcript.TranscriptUsage;
  * @author stephen
  */
 public final class SessionTurnUsage {
+    public static Before before(Agent agent) {
+        var usage = agent.getCurrentTokenUsage();
+        var details = usage.getPromptTokensDetails();
+        return new Before(usage.getPromptTokens(), usage.getCompletionTokens(), agent.getCurrentCostUsd(),
+                details != null ? details.cachedTokens : 0, usage.getCacheCreationTokens());
+    }
+
     public static TurnCompleteEvent cancelled(Agent agent, String sessionId, String output, Before before) {
         var event = TurnCompleteEvent.cancelled(sessionId, output);
         populate(agent, event, before);
