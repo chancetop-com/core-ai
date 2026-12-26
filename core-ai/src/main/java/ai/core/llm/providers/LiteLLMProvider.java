@@ -85,7 +85,6 @@ public class LiteLLMProvider extends LLMProvider {
                 .connectTimeout(config.getConnectTimeout())
                 .timeout(config.getTimeout())
                 .http1Only(config.isHttp1Only())
-                .trustAll()
                 .build();
         this.streamConsumer = new LiteLLMStreamConsumer(this.client);
     }

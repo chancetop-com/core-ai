@@ -2,6 +2,7 @@ package ai.core.bootstrap;
 
 import ai.core.agent.todo.TodoCompletionGuardConfig;
 import ai.core.document.Tokenizer;
+import ai.core.internal.http.InsecureTlsHosts;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.providers.LiteLLMProvider;
@@ -57,6 +58,7 @@ public class AgentBootstrap {
      *                 (desktop app-server mode); no file or inline MCP configuration is read.
      */
     public BootstrapResult initialize(boolean deferMcp) {
+        InsecureTlsHosts.configure(props.property(InsecureTlsHosts.PROPERTY).orElse(null));
         var result = new BootstrapResult();
         configurePersistenceProviders(result);
         configureVectorStores(result);

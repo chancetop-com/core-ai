@@ -4,6 +4,7 @@ import ai.core.cli.ConsoleWriter;
 import ai.core.cli.http.RemoteApiException;
 import ai.core.cli.hub.apitool.ApiToolHubClient;
 import ai.core.cli.hub.skill.SkillHubClient;
+import ai.core.internal.http.InsecureTlsHosts;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import picocli.CommandLine.Mixin;
 
@@ -126,8 +127,11 @@ public abstract class HubCommandBase implements Callable<Integer> {
         return options.quiet;
     }
 
+    /** A server given with {@code --insecure} has no auth.json record, so its host is allowed here. */
     protected HubCredentialResolver.HubCredentials credentials() {
-        return new HubCredentialResolver().resolve(options, System.getenv(), HubCredentialResolver.authLookup());
+        var credentials = new HubCredentialResolver().resolve(options, System.getenv(), HubCredentialResolver.authLookup());
+        if (credentials.insecure()) InsecureTlsHosts.allow(InsecureTlsHosts.hostOf(credentials.serverUrl()));
+        return credentials;
     }
 
     /** stderr metadata in human/raw mode; nothing in json or quiet mode. */

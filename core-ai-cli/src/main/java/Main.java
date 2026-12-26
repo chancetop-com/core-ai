@@ -2,6 +2,7 @@ import ai.core.cli.CliApp;
 import ai.core.cli.CliAppOptions;
 import ai.core.cli.DebugLog;
 import ai.core.cli.appserver.AppServerCommand;
+import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.auth.LoginCommand;
 import ai.core.cli.hub.McpCommand;
 import ai.core.cli.hub.agent.AgentCommand;
@@ -18,6 +19,7 @@ import ai.core.cli.speech.SpeechCommand;
 import ai.core.cli.tool.ToolCommand;
 import ai.core.cli.upgrade.UpgradeChecker;
 import ai.core.cli.upgrade.UpgradeDownloader;
+import ai.core.internal.http.InsecureTlsHosts;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
@@ -40,6 +42,7 @@ import java.util.concurrent.Callable;
 public class Main implements Callable<Integer> {
     public static void main(String[] args) {
         initSlf4j();
+        InsecureTlsHosts.source(AuthConfig::insecureHosts);
         System.exit(new CommandLine(new Main()).execute(args));
     }
 

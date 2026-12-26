@@ -101,6 +101,16 @@ Providers are auto-detected when their `<provider>.api.key` is set. For `litellm
 
 If no `litellm.api.base` is configured and you are logged in to a core-ai-server (`~/.core-ai/auth.json`), the CLI injects `litellm.api.base=<server>/api/cli/v1` and `litellm.api.key=<your api key>` at startup, so a login alone is enough to run the agent.
 
+### TLS Certificate Verification
+
+Every HTTPS connection verifies the server certificate. A self-signed endpoint needs an explicit opt-out, which applies to that host only.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `tls.insecure.hosts` | String | — | Comma-separated host names (no scheme or port) whose certificate is accepted without verification. `*` matches any characters, e.g. `llm.internal,*.corp`. Only read from the global `agent.properties`; a workspace file cannot set it. |
+
+A server you signed in to with `--insecure` is covered already and does not need an entry.
+
 ### Base (Shared) Properties
 
 | Property | Type | Default | Description |

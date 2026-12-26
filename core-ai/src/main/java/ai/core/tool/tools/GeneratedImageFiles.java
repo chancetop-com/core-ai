@@ -30,7 +30,6 @@ final class GeneratedImageFiles {
     private static final HTTPClient CLIENT = new PatchedHTTPClientBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .timeout(Duration.ofMinutes(5))
-            .trustAll()
             .build();
 
     static boolean hasSink(ExecutionContext context) {
