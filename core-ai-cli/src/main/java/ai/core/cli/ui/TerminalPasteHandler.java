@@ -51,8 +51,8 @@ class TerminalPasteHandler {
 
     String handleWindowsPaste(String line, int terminalWidth) {
         LOGGER.debug("windows input: readLine returned ({} chars), checking for remaining...", line.length());
-        String remaining = drainRemainingPasteBuffer();
-        if (remaining == null || remaining.isEmpty()) {
+        String remaining = drainRemainingPasteBuffer().trim();
+        if (remaining.isEmpty()) {
             LOGGER.debug("windows input: no remaining content found");
             return null;
         }
@@ -72,7 +72,7 @@ class TerminalPasteHandler {
             return c >= 0 && sb.length() < MAX_PASTE_CHARS;
         });
         LOGGER.debug("drain paste buffer: collected {} chars", sb.length());
-        return sb.isEmpty() ? null : sb.toString().trim();
+        return sb.toString();
     }
 
     String readBracketedPaste() {
