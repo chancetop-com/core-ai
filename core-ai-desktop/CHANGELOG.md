@@ -16,6 +16,8 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 - **Chats on a ChatGPT plan work again.** They waited for minutes and then failed with "invalid sse response".
 - Each conversation keeps the model you picked for it after the app restarts.
 - Long error messages wrap instead of making the chat scroll sideways.
+- **Server certificates are now checked**, so your keys only go to a server that can prove its identity. If your model gateway uses a self-signed certificate, connections fail until you add its host name to `~/.core-ai/agent.properties`, for example `tls.insecure.hosts=llm.internal`. Servers you signed in to with `--insecure` keep working.
+- Signing in through the browser is protected against other pages interfering with it.
 
 ## 0.1.136 (2026-12-26)
 
