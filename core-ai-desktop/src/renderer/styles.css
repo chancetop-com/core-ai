@@ -1713,7 +1713,7 @@ img.artifact-inline-image { display: block; max-width: 100%; margin: 6px 0; bord
 .tool-artifact-icon { font-size: 16px; }
 
 /* The conversation is one bounded reading column centered in whatever width the chat owns. */
-.transcript { flex: 1; overflow-y: auto; padding: 24px max(var(--chat-column-gutter), calc((100% - var(--chat-column-width)) / 2)) 28px; }
+.transcript { flex: 1; overflow: hidden auto; overflow-wrap: break-word; padding: 24px max(var(--chat-column-gutter), calc((100% - var(--chat-column-width)) / 2)) 28px; }
 
 .msg { margin-bottom: 12px; max-width: var(--chat-column-width); }
 .msg.assistant { margin-bottom: 28px; }
@@ -2403,9 +2403,9 @@ select.rich-card-input[multiple] { padding: 3px; }
   padding: 10px 14px;
 }
 
-.approval-bar .approval-title { color: var(--amber); font-size: 12.5px; margin-bottom: 6px; }
+.approval-bar .approval-title { overflow-wrap: anywhere; color: var(--amber); font-size: 12.5px; margin-bottom: 6px; }
 .approval-position { margin-left: 8px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.approval-bar pre { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
+.approval-bar pre { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 140px; overflow-y: auto; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .interrupted-bar {
