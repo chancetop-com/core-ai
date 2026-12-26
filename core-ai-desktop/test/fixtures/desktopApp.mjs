@@ -34,8 +34,9 @@ export function throwawayHome() {
 /**
  * `answers` maps an engine method to its fixed result; every other method answers with `{}`.
  * `enginePath` runs a real engine instead of the scripted one.
+ * `mainScript` is a file the main process loads before the app, to stand in for a part of the system.
  */
-export async function launch({ home, settings, answers = {}, env = {}, enginePath = null }) {
+export async function launch({ home, settings, answers = {}, env = {}, enginePath = null, mainScript = null }) {
   const userData = path.join(home, 'user-data');
   mkdirSync(userData);
   const trustState = { state: 'trusted', key: 'k', workspaceKey: 'k', fingerprint: 'f', hasExecutableInputs: false, reason: null, engineRestricted: false };
@@ -62,7 +63,7 @@ exec "${process.execPath}" "${path.join(home, 'engine.mjs')}" "$@"
   chmodSync(engine, 0o755);
   writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ autoUpdate: false, computerUse: false, browserSkillEnabled: false, releaseNotesSeenVersion: '9999', ...settings }));
 
-  const app = spawn(electron, [path.join(here, '..', '..'), '--remote-debugging-port=0'], {
+  const app = spawn(electron, [...(mainScript ? ['-r', mainScript] : []), path.join(here, '..', '..'), '--remote-debugging-port=0'], {
     env: { ...process.env, HOME: home, ZDOTDIR: home, SHELL: isMac ? '/bin/zsh' : process.env.SHELL, CORE_AI_DESKTOP_USER_DATA: userData, CORE_AI_ENGINE_PATH: enginePath ?? engine, ...env },
     stdio: 'ignore',
   });

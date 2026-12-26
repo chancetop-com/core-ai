@@ -106,7 +106,7 @@ contextBridge.exposeInMainWorld('coreai', {
   stageAttachmentBuffers: (sessionId: string, entries: Array<{ name: string; data: ArrayBuffer }>) =>
     ipcRenderer.invoke('attachments:stageBuffers', sessionId, entries),
   removeAttachment: (stagedPath: string) => ipcRenderer.invoke('attachments:remove', stagedPath),
-  browserStart: () => ipcRenderer.invoke('browser:start'),
+  browserStart: (url?: string) => ipcRenderer.invoke('browser:start', url),
   browserStop: () => ipcRenderer.invoke('browser:stop'),
   browserStatus: () => ipcRenderer.invoke('browser:status'),
   browserSetBounds: (bounds: { x: number; y: number; width: number; height: number } | null) =>

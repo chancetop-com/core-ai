@@ -132,6 +132,8 @@ The terminal is yours: the agent cannot see it. Copy output into the conversatio
 
 Select **Browser** in the side panel to open the embedded browser. It is real Chromium with multiple tabs, and you can sign in to websites. The agent works on the page you see, and you can take over at any time.
 
+A link in a local conversation opens there too, in a new tab. Hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows and Linux) while you click to open it in your default browser, for example when you are already signed in to the site there. To use your default browser every time, set **Settings → General → Open chat links in** to **Default browser**. Links in Cloud conversations always open in your default browser.
+
 ## View artifacts {#artifacts}
 
 When the agent hands you a file as a result, the **Artifacts** panel opens on the right. You can preview Markdown, images and video, or show a file in your file manager.

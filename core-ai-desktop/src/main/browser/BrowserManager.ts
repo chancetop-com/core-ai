@@ -101,8 +101,9 @@ export class BrowserManager implements BrowserHost {
     return this.bridge !== null;
   }
 
-  async start(): Promise<BrowserStatus> {
-    if (this.bridge) return this.status();
+  /** Starts on `url`. A browser that already runs opens it in a new tab and leaves the others alone. */
+  async start(url?: string): Promise<BrowserStatus> {
+    if (this.bridge) return url ? this.newTab(url) : this.status();
     if (!this.window) throw new Error('the desktop window is not ready');
     this.configureSessionOnce();
     const bridge = new CdpBridge({
@@ -122,7 +123,7 @@ export class BrowserManager implements BrowserHost {
     }
     this.bridge = bridge;
     try {
-      this.createTab({ url: START_URL, activate: true });
+      this.newTab(url);
     } catch (error) {
       this.bridge = null;
       await bridge.stop();

@@ -137,6 +137,7 @@ import { fillModelSelect, modelDefaultsSection, showUnlisted } from './modelDefa
 import { savedThinkingLevel, thinkingLabel, thinkingLevels } from './thinkingMenu';
 import { antigravityCard, antigravityLine, type AntigravityBridge } from './antigravity/antigravityView';
 import { ANTIGRAVITY_PROTOCOL } from '../shared/antigravity';
+import { chatLinkTargetFor, normalizeLinkTarget, type LinkTarget } from '../shared/linkTarget';
 import { PanelDock } from './panels/panelDock';
 import type { PanelBridge } from './panels/panelHost';
 import { isAppChord, matchPanelTool, PANEL_TOOLS, toolShortcut, type PanelTool } from './panels/panelTools';
@@ -720,7 +721,7 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   artifactBase(workspace: string): Promise<{ baseUrl: string }>;
   existingArtifacts(workspace: string, relativePaths: string[]): Promise<string[]>;
   transcriptOpenBlob(sessionId: string, path: string): Promise<{ ok: boolean; error?: string }>;
-  browserStart(): Promise<BrowserStatus | null>;
+  browserStart(url?: string): Promise<BrowserStatus | null>;
   browserStop(): Promise<BrowserStatus | null>;
   browserStatus(): Promise<BrowserStatus | null>;
   browserSetBounds(bounds: BrowserBounds | null): Promise<void>;
@@ -1111,6 +1112,8 @@ let dockTabBeforeLauncher: DockTabEntry | null = null;
 let lastDockTabsKey = '';
 let lastDockActionsKey = '';
 let browserStartPromise: Promise<void> | null = null;
+/** Mirrors the setting, so a click does not have to wait for it. */
+let chatLinkTarget: LinkTarget = 'panel';
 let artifactBodySeq = 0;
 let pluginDockPanelsEl: HTMLElement | null = null;
 let workspaceTrustBannerEl: HTMLElement | null = null;
@@ -1295,7 +1298,7 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
     event.preventDefault();
     const rawHref = anchor.getAttribute('href');
     const resolved = resolveRemoteUrl(rawHref, activeRemoteServerUrl() ?? state.auth?.serverUrl) ?? anchor.href;
-    if (/^https?:\/\//i.test(resolved)) void window.coreai.openExternal(resolved);
+    void openChatLink(resolved, event);
   });
   // A message's line count depends on the transcript width (window or sidebar resize), and a view
   // can be built off-screen; re-fold long messages whenever the mounted box gets laid out.
@@ -5711,6 +5714,24 @@ async function openUrlInBrowserTab(raw: string): Promise<void> {
   }
 }
 
+async function openChatLink(url: string, event: MouseEvent): Promise<void> {
+  if (!/^https?:\/\//i.test(url)) return;
+  const target = chatLinkTargetFor({
+    preferred: chatLinkTarget,
+    panelAvailable: state.nav === 'sessions' && state.sessionsTab === 'local',
+    modifier: event.metaKey || event.ctrlKey,
+  });
+  if (target === 'panel' && await openInBrowserPane(url)) return;
+  await window.coreai.openExternal(url);
+}
+
+/** Opens a tab of its own, so a page the user or the agent is working on stays. False when there is no browser. */
+async function openInBrowserPane(url: string): Promise<boolean> {
+  while (browserStartPromise) await browserStartPromise;
+  await startBrowser({ openPane: true, url });
+  return Boolean(state.browserStatus?.running);
+}
+
 function pauseArtifactMedia(): void {
   if (!artifactBodyEl) return;
   for (const media of Array.from(artifactBodyEl.querySelectorAll<HTMLMediaElement>('video, audio'))) {
@@ -7042,7 +7063,7 @@ function rewriteRemoteMedia(root: HTMLElement, streaming: boolean): void {
     const openBtn = el('button', 'inline-video-link', label || 'Open video in browser') as HTMLButtonElement;
     openBtn.type = 'button';
     openBtn.title = resolved;
-    openBtn.onclick = () => void window.coreai.openExternal(resolved);
+    openBtn.onclick = (event) => void openChatLink(resolved, event);
     bar.append(openBtn);
 
     wrapper.append(video, errNotice, bar);
@@ -7351,7 +7372,7 @@ async function toggleBrowser(): Promise<void> {
 }
 
 /** `openPane` is false when a background session starts the browser: it must not appear here. */
-async function startBrowser(options: { openPane: boolean }): Promise<void> {
+async function startBrowser(options: { openPane: boolean; url?: string }): Promise<void> {
   if (browserStartPromise) {
     await browserStartPromise;
     if (options.openPane && state.browserStatus?.running && state.nav === 'sessions' && state.sessionsTab === 'local') {
@@ -7360,16 +7381,15 @@ async function startBrowser(options: { openPane: boolean }): Promise<void> {
     return;
   }
   state.browserStarting = true;
-  if (options.openPane) toast('Starting the embedded browser…');
+  const announce = options.openPane && !options.url;
+  if (announce) toast('Starting the embedded browser…');
   browserStartPromise = (async () => {
     try {
-      applyBrowserStatus(await window.coreai.browserStart());
+      applyBrowserStatus(await window.coreai.browserStart(options.url));
       // The pane lives on the session page: a start triggered from elsewhere (an agent autostart
       // while the user reads another page) must not open the dock under that page.
-      if (options.openPane) {
-        if (state.nav === 'sessions' && state.sessionsTab === 'local') setRightDock('browser');
-        toast('Browser ready — the agent attaches to this pane');
-      }
+      if (options.openPane && state.nav === 'sessions' && state.sessionsTab === 'local') setRightDock('browser');
+      if (announce) toast('Browser ready — the agent attaches to this pane');
     } catch (error) {
       toast(`Browser start failed: ${cleanIpcError(error)}`);
     } finally {
@@ -8086,7 +8106,7 @@ function renderTranscriptCustom(view: SessionView, item: CustomItem): void {
   const card = parseRichCard(item.card);
   if (card) {
     const handle = createRichCard(card, {
-      openLink: (url) => void window.coreai.openExternal(url),
+      openLink: (url, event) => void openChatLink(url, event),
       resolveImage: (url) => resolveCardImageUrl(url),
       send: () => undefined,
     }, true);
@@ -9439,7 +9459,7 @@ function handleCustomEvent(view: SessionView, event: any): void {
     const card = parseRichCard(event.card);
     if (!card) return;
     const handle = createRichCard(card, {
-      openLink: (url) => void window.coreai.openExternal(url),
+      openLink: (url, event) => void openChatLink(url, event),
       resolveImage: (url) => resolveCardImageUrl(url),
       send: () => undefined,
     }, true);
@@ -9470,7 +9490,7 @@ function handleCustomEvent(view: SessionView, event: any): void {
   const card = parseRichCard(event.card);
   if (!card) return;
   const handle = createRichCard(card, {
-    openLink: (url) => void window.coreai.openExternal(url),
+    openLink: (url, event) => void openChatLink(url, event),
     resolveImage: (url) => resolveCardImageUrl(url),
     send: (value) => sendCardResponse(view, value),
   }, view.status === 'running');
@@ -11311,6 +11331,26 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
       ));
     }
   }
+
+  const linkSelect = el('select') as HTMLSelectElement;
+  linkSelect.dataset.role = 'chat-link-target';
+  for (const [value, label] of [['panel', 'Side panel'], ['system', 'Default browser']] as const) {
+    const option = el('option', undefined, label);
+    option.value = value;
+    linkSelect.append(option);
+  }
+  linkSelect.value = normalizeLinkTarget(currentSettings?.chatLinkTarget);
+  linkSelect.onchange = async () => {
+    const saved = await window.coreai.setSettings({ chatLinkTarget: linkSelect.value });
+    chatLinkTarget = normalizeLinkTarget(saved?.chatLinkTarget);
+    linkSelect.value = chatLinkTarget;
+    toast(chatLinkTarget === 'panel' ? 'Links in chats open in the side panel' : 'Links in chats open in your default browser');
+  };
+  generalCard.append(formRow(
+    'Open chat links in',
+    `The side panel's browser keeps the page next to the conversation. ${isMacPlatform() ? '⌘-click' : 'Ctrl+click'} always opens your default browser, and so do links in Cloud chats.`,
+    linkSelect,
+  ));
   generalPane.append(generalCard);
 
   const desktopCard = el('div', 'settings-card settings-rows-card');
@@ -14953,7 +14993,10 @@ async function bootstrap(): Promise<void> {
     scheduleBrowserBounds();
   });
 
-  void window.coreai.getSettings().then((saved) => { continueInterrupted = saved?.continueInterrupted !== false; }).catch(() => undefined);
+  void window.coreai.getSettings().then((saved) => {
+    continueInterrupted = saved?.continueInterrupted !== false;
+    chatLinkTarget = normalizeLinkTarget(saved?.chatLinkTarget);
+  }).catch(() => undefined);
   const showApprovals = (approvals: WaitingApproval[]): void => {
     waitingApprovals = approvals;
     renderApprovalNotice();

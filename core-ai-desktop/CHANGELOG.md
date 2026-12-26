@@ -9,6 +9,7 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 ## Unreleased
 
+- **Links in a chat open next to it.** Selecting a link opens the page in a new tab of the side panel's browser, so you can read it beside the conversation. ⌘-click (Ctrl+click on Windows and Linux) opens it in your default browser instead. To always use that one, change Settings → General → Open chat links in.
 - **An empty default project no longer takes up room in the sidebar.** Today's default project is listed while you are in it and once it has a conversation. You can always pick it from the project menu below the message box.
 
 ## 0.1.138 (2026-12-26)

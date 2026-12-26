@@ -18,6 +18,7 @@ import { PluginPageHost, PluginPageError } from './plugins/PluginPageHost';
 import { runPluginTerminal } from './plugins/pluginTerminal';
 import { isChatBackgroundFile, migrateChatBackgroundDefaults, normalizeChatBackgroundOpacity, normalizeChatMessageOpacity } from '../shared/chatBackground';
 import { PRIVILEGED_SCHEMES } from '../shared/protocolSchemes';
+import { normalizeLinkTarget, type LinkTarget } from '../shared/linkTarget';
 import {
   type AuthServerEntry,
   type AuthStatus,
@@ -152,6 +153,8 @@ interface DesktopSettings {
   autoUpdate?: boolean;
   /** Continue sessions that were still working when the app or their engine stopped (default on). */
   continueInterrupted?: boolean;
+  /** Where links in local chats open: the side panel's browser (default) or the system's default browser. */
+  chatLinkTarget?: LinkTarget;
   /** Copied chat background image file name under {userData}/chat-background. */
   chatBackgroundImage?: string;
   /** Original background image file name, shown in Settings. */
@@ -1585,6 +1588,7 @@ function registerIpc(): void {
     migrateChatBackgroundDefaults(settings);
     settings.chatBackgroundOpacity = normalizeChatBackgroundOpacity(settings.chatBackgroundOpacity);
     settings.chatMessageOpacity = normalizeChatMessageOpacity(settings.chatMessageOpacity);
+    if (patch.chatLinkTarget !== undefined) settings.chatLinkTarget = normalizeLinkTarget(patch.chatLinkTarget);
     if (patch.notifyTarget !== undefined) settings.notifyTarget = normalizeNotifyTarget(patch.notifyTarget);
     if (patch.notifySessions !== undefined) settings.notifySessions = normalizeNotifySessions(patch.notifySessions);
     if (typeof patch.backgroundScheduling === 'boolean') configureBackgroundScheduling();
@@ -1979,7 +1983,7 @@ function registerIpc(): void {
     return result;
   });
   ipcMain.handle('attachments:remove', async (_event, stagedPath: string) => removeStaged(stagingRoot(), String(stagedPath ?? '')));
-  ipcMain.handle('browser:start', async () => browserManager?.start() ?? null);
+  ipcMain.handle('browser:start', async (_event, url?: string) => browserManager?.start(url) ?? null);
   ipcMain.handle('browser:stop', async () => browserManager?.stop() ?? null);
   ipcMain.handle('browser:status', () => browserManager?.status() ?? null);
   ipcMain.handle('browser:setBounds', (_event, bounds: unknown) => browserManager?.setBounds(isBounds(bounds) ? bounds : null));

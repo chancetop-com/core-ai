@@ -132,6 +132,8 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 在右侧面板里点 **Browser** 打开内嵌浏览器。它是真实的 Chromium，支持多个标签页，可以登录网站。Agent 操作的就是你看到的页面，你随时可以接手。
 
+本地对话里的链接也在这里打开，每次新开一个标签页。按住 <kbd>⌘</kbd>（Windows 和 Linux 上是 <kbd>Ctrl</kbd>）再点，会改用系统默认浏览器打开，适合你已经在那里登录过的网站。想每次都用系统默认浏览器，把 **Settings → General → Open chat links in** 改成 **Default browser**。Cloud 对话里的链接始终用系统默认浏览器打开。
+
 ## 查看产物 {#artifacts}
 
 Agent 把文件作为结果交给你时，右侧会自动打开 **Artifacts** 面板。你可以在这里预览 Markdown、图片和视频，也可以在文件管理器中定位。

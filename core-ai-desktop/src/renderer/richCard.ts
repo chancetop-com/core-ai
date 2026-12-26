@@ -16,7 +16,7 @@ export interface RichCard {
 
 export interface RichCardHandlers {
   /** Opens an external link (http/https); called only from a click. */
-  openLink: (url: string) => void;
+  openLink: (url: string, event: MouseEvent) => void;
   /** Maps a card image URL to something the renderer can load, or null to skip the block. */
   resolveImage: (url: string) => string | null;
   /** Sends the value as the next user message (same path as a typed message). */
@@ -342,7 +342,7 @@ function renderActions(block: CardBlock, handlers: RichCardHandlers, busyHooks: 
     if (url) {
       // A link button never sends a message and stays clickable while a turn runs.
       button.classList.add('external');
-      button.onclick = () => handlers.openLink(url);
+      button.onclick = event => handlers.openLink(url, event);
     } else {
       const value = str(option.value) ?? label;
       button.onclick = () => handlers.send(value);
