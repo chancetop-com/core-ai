@@ -45,6 +45,14 @@ sys.store.mode=pg
 sys.db.url=jdbc:postgresql://localhost:5432/core_ai
 sys.db.user=core_ai
 sys.db.password=core_ai
+
+# Admin account, only used when no users exist
+sys.admin.email=admin@example.com
+sys.admin.password=<sign-in password>
+sys.admin.name=Admin
+
+# Encrypts the model provider keys you save, so don't change it later
+sys.gateway.secret.key=<random string>
 ```
 
 Create `agent.properties`:
@@ -58,17 +66,9 @@ litellm.api.key=sk-xxx
 openai.api.base=https://api.openai.com/v1
 openai.api.key=sk-xxx
 
-# Tracing (optional, export to self or Langfuse)
-trace.otlp.endpoint=http://localhost:8080
-trace.service.name=core-ai
-
-# Admin account
-sys.admin.email=admin@example.com
-sys.admin.password=admin
-sys.admin.name=Admin
-
-# File storage
-sys.file.storagePath=./data/files
+# Tracing (optional). Server stores its own traces by default.
+# Set the full URL to send them somewhere else, such as Langfuse.
+# trace.otlp.endpoint=https://langfuse.example.com/api/public/otel/v1/traces
 ```
 
 ### Run
@@ -104,7 +104,7 @@ Users are auto-created on first login.
 
 - `POST /api/auth/register`
 - `POST /api/auth/login`
-- `POST /api/webhooks/:agentId` (validated via webhook secret)
+- `POST /api/webhook-triggers/:id` (validated with the trigger's own secret or Slack signature)
 
 ---
 
@@ -136,9 +136,6 @@ Users are auto-created on first login.
 | PUT | `/api/agents/:id` | Update agent | 200 |
 | DELETE | `/api/agents/:id` | Delete agent | 200 |
 | POST | `/api/agents/:id/publish` | Publish agent | 200 |
-| POST | `/api/agents/from-session` | Create agent from session | 201 |
-| POST | `/api/agents/:id/webhook/enable` | Enable webhook | 200 |
-| POST | `/api/agents/:id/webhook/disable` | Disable webhook | 200 |
 
 **Draft/Published model**: Agents have draft config (editable) and published config (immutable snapshot). Only published agents can be triggered for runs.
 
@@ -152,9 +149,9 @@ Users are auto-created on first login.
 | POST | `/api/runs/:id/cancel` | Cancel run | 200 |
 | POST | `/api/llm/:id/call` | Direct LLM call (sync) | 200 |
 
-**Run statuses**: `RUNNING` → `COMPLETED` / `FAILED` / `TIMEOUT` / `CANCELLED`
+**Run statuses**: `PENDING`, `RUNNING`, `PAUSED`, `WAITING_APPROVAL`, `COMPLETED`, `FAILED`, `TIMEOUT`, `CANCELLED`, `SKIPPED`, `REJECTED`
 
-**Execution config**: 10 concurrent runs, 600s default timeout (overridable per agent).
+**Execution config**: 50 concurrent runs per instance by default, 600s default timeout (overridable per agent).
 
 ### Interactive Sessions (SSE)
 
@@ -168,7 +165,7 @@ Users are auto-created on first login.
 | GET | `/api/sessions/:id/status` | Get session status | 200 |
 | POST | `/api/sessions/:id/generate-agent-draft` | Generate agent from session | 200 |
 | DELETE | `/api/sessions/:id` | Close session | 200 |
-| PUT | `/api/sessions/events?sessionId=xxx` | SSE event stream | - |
+| PUT | `/api/sessions/events?agent-session-id=xxx` | SSE event stream | - |
 
 **SSE Event Types**:
 
@@ -182,9 +179,11 @@ Users are auto-created on first login.
 | `tool_approval_request` | Tool needs user approval |
 | `turn_complete` | Agent turn finished |
 | `error` | Error occurred |
-| `status_change` | Session status changed (IDLE/RUNNING/ERROR) |
+| `status_change` | Session status changed (`idle`, `running`, `waiting_approval` or `error`) |
 
-**Approval decisions**: `APPROVE`, `APPROVE_ALWAYS`, `DENY`, `DENY_ALWAYS`
+The full list is in [`EventType`](../core-ai-api/src/main/java/ai/core/api/server/session/EventType.java).
+
+**Approval decisions**: `APPROVE`, `APPROVE_SESSION`, `APPROVE_ALWAYS`, `DENY`, `DENY_ALWAYS`
 
 ### Schedules
 
@@ -222,15 +221,23 @@ Users are auto-created on first login.
 
 **Tool types**: `BUILTIN` (built-in tools), `MCP` (Model Context Protocol servers), `API` (external APIs)
 
-### Webhooks
+### Triggers
 
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/api/webhooks/:agentId` | Trigger agent via webhook |
+| Method | Path | Description | Status |
+|--------|------|-------------|--------|
+| POST | `/api/triggers` | Create trigger | 201 |
+| GET | `/api/triggers` | List triggers | 200 |
+| GET | `/api/triggers/:id` | Get trigger | 200 |
+| PUT | `/api/triggers/:id` | Update trigger | 200 |
+| DELETE | `/api/triggers/:id` | Delete trigger | 200 |
+| POST | `/api/triggers/:id/enable` | Enable trigger | 200 |
+| POST | `/api/triggers/:id/disable` | Disable trigger | 200 |
+| POST | `/api/triggers/:id/rotate-secret` | Replace the webhook secret | 200 |
+| POST | `/api/webhook-triggers/:id` | Run the trigger's agent from another system | 200 |
 
-**Authentication**: `Authorization: Bearer <webhookSecret>` (not the API key, uses agent-specific webhook secret)
+**Webhook authentication**: `Authorization: Bearer <secret>`, where the secret belongs to the trigger and is not an API key. Slack triggers check the `X-Slack-Signature` header instead.
 
-**Input template**: Supports `{{payload}}` (full body) or `{{field}}` (JSON field extraction).
+**Input template**: `{{payload}}` is replaced with the request body. If the trigger has no template, the agent's own input template applies. If neither exists, the body is the input.
 
 ### Files
 
@@ -255,13 +262,11 @@ The server includes a built-in OTLP-compatible trace receiver, providing functio
 | POST | `/api/public/otel/v1/traces` | Langfuse-compatible path |
 | POST | `/api/ingest/spans` | JSON format ingestion |
 
-To send traces from core-ai to this server, configure `agent.properties`:
+To send traces from another core-ai application to this server, set the full URL in its `agent.properties`:
 
 ```properties
-trace.otlp.endpoint=http://localhost:8080
+trace.otlp.endpoint=http://localhost:8080/api/public/otel/v1/traces
 ```
-
-Set `useLangfusePath=false` in `TelemetryConfig` when targeting this server directly via `/v1/traces`, or keep the default to use the Langfuse-compatible path.
 
 ### Trace Query APIs
 
@@ -308,8 +313,9 @@ PostgreSQL tables (managed via Flyway migrations in `src/main/resources/db/migra
 | `agents` | Agent definitions |
 | `agent_runs` | Execution records with transcripts |
 | `agent_schedules` | Cron schedules |
-| `tool_registries` | Tool/MCP server registry |
-| `files` | File metadata |
+| `triggers` | Webhook triggers |
+| `tool_registry` | Tool/MCP server registry |
+| `file_records` | File metadata |
 | `traces` | Trace records |
 | `spans` | Span records (tree structure) |
 | `prompt_templates` | Prompt template versions |
@@ -318,15 +324,10 @@ PostgreSQL tables (managed via Flyway migrations in `src/main/resources/db/migra
 
 ## Frontend
 
-The trace UI is located in `core-ai-server/frontend/` (React + TypeScript + Tailwind + Vite).
+The web console is in [`core-ai-frontend`](../core-ai-frontend) (React + TypeScript + Tailwind + Vite). You need Node.js 22.
 
 ```bash
-cd core-ai-server/frontend
-npm install
+cd core-ai-frontend
+npm install --legacy-peer-deps
 npm run dev    # http://localhost:3000, proxies to :8080
 ```
-
-Pages:
-- **Traces** — Trace list with waterfall span visualization
-- **Prompts** — Prompt template editor with variable extraction
-- **Dashboard** — Token usage and status distribution charts

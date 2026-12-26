@@ -59,7 +59,16 @@ public static class OrderTools {
 }
 ```
 
-注解在 `ai.core.api.tool.function` 包里。模型只能看到名称和说明，据此决定用不用、怎么用，所以要写清楚：
+注解在 `core-ai-api` 的 `ai.core.api.tool.function` 包里。它要和 `core-ai` 一起加入依赖，否则编译不通过：
+
+```kotlin
+dependencies {
+    implementation("com.chancetop:core-ai:1.4.0-SNAPSHOT")
+    implementation("com.chancetop:core-ai-api:1.4.0-SNAPSHOT")
+}
+```
+
+模型只能看到名称和说明，据此决定用不用、怎么用，所以要写清楚：
 
 - 什么情况下使用这个工具
 - 参数的格式，最好带例子

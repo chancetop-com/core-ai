@@ -79,7 +79,7 @@ core-ai-cli
 
 **团队已经有 Server**：向管理员要服务地址和账号，用浏览器登录，然后在 **Chat** 里选一个 Agent 开始对话。
 
-**想自己部署**：仓库里有 Compose 文件，会一起启动 PostgreSQL、Redis 和 Server。步骤见 [Server 指南](server.md#deploy)。
+**想自己部署**：仓库里有 Compose 文件，会一起启动 PostgreSQL 和 Server。步骤见 [Server 指南](server.md#deploy)。
 
 <span class="legacy-anchor" id="_2-运行离线演示"></span>
 

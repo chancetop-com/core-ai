@@ -96,13 +96,12 @@ curl -X POST "$SERVER/api/sessions/$SESSION_ID/messages" \
 
 You need Docker and Docker Compose. These steps are for trying Server on your own machine.
 
-**1. Get the files and create volumes**
+**1. Get the files and create the data volume**
 
 ```sh
 git clone https://github.com/chancetop-com/core-ai.git
 cd core-ai
 docker volume create core-ai_postgres-data
-docker volume create core-ai_redis-data
 ```
 
 **2. Add your settings**
@@ -148,13 +147,13 @@ The sandbox lets agents run commands and work with files in isolated containers.
 - Pin an image version instead of `latest`.
 - Change the PostgreSQL password and back up the database regularly.
 - Set `SYS_PUBLIC_URL` to the HTTPS address people actually use. Shared links and images depend on it.
-- When you run several instances, connect them to the same PostgreSQL and Redis, and give them the same `SYS_INTERNAL_TOKEN`.
+- When you run several instances, connect them to the same PostgreSQL and give them the same `SYS_INTERNAL_TOKEN`. Also set `SYS_SESSION_HOST` to the address of a Redis they share. The default, `local`, keeps browser sign-ins inside one instance, so users are signed out when a request reaches another.
 
 ## Common problems {#faq}
 
 | Problem | Fix |
 | --- | --- |
-| Startup fails with `external volume ... not found` | Run the `docker volume create` commands in step 1 |
+| Startup fails with `external volume ... not found` | Run the `docker volume create` command in step 1 |
 | There are no models to choose after signing in | Add a provider and model in **Gateway** |
 | A schedule still behaves the old way after you edit the agent | Schedules run the published version, so **Publish** again |
 | A menu item is missing | Your account lacks the permission. Ask your administrator |

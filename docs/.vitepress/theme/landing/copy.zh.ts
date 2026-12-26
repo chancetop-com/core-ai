@@ -131,7 +131,7 @@ export const zh = {
       ['需要安装 Java 吗？', '使用桌面端或 CLI 发布包不需要。从源码构建，或者用框架开发，需要 JDK 25。'],
       ['支持哪些系统？', 'CLI 提供 macOS、Linux 和 Windows 发布包。桌面端目前是预览版，支持 Apple 芯片的 Mac 和 Windows x64。预览包还没有正式签名，首次打开需要手动放行。'],
       ['我的数据保存在哪里？', '本地会话、登录状态和模型配置都在本机的 ~/.core-ai 目录。对话内容会发送给你选择的模型服务。使用 Server 时，它会保存自己那一侧的会话和追踪记录。'],
-      ['自己部署 Server 要准备什么？', 'Docker、PostgreSQL 16、Redis 7 和一个可用的模型。仓库里有 Compose 文件可以参考。'],
+      ['自己部署 Server 要准备什么？', 'Docker、PostgreSQL 16 和一个可用的模型。仓库里有 Compose 文件可以参考。'],
       ['用的是什么许可证？', '源码公开，许可证是 MITNC-1.0：在 MIT 条款的基础上，不授权给 Anthropic 及其关联方。具体条款以仓库里的 LICENSE 为准。']
     ]
   },

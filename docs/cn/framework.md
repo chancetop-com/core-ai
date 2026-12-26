@@ -37,6 +37,7 @@ repositories {
 
 dependencies {
     implementation("com.chancetop:core-ai:1.4.0-SNAPSHOT")
+    implementation("com.chancetop:core-ai-api:1.4.0-SNAPSHOT")
 }
 
 application {
@@ -44,7 +45,7 @@ application {
 }
 ```
 
-框架依赖 core-ng，所以两个仓库都要加。
+框架依赖 core-ng，所以两个仓库都要加。`core-ai-api` 提供把 [Java 方法变成工具](tutorial-tool-calling.md)的注解。
 
 ::: tip
 当前发布的是 SNAPSHOT 版本，内容会更新。需要稳定构建时，把用到的版本存到自己的制品库。
@@ -205,5 +206,6 @@ public class RealModel {
 ```kotlin
 dependencies {
     implementation(project(":core-ai"))
+    implementation(project(":core-ai-api"))
 }
 ```
