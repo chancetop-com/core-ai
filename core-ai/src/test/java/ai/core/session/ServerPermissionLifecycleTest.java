@@ -1,5 +1,6 @@
 package ai.core.session;
 
+import ai.core.agent.Agent;
 import ai.core.agent.CancellationToken;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.subagent.SubagentModelRef;
@@ -11,8 +12,10 @@ import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.llm.domain.FunctionCall;
+import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -36,6 +39,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author stephen
  */
 class ServerPermissionLifecycleTest {
+    @Test
+    void toolTypeComesFromTheToolsTheModelAlreadyHas() {
+        var tool = Mockito.mock(ToolCall.class);
+        Mockito.when(tool.getName()).thenReturn("lookup_order");
+        Mockito.when(tool.getSourceType()).thenReturn("mcp");
+        var agent = Mockito.mock(Agent.class);
+        Mockito.when(agent.getLatestToolCalls()).thenReturn(List.of(tool));
+
+        assertEquals("mcp", ServerPermissionLifecycle.toolTypesOf(agent).apply("lookup_order"));
+        assertEquals("builtin", ServerPermissionLifecycle.toolTypesOf(agent).apply("unknown"));
+        Mockito.verify(agent, Mockito.never()).getToolCalls();
+    }
+
     @Test
     void startEventCarriesTheToolSourceType() {
         var events = new ArrayList<AgentEvent>();

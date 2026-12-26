@@ -424,6 +424,11 @@ public class Agent extends Node<Agent> {
         return toolRegistry.getToolCalls();
     }
 
+    /** The tools the model chose from last, see {@link ToolRegistry#latestToolCalls}. */
+    public List<ToolCall> getLatestToolCalls() {
+        return toolRegistry.latestToolCalls();
+    }
+
     public void setModel(String model) {
         this.model = model;
     }

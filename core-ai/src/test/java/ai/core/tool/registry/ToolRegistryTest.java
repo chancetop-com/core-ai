@@ -52,6 +52,22 @@ class ToolRegistryTest {
     }
 
     @Test
+    void latestToolsDoNotAskTheProvidersAgain() {
+        var asked = new AtomicInteger();
+        registry.registerProvider(new SimpleToolProvider("remote", 1, Map.of()) {
+            @Override
+            public Map<String, ToolCall> provide() {
+                return Map.of("tool_" + asked.incrementAndGet(), new EchoTool("tool_" + asked.get(), "remote tool"));
+            }
+        });
+        assertEquals("tool_1", registry.latestToolCalls().getFirst().getName(), "nothing was handed out before, so it has to ask");
+        assertEquals("tool_1", registry.latestToolCalls().getFirst().getName());
+        registry.materialize();
+        assertEquals("tool_2", registry.latestToolCalls().getFirst().getName());
+        assertEquals(2, asked.get());
+    }
+
+    @Test
     void shouldResolveToolByName() {
         var tool = new EchoTool("test_echo", "test tool");
         registry.registerProvider(ListToolProvider.of(List.of(tool)));

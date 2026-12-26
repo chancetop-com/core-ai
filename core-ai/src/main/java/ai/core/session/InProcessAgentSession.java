@@ -45,7 +45,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
 
 /**
  * @author stephen
@@ -142,7 +141,7 @@ public class InProcessAgentSession implements AgentSession {
         }
         var streaming = new SessionStreamingCallback(sessionId, this::dispatch, context, this::onLlmFirstToken);
         agent.setStreamingCallback(agent.hasStructuredOrOutcomeGuard() ? new GuardedStreamingCallback(streaming) : streaming);
-        this.permissions = new ServerPermissionLifecycle(sessionId, this::dispatch, permissionGate, autoApproveAll, permissionStore, toolTypeResolver());
+        this.permissions = new ServerPermissionLifecycle(sessionId, this::dispatch, permissionGate, autoApproveAll, permissionStore, ServerPermissionLifecycle.toolTypesOf(agent));
         agent.addLifecycle(permissions);
         agent.addLifecycle(new PlanUpdateLifecycle(this::dispatch));
         agent.setAuthenticated(true);
@@ -887,19 +886,6 @@ public class InProcessAgentSession implements AgentSession {
         if ("true".equals(System.getProperty("core.ai.debug"))) {
             logger.debug("[DEBUG] {}, sessionId={}", message, sessionId);
         }
-    }
-
-    private Function<String, String> toolTypeResolver() {
-        return toolName -> {
-            var tools = agent.getToolCalls();
-            for (var tool : tools) {
-                if (tool.getName().equalsIgnoreCase(toolName)) return tool.getSourceType();
-            }
-            for (var tool : tools) {
-                if (tool.getName().endsWith(toolName)) return tool.getSourceType();
-            }
-            return "builtin";
-        };
     }
 
     public enum SendDisposition {

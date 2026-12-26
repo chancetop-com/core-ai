@@ -1,5 +1,6 @@
 package ai.core.session;
 
+import ai.core.agent.Agent;
 import ai.core.agent.CancellationToken;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.lifecycle.AbstractLifecycle;
@@ -41,6 +42,20 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     private static final Set<String> DIFF_TOOLS = Set.of(EditFileTool.TOOL_NAME, WriteFileTool.TOOL_NAME);
     private static final long APPROVAL_TIMEOUT_MINUTES = 5;
     private static final int LARGE_ARGUMENTS_SIZE = 200_000; // skip the preview diff for arguments >200KB
+
+    /** Where a tool of this agent comes from, by the name the model calls it. */
+    public static Function<String, String> toolTypesOf(Agent agent) {
+        return toolName -> {
+            var tools = agent.getLatestToolCalls();
+            for (var tool : tools) {
+                if (tool.getName().equalsIgnoreCase(toolName)) return tool.getSourceType();
+            }
+            for (var tool : tools) {
+                if (tool.getName().endsWith(toolName)) return tool.getSourceType();
+            }
+            return "builtin";
+        };
+    }
 
     private final Logger logger = LoggerFactory.getLogger(ServerPermissionLifecycle.class);
     private final String sessionId;

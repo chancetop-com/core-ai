@@ -29,6 +29,7 @@ public class ToolRegistry {
     private final Map<String, ToolProvider> providers = new ConcurrentHashMap<>();
     private final Map<String, Map<String, ToolCall>> providerCache = new ConcurrentHashMap<>();
     private volatile Set<String> excludedToolNames = Set.of();
+    private volatile ToolMaterialization latest;
 
     /**
      * Hides the named tools from every materialization, including providers registered later and
@@ -65,6 +66,12 @@ public class ToolRegistry {
         return List.copyOf(materialize().getDispatchMap().values());
     }
 
+    /** The tools of the last materialization, which is what the model chose from. Unlike {@link #getToolCalls} this asks no MCP server. */
+    public List<ToolCall> latestToolCalls() {
+        var known = latest;
+        return known == null ? getToolCalls() : List.copyOf(known.getDispatchMap().values());
+    }
+
     public void unregisterProvider(String providerId) {
         providers.remove(providerId);
         providerCache.remove(providerId);
@@ -93,7 +100,9 @@ public class ToolRegistry {
             dispatchMap.put(entry.getKey(), tool);
         }
         LOGGER.debug("materialized {} definitions from {} tools", definitions.size(), collected.tools.size());
-        return new ToolMaterialization(definitions, dispatchMap, collected.toolProviderIndex);
+        var materialization = new ToolMaterialization(definitions, dispatchMap, collected.toolProviderIndex);
+        latest = materialization;
+        return materialization;
     }
 
     private CollectResult collectTools() {
