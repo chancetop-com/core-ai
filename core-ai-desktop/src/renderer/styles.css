@@ -3919,6 +3919,21 @@ html.glass-off .update-card {
   cursor: pointer;
 }
 .update-card-notes:hover { color: var(--text); text-decoration: underline; }
+.release-notes-version { margin-top: 10px; color: var(--faint); font-size: 11.5px; line-height: 16px; }
+.release-notes-version:first-child { margin-top: 0; }
+.release-notes-body { color: var(--muted); font-size: 12.5px; line-height: 19px; overflow-wrap: anywhere; }
+.release-notes-body :is(ul, ol) { margin: 4px 0; padding-left: 16px; }
+.release-notes-body li + li { margin-top: 4px; }
+.release-notes-body p { margin: 4px 0; }
+.release-notes-body strong { color: var(--text); font-weight: 600; }
+/* updateCard.ts sets the height: it depends on where the composer is. */
+.update-card .release-notes { margin-right: -8px; padding-right: 8px; overflow-y: auto; }
+.about-pending-notes { max-width: 640px; }
+.panel .release-history-title { margin-top: 28px; }
+.release-history { max-width: 640px; margin-bottom: 18px; }
+.release-history details { padding: 8px 0; border-top: 1px solid var(--border); }
+.release-history details:first-child { border-top: 0; }
+.release-history summary { color: var(--text); font-size: 13px; line-height: 20px; cursor: pointer; }
 
 .sidebar-update-pill {
   display: flex;

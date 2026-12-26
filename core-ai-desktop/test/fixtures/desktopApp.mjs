@@ -57,7 +57,7 @@ case "$*" in *--help*) echo "Usage: core-ai-cli app-server"; exit 0;; esac
 exec "${process.execPath}" "${path.join(home, 'engine.mjs')}" "$@"
 `);
   chmodSync(engine, 0o755);
-  writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ autoUpdate: false, computerUse: false, browserSkillEnabled: false, ...settings }));
+  writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ autoUpdate: false, computerUse: false, browserSkillEnabled: false, releaseNotesSeenVersion: '9999', ...settings }));
 
   const app = spawn(electron, [path.join(here, '..', '..'), '--remote-debugging-port=0'], {
     env: { ...process.env, HOME: home, ZDOTDIR: home, SHELL: isMac ? '/bin/zsh' : process.env.SHELL, CORE_AI_DESKTOP_USER_DATA: userData, CORE_AI_ENGINE_PATH: engine },

@@ -2,6 +2,7 @@
 // and the engine client for the node:test suite. No watch mode: `npm start` rebuilds first.
 import { build } from 'esbuild';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { readChangelog } from './changelog.mjs';
 
 // VERSION is the release's single source of truth (packaging reads it too, see electron-builder.cjs).
 const version = readFileSync('VERSION', 'utf8').trim();
@@ -14,7 +15,7 @@ const shared = {
   bundle: true,
   sourcemap: true,
   logLevel: 'warning',
-  define: { __APP_VERSION__: JSON.stringify(version) },
+  define: { __APP_VERSION__: JSON.stringify(version), __CHANGELOG__: JSON.stringify(readChangelog()) },
 };
 
 const targets = [
@@ -63,6 +64,7 @@ const targets = [
   { entryPoints: ['src/main/plans/cliSession.ts'], outfile: 'dist/test/cliSession.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/planQuota.ts'], outfile: 'dist/test/planQuota.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/shared/usage.ts'], outfile: 'dist/test/usage.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/shared/releaseNotes.ts'], outfile: 'dist/test/releaseNotes.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/window/WindowParker.ts'], outfile: 'dist/test/windowParker.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/UpdateService.ts'], outfile: 'dist/test/updateService.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/update/MacAutoUpdate.ts'], outfile: 'dist/test/macAutoUpdate.js', platform: 'node', target: 'node20', format: 'cjs' },

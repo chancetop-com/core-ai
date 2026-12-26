@@ -11,7 +11,7 @@ import { EventEmitter } from 'node:events';
 import updateModule from '../dist/test/updateService.js';
 import macAutoUpdateModule from '../dist/test/macAutoUpdate.js';
 
-const { UpdateService, compareVersions, pickLatestDesktopRelease, parseLatestYml, installArgs, installModeFor,
+const { UpdateService, pickLatestDesktopRelease, parseLatestYml, installArgs, installModeFor,
   versionedDownloadName, versionFromDownloadName } = updateModule;
 const { hasDeveloperIdSignature, resolveMacAppBundle, startLoopbackZipFeed, stageAndQuitWithSquirrel } = macAutoUpdateModule;
 
@@ -48,10 +48,12 @@ test.after(() => {
 });
 
 /** Mirrors the real GitHub releases payload shape, desktop-v* stream only. */
-function releaseFixture(version, { draft = false } = {}) {
+function releaseFixture(version, { draft = false, body = '' } = {}) {
   return {
     tag_name: `desktop-v${version}`,
     draft,
+    body,
+    published_at: '2026-12-26T02:32:05Z',
     prerelease: true,
     html_url: `https://github.com/chancetop-com/core-ai/releases/tag/desktop-v${version}`,
     assets: [
@@ -100,14 +102,6 @@ function makeService(overrides = {}) {
   });
   return { service, states, installed, opened, dir };
 }
-
-test('compareVersions orders dotted versions numerically', () => {
-  assert.equal(compareVersions('0.1.3', '0.1.2'), 1);
-  assert.equal(compareVersions('0.1.10', '0.1.9'), 1);
-  assert.equal(compareVersions('0.2', '0.1.9'), 1);
-  assert.equal(compareVersions('0.1.2', '0.1.2'), 0);
-  assert.equal(compareVersions('0.1.1', '0.1.2'), -1);
-});
 
 test('pickLatestDesktopRelease picks the newest desktop-v* release', () => {
   const payload = [
@@ -176,10 +170,30 @@ test('check reports an available update and its installer', async () => {
   assert.equal(state.releaseUrl, 'https://github.com/chancetop-com/core-ai/releases/tag/desktop-v0.1.3');
 });
 
+test('an update lists the written notes of every release it brings', async () => {
+  const generated = "## What's Changed\n* some pull request\n\n**Full Changelog**: https://example.test";
+  const { service } = makeService({
+    fetchImpl: stubFetch({
+      releases: [
+        releaseFixture('0.1.2', { body: '- already installed' }),
+        releaseFixture('0.1.3', { body: `- third\n\n${generated}` }),
+        releaseFixture('0.1.4', { body: generated }),
+        releaseFixture('0.1.5', { body: '- fifth' }),
+        releaseFixture('0.1.6', { body: '- draft', draft: true }),
+      ],
+    }),
+  });
+  assert.deepEqual((await service.check()).releaseNotes, [
+    { version: '0.1.5', date: '2026-12-26', notes: '- fifth' },
+    { version: '0.1.3', date: '2026-12-26', notes: '- third' },
+  ]);
+});
+
 test('check reports up to date on the newest version', async () => {
   const { service } = makeService({ currentVersion: '0.1.3' });
   const state = await service.check();
   assert.equal(state.phase, 'up-to-date');
+  assert.deepEqual(state.releaseNotes, []);
 });
 
 test('check surfaces network failures as an error state', async () => {

@@ -154,6 +154,8 @@ interface DesktopSettings {
   chatBackgroundDefaultsVersion?: number;
   /** Bundled engine version whose standalone CLI copies this install has already refreshed. */
   cliSyncedEngineVersion?: string;
+  /** Newest version whose release notes the user has dismissed, or the version that was installed first. */
+  releaseNotesSeenVersion?: string;
 }
 interface CallEnvelope { ok: boolean; result?: unknown; error?: { code: number; message: string; data?: Record<string, unknown> } }
 interface WorkspaceRecentSession { sessionId: string; title: string | null; updatedAt: number }
@@ -830,6 +832,10 @@ function saveSettings(): void {
   } catch (error) {
     console.error('failed to save desktop settings', error);
   }
+}
+function markReleaseNotesSeen(): void {
+  settings.releaseNotesSeenVersion = clientVersion;
+  saveSettings();
 }
 function resolveEnginePath(): string {
   if (process.env.CORE_AI_ENGINE_PATH) return process.env.CORE_AI_ENGINE_PATH;
@@ -2054,6 +2060,7 @@ function registerIpc(): void {
   ipcMain.handle('update:download', async () => updateService?.download() ?? null);
   ipcMain.handle('update:install', async () => updateService?.install() ?? null);
   ipcMain.handle('update:runningSessions', () => countRunningSessions());
+  ipcMain.handle('update:notesSeen', () => markReleaseNotesSeen());
   ipcMain.handle('engine:call', async (event, workspace: string, method: string, params: Record<string, unknown>): Promise<CallEnvelope> => {
     if (!isMainFrameSender(event)) return { ok: false, error: { code: 0, message: 'engine calls are only available from the app window' } };
     if (!supervisor) return { ok: false, error: { code: 0, message: 'engine supervisor not ready' } };
@@ -2418,7 +2425,10 @@ else {
     mainWindow?.focus();
   });
   void app.whenReady().then(() => {
+    const firstRun = !existsSync(settingsFile());
     settings = loadSettings();
+    // On a new install everything is new; only later updates are worth announcing.
+    if (firstRun) markReleaseNotesSeen();
     allowMicrophonePermission();
     applyColorScheme();
     applyLaunchAtLogin();

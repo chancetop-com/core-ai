@@ -5,8 +5,19 @@
  *  - A persistent single-row pill in #sidebar-footer updated in place (so 120ms download progress
  *    ticks never rebuild the footer) with one-click Download / Restart / Retry.
  *  - Active-session awareness: warns before restarting when local conversations are running.
+ *  - The same card tells what changed after an update, until it is dismissed. A pending update goes first.
  */
 import type { UpdateState } from '../main/update/UpdateService';
+import type { ReleaseNotes } from '../shared/releaseNotes';
+import { renderReleaseNotes, type MarkdownRenderer } from './releaseNotesView';
+
+/** Distances in pixels; CARD_BOTTOM is also the resting place in styles.css. */
+const CARD_BOTTOM = 122;
+const CARD_EDGE = 20;
+const CARD_GAP = 16;
+const CARD_HEADER_ROOM = 60;
+const NOTES_MIN_HEIGHT = 56;
+const NOTES_MAX_HEIGHT = 260;
 
 export interface UpdateUiCallbacks {
   onDownload(): Promise<UpdateState | null>;
@@ -18,6 +29,10 @@ export interface UpdateUiCallbacks {
   sessionsContinue(): boolean;
   onToast(text: string, kind?: string): void;
   onRevealSurface?: () => void;
+  renderMarkdown: MarkdownRenderer;
+  /** The user has dismissed the notes of the running version. */
+  onNotesSeen(): void;
+  onOpenHistory(): void;
 }
 
 export interface UpdateUiController {
@@ -25,8 +40,11 @@ export interface UpdateUiController {
   mountPill(footer: HTMLElement): void;
   setSuppressed(suppressed: boolean): void;
   isCardOpen(): boolean;
-  minimizeCard(): void;
+  /** Minimizes a pending update to the sidebar, or dismisses the notes of the last one. */
+  closeCard(): void;
   expandCard(): void;
+  /** Shows what changed since the last version the user knows about; newest release first. */
+  announce(releases: ReleaseNotes[]): void;
   hasPendingUpdate(): boolean;
 }
 
@@ -47,11 +65,13 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
   let cardEl: HTMLElement | null = null;
   let cardVersionSeen: string | null = null;
   let cardMinimized = false;
+  let announced: ReleaseNotes[] = [];
   let suppressed = false;
   let runningCount = 0;
   let installing = false;
   let minimizeTimer: number | null = null;
-  let composerObserver: ResizeObserver | null = null;
+  let layoutObserver: ResizeObserver | null = null;
+  let contentObserver: MutationObserver | null = null;
 
   // Persistent sidebar footer pill (single node updated in place on progress ticks).
   const pillEl = el('div', 'sidebar-update-pill');
@@ -111,6 +131,7 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
       warn.hidden = true;
       warn.textContent = '';
     }
+    placeCard();
   };
 
   const triggerInstall = async (): Promise<void> => {
@@ -142,38 +163,50 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
     }
   };
 
-  const syncCardBottomOffset = (): void => {
-    if (!cardEl) return;
+  /**
+   * Keeps the card off the composer: below it while it is centered on an empty chat, above it once it
+   * is docked at the bottom. The notes scroll in whatever room is left.
+   */
+  const placeCard = (): void => {
     const main = document.getElementById('main');
-    const composer = main?.querySelector<HTMLElement>('.composer');
-    if (!main || !composer) {
-      cardEl.style.bottom = '';
-      return;
-    }
+    if (!cardEl || !main) return;
     const mainRect = main.getBoundingClientRect();
-    const compRect = composer.getBoundingClientRect();
-    // Only lift above a bottom-docked composer (active chat); leave centered hero composers alone.
-    const bottomDocked = compRect.height > 0 && compRect.bottom >= mainRect.bottom - 48;
-    if (bottomDocked) {
-      const needed = Math.max(122, Math.round(mainRect.bottom - compRect.top) + 16);
-      cardEl.style.bottom = `${needed}px`;
-    } else {
-      cardEl.style.bottom = '';
+    const composer = main.querySelector<HTMLElement>('.composer')?.getBoundingClientRect();
+    let bottom = CARD_BOTTOM;
+    let ceiling = mainRect.top + CARD_HEADER_ROOM;
+    if (composer?.height && composer.bottom >= mainRect.bottom - 48) {
+      bottom = Math.max(CARD_BOTTOM, Math.round(mainRect.bottom - composer.top) + CARD_GAP);
+    } else if (composer?.height) {
+      // The row of starters is taller than its buttons, which are what must stay visible.
+      const starters = [...main.querySelectorAll('.empty-starters > *')].map((node) => node.getBoundingClientRect().bottom);
+      bottom = CARD_EDGE;
+      ceiling = Math.max(composer.bottom, ...starters) + CARD_GAP;
     }
+    cardEl.style.bottom = `${bottom}px`;
+    const notes = cardEl.querySelector<HTMLElement>('.release-notes');
+    if (!notes) return;
+    const room = mainRect.bottom - bottom - ceiling - (cardEl.offsetHeight - notes.offsetHeight);
+    notes.style.maxHeight = `${Math.round(Math.max(NOTES_MIN_HEIGHT, Math.min(NOTES_MAX_HEIGHT, room)))}px`;
   };
 
-  const watchComposerHeight = (): void => {
-    composerObserver?.disconnect();
-    composerObserver = null;
-    if (!cardEl || typeof ResizeObserver === 'undefined') return;
-    const composer = document.querySelector<HTMLElement>('#main .composer');
-    if (!composer) {
-      syncCardBottomOffset();
-      return;
-    }
-    composerObserver = new ResizeObserver(() => syncCardBottomOffset());
-    composerObserver.observe(composer);
-    syncCardBottomOffset();
+  const stopWatchingLayout = (): void => {
+    layoutObserver?.disconnect();
+    layoutObserver = null;
+    contentObserver?.disconnect();
+    contentObserver = null;
+  };
+
+  /** The composer moves when the first message is sent, and navigation replaces it. */
+  const watchLayout = (): void => {
+    stopWatchingLayout();
+    const main = document.getElementById('main');
+    if (!cardEl || !main) return;
+    layoutObserver = new ResizeObserver(() => placeCard());
+    for (const node of [main, ...main.querySelectorAll('.session-stack, .composer')]) layoutObserver.observe(node);
+    const content = document.getElementById('content');
+    contentObserver = new MutationObserver(() => watchLayout());
+    if (content) contentObserver.observe(content, { childList: true });
+    placeCard();
   };
 
   const removeCardImmediately = (): void => {
@@ -181,27 +214,38 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
       window.clearTimeout(minimizeTimer);
       minimizeTimer = null;
     }
-    composerObserver?.disconnect();
-    composerObserver = null;
+    stopWatchingLayout();
     cardEl?.remove();
     cardEl = null;
   };
 
-  const minimizeCard = (): void => {
-    cardMinimized = true;
+  const slideCardOut = (): void => {
     if (!cardEl) return;
     const node = cardEl;
     node.classList.add('exiting');
     if (minimizeTimer !== null) window.clearTimeout(minimizeTimer);
     minimizeTimer = window.setTimeout(() => {
       minimizeTimer = null;
-      if (cardEl === node) {
-        composerObserver?.disconnect();
-        composerObserver = null;
-        node.remove();
-        cardEl = null;
-      }
+      if (cardEl !== node) return;
+      removeCardImmediately();
+      paintCard();
     }, 150);
+  };
+
+  const minimizeCard = (): void => {
+    cardMinimized = true;
+    slideCardOut();
+  };
+
+  const dismissNotes = (): void => {
+    announced = [];
+    callbacks.onNotesSeen();
+    slideCardOut();
+  };
+
+  const closeCard = (): void => {
+    if (cardEl?.dataset.kind === 'whats-new') dismissNotes();
+    else minimizeCard();
   };
 
   const expandCard = (): void => {
@@ -216,37 +260,78 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
     void refreshRunningCount();
   };
 
+  const mountCard = (kind: 'update' | 'whats-new', version: string, title: string, closeLabel: string): HTMLElement => {
+    removeCardImmediately();
+    const card = el('aside', 'update-card');
+    card.dataset.kind = kind;
+    card.dataset.version = version;
+    card.setAttribute('role', 'complementary');
+    card.setAttribute('aria-label', title);
+
+    const head = el('div', 'update-card-head');
+    head.append(el('div', 'update-card-title', title));
+    const closeBtn = el('button', 'update-card-min') as HTMLButtonElement;
+    closeBtn.type = 'button';
+    closeBtn.title = `${closeLabel} (Esc)`;
+    closeBtn.setAttribute('aria-label', closeLabel);
+    const icon = kind === 'update'
+      ? '<line x1="5" y1="12" x2="19" y2="12"/>'
+      : '<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>';
+    closeBtn.innerHTML = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">${icon}</svg>`;
+    closeBtn.onclick = () => closeCard();
+    head.append(closeBtn);
+    card.append(head);
+
+    const host = document.getElementById('main') ?? document.body;
+    host.append(card);
+    cardEl = card;
+    return card;
+  };
+
+  const linkButton = (label: string, onClick: () => void): HTMLButtonElement => {
+    const button = el('button', 'update-card-notes', label) as HTMLButtonElement;
+    button.type = 'button';
+    button.onclick = onClick;
+    return button;
+  };
+
   const paintCard = (): void => {
-    const show = Boolean(
+    const updateReady = Boolean(
       current
       && (current.phase === 'downloaded' || current.phase === 'installing')
       && current.latestVersion
-      && !cardMinimized
-      && !suppressed,
+      && !cardMinimized,
     );
-    if (!show) {
-      removeCardImmediately();
+    if (suppressed) removeCardImmediately();
+    else if (updateReady) paintUpdateCard(current!);
+    else if (announced.length) paintNotesCard(announced);
+    else removeCardImmediately();
+  };
+
+  const paintNotesCard = (releases: ReleaseNotes[]): void => {
+    const version = releases[0].version;
+    if (cardEl?.dataset.kind === 'whats-new' && cardEl.dataset.version === version) {
+      placeCard();
       return;
     }
-    const version = current!.latestVersion!;
-    if (!cardEl || cardEl.dataset.version !== version) {
-      removeCardImmediately();
-      const card = el('aside', 'update-card');
-      card.dataset.version = version;
-      card.setAttribute('role', 'complementary');
-      card.setAttribute('aria-label', `Update v${version} ready`);
+    const card = mountCard('whats-new', version, `What’s new in v${version}`, 'Dismiss');
+    const actions = el('div', 'update-card-actions');
+    const done = el('button', 'btn small primary update-card-cta', 'Got it') as HTMLButtonElement;
+    done.type = 'button';
+    done.onclick = () => dismissNotes();
+    actions.append(done, linkButton('All changes', () => {
+      dismissNotes();
+      callbacks.onOpenHistory();
+    }));
+    card.append(renderReleaseNotes(releases, callbacks.renderMarkdown), actions);
+    watchLayout();
+  };
 
-      const head = el('div', 'update-card-head');
-      head.append(el('div', 'update-card-title', `Update v${version} ready`));
-      const minBtn = el('button', 'update-card-min') as HTMLButtonElement;
-      minBtn.type = 'button';
-      minBtn.title = 'Minimize to sidebar (Esc)';
-      minBtn.setAttribute('aria-label', 'Minimize update card');
-      minBtn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-      minBtn.onclick = () => minimizeCard();
-      head.append(minBtn);
-
-      const desc = el('p', 'update-card-body', current!.installMode === 'install'
+  const paintUpdateCard = (state: UpdateState): void => {
+    const version = state.latestVersion!;
+    if (cardEl?.dataset.kind !== 'update' || cardEl.dataset.version !== version) {
+      const card = mountCard('update', version, `Update v${version} ready`, 'Minimize to sidebar');
+      const desc = el('p', 'update-card-body', state.installMode === 'install'
         ? 'Downloaded and verified. Restart whenever you’re ready.'
         : 'Downloaded and verified. Open the installer to finish updating.');
 
@@ -267,30 +352,24 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
       };
       actions.append(primary);
 
-      if (current!.releaseUrl) {
-        const notes = el('button', 'update-card-notes', 'Release notes') as HTMLButtonElement;
-        notes.type = 'button';
-        const url = current!.releaseUrl;
-        notes.onclick = () => callbacks.onOpenRelease(url);
-        actions.append(notes);
-      }
+      const url = state.releaseUrl;
+      if (url) actions.append(linkButton('Release notes', () => callbacks.onOpenRelease(url)));
 
-      card.append(head, desc, warn, actions);
-      const host = document.getElementById('main') ?? document.body;
-      host.append(card);
-      cardEl = card;
-      watchComposerHeight();
+      card.append(desc);
+      if (state.releaseNotes.length) card.append(renderReleaseNotes(state.releaseNotes, callbacks.renderMarkdown));
+      card.append(warn, actions);
+      watchLayout();
       void refreshRunningCount();
     } else {
-      syncCardBottomOffset();
+      placeCard();
     }
 
-    const primary = cardEl.querySelector<HTMLButtonElement>('[data-role="primary"]');
+    const primary = cardEl?.querySelector<HTMLButtonElement>('[data-role="primary"]');
     if (primary) {
-      primary.disabled = installing || current!.phase === 'installing';
-      primary.textContent = installing || current!.phase === 'installing'
+      primary.disabled = installing || state.phase === 'installing';
+      primary.textContent = installing || state.phase === 'installing'
         ? 'Restarting…'
-        : (current!.installMode === 'install' ? 'Restart to update' : 'Open installer');
+        : (state.installMode === 'install' ? 'Restart to update' : 'Open installer');
     }
     paintCardWarning();
   };
@@ -388,8 +467,12 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
     isCardOpen(): boolean {
       return Boolean(cardEl && !cardEl.classList.contains('exiting'));
     },
-    minimizeCard,
+    closeCard,
     expandCard,
+    announce(releases: ReleaseNotes[]): void {
+      announced = releases;
+      paintCard();
+    },
     hasPendingUpdate(): boolean {
       return hasPending(current);
     },

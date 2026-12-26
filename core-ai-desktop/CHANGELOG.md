@@ -1,0 +1,67 @@
+# Desktop changelog
+
+What the app shows people about each release: the card after an update, the card before one, and
+**Settings → About & Diagnostics**. The release workflow also puts the section on the GitHub release.
+
+Write for the people who use the app: what they can do now, or what no longer goes wrong. Leave out
+refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
+heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
+
+## Unreleased
+
+- **What's new.** After an update the app shows what changed. The full history is in Settings → About & Diagnostics.
+
+## 0.1.135 (2026-12-26)
+
+- **Sessions continue after a restart.** Conversations that were still working when you quit, updated or restarted carry on by themselves the next time the app opens.
+- Agents now ask for approval in cases that used to slip through, such as some shell commands, web requests and changes to the permission file.
+
+## 0.1.134 (2026-12-26)
+
+- **Changes, Files and Terminal panels** in the side pane: review what changed in the project, browse its files, and run commands next to the conversation.
+- The Usage page shows plan quotas only for tools you are signed in to with a plan.
+
+## 0.1.133 (2026-12-25)
+
+- **Trajectory tab.** Follow a local conversation step by step, with a timeline and the details of each step.
+- The chat window opens right away instead of waiting for the engine to start.
+- Fixed the black screen on macOS after closing a full-screen window.
+
+## 0.1.132 (2026-12-25)
+
+- Agents ask before actions that affect the outside world, and treat instructions found in web pages and files as content, not as commands.
+
+## 0.1.131 (2026-12-25)
+
+- Videos in Cloud conversations play right in the chat.
+
+## 0.1.130 (2026-12-25)
+
+- The side pane has tabs and a launcher for its tools.
+- Updates no longer interrupt you: a small card tells you when one is ready, and you choose when to restart.
+- Smoother sidebar animations.
+
+## 0.1.129 (2026-12-25)
+
+- **Usage page.** See token usage per model, for local sessions and Cloud, along with your Claude, Codex and Antigravity plan quotas.
+- Tables, code blocks and headings in replies are easier to read.
+- The app recovers when an update fails to install, and quitting in the middle of an update no longer loses it.
+
+## 0.1.128 (2026-12-25)
+
+- **Local and Cloud** are now the two top-level sections of the sidebar.
+- Refreshed typography, composer and side pane, plus a switch for the frosted-glass effect.
+- A Christmas theme for the season.
+- Fixed a crash while the engine shuts down, and window buttons overlapping the sidebar on macOS.
+
+## 0.1.127 (2026-12-25)
+
+- **Eight themes**, and Settings sorted into groups.
+- A new sidebar with pinned conversations and several projects side by side.
+- **Command palette** (Cmd/Ctrl+K) to jump to conversations, panels and settings.
+- Fork a conversation to try another direction, and drag the edges of panels to resize them.
+
+## 0.1.126 (2026-12-25)
+
+- The macOS app is signed and notarized, and updates itself in place.
+- Fixes for sidebar navigation, Cloud chat, sign-in and side panels.

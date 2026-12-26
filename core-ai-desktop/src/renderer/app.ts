@@ -75,6 +75,8 @@ import {
 import { resolveSidebarLayout } from './sidebarPolicy';
 import { isRemoteVideoLink, resolveRemoteUrl } from './remoteMedia';
 import { createUpdateUi, type UpdateUiController } from './updateCard';
+import { renderReleaseHistory, renderReleaseNotes } from './releaseNotesView';
+import { unseenReleases, type ReleaseNotes } from '../shared/releaseNotes';
 import {
   closeCommandPalette,
   isCommandPaletteOpen,
@@ -147,6 +149,11 @@ const STREAM_RENDER_INTERVAL_MS = 50;
 function sanitizeMarkdown(text: string): string {
   const html = marked.parse(protectDestinationBackslashes(text), { async: false }) as string;
   return DOMPurify.sanitize(html, { ALLOW_UNKNOWN_PROTOCOLS: true });
+}
+
+/** Sanitized markdown without the chat extras (copy buttons, highlighted code, inline media). */
+function renderPlainMarkdown(host: HTMLElement, text: string): void {
+  host.innerHTML = sanitizeMarkdown(text);
 }
 
 /** Table cells up to this many half-width columns (14 CJK characters) stay on one line. */
@@ -411,6 +418,7 @@ interface UpdateState {
   total: number;
   error: string | null;
   devMode: boolean;
+  releaseNotes: ReleaseNotes[];
 }
 
 interface PendingAttachment {
@@ -739,6 +747,7 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   updateDownload(): Promise<UpdateState | null>;
   updateInstall(): Promise<UpdateState | null>;
   updateRunningSessions(): Promise<number>;
+  updateNotesSeen(): Promise<void>;
   onUpdateState(callback: (state: UpdateState) => void): () => void;
   pluginsList(): Promise<PluginView[]>;
   pluginsContributions(): Promise<Array<{ pluginId: string; name: string; contributions: { dock: any[]; settings: any[]; composer: any[]; pages: any[] } }>>;
@@ -13554,9 +13563,13 @@ async function renderComputerUseSection(): Promise<HTMLElement> {
 
 // ---------- about & updates ----------
 
+/** CHANGELOG.md, newest release first (scripts/build.mjs). */
+declare const __CHANGELOG__: ReleaseNotes[];
+
 interface AboutUpdateNodes {
   root: HTMLElement;
   status: HTMLElement;
+  pending: HTMLElement;
   bar: HTMLElement;
   fill: HTMLElement;
   check: HTMLButtonElement;
@@ -13624,9 +13637,11 @@ function renderAboutSection(): HTMLElement {
   const notes = el('button', 'linkish', 'Release notes') as HTMLButtonElement;
   notes.style.display = 'none';
   actions.append(check, action, notes);
-  section.append(status, bar, actions);
+  const pending = el('div', 'about-pending-notes');
+  section.append(status, bar, pending, actions);
+  section.append(el('h2', 'release-history-title', 'What’s new'), renderReleaseHistory(__CHANGELOG__, renderPlainMarkdown));
 
-  const nodes: AboutUpdateNodes = { root: section, status, bar, fill, check, action, notes };
+  const nodes: AboutUpdateNodes = { root: section, status, pending, bar, fill, check, action, notes };
   aboutUpdateNodes = nodes;
 
   check.onclick = async () => {
@@ -13687,7 +13702,18 @@ function paintUpdateBadge(): void {
   settingsBadgeEl = null;
 }
 
+/** What the listed update brings; download progress repaints the section many times per second. */
+function paintPendingNotes(host: HTMLElement, current: UpdateState): void {
+  const listed = current.phase === 'available' || current.phase === 'downloading' || current.phase === 'downloaded';
+  const releases = listed ? current.releaseNotes : [];
+  const key = releases.map((release) => release.version).join(' ');
+  if (host.dataset.versions === key) return;
+  host.dataset.versions = key;
+  host.replaceChildren(...(releases.length ? [renderReleaseNotes(releases, renderPlainMarkdown)] : []));
+}
+
 function paintUpdate(nodes: AboutUpdateNodes, current: UpdateState): void {
+  paintPendingNotes(nodes.pending, current);
   const busy = current.phase === 'checking' || current.phase === 'downloading' || current.phase === 'installing';
   nodes.check.disabled = busy;
   nodes.check.textContent = current.phase === 'checking' ? 'Checking…' : 'Check for updates';
@@ -14154,6 +14180,14 @@ function openAppCommandPalette(): void {
       meta: shortcutHint(','),
       action: () => openSettingsView(),
     },
+    {
+      id: 'act:whats-new',
+      group: 'Actions',
+      label: 'What’s new',
+      meta: state.info ? `v${state.info.desktopVersion}` : undefined,
+      keywords: 'changelog release notes update version whats',
+      action: () => openSettingsView('about'),
+    },
   ];
 
   if (canShowTrajectory() && state.sessionsTab === 'local') {
@@ -14254,7 +14288,7 @@ function setupGlobalShortcuts(): void {
         const activeEl = document.activeElement as HTMLElement | null;
         if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT')) return;
         event.preventDefault();
-        updateUi.minimizeCard();
+        updateUi.closeCard();
       }
       return;
     }
@@ -14340,6 +14374,9 @@ async function bootstrap(): Promise<void> {
     },
     sessionsContinue: () => continueInterrupted,
     onToast: (text, kind) => toast(text, kind),
+    renderMarkdown: renderPlainMarkdown,
+    onNotesSeen: () => { void window.coreai.updateNotesSeen(); },
+    onOpenHistory: () => openSettingsView('about'),
     onRevealSurface: () => {
       if (state.pluginPage) {
         dismissPluginPage();
@@ -14420,6 +14457,7 @@ async function bootstrap(): Promise<void> {
   document.documentElement.classList.toggle('os-mac', state.info?.platform === 'darwin');
   document.documentElement.classList.toggle('os-win', state.info?.platform !== 'darwin');
   const settings = await window.coreai.getSettings();
+  updateUi.announce(unseenReleases(__CHANGELOG__, settings?.releaseNotesSeenVersion, state.info.desktopVersion));
   state.info.backgroundScheduling = settings?.backgroundScheduling === true;
   state.approvalPolicy = settings?.approvalPolicy ?? 'ask';
   state.workspaces = settings?.workspaces ?? [];

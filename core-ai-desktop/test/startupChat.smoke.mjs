@@ -26,7 +26,7 @@ exec "${process.execPath}" "${path.join(here, 'fixtures', 'fake-engine.mjs')}" "
 `);
 chmodSync(engine, 0o755);
 writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({
-  workspaces: [workspace], lastWorkspace: workspace, autoUpdate: false, computerUse: false, browserSkillEnabled: false,
+  workspaces: [workspace], lastWorkspace: workspace, autoUpdate: false, computerUse: false, browserSkillEnabled: false, releaseNotesSeenVersion: '9999',
 }));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

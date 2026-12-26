@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, createReadStream, existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { compareVersions } from './UpdateService';
+import { compareVersions } from '../../shared/releaseNotes';
 
 const VERSION_TIMEOUT_MS = 10_000;
 

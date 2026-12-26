@@ -43,6 +43,7 @@ jobs:
       build: ${{ steps.plan.outputs.build }}
       ref: ${{ steps.plan.outputs.ref }}
       version: ${{ steps.plan.outputs.version }}
+      notes: ${{ steps.plan.outputs.notes }}
     steps:
       - name: Checkout the commit being released
         uses: actions/checkout@v4
@@ -88,6 +89,11 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$build" = "true" ]; then
+            # Stops here when CHANGELOG.md has nothing for this version. The app shows these notes too.
+            notes=$(node core-ai-desktop/scripts/release-notes.mjs "$version")
+            { echo "notes<<END_OF_RELEASE_NOTES"; echo "$notes"; echo "END_OF_RELEASE_NOTES"; } >> "$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: plan
@@ -243,6 +249,8 @@ jobs:
           name: core-ai desktop v${{ needs.plan.outputs.version }}
           target_commitish: ${{ needs.plan.outputs.ref }}
           files: dist/*
+          # Written notes first; GitHub appends its generated pull request list, which the app cuts off.
+          body: ${{ needs.plan.outputs.notes }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           # The repo's "latest" slot belongs to the CLI (README install URLs and update checks resolve

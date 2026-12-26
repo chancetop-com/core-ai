@@ -168,6 +168,8 @@ While the cursor is in a terminal, <kbd>Ctrl</kbd> combinations go to the shell.
 
 By default, the app downloads new versions in the background and asks before installing. If you choose to install later, use **Settings → About & Diagnostics**.
 
+The first time you open the app after an update, a **What’s new** card lists what changed. If you skipped versions, it covers those too. Notes for earlier versions are in **Settings → About & Diagnostics**.
+
 Closing the window leaves the app running in the system tray. Use the tray menu to quit.
 
 ### Continue unfinished sessions after a restart {#continue-after-restart}

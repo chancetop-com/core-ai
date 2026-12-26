@@ -13,6 +13,17 @@ npm run stage:engine
 npm run dist
 ```
 
+## Release notes
+
+`CHANGELOG.md` holds what the app tells people about each release. Add a line under
+`## Unreleased` with every change people will notice. When you bump `VERSION`, rename that
+heading to `## <version> (<yyyy-mm-dd>)` and start a new `## Unreleased` with the next change.
+
+The build puts the file into the app: a card shows the changes once after an update, and
+**Settings → About & Diagnostics** lists the history. The release workflow puts the section
+on the GitHub release, which is where older versions read what an update brings. `npm test`
+and the release workflow fail when the version being released has no section.
+
 ## macOS previews
 
 Use `npm run dist` to build both the DMG and ZIP. Its `postdist` step verifies

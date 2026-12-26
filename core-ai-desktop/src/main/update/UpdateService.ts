@@ -17,6 +17,7 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { JSON_SCHEMA, load } from 'js-yaml';
+import { compareVersions, releasesBetween, writtenNotes, type ReleaseNotes } from '../../shared/releaseNotes';
 
 const RELEASES_API = 'https://api.github.com/repos/chancetop-com/core-ai/releases?per_page=100';
 const DESKTOP_TAG_PATTERN = /^desktop-v(\d+(?:\.\d+)*)$/;
@@ -40,6 +41,8 @@ export interface UpdateState {
   total: number;
   error: string | null;
   devMode: boolean;
+  /** What installing `latestVersion` brings: its notes and those of every skipped release, newest first. */
+  releaseNotes: ReleaseNotes[];
 }
 
 export interface ReleaseAsset {
@@ -48,20 +51,9 @@ export interface ReleaseAsset {
   size: number;
 }
 
-export interface DesktopRelease {
-  version: string;
+export interface DesktopRelease extends ReleaseNotes {
   url: string;
   assets: ReleaseAsset[];
-}
-
-export function compareVersions(left: string, right: string): number {
-  const a = left.split('.').map(Number);
-  const b = right.split('.').map(Number);
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    const diff = (a[index] ?? 0) - (b[index] ?? 0);
-    if (diff !== 0) return Math.sign(diff);
-  }
-  return 0;
 }
 
 function normalizeAssets(raw: unknown): ReleaseAsset[] {
@@ -77,26 +69,42 @@ function normalizeAssets(raw: unknown): ReleaseAsset[] {
 }
 
 /**
- * Picks the newest `desktop-v*` release from a GitHub releases payload. The prerelease flag is
- * deliberately ignored: desktop releases stay marked prerelease until signing/notarization ships.
+ * The `desktop-v*` releases of a GitHub releases payload. The prerelease flag is deliberately
+ * ignored: desktop releases stay marked prerelease until signing/notarization ships.
  */
-export function pickLatestDesktopRelease(payload: unknown): DesktopRelease | null {
-  if (!Array.isArray(payload)) return null;
-  let best: DesktopRelease | null = null;
+function desktopReleases(payload: unknown): DesktopRelease[] {
+  if (!Array.isArray(payload)) return [];
+  const releases: DesktopRelease[] = [];
   for (const entry of payload) {
     if (!entry || typeof entry !== 'object') continue;
     const release = entry as Record<string, unknown>;
     if (release.draft === true) continue;
     const match = typeof release.tag_name === 'string' ? DESKTOP_TAG_PATTERN.exec(release.tag_name) : null;
     if (!match) continue;
-    if (best && compareVersions(match[1], best.version) <= 0) continue;
-    best = {
+    releases.push({
       version: match[1],
+      date: typeof release.published_at === 'string' ? release.published_at.slice(0, 10) : null,
+      notes: writtenNotes(release.body),
       url: typeof release.html_url === 'string' ? release.html_url : '',
       assets: normalizeAssets(release.assets),
-    };
+    });
   }
-  return best;
+  return releases;
+}
+
+function newestRelease(releases: DesktopRelease[]): DesktopRelease | null {
+  return releases.reduce<DesktopRelease | null>(
+    (best, release) => (best && compareVersions(release.version, best.version) <= 0 ? best : release), null);
+}
+
+/** Picks the newest `desktop-v*` release from a GitHub releases payload. */
+export function pickLatestDesktopRelease(payload: unknown): DesktopRelease | null {
+  return newestRelease(desktopReleases(payload));
+}
+
+/** The notes between the running version and the newest one, without the rest of each release. */
+function pendingNotes(releases: DesktopRelease[], current: string, latest: string): ReleaseNotes[] {
+  return releasesBetween(releases, current, latest).map(({ version, date, notes }) => ({ version, date, notes }));
 }
 
 /** The installer for this platform, preferring the exact arch (e.g. core-ai-desktop-win-x64.exe). */
@@ -249,6 +257,7 @@ export class UpdateService {
       total: 0,
       error: null,
       devMode: !options.isPackaged,
+      releaseNotes: [],
     };
   }
 
@@ -414,7 +423,8 @@ export class UpdateService {
     const busyInitially = this.state.phase === 'downloading' || this.state.phase === 'installing' || this.state.phase === 'ready';
     if (!this.checkSilent && !busyInitially) this.setState({ phase: 'checking', error: null });
     try {
-      const release = pickLatestDesktopRelease(await this.fetchReleases());
+      const releases = desktopReleases(await this.fetchReleases());
+      const release = newestRelease(releases);
       // Re-read live phase after the network await: user may have started downloading/installing
       // or reached `ready` while a silent check was in flight — never clobber or delete active files.
       if (this.state.phase === 'downloading' || this.state.phase === 'installing' || this.state.phase === 'ready') {
@@ -440,6 +450,7 @@ export class UpdateService {
         releaseUrl: release.url,
         assetName: asset?.name ?? null,
         installMode: installModeFor(this.platform(), this.options.isPackaged, Boolean(asset), canMacInPlace),
+        releaseNotes: pendingNotes(releases, this.state.currentVersion, release.version),
         error: null,
       };
       const unchanged = this.checkSilent
