@@ -54,8 +54,9 @@ export function parseTurnRecord(line: string): TurnRecord | null {
   }
   const turnId = typeof record.turn_id === 'string' ? record.turn_id : null;
   const at = finite(record.ts);
-  // A fork copies its parent's turns; they were already counted where they ran.
-  if (!turnId || at === null || record.inherited === true) return null;
+  // A fork copies its parent's turns; they were already counted where they ran. Turns taken over from another
+  // client carry neither the time they ran at nor what they used.
+  if (!turnId || at === null || record.inherited === true || record.synthetic === true) return null;
   if (record.kind === 'turn_start') {
     const model = typeof record.model === 'string' && record.model.trim() ? record.model.trim() : null;
     return { kind: 'start', turnId, at, model, automatic: record.source !== undefined && record.source !== 'user' };

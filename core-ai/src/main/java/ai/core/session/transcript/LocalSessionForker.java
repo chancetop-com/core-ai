@@ -119,7 +119,8 @@ public final class LocalSessionForker {
             takeTurns = upToTurnSeq.intValue();
         }
         var selectedGroups = groups.subList(0, takeTurns);
-        copyInheritedTranscript(sessionsDir, sourceSessionId, targetSessionId, null, takeTurns);
+        // a whole fork takes the whole transcript: after an undo or a compression its turns are not the ones counted here
+        copyInheritedTranscript(sessionsDir, sourceSessionId, targetSessionId, null, upToTurnSeq == null ? null : takeTurns);
         var selectedMessages = new ArrayList<Message>();
         try (var targetStore = LlmContextLogStore.open(sessionsDir, targetSessionId)) {
             for (var group : selectedGroups) {

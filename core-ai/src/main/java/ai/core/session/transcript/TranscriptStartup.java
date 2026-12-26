@@ -1,6 +1,7 @@
 package ai.core.session.transcript;
 
 import ai.core.llm.domain.Message;
+import ai.core.llm.domain.RoleType;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -31,10 +32,23 @@ final class TranscriptStartup {
     TranscriptStartup(TranscriptStore store, TranscriptMetadata metadata, List<Message> messages, CommittedContextLog contextLog) {
         this.store = store;
         this.metadata = metadata;
-        this.messages = messages;
         this.records = store.records();
+        this.messages = withSystemMessage(messages, this.records);
         this.contextLog = contextLog;
         this.nextSeq = store.maxSeq() + 1;
+    }
+
+    /**
+     * A fork starts without the system message, which its first turn adds again. The counts in the transcript it
+     * copied include that message; without it the newest turn would look undone.
+     */
+    private static List<Message> withSystemMessage(List<Message> messages, List<TranscriptRecord> records) {
+        if (messages.isEmpty() || messages.getFirst().role == RoleType.SYSTEM) return messages;
+        if (records.stream().noneMatch(record -> Boolean.TRUE.equals(record.bool("inherited")))) return messages;
+        var complete = new ArrayList<Message>(messages.size() + 1);
+        complete.add(Message.of(RoleType.SYSTEM, ""));
+        complete.addAll(messages);
+        return complete;
     }
 
     Result start() {
