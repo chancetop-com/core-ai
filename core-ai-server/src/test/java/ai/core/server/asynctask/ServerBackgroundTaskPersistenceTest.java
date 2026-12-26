@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -98,6 +99,29 @@ class ServerBackgroundTaskPersistenceTest {
     }
 
     @Test
+    void aFinishedTaskIsOnlyReadableAsCompletedOnceItsRowIsDurable() throws Exception {
+        var store = new GatedTerminalStore();
+        var manager = new BackgroundTaskManager(new SessionCommandQueue(), InMemorySink::new, "sess-4", event -> {
+        }, null, store);
+
+        manager.submit("bg-durable-1", () -> "subagent-answer", null);
+        assertTrue(store.terminalWriteStarted.await(5, TimeUnit.SECONDS), "the terminal row must be written when the run ends");
+
+        // the run is over but its row is still open: answering "completed" from memory here would leave a
+        // reader that only has the store (a restarted pod) marking the still-open row as SERVER_TASK_LOST
+        assertTrue(manager.pollTask("bg-durable-1").isPending());
+
+        store.releaseTerminalWrite.countDown();
+        assertTrue(manager.awaitTask("bg-durable-1", 5000).isCompleted());
+
+        var restarted = new BackgroundTaskManager(new SessionCommandQueue(), InMemorySink::new, "sess-4", event -> {
+        }, null, store);
+        var polled = restarted.pollTask("bg-durable-1");
+        assertTrue(polled.isCompleted());
+        assertTrue(polled.getResult().contains("subagent-answer"));
+    }
+
+    @Test
     void pgStoreUsesParameterizedSqlWithoutSingleQuotes() {
         var db = mock(Database.class);
         var store = new PgServerBackgroundTaskStore();
@@ -137,6 +161,39 @@ class ServerBackgroundTaskPersistenceTest {
         public Optional<StoredTask> find(String sessionId, String taskId) {
             var task = rows.get(taskId);
             return task != null && sessionId.equals(task.sessionId()) ? Optional.of(task) : Optional.empty();
+        }
+    }
+
+    /** Holds the terminal row back so a test can look at the task while its durable state is still open. */
+    private static final class GatedTerminalStore implements BackgroundTaskStore {
+        private final InMemoryBackgroundTaskStore delegate = new InMemoryBackgroundTaskStore();
+        private final CountDownLatch terminalWriteStarted = new CountDownLatch(1);
+        private final CountDownLatch releaseTerminalWrite = new CountDownLatch(1);
+
+        @Override
+        public void saveRunning(String taskId, String sessionId, String outputRef) {
+            delegate.saveRunning(taskId, sessionId, outputRef);
+        }
+
+        @Override
+        public void saveTerminal(StoredTask task) {
+            terminalWriteStarted.countDown();
+            try {
+                releaseTerminalWrite.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            delegate.saveTerminal(task);
+        }
+
+        @Override
+        public void markNotified(String taskId) {
+            delegate.markNotified(taskId);
+        }
+
+        @Override
+        public Optional<StoredTask> find(String sessionId, String taskId) {
+            return delegate.find(sessionId, taskId);
         }
     }
 
