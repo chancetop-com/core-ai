@@ -105,6 +105,7 @@ final class TranscriptEventWriter {
         record.put("callId", event.callId);
         record.put("toolName", event.toolName);
         record.put("suggestedPattern", event.suggestedPattern);
+        record.put("taskId", event.taskId);
         recorder.commitLocked(record);
     }
 

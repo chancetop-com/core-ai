@@ -89,6 +89,17 @@ class ContinuationPromptTest {
     }
 
     @Test
+    void theApprovalOfASubagentsCallSaysNothingAboutACallWithTheSameId() {
+        asked("user", "q");
+        call("run:1", null);
+        add(TranscriptKinds.TOOL_START).put("callId", "run:1").put("toolName", "run").put("parentCallId", "task:0");
+        add(TranscriptKinds.TOOL_APPROVAL).put("callId", "run:1").put("toolName", "run").put("taskId", "agent-1");
+        add(TranscriptKinds.TOOL_APPROVAL).put("callId", "run:1").put("decision", "DENY");
+        var prompt = prompt(Message.of(RoleType.USER, "q"));
+        assertTrue(prompt.contains("{\"id\":\"run:1\"} -> outcome unknown"), prompt);
+    }
+
+    @Test
     void aSummaryThatNeverFinishedReplacedNothing() {
         asked("user", "q");
         call("done", "success");

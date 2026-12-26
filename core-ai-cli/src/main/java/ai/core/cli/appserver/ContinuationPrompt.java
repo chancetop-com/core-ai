@@ -83,7 +83,9 @@ final class ContinuationPrompt {
         text.append("\nTool calls you had already made in the step that was cut off; their output never reached you:\n");
         if (lost.size() > MAX_CALLS) text.append("- ").append(lost.size() - MAX_CALLS).append(" earlier ones\n");
         for (var call : lost.subList(Math.max(0, lost.size() - MAX_CALLS), lost.size())) {
-            var records = turn.stream().filter(record -> call.text("callId").equals(record.text("callId"))).toList();
+            // some providers number calls per conversation, so a subagent's call can carry the same id
+            var records = turn.stream().filter(record -> call.text("callId").equals(record.text("callId")) && record.text("parentCallId") == null
+                    && (record.text("taskId") == null || !TranscriptKinds.TOOL_APPROVAL.equals(record.kind))).toList();
             text.append("- ").append(call.text("toolName")).append(' ').append(arguments(call)).append(" -> ")
                     .append(outcome(records)).append('\n');
         }
@@ -113,7 +115,8 @@ final class ContinuationPrompt {
     }
 
     private static String outcome(List<TranscriptRecord> records) {
-        var approvals = records.stream().filter(record -> TranscriptKinds.TOOL_APPROVAL.equals(record.kind)).toList();
+        var approvals = records.stream().filter(record -> TranscriptKinds.TOOL_APPROVAL.equals(record.kind))
+                .dropWhile(record -> record.text("decision") != null).toList();
         var decision = approvals.stream().map(record -> record.text("decision")).filter(Objects::nonNull).findFirst().orElse(null);
         if (decision != null && decision.startsWith("DENY")) return "never ran: the user refused it";
         if (decision == null && !approvals.isEmpty()) return "never ran: it was still waiting for the user's approval";
