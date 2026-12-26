@@ -18,6 +18,7 @@ import ai.core.api.server.session.StatusChangeEvent;
 import ai.core.api.server.session.TaskStatusEvent;
 import ai.core.api.server.session.TextChunkEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
+import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
@@ -36,6 +37,7 @@ final class SessionEventDispatcher {
             case ToolStartEvent e -> listener.onToolStart(e);
             case ToolResultEvent e -> listener.onToolResult(e);
             case ToolApprovalRequestEvent e -> listener.onToolApprovalRequest(e);
+            case ToolApprovalResolvedEvent e -> listener.onToolApprovalResolved(e);
             case TurnCompleteEvent e -> listener.onTurnComplete(e);
             case ErrorEvent e -> listener.onError(e);
             case StatusChangeEvent e -> listener.onStatusChange(e);

@@ -12,6 +12,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
+ * Parks a tool call until its approval is answered. Some providers number call ids per conversation, so
+ * two subagents can ask under the same id: {@code prepare} holds the later one back until the earlier one
+ * is settled, otherwise the answer to one command would release the other. It returns false when the
+ * calling agent was cancelled while it waited. {@code waitForApproval} returns null when nobody answered
+ * in time.
+ *
  * @author stephen
  */
 public class PermissionGate {
@@ -19,9 +25,16 @@ public class PermissionGate {
     private final ConcurrentMap<String, CompletableFuture<ApprovalDecision>> pending = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CancellationToken> parentTokens = new ConcurrentHashMap<>();
 
-    public void prepare(String callId) {
+    public synchronized boolean prepare(String callId) {
         logger.debug("preparing approval future, callId={}", callId);
+        try {
+            while (pending.containsKey(callId)) wait();
+        } catch (InterruptedException e) {
+            logger.debug("cancelled before the approval was requested, callId={}", callId);
+            return false;
+        }
         pending.put(callId, new CompletableFuture<>());
+        return true;
     }
 
     public ApprovalDecision waitForApproval(String callId, long timeoutMs, CancellationToken parentToken) {
@@ -43,17 +56,22 @@ public class PermissionGate {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             logger.warn("approval timeout, callId={}", callId);
-            return ApprovalDecision.DENY;
+            return null;
         } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
             logger.error("failed to wait for approval, callId={}", callId, e);
             return ApprovalDecision.DENY;
         } finally {
-            pending.remove(callId);
             parentTokens.remove(callId);
             if (childToken != null) {
                 childToken.disconnect();
             }
+            release(callId);
         }
+    }
+
+    private synchronized void release(String callId) {
+        pending.remove(callId);
+        notifyAll();
     }
 
     public void respond(String callId, ApprovalDecision decision) {

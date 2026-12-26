@@ -18,6 +18,7 @@ import ai.core.api.server.session.StatusChangeEvent;
 import ai.core.api.server.session.TaskStatusEvent;
 import ai.core.api.server.session.TextChunkEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
+import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
@@ -77,6 +78,11 @@ public class EventBridge implements AgentEventListener {
     @Override
     public void onToolApprovalRequest(ToolApprovalRequestEvent event) {
         forward("tool_approval_request", event);
+    }
+
+    @Override
+    public void onToolApprovalResolved(ToolApprovalResolvedEvent event) {
+        forward("tool_approval_resolved", event);
     }
 
     @Override

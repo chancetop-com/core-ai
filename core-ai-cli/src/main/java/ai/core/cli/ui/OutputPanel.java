@@ -30,8 +30,12 @@ public class OutputPanel {
     private static final String INDENT = "  ";
     private static final int DEFAULT_SUMMARY_ARG_COUNT = 3;
 
-    @SuppressWarnings("unchecked")
     public static String formatToolSummary(String toolName, String arguments, String model) {
+        return formatToolCall(toolName, arguments, model, 100);
+    }
+
+    @SuppressWarnings("unchecked")
+    static String formatToolCall(String toolName, String arguments, String model, int maxLength) {
         if (arguments == null || arguments.isBlank() || "{}".equals(arguments.trim())) {
             return convertToolName(toolName);
         }
@@ -39,7 +43,7 @@ public class OutputPanel {
             Map<String, Object> argsMap = JsonUtil.fromJson(Map.class, arguments);
             String summary = specialTaskSummary(toolName, argsMap, model);
             if (summary == null) return convertToolName(toolName);
-            if (summary.length() > 100) summary = summary.substring(0, 100) + "...";
+            if (summary.length() > maxLength) summary = summary.substring(0, maxLength) + "...";
             return convertToolName(toolName) + "(" + summary + ")";
         } catch (RuntimeException e) {
             return convertToolName(toolName);
@@ -230,7 +234,6 @@ public class OutputPanel {
             boolean wasReasoningShown = reasoningShown;
             startSpinner(wasReasoningShown);
         }
-
     }
 
     public void asyncTaskLaunched() {
@@ -253,7 +256,6 @@ public class OutputPanel {
         writer.println(INDENT + AnsiTheme.MUTED + "\u22EF " + taskText + " running" + toolText + AnsiTheme.RESET);
         writer.flush();
     }
-
 
     public void toolResult(String status, String result) {
         stopSpinnerIfActive();

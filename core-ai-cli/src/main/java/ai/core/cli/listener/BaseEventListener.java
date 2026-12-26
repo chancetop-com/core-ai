@@ -16,6 +16,7 @@ import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.api.server.session.TaskStatusEvent;
+import ai.core.cli.ui.ApprovalQuestion;
 import ai.core.cli.ui.OutputPanel;
 import ai.core.cli.ui.TerminalUI;
 import ai.core.cli.ui.ThinkingSpinner;
@@ -25,7 +26,6 @@ import ai.core.tool.tools.TaskTool;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -34,6 +34,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 /**
+ * A subagent task is known by the call that launches it until the launch result brings its task id, so {@code runTasks}
+ * is keyed by the launching call id first and by the task id afterwards.
+ *
  * @author stephen
  */
 public class BaseEventListener implements AgentEventListener {
@@ -43,6 +46,7 @@ public class BaseEventListener implements AgentEventListener {
     protected volatile CompletableFuture<Void> turnFuture;
     protected final AtomicReference<TurnCompleteEvent> lastTurnComplete = new AtomicReference<>();
     private final Map<String, RuntimeTask> runTasks = new ConcurrentHashMap<>();
+    private final Set<String> endedBeforeLaunchResult = ConcurrentHashMap.newKeySet();
     private final Set<String> batchCallIds = new HashSet<>();
     private boolean batchResultSeen = false;
 
@@ -111,33 +115,28 @@ public class BaseEventListener implements AgentEventListener {
             return;
         }
         boolean restartSpinner = !AskUserTool.TOOL_NAME.equals(event.toolName);
+        var owner = owner(event.taskId, event.parentCallId);
         if (TaskTool.TOOL_NAME.equals(event.toolName)) {
-            runTasks.put(event.taskId, new RuntimeTask(event.taskId, System.currentTimeMillis(), event.runInBackground, 0));
+            var background = Boolean.TRUE.equals(event.runInBackground) || isInBackgroundTask(owner);
+            runTasks.put(event.callId, new RuntimeTask(System.currentTimeMillis(), background, 0));
+        }
+        if (owner == null) {
             panel.toolStart(event.toolName, event.arguments, event.diff, Boolean.FALSE, restartSpinner, event.model);
-        } else if (Objects.isNull(event.taskId)) {
-            panel.toolStart(event.toolName, event.arguments, event.diff, Boolean.FALSE, restartSpinner, event.model);
-        } else {
-            increaseToolCallCount(event.taskId);
-            if (!isInBackgroundTask(event.taskId)) {
-                panel.toolStart(event.toolName, event.arguments, event.diff, isInFrontTask(event.taskId), restartSpinner, event.model);
-            }
+            return;
+        }
+        increaseToolCallCount(owner, 1);
+        if (!isInBackgroundTask(owner)) {
+            panel.toolStart(event.toolName, event.arguments, event.diff, Boolean.TRUE, restartSpinner, event.model);
         }
     }
 
-    private boolean isInBackgroundTask(String taskId) {
-        return Optional.of(runTasks).map(m -> m.get(taskId)).map(RuntimeTask::runInBackground).orElse(Boolean.FALSE);
+    private String owner(String taskId, String parentCallId) {
+        if (parentCallId != null && runTasks.containsKey(parentCallId)) return parentCallId;
+        return taskId != null && runTasks.containsKey(taskId) ? taskId : null;
     }
 
-    private boolean isInFrontTask(String taskId) {
-        return Optional.of(runTasks).map(m -> m.get(taskId)).map(RuntimeTask::runInBackground).map(b -> !b).orElse(Boolean.FALSE);
-    }
-
-    private boolean isInTask(String taskId) {
-        return isInBackgroundTask(taskId) || isInFrontTask(taskId);
-    }
-
-    private void removeTask(String taskId) {
-        runTasks.remove(taskId);
+    private boolean isInBackgroundTask(String owner) {
+        return owner != null && Optional.ofNullable(runTasks.get(owner)).map(RuntimeTask::runInBackground).orElse(Boolean.FALSE);
     }
 
     public int getRunTasksCount() {
@@ -150,15 +149,10 @@ public class BaseEventListener implements AgentEventListener {
 
     @Override
     public void onToolResult(ToolResultEvent event) {
+        var owner = owner(event.taskId, event.parentCallId);
         if (TaskTool.TOOL_NAME.equals(event.toolName)) {
-            if (isInBackgroundTask(event.taskId)) {
-                panel.asyncTaskLaunched();
-            }
-            if (isInFrontTask(event.taskId)) {
-                panel.toolResult(event.status, buildTaskDoneSummary(System.currentTimeMillis() - getTaskStartTime(event.taskId), getToolCallCount(event.taskId)));
-                removeTask(event.taskId);
-            }
-        } else if (Objects.isNull(event.taskId) || !isInTask(event.taskId)) {
+            onTaskLaunchResult(event, isInBackgroundTask(owner));
+        } else if (owner == null) {
             if (!batchResultSeen && batchCallIds.contains(event.callId)) {
                 panel.toolResult(event.status, event.result);
                 batchResultSeen = true;
@@ -167,7 +161,7 @@ public class BaseEventListener implements AgentEventListener {
             } else {
                 panel.toolResult(event.status, event.result);
             }
-        } else if (!isInBackgroundTask(event.taskId)) {
+        } else if (!isInBackgroundTask(owner)) {
             // foreground task tools keep the spinner alive between their lines; a background task's
             // tools only tick the live counters and must never restart it
             panel.startSpinner();
@@ -175,36 +169,25 @@ public class BaseEventListener implements AgentEventListener {
         batchCallIds.remove(event.callId);
     }
 
+    private void onTaskLaunchResult(ToolResultEvent event, boolean silent) {
+        var task = runTasks.remove(event.callId);
+        if (task == null) return;
+        if ("async_launched".equals(event.status)) {
+            if (!endedBeforeLaunchResult.remove(event.taskId)) runTasks.put(event.taskId, task);
+            if (!silent) panel.asyncTaskLaunched();
+        } else if (!silent) {
+            panel.toolResult(event.status, buildTaskDoneSummary(System.currentTimeMillis() - task.startTime, task.toolCallCount));
+        }
+    }
+
     @Override
     public void onEnvironmentOutput(EnvironmentOutputChunkEvent event) {
         panel.toolOutputChunk(event.chunk);
     }
 
-    private void increaseToolCallCount(String taskId) {
-        increaseToolCallCount(taskId, 1);
+    private void increaseToolCallCount(String owner, int count) {
+        runTasks.computeIfPresent(owner, (_, task) -> task.withToolCalls(count));
     }
-
-    private void increaseToolCallCount(String taskId, int count) {
-        if (Objects.isNull(taskId)) {
-            return;
-        }
-        runTasks.computeIfPresent(taskId, (_, v) -> {
-            var updated = v;
-            for (int i = 0; i < count; i++) {
-                updated = updated.withIncrementedToolCallCount();
-            }
-            return updated;
-        });
-    }
-
-    private int getToolCallCount(String taskId) {
-        return Optional.of(runTasks).map(m -> m.get(taskId)).map(RuntimeTask::toolCallCount).orElse(0);
-    }
-
-    private long getTaskStartTime(String taskId) {
-        return Optional.of(runTasks).map(m -> m.get(taskId)).map(RuntimeTask::startTime).orElse(0L);
-    }
-
 
     private String buildTaskDoneSummary(long elapsedMs, int toolCallCount) {
         var sb = new StringBuilder(50);
@@ -217,9 +200,7 @@ public class BaseEventListener implements AgentEventListener {
 
     @Override
     public void onToolApprovalRequest(ToolApprovalRequestEvent event) {
-        panel.stopSpinnerIfActive();
-        panel.getMarkdownRenderer().flush();
-        var decision = ui.askPermission(event.toolName, event.arguments, event.suggestedPattern);
+        var decision = ui.askPermission(ApprovalQuestion.of(event));
         session.approveToolCall(event.callId, decision);
     }
 
@@ -249,7 +230,7 @@ public class BaseEventListener implements AgentEventListener {
 
     @Override
     public void onTaskStatus(TaskStatusEvent event) {
-        removeTask(event.taskId);
+        if (runTasks.remove(event.taskId) == null) endedBeforeLaunchResult.add(event.taskId);
     }
 
     private int runningBackgroundTaskCount() {
@@ -261,9 +242,8 @@ public class BaseEventListener implements AgentEventListener {
      * invisible in the CLI (they only tick the live counters), so they must not touch the
      * spinner: stopping/starting it around every background tool call makes the line blink.
      */
-    protected boolean isBackgroundTaskTool(String taskId, String toolName) {
-        if (taskId == null || TaskTool.TOOL_NAME.equals(toolName)) return false;
-        return isInBackgroundTask(taskId);
+    protected boolean isBackgroundTaskTool(ToolStartEvent event) {
+        return isInBackgroundTask(owner(event.taskId, event.parentCallId));
     }
 
     @Override
@@ -302,9 +282,9 @@ public class BaseEventListener implements AgentEventListener {
         panel.planUpdate(event.todos);
     }
 
-    record RuntimeTask(String taskId, Long startTime, Boolean runInBackground, Integer toolCallCount) {
-        public RuntimeTask withIncrementedToolCallCount() {
-            return new RuntimeTask(this.taskId, this.startTime, runInBackground, this.toolCallCount + 1);
+    record RuntimeTask(long startTime, boolean runInBackground, int toolCallCount) {
+        RuntimeTask withToolCalls(int count) {
+            return new RuntimeTask(startTime, runInBackground, toolCallCount + count);
         }
     }
 }

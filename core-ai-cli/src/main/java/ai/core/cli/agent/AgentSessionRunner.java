@@ -141,7 +141,7 @@ public class AgentSessionRunner {
         var listener = new CliEventListener(ui, session, agent);
         session.onEvent(recorder);
         llmRecorder = LlmContextLogRecorder.attach(sessionsDir, sessionId, session, recorder, true);
-        session.onEvent(listener);
+        session.onEvent(listener.behindDialogs());
         setupCompressionListener(listener);
         commands = new ReplCommandHandler(ui, workspace);
         BlockingQueue<String> messageQueue = new LinkedBlockingQueue<>();
@@ -177,7 +177,7 @@ public class AgentSessionRunner {
         var listener = new CliEventListener(ui, session, agent);
         session.onEvent(recorder);
         llmRecorder = LlmContextLogRecorder.attach(sessionsDir, sessionId, session, recorder, true);
-        session.onEvent(listener);
+        session.onEvent(listener.behindDialogs());
         setupCompressionListener(listener);
         printBanner();
         printSessionHistory();

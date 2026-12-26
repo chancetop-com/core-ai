@@ -1,9 +1,13 @@
 package ai.core.session;
 
+import ai.core.agent.CancellationToken;
 import ai.core.agent.ExecutionContext;
 import ai.core.agent.subagent.SubagentModelRef;
 import ai.core.agent.subagent.SubagentThreadKind;
 import ai.core.api.server.session.AgentEvent;
+import ai.core.api.server.session.ApprovalDecision;
+import ai.core.api.server.session.ToolApprovalRequestEvent;
+import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.llm.domain.FunctionCall;
@@ -11,9 +15,17 @@ import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The forwarded tool_start event carries the tool's origin (sourceType) as toolType — clients group
@@ -90,7 +102,143 @@ class ServerPermissionLifecycleTest {
         assertNull(((ToolStartEvent) events.getFirst()).parentCallId);
     }
 
+    @Test
+    void approvalNamesTheSubagentAndIsResolvedByItsAnswer() throws Exception {
+        var approvals = new Approvals();
+        var call = approvals.ask("call-1", subagent("sa-1", "lint module A"));
+
+        var request = approvals.awaitRequest(1);
+        assertEquals("sa-1", request.taskId);
+        assertEquals("lint module A", request.taskName);
+        approvals.gate.respond("call-1", ApprovalDecision.APPROVE);
+
+        assertTrue(call.get(5, TimeUnit.SECONDS));
+        var resolved = approvals.resolved();
+        assertEquals("sa-1", resolved.taskId);
+        assertEquals(ApprovalDecision.APPROVE, resolved.decision);
+    }
+
+    @Test
+    void cancellingTheSubagentResolvesItsRequest() throws Exception {
+        var approvals = new Approvals();
+        var subagent = subagent("sa-1", "job");
+        var call = approvals.ask("call-1", subagent);
+        approvals.awaitRequest(1);
+
+        subagent.getCancellationToken().cancel();
+
+        assertFalse(call.get(5, TimeUnit.SECONDS));
+        assertEquals(ApprovalDecision.DENY, approvals.resolved().decision);
+    }
+
+    @Test
+    void denyingOneSubagentLeavesTheOthersAlone() throws Exception {
+        var approvals = new Approvals();
+        var denied = subagent("sa-1", "job A");
+        var other = subagent("sa-2", "job B");
+        var deniedCall = approvals.ask("call-1", denied);
+        var otherCall = approvals.ask("call-2", other);
+        approvals.awaitRequest(2);
+        Thread.sleep(200);
+
+        approvals.gate.respond("call-1", ApprovalDecision.DENY);
+        assertFalse(deniedCall.get(5, TimeUnit.SECONDS));
+        assertTrue(denied.getCancellationToken().isCancelled());
+        assertFalse(other.getCancellationToken().isCancelled());
+
+        approvals.gate.respond("call-2", ApprovalDecision.APPROVE);
+        assertTrue(otherCall.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void sameCallIdFromTwoSubagentsIsAnsweredOnePerRequest() throws Exception {
+        var approvals = new Approvals();
+        var first = approvals.ask("functions.bash:0", subagent("sa-1", "job A"));
+        approvals.awaitRequest(1);
+        var second = approvals.ask("functions.bash:0", subagent("sa-2", "job B"));
+        Thread.sleep(200);
+        assertEquals(1, approvals.requests(), "the second request must wait until the id is free");
+
+        approvals.gate.respond("functions.bash:0", ApprovalDecision.APPROVE);
+        assertTrue(first.get(5, TimeUnit.SECONDS));
+        assertEquals("sa-2", approvals.awaitRequest(2).taskId);
+        assertFalse(second.isDone(), "the first answer must not release the second command");
+        approvals.gate.respond("functions.bash:0", ApprovalDecision.DENY);
+        assertFalse(second.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void deniedCallIsClosedWithAFailedResult() throws Exception {
+        var approvals = new Approvals();
+        var call = approvals.ask("call-1", subagent("sa-1", "job"));
+        approvals.awaitRequest(1);
+        approvals.gate.respond("call-1", ApprovalDecision.DENY);
+        assertFalse(call.get(5, TimeUnit.SECONDS));
+
+        var result = (ToolResultEvent) approvals.events.getLast();
+        assertEquals("call-1", result.callId);
+        assertEquals("sa-1", result.taskId);
+        assertEquals("failure", result.status);
+        assertEquals("denied: run_bash_command", result.result);
+    }
+
+    @Test
+    void savedDenyRuleSaysWhyTheCallDidNotRun() {
+        var store = new FileRuleBasedPermissionStore(null);
+        store.deny("run_bash_command");
+        var events = new ArrayList<AgentEvent>();
+        var lifecycle = new ServerPermissionLifecycle("s-1", events::add, new PermissionGate(), false, store, null);
+        var call = FunctionCall.of("call-1", "function", "run_bash_command", "{\"command\":\"ls\"}");
+
+        var denied = assertThrows(ToolCallDeniedException.class, () -> lifecycle.beforeTool(call, context()));
+        assertEquals("denied: run_bash_command, a saved permission rule always denies it", denied.getMessage());
+        assertEquals(denied.getMessage(), ((ToolResultEvent) events.getLast()).result);
+    }
+
+    @Test
+    void unansweredRequestIsNotAnAnswer() {
+        var gate = new PermissionGate();
+        assertTrue(gate.prepare("call-1"));
+        assertNull(gate.waitForApproval("call-1", 10, null));
+        assertTrue(gate.prepare("call-1"), "an expired request must free its id");
+    }
+
+    private ExecutionContext subagent(String taskId, String taskName) {
+        return ExecutionContext.builder().sessionId("subagent:" + taskId).taskId(taskId).taskName(taskName)
+                .cancellationToken(CancellationToken.create()).build();
+    }
+
     private ExecutionContext context() {
         return ExecutionContext.builder().sessionId("s-1").build();
+    }
+
+    private static final class Approvals {
+        final PermissionGate gate = new PermissionGate();
+        final List<AgentEvent> events = new CopyOnWriteArrayList<>();
+        final ServerPermissionLifecycle lifecycle = new ServerPermissionLifecycle("s-1", events::add, gate, false, null, null);
+
+        CompletableFuture<Boolean> ask(String callId, ExecutionContext context) {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    lifecycle.beforeTool(FunctionCall.of(callId, "function", "run_bash_command", "{\"command\":\"ls\"}"), context);
+                    return Boolean.TRUE;
+                } catch (ToolCallDeniedException e) {
+                    return Boolean.FALSE;
+                }
+            }, Executors.newVirtualThreadPerTaskExecutor());
+        }
+
+        long requests() {
+            return events.stream().filter(ToolApprovalRequestEvent.class::isInstance).count();
+        }
+
+        ToolApprovalRequestEvent awaitRequest(int count) throws InterruptedException {
+            for (int i = 0; i < 250 && requests() < count; i++) Thread.sleep(20);
+            return (ToolApprovalRequestEvent) events.stream().filter(ToolApprovalRequestEvent.class::isInstance).skip(count - 1).findFirst().orElseThrow();
+        }
+
+        ToolApprovalResolvedEvent resolved() {
+            return (ToolApprovalResolvedEvent) events.stream().filter(ToolApprovalResolvedEvent.class::isInstance).findFirst().orElseThrow();
+        }
     }
 }

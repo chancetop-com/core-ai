@@ -1,6 +1,7 @@
 package ai.core.cli.listener;
 
 import ai.core.agent.Agent;
+import ai.core.api.server.session.AgentEventListener;
 import ai.core.api.server.session.AgentSession;
 import ai.core.api.server.session.ReasoningChunkEvent;
 import ai.core.api.server.session.TextChunkEvent;
@@ -10,7 +11,6 @@ import ai.core.api.server.session.ToolStartEvent;
 import ai.core.cli.ui.AnsiTheme;
 import ai.core.cli.ui.TerminalUI;
 import ai.core.llm.domain.Usage;
-import ai.core.tool.tools.AskUserTool;
 import org.jline.terminal.Attributes;
 import org.jline.utils.NonBlockingReader;
 import org.slf4j.Logger;
@@ -19,11 +19,12 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.util.HashSet;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
+ * While a turn runs, a background thread watches the terminal for ESC and Ctrl+C. It has to be off whenever a dialog
+ * reads the keyboard, so it is started and stopped only between dialogs or by the dialog itself.
+ *
  * @author stephen
  */
 public class CliEventListener extends BaseEventListener {
@@ -31,6 +32,7 @@ public class CliEventListener extends BaseEventListener {
 
     private static final int ESC = 27;
     private static final int CTRL_C = 3;
+    private static final long ESC_READER_STOP_MILLIS = 1000;
 
     private static String truncate(String text) {
         if (text == null) return "null";
@@ -49,22 +51,46 @@ public class CliEventListener extends BaseEventListener {
     private volatile long turnCachedBefore;
     private Thread escReaderThread;
     private Attributes savedTerminalAttributes;
-    private final Set<String> askUserCallIds = new HashSet<>();
+    private boolean spinnerPaused;
 
     public CliEventListener(TerminalUI ui, AgentSession session, Agent agent) {
         super(ui, session);
         this.agent = agent;
     }
 
+    public AgentEventListener behindDialogs() {
+        ui.dialogs().onDialog(this::pauseForDialog, this::resumeAfterDialog);
+        return new DialogAwareListener(this, ui.dialogs());
+    }
+
+    private void pauseForDialog() {
+        spinnerPaused = panel.stopSpinnerIfActive();
+        panel.getMarkdownRenderer().flush();
+        stopEscReader();
+    }
+
+    private void resumeAfterDialog() {
+        if (!turnRunning.get()) return;
+        startEscReader();
+        if (spinnerPaused) panel.startSpinner();
+    }
+
     @Override
     public void prepareTurn() {
         super.prepareTurn();
-        turnRunning.set(true);
-        var terminal = ui.getTerminal();
-        if (terminal != null) {
-            savedTerminalAttributes = terminal.getAttributes();
-            terminal.enterRawMode();
-        }
+        trackTurnUsage();
+        ui.dialogs().betweenDialogs(() -> {
+            turnRunning.set(true);
+            var terminal = ui.getTerminal();
+            if (terminal != null) {
+                savedTerminalAttributes = terminal.getAttributes();
+                terminal.enterRawMode();
+            }
+            startEscReader();
+        });
+    }
+
+    private void trackTurnUsage() {
         var usage = agent.getCurrentTokenUsage();
         turnTokensBefore = usage.getTotalTokens();
         turnInputBefore = usage.getPromptTokens();
@@ -93,7 +119,6 @@ public class CliEventListener extends BaseEventListener {
             if (tools > 0) sb.append(" | ").append(tools).append(tools == 1 ? " tool" : " tools");
             return sb.toString();
         });
-        startEscReader();
     }
 
     @Override
@@ -129,12 +154,14 @@ public class CliEventListener extends BaseEventListener {
     @Override
     public void waitForTurn() {
         super.waitForTurn();
-        turnRunning.set(false);
-        stopEscReader();
-        var terminal = ui.getTerminal();
-        if (terminal != null && savedTerminalAttributes != null) {
-            terminal.setAttributes(savedTerminalAttributes);
-        }
+        ui.dialogs().betweenDialogs(() -> {
+            turnRunning.set(false);
+            stopEscReader();
+            var terminal = ui.getTerminal();
+            if (terminal != null && savedTerminalAttributes != null) {
+                terminal.setAttributes(savedTerminalAttributes);
+            }
+        });
     }
 
     @Override
@@ -152,14 +179,10 @@ public class CliEventListener extends BaseEventListener {
     @Override
     public void onToolStart(ToolStartEvent event) {
         LOGGER.debug("tool start: {} callId={} args={}", event.toolName, event.callId, truncate(event.arguments));
-        if (!isBackgroundTaskTool(event.taskId, event.toolName)) {
+        if (!isBackgroundTaskTool(event)) {
             panel.stopSpinnerIfActive();
             panel.getMarkdownRenderer().flush();
             showSkillHintIfApplicable(event);
-        }
-        if (AskUserTool.TOOL_NAME.equals(event.toolName)) {
-            askUserCallIds.add(event.callId);
-            stopEscReader();
         }
         super.onToolStart(event);
     }
@@ -189,22 +212,12 @@ public class CliEventListener extends BaseEventListener {
         LOGGER.debug("tool result: {} callId={} status={} result={}",
                 event.toolName, event.callId, event.status, truncate(event.result));
         super.onToolResult(event);
-        if (askUserCallIds.remove(event.callId) && turnRunning.get() && askUserCallIds.isEmpty()) {
-            startEscReader();
-        }
     }
 
     @Override
     public void onToolApprovalRequest(ToolApprovalRequestEvent event) {
-        LOGGER.debug("tool approval request: {} callId={}", event.toolName, event.callId);
-        stopEscReader();
-        try {
-            super.onToolApprovalRequest(event);
-        } finally {
-            if (turnRunning.get()) {
-                startEscReader();
-            }
-        }
+        LOGGER.debug("tool approval request: {} callId={} taskId={}", event.toolName, event.callId, event.taskId);
+        super.onToolApprovalRequest(event);
         LOGGER.debug("tool approval sent: {} callId={}", event.toolName, event.callId);
     }
 
@@ -285,6 +298,7 @@ public class CliEventListener extends BaseEventListener {
         escReaderThread = new Thread(() -> {
             stty("-icanon", "-echo", "-isig");
             boolean cancelled = pollCancelKey(ttyFile);
+            Thread.interrupted();
             stty("sane");
             if (cancelled) {
                 LOGGER.debug("cancel key pressed (tty), cancelling turn");
@@ -319,10 +333,14 @@ public class CliEventListener extends BaseEventListener {
     }
 
     private void stopEscReader() {
-        if (escReaderThread != null) {
-            escReaderThread.interrupt();
-            escReaderThread = null;
+        if (escReaderThread == null) return;
+        escReaderThread.interrupt();
+        try {
+            escReaderThread.join(ESC_READER_STOP_MILLIS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
+        escReaderThread = null;
         if (new File("/dev/tty").exists()) {
             stty("sane");
         }
