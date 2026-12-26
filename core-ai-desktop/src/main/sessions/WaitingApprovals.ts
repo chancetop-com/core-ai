@@ -100,10 +100,14 @@ export class WaitingApprovals {
     }
   }
 
-  answered(workspace: string, sessionId: string, callId: string): void {
+  /**
+   * Call it before sending an answer and the result once the engine has taken it. By then the next subagent may
+   * already wait under the same call id, and that request is not the one the user answered.
+   */
+  answering(workspace: string, sessionId: string, callId: string): () => void {
     const answered = this.waiting.find((approval) => approval.callId === callId
       && keyOf(approval.workspace, approval.sessionId) === keyOf(workspace, sessionId));
-    if (answered) this.drop(workspace, sessionId, (approval) => approval === answered);
+    return () => this.drop(workspace, sessionId, (approval) => approval === answered);
   }
 
   sessionDeleted(workspace: string, sessionId: string): void {

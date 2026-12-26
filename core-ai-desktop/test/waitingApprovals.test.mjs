@@ -26,7 +26,7 @@ test('forgets a request once its call, its turn or its engine is over', () => {
     ({ event }) => event('/a', { type: 'turn_complete' }),
     ({ event }) => event('/a', { type: 'error' }),
     ({ event }) => event('/a', { type: 'status_change', status: 'IDLE' }),
-    ({ approvals }) => approvals.answered('/a', 's1', 'c1'),
+    ({ approvals }) => approvals.answering('/a', 's1', 'c1')(),
     ({ approvals }) => approvals.sessionDeleted('/a', 's1'),
     ({ event }) => event('/a', { type: 'tool_approval_resolved', callId: 'c1', decision: 'DENY' }),
     ({ approvals }) => approvals.engineStopped('/a'),
@@ -64,7 +64,7 @@ test('parallel subagents: every request waits for its own answer, oldest first',
   assert.deepEqual(names(approvals), ['job A', 'job B']);
   assert.equal(new Set(approvals.list().map((approval) => approval.id)).size, 2);
 
-  approvals.answered('/a', 's1', 'call-A');
+  approvals.answering('/a', 's1', 'call-A')();
   assert.deepEqual(names(approvals), ['job B']);
 });
 
@@ -86,10 +86,21 @@ test('two subagents using the same call id are answered separately', () => {
   subagentAsks(event, 'A', 'functions.bash:0');
   subagentAsks(event, 'B', 'functions.bash:0');
 
-  approvals.answered('/a', 's1', 'functions.bash:0');
+  approvals.answering('/a', 's1', 'functions.bash:0')();
   assert.deepEqual(names(approvals), ['job B']);
   event('/a', { type: 'tool_approval_resolved', callId: 'functions.bash:0', taskId: 'sa-A', decision: 'APPROVE' });
   event('/a', { type: 'tool_result', callId: 'functions.bash:0', taskId: 'sa-A' });
+  assert.deepEqual(names(approvals), ['job B']);
+});
+
+test('a request that arrives under the same call id before the answer is confirmed keeps waiting', () => {
+  const { approvals, event } = fixture();
+  subagentAsks(event, 'A', 'functions.bash:0');
+
+  const confirmed = approvals.answering('/a', 's1', 'functions.bash:0');
+  event('/a', { type: 'tool_approval_resolved', callId: 'functions.bash:0', taskId: 'sa-A', decision: 'APPROVE' });
+  subagentAsks(event, 'B', 'functions.bash:0');
+  confirmed();
   assert.deepEqual(names(approvals), ['job B']);
 });
 

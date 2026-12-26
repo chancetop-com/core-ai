@@ -2117,8 +2117,10 @@ function registerIpc(): void {
     try {
       // Deleting a session deletes its transcript; count what it used first.
       if (method === 'session/delete') await usageTracker?.sync().catch(() => undefined);
+      const settleApproval = method === 'session/approve'
+        ? waitingApprovals.answering(workspace, String(params?.sessionId ?? ''), String(params?.callId ?? '')) : null;
       const result = await supervisor.call(workspace, method, params ?? {}, settings.approvalPolicy ?? 'ask');
-      if (method === 'session/approve') waitingApprovals.answered(workspace, String(params?.sessionId ?? ''), String(params?.callId ?? ''));
+      settleApproval?.();
       if (method === 'session/delete' && Array.isArray(params?.sessionIds)) {
         for (const id of params.sessionIds) waitingApprovals.sessionDeleted(workspace, String(id));
       }
