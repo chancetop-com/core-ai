@@ -27,9 +27,11 @@ import ai.core.session.InProcessAgentSession;
 import ai.core.session.SessionLoad;
 import ai.core.session.SessionLoads;
 import ai.core.session.TurnPersistence;
+import ai.core.session.context.SessionContextTurn;
 import ai.core.session.transcript.CommittedContextLog;
 import ai.core.session.transcript.InterruptedTurnRecovery;
 import ai.core.session.transcript.LlmContextLogRecorder;
+import ai.core.session.transcript.LlmContextLogStore;
 import ai.core.session.transcript.LocalSessionForker;
 import ai.core.session.transcript.SessionSnapshotReader;
 import ai.core.session.transcript.TranscriptKinds;
@@ -316,6 +318,66 @@ class SessionContinueApiTest {
         assertEquals(List.of("editor one", "stopped", "editor two"), chat(session));
     }
 
+    /** A log whose only turns come from before it existed: none of them says where it ends in the transcript. */
+    @Test
+    void aForkOfABaselineThatNamesNoTranscriptPositionKeepsItsLastTurn() throws Exception {
+        runTurn("first", "answer");
+        runTurn("second", "answer");
+        stopEngine();
+        var log = dir.resolve(ID + ".llm.jsonl");
+        Files.writeString(log, Files.readString(log).replaceAll(",?\"event_seq\":\\d+", "").replace("\"kind\":\"turn_commit\"", "\"kind\":\"turn_commit\",\"legacy_baseline\":true"));
+        assertTrue(SessionSnapshotReader.readLlmLog(dir, ID).turns().stream().allMatch(SessionContextTurn::legacyBaseline));
+        LocalSessionForker.fork(dir, ID, "cli-fork-1", null);
+        assertEquals(List.of("first", "second"), chat(open("cli-fork-1", true)));
+    }
+
+    @Test
+    void aForkOfASessionFromBeforeTheContextLogKeepsItsLastTurn() throws Exception {
+        runTurn("first", "answer");
+        runTurn("second", "answer");
+        stopEngine();
+        LlmContextLogStore.delete(dir, ID);
+        LocalSessionForker.fork(dir, ID, "cli-fork-1", null);
+        for (int i = 0; i < 2; i++) {
+            var fork = open("cli-fork-1", true);
+            assertEquals(List.of("first", "second"), chat(fork));
+            assertEquals(List.of("first", "second"), asked(fork));
+            fork.close();
+        }
+    }
+
+    @Test
+    void aForkOfASessionFromBeforeTheContextLogLeavesOutWhatWasUndone() throws Exception {
+        runTurn("first", "answer");
+        runTurn("undone", "answer");
+        session.undo();
+        runTurn("third", "answer");
+        stopEngine();
+        LlmContextLogStore.delete(dir, ID);
+        LocalSessionForker.fork(dir, ID, "cli-fork-1", null);
+        for (int i = 0; i < 2; i++) {
+            var fork = open("cli-fork-1", true);
+            assertEquals(List.of("first", "third"), chat(fork));
+            assertEquals(List.of("first", "third"), asked(fork));
+            fork.close();
+        }
+    }
+
+    /** Its first turns were never written down: they are cut out of the context by position at every open. */
+    @Test
+    void aForkOfASessionWithoutATranscriptOfItsStartShowsEveryTurnOnce() throws Exception {
+        stopEngine();
+        TranscriptStore.delete(dir, ID);
+        LlmContextLogStore.delete(dir, ID);
+        Files.deleteIfExists(dir.resolve(ID + ".data"));
+        editorTurn("editor one", "edited");
+        session = open(true);
+        runTurn("second", "answer");
+        stopEngine();
+        LocalSessionForker.fork(dir, ID, "cli-fork-1", null);
+        assertEquals(List.of("editor one", "second"), chat(open("cli-fork-1", true)));
+    }
+
     @Test
     void anEditorTurnAfterAKilledFirstTurnIsTheNewestWork() throws InterruptedException {
         send("killed");
@@ -402,6 +464,7 @@ class SessionContinueApiTest {
         assertTrue(request.contains("second question"), request);
         assertTrue(request.contains("c-done"), request);
         assertTrue(request.contains(ContinuationPrompt.MARKER), request);
+        assertTrue(request.contains("so its outcome is unknown"), request);
         assertToolCallsAnswered();
         assertEquals("skipped", api.continueRun(params()).path("status").asText());
         assertFalse(session.openState().has("interruptedRun"));

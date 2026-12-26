@@ -2404,6 +2404,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 }
 
 .approval-bar .approval-title { color: var(--amber); font-size: 12.5px; margin-bottom: 6px; }
+.approval-position { margin-left: 8px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .approval-bar pre { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
@@ -4405,3 +4406,23 @@ html[data-mode="light"] {
 .terminal-host { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
 .terminal-pane .xterm { height: 100%; }
 .terminal-pane .xterm .xterm-viewport { background-color: transparent; }
+
+/* ---------- ChatGPT plan ---------- */
+.chatgpt-plan { padding: 12px; }
+.chatgpt-plan[hidden] { display: none; }
+.chatgpt-plan .provider-actions { flex-wrap: wrap; margin-top: 10px; }
+.chatgpt-plan-error { margin-top: 8px; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
+.chatgpt-plan-accounts { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
+.chatgpt-plan-account { display: flex; align-items: center; gap: 8px; }
+/* Black on light and white on dark, the two button formats OpenAI provides. */
+.chatgpt-continue { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 16px; border: 0; border-radius: 999px; background: #000; color: #fff; font: 500 13.5px/20px var(--font-sans); cursor: pointer; }
+.chatgpt-continue:hover { background: #222; }
+.chatgpt-logo { width: 18px; height: 18px; flex: 0 0 auto; background: url("chatgpt-logo-white.svg") center / contain no-repeat; }
+html[data-mode="dark"] .chatgpt-continue { background: #fff; color: #000; }
+html[data-mode="dark"] .chatgpt-continue:hover { background: #e6e6e6; }
+html[data-mode="dark"] .chatgpt-continue .chatgpt-logo { background-image: url("chatgpt-logo-black.svg"); }
+.chatgpt-welcome > .chatgpt-logo { width: 28px; height: 28px; }
+html[data-mode="light"] .chatgpt-welcome > .chatgpt-logo { background-image: url("chatgpt-logo-black.svg"); }
+.composer-plan-line { display: flex; justify-content: center; gap: 8px; margin: 6px 0 calc(10px - var(--composer-bottom-gap)); font-size: 11.5px; line-height: 16px; color: var(--faint); }
+.composer-plan-line .linkish { padding: 0; font-size: inherit; line-height: inherit; }
+.notice-action { display: block; margin-top: 8px; }

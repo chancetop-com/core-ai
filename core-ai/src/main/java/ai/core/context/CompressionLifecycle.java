@@ -1,6 +1,7 @@
 package ai.core.context;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.LiveMessages;
 import ai.core.agent.lifecycle.AbstractLifecycle;
 import ai.core.llm.ContextWindowErrors;
 import ai.core.llm.domain.CompletionRequest;
@@ -73,13 +74,12 @@ public class CompressionLifecycle extends AbstractLifecycle {
             return;
         }
 
-        List<Message> compressed = compression.compress(request.messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
-        if (compressed != request.messages) {
-            request.messages.clear();
-            request.messages.addAll(compressed);
-            thrashGuard.onCompression();
-            LOGGER.debug("Messages compressed before model call, agent messages updated in-place");
-        }
+        var messages = LiveMessages.snapshot(request.messages);
+        List<Message> compressed = compression.compress(messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
+        if (compressed == messages) return;
+        LiveMessages.replaceFirst(request.messages, messages.size(), compressed);
+        thrashGuard.onCompression();
+        LOGGER.debug("Messages compressed before model call, agent messages updated in-place");
     }
 
     @Override
@@ -97,15 +97,15 @@ public class CompressionLifecycle extends AbstractLifecycle {
         int learnedWindow = declaredLimit > 0 ? declaredLimit : (int) (observedTokens * 0.8);
         compression.learnContextWindow(request.model, learnedWindow);
 
-        int before = request.messages.size();
-        List<Message> compressed = compression.forceCompress(request.messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
-        if (compressed == request.messages || compressed.size() >= before) {
+        var messages = LiveMessages.snapshot(request.messages);
+        int before = messages.size();
+        List<Message> compressed = compression.forceCompress(messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
+        if (compressed == messages || compressed.size() >= before) {
             LOGGER.warn("context window exceeded but compression could not shrink the conversation, model={}, tokens={}",
                     request.model, observedTokens);
             return false;
         }
-        request.messages.clear();
-        request.messages.addAll(compressed);
+        LiveMessages.replaceFirst(request.messages, before, compressed);
         thrashGuard.onCompression();
         LOGGER.warn("recovered from a context-window rejection, model={}, tokens={}, learnedWindow={}, messages={}->{}",
                 request.model, observedTokens, learnedWindow, before, compressed.size());

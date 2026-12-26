@@ -2,8 +2,8 @@ package ai.core.agent;
 
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
-import core.framework.util.Lists;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -28,8 +28,15 @@ final class NodeMessages {
         return LEGACY_INLINE_MEDIA.matcher(text).replaceAll(OMITTED_MEDIA);
     }
 
-    private final List<Message> messages = Lists.newArrayList();
-    private final List<Message> history = Lists.newArrayList();
+    private static Message historyEntry(Message message) {
+        if (message == null) return null;
+        if (message.role != RoleType.USER && message.role != RoleType.ASSISTANT) return null;
+        var text = sanitize(message.getTextContent());
+        return text == null || text.isBlank() ? null : Message.of(message.role, text);
+    }
+
+    private final List<Message> messages = LiveMessages.create();
+    private final List<Message> history = LiveMessages.create();
 
     List<Message> messages() {
         return messages;
@@ -40,11 +47,11 @@ final class NodeMessages {
     }
 
     void add(Message message) {
-        messages.add(message);
+        LiveMessages.add(messages, message);
     }
 
     void addAll(List<Message> messages) {
-        this.messages.addAll(messages);
+        LiveMessages.addAll(this.messages, messages);
     }
 
     void addToFront(Message message) {
@@ -79,21 +86,16 @@ final class NodeMessages {
     }
 
     void restore(List<Message> messages, List<Message> history) {
-        this.messages.clear();
-        this.messages.addAll(messages == null ? List.of() : messages);
-        this.history.clear();
-        if (history != null) {
-            // rebuild snapshots so a legacy file that stored the original messages (images included)
-            // does not keep pinning them after load
-            for (var message : history) {
-                recordHistory(message);
-            }
-        } else {
-            // legacy file without history: fall back to the user/assistant text baseline
-            for (var message : this.messages) {
-                recordHistory(message);
-            }
+        LiveMessages.replaceFirst(this.messages, this.messages.size(), messages == null ? List.of() : messages);
+        // Rebuild snapshots so a legacy file that stored the original messages (images included) does not
+        // keep pinning them after load. A legacy file without history falls back to the user/assistant text
+        // baseline.
+        var restored = new ArrayList<Message>();
+        for (var message : history != null ? history : this.messages) {
+            var entry = historyEntry(message);
+            if (entry != null) restored.add(entry);
         }
+        LiveMessages.replaceFirst(this.history, this.history.size(), restored);
     }
 
     boolean hasUserMessage() {
@@ -101,10 +103,7 @@ final class NodeMessages {
     }
 
     void recordHistory(Message message) {
-        if (message == null) return;
-        if (message.role != RoleType.USER && message.role != RoleType.ASSISTANT) return;
-        var text = sanitize(message.getTextContent());
-        if (text == null || text.isBlank()) return;
-        history.add(Message.of(message.role, text));
+        var entry = historyEntry(message);
+        if (entry != null) LiveMessages.add(history, entry);
     }
 }

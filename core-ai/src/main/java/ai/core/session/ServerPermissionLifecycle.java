@@ -6,6 +6,7 @@ import ai.core.api.server.session.AgentEvent;
 import ai.core.api.server.session.ApprovalDecision;
 import ai.core.api.server.session.BatchToolStartEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
+import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.llm.domain.FunctionCall;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -36,6 +38,7 @@ import java.util.function.Function;
  */
 public class ServerPermissionLifecycle extends AbstractLifecycle {
     private static final Set<String> DIFF_TOOLS = Set.of(EditFileTool.TOOL_NAME, WriteFileTool.TOOL_NAME);
+    private static final long APPROVAL_TIMEOUT_MINUTES = 5;
     private static final int LARGE_ARGUMENTS_SIZE = 200_000; // skip the preview diff for arguments >200KB
 
     private final Logger logger = LoggerFactory.getLogger(ServerPermissionLifecycle.class);
@@ -86,17 +89,59 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         var argMap = parseArguments(arguments);
         dispatchStartEvent(callId, toolName, arguments, argMap, executionContext, largeArgs);
 
-        String pattern = PermissionRule.buildPattern(toolName, argMap);
+        try {
+            authorize(functionCall, argMap, executionContext);
+        } catch (ToolCallDeniedException e) {
+            dispatchResultEvent(functionCall, executionContext, argMap, ToolCallResult.failed(e.getMessage()));
+            throw e;
+        }
+    }
+
+    private void authorize(FunctionCall functionCall, Map<String, Object> argMap, ExecutionContext executionContext) {
+        var callId = functionCall.id;
+        var toolName = functionCall.function.name;
         if (shouldSkipApproval(toolName, argMap)) return;
 
-        permissionGate.prepare(callId);
-        logger.debug("dispatching approval request: tool={}, callId={}", toolName, callId);
-        dispatcher.accept(ToolApprovalRequestEvent.of(sessionId, callId, toolName, arguments, pattern));
-
-        logger.debug("waiting for approval: tool={}, callId={}", toolName, callId);
-        var decision = permissionGate.waitForApproval(callId, 300_000, executionContext.getCancellationToken());
+        String pattern = PermissionRule.buildPattern(toolName, argMap);
+        var request = ToolApprovalRequestEvent.of(sessionId, callId, toolName, functionCall.function.arguments, pattern);
+        request.taskId = executionContext.getTaskId();
+        request.taskName = executionContext.getTaskName();
+        var decision = requestApproval(request, executionContext);
         logger.debug("approval received: tool={}, callId={}, decision={}", toolName, callId, decision);
+        if (decision == null) throw ToolCallDeniedException.unanswered(toolName, APPROVAL_TIMEOUT_MINUTES);
         applyDecision(decision, toolName, pattern);
+    }
+
+    private ApprovalDecision requestApproval(ToolApprovalRequestEvent request, ExecutionContext executionContext) {
+        if (!permissionGate.prepare(request.callId)) throw ToolCallDeniedException.cancelled(request.toolName);
+        logger.debug("dispatching approval request: tool={}, callId={}, taskId={}", request.toolName, request.callId, request.taskId);
+        try {
+            dispatcher.accept(request);
+        } catch (RuntimeException e) {
+            permissionGate.abandon(request.callId);
+            throw e;
+        }
+
+        var decision = awaitDecision(request.callId, executionContext);
+        var interrupted = Thread.interrupted();
+        dispatcher.accept(ToolApprovalResolvedEvent.of(request, decision == null ? ApprovalDecision.DENY : decision));
+        if (executionContext.isSubagent() && (interrupted || executionContext.isCancelled())) {
+            throw ToolCallDeniedException.cancelled(request.toolName);
+        }
+        return decision;
+    }
+
+    private ApprovalDecision awaitDecision(String callId, ExecutionContext executionContext) {
+        long timeoutMs = TimeUnit.MINUTES.toMillis(APPROVAL_TIMEOUT_MINUTES);
+        var token = executionContext.getCancellationToken();
+        if (token == null || !executionContext.isSubagent()) return permissionGate.waitForApproval(callId, timeoutMs, token);
+        // a refusal cancels the token it is given, and a subagent outlives a refusal
+        var requestToken = token.createChild();
+        try {
+            return permissionGate.waitForApproval(callId, timeoutMs, requestToken);
+        } finally {
+            requestToken.disconnect();
+        }
     }
 
     private void dispatchStartEvent(String callId, String toolName, String arguments, Map<String, Object> argMap, ExecutionContext context, boolean skipDiff) {
@@ -145,7 +190,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         if (permissionStore != null) {
             var result = permissionStore.checkPermission(toolName, argMap);
             if (result.isPresent() && result.get()) return true;
-            if (result.isPresent()) throw new ToolCallDeniedException(toolName);
+            if (result.isPresent()) throw ToolCallDeniedException.savedRule(toolName);
         }
         return false;
     }
@@ -172,17 +217,20 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
 
     @Override
     public void afterTool(FunctionCall functionCall, ExecutionContext executionContext, ToolCallResult toolResult) {
+        dispatchResultEvent(functionCall, executionContext, parseArguments(functionCall.function.arguments), toolResult);
+    }
+
+    private void dispatchResultEvent(FunctionCall functionCall, ExecutionContext executionContext, Map<String, Object> argMap,
+                                     ToolCallResult toolResult) {
         var callId = functionCall.id;
         var toolName = functionCall.function.name;
-        var arguments = functionCall.function.arguments;
-        Map<String, Object> argMap = parseArguments(arguments);
         var status = toolResult.isCompleted() ? "success"
                 : toolResult.isWaitingUserApproval() ? "wait_user_approval"
                 : toolResult.isPending() ? "pending"
                 : toolResult.isAsyncLaunched() ? "async_launched" : "failure";
         var result = toolResult.getResult();
 
-        logger.debug("afterTool: tool={}, callId={}, status={}", toolName, callId, status);
+        logger.debug("tool result: tool={}, callId={}, status={}", toolName, callId, status);
         var event = ToolResultEvent.of(sessionId, callId, toolName, status, result);
         event.taskId = toolResult.getTaskId() != null
                 ? toolResult.getTaskId()

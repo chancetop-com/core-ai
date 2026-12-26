@@ -1,5 +1,6 @@
 package ai.core.tool;
 
+import ai.core.agent.CancelReason;
 import ai.core.agent.ExecutionContext;
 import core.framework.util.Strings;
 import org.slf4j.Logger;
@@ -25,6 +26,19 @@ final class ToolCallWait {
     private static final String CANCELLED_BY_USER_MESSAGE =
             "Tool call cancelled: the user sent a new message while this tool was running. "
                     + "The cancelled call produced no result. Do not retry it; read the latest user message instead.";
+    private static final String CUT_OFF_BY_CLOSE =
+            "The session was closed while this call was running, so its outcome is unknown: it may have run fully, partly or not at all, "
+                    + "and processes it started may still be running. Check the current state before you make this call again.";
+
+    /**
+     * The result of a call whose wait was interrupted. Nobody stopped it when the session was closed, and the
+     * work goes on later: the model must not take the call for one that simply failed and run it again.
+     */
+    static ToolCallResult interrupted(ExecutionContext context, String message) {
+        var token = context.getCancellationToken();
+        var closed = token != null && token.isCancelled() && token.getReason() == CancelReason.SESSION_CLOSED;
+        return ToolCallResult.failed(closed ? CUT_OFF_BY_CLOSE : message);
+    }
 
     /**
      * @param timeoutMs overall timeout, or 0 for a wait without one (the sandbox bounds the command itself)

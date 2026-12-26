@@ -49,7 +49,6 @@ public class SystemOneDecisionProvider implements DecisionProvider {
         this.client = new PatchedHTTPClientBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
-                .trustAll()
                 .build();
     }
 

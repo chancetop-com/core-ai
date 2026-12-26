@@ -32,7 +32,7 @@ This multi-module project uses Java 25 and Gradle 8.0+ with Kotlin DSL build log
 | `core-ai` | Core framework — agents, tools, LLM providers, RAG, flow, context management |
 | `core-ai-api` | Public API types (JSON schemas, tool interfaces) — minimal dependencies |
 | `core-ai-cli` | Terminal CLI app (picocli + JLine + GraalVM native-image) |
-| `core-ai-server` | Backend server (Undertow + core.framework, PostgreSQL, Redis, Sandbox orchestration) |
+| `core-ai-server` | Backend server (Undertow + core.framework, PostgreSQL, Sandbox orchestration) |
 | `core-ai-benchmark` | Benchmarks |
 | `core-ai-frontend` | React 19 + Vite + Tailwind CSS SPA |
 

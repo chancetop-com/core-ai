@@ -178,7 +178,7 @@ public class Agent extends Node<Agent> {
                 var mat = toolRegistry.materialize(getExecutionContext());
                 var messages = turn(getMessages(), mat, constructionAssistantMsg);
                 logger.debug("Agent[{}] turn {}: received {} messages", getName(), turns, messages.size());
-                messages.forEach(this::addMessage);
+                addTurnMessages(messages);
                 if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
                     capturePauseHarness(guards, turns, priorActiveElapsedMs + System.currentTimeMillis() - segmentStartMs);
                     break;
@@ -230,10 +230,10 @@ public class Agent extends Node<Agent> {
         int turns = Math.max(0, snapshot.turnsUsed());
         var mat = toolRegistry.materialize(context);
         var settledMessages = settleApprovedOrRejectedCall(resumeInput, mat.getDispatchMap());
-        settledMessages.forEach(this::addMessage);
+        addTurnMessages(settledMessages);
         if (!resumeInput.remainingCalls().isEmpty() && !isCancelled() && getNodeStatus() == NodeStatus.RUNNING) {
             var orchestration = new ToolOrchestration(mat.getDispatchMap(), agentLifecycles, getToolExecutor(), context);
-            orchestration.execute(resumeInput.remainingCalls()).forEach(this::addMessage);
+            addTurnMessages(orchestration.execute(resumeInput.remainingCalls()));
             if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
                 capturePauseHarness(guards, turns, priorElapsedMs + System.currentTimeMillis() - segmentStartMs);
                 var pausedOutput = guards.finish(turns);
@@ -541,12 +541,11 @@ public class Agent extends Node<Agent> {
     }
 
     public void applyRetentionBudget(long maxInlineChars) {
-        var messages = getMessages();
+        var messages = LiveMessages.snapshot(getMessages());
         var pruned = InlineImagePruner.pruneForRetention(messages, InlineImagePruner.DEFAULT_MAX_IMAGES,
                 InlineImagePruner.DEFAULT_MAX_BYTES, maxInlineChars);
         if (pruned.prunedCount() == 0) return;
-        messages.clear();
-        messages.addAll(pruned.messages());
+        LiveMessages.replaceFirst(getMessages(), messages.size(), pruned.messages());
     }
 
     /**

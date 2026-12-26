@@ -1,5 +1,6 @@
 package ai.core.server.render.ffmpeg;
 
+import ai.core.internal.http.PatchedHTTPClientBuilder;
 import ai.core.sandbox.Sandbox;
 import ai.core.sandbox.SandboxConfig;
 import ai.core.server.file.FileService;
@@ -50,10 +51,9 @@ public class SandboxFfmpegRunner implements FfmpegRunner {
     @Inject
     FileService fileService;
 
-    private final HTTPClient httpClient = HTTPClient.builder()
+    private final HTTPClient httpClient = new PatchedHTTPClientBuilder()
         .connectTimeout(Duration.ofSeconds(5))
         .timeout(Duration.ofSeconds(15))
-        .trustAll()
         .build();
 
     @Override

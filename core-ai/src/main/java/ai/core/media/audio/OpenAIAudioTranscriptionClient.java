@@ -52,7 +52,6 @@ public class OpenAIAudioTranscriptionClient implements TranscriptionProvider {
         this.client = new PatchedHTTPClientBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .timeout(REQUEST_TIMEOUT)
-                .trustAll()
                 .build();
     }
 

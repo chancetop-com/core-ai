@@ -1,8 +1,10 @@
 package ai.core.cli.appserver;
 
+import ai.core.api.server.session.ApprovalDecision;
 import ai.core.api.server.session.CustomEvent;
 import ai.core.api.server.session.TextChunkEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
+import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
@@ -48,6 +50,24 @@ class EventBridgeTest {
         var event = params.getFirst().path("event");
         assertEquals("tool_approval_request", event.path("type").asText());
         assertEquals("write_file(a.txt)", event.path("suggestedPattern").asText());
+    }
+
+    @Test
+    void forwardsWhichSubagentAsksAndTheResolution() {
+        var request = ToolApprovalRequestEvent.of("s1", "c1", "run_bash_command", "{}", null);
+        request.taskId = "sa-1";
+        request.taskName = "lint module A";
+        bridge.onToolApprovalRequest(request);
+        bridge.onToolApprovalResolved(ToolApprovalResolvedEvent.of(request, ApprovalDecision.DENY));
+
+        var asked = params.getFirst().path("event");
+        assertEquals("sa-1", asked.path("taskId").asText());
+        assertEquals("lint module A", asked.path("taskName").asText());
+        var resolved = params.getLast().path("event");
+        assertEquals("tool_approval_resolved", resolved.path("type").asText());
+        assertEquals("c1", resolved.path("callId").asText());
+        assertEquals("sa-1", resolved.path("taskId").asText());
+        assertEquals("DENY", resolved.path("decision").asText());
     }
 
     @Test

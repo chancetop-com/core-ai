@@ -39,6 +39,19 @@ contextBridge.exposeInMainWorld('coreai', {
     ipcRenderer.on('providers:changed', listener);
     return () => ipcRenderer.removeListener('providers:changed', listener);
   },
+  chatGptStatus: () => ipcRenderer.invoke('chatgpt:status'),
+  chatGptSignIn: (clientId: string | null) => ipcRenderer.invoke('chatgpt:signIn', clientId),
+  chatGptCancelSignIn: () => ipcRenderer.invoke('chatgpt:cancelSignIn'),
+  chatGptUse: (clientId: string) => ipcRenderer.invoke('chatgpt:use', clientId),
+  chatGptSignOut: (clientId: string) => ipcRenderer.invoke('chatgpt:signOut', clientId),
+  chatGptRefreshModels: () => ipcRenderer.invoke('chatgpt:refreshModels'),
+  onChatGptChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('chatgpt:changed', listener);
+    return () => {
+      ipcRenderer.removeListener('chatgpt:changed', listener);
+    };
+  },
   providers: {
     list: () => ipcRenderer.invoke('providers:list'),
     save: (payload: Record<string, unknown>) => ipcRenderer.invoke('providers:save', payload),

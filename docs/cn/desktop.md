@@ -31,12 +31,29 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 ## 配置模型 {#configure-model}
 
-二选一，也可以两个都配：
+选一种，也可以都配：
 
 - **用自己的密钥**：打开 **Settings → Models & Gateway**，添加服务商、密钥和模型。密钥保存在本机的 `~/.core-ai/llm-providers.json`。
 - **用团队的模型**：在 **Hub** 登录 Server，直接选它提供的模型。
+- **用 ChatGPT 套餐**：见下面的说明。
 
-对话框下方可以随时切换模型。
+对话框下方可以随时切换模型。配了多个来源时，菜单按来源分组，全部列在一起。
+
+### 使用 ChatGPT 套餐 {#chatgpt-plan}
+
+有 ChatGPT 套餐的话，不需要 API key 也能用它包含的模型：
+
+1. 打开 **Settings → Models & Gateway**，点 **Continue with ChatGPT**。
+2. 在浏览器里登录，并允许 core-ai 使用你的套餐。
+3. 回到桌面端，在对话框下方选套餐里的模型。
+
+用这些模型时，对话框下方会显示 **Using ChatGPT plan**。用量计入你的 ChatGPT 套餐，点 **Manage usage** 可以查看，也可以给 core-ai 单独设上限。达到上限时对话会停下来提示，不会改用别的付费方式。
+
+- 这是单独的授权，和 Codex 的登录无关，Codex 登录过也要再授权一次。
+- 登录凭据保存在本机的 `~/.core-ai/chatgpt-plan.json`，只发给 OpenAI。点 **Sign out** 会同时结束这次授权。
+- 想换账号，点 **Add account**。
+- 登录失效后，卡片会提示重新登录。不想再用的话，点 **Remove** 去掉这个连接。
+- 部分账号、工作区或地区可能不能用，由 OpenAI 决定。
 
 <span class="legacy-anchor" id="界面要点"></span>
 
@@ -44,7 +61,7 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 1. 选一个文件夹作为工作区。不选也可以，会使用按日期创建的 `~/.core-ai/workspaces/<日期>`。
 2. 点 **New chat**（<kbd>⌘N</kbd> / <kbd>Ctrl+N</kbd>），输入任务。
-3. Agent 需要你同意时，对话里会出现审批条，列出它要执行的动作。你可以允许一次、在本次会话内允许、始终允许，或者拒绝。
+3. Agent 需要你同意时，对话里会出现审批条，列出它要执行的动作。你可以允许一次、在本次会话内允许、始终允许，或者拒绝。子 agent 也会询问，回复结束后也可能出现；审批条会写明是哪个子 agent，多个请求逐个显示。拒绝子 agent，或者 5 分钟内没人回答时，它会跳过这个动作，做完其余的事，并说明漏了什么；拒绝主 agent 则结束这次回复。
 
 回复顶部的 **Thinking** 和 **Tool use** 可以展开，里面有每次工具调用的参数、耗时和结果。
 
@@ -133,9 +150,9 @@ Computer use 让 Agent 截图、点击和输入，适合没有命令行也没有
   其中 **Models by source** 列出每个来源用过的每个模型：core-ai 的各个连接，以及本机的 Claude Code、Codex 和 Antigravity。后三个读自它们保存在本机的会话记录，只取模型名和 token 数。
 - **Cloud account**：Server 为你的账号记录的用量，按天和按模型显示，需要登录。
 
-页面顶部的 **Plans** 显示本机 Claude Code、Codex 和 Antigravity 订阅的剩余额度和重置时间，登录了哪个就显示哪个，一个都没有登录时不显示。数据由这些工具自己的命令行提供，桌面端不读取它们的登录凭据，对话也不会占用这些订阅。
+页面顶部的 **Plans** 显示本机 Claude Code、Codex 和 Antigravity 订阅的剩余额度和重置时间，登录了哪个就显示哪个，一个都没有登录时不显示。数据由这些工具自己的命令行提供，桌面端不读取它们的登录凭据。
 
-用 Server 模型的本地会话在两边都会出现，不要把两个数相加。费用是按模型单价估算的，不是账单。
+用 Server 模型的本地会话在两边都会出现，不要把两个数相加。费用是按模型单价估算的，不是账单。用 ChatGPT 套餐的请求只记 token，不计费用。
 
 ## 扩展能力 {#extend}
 

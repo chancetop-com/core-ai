@@ -1,5 +1,6 @@
 package ai.core.cli.acp;
 
+import ai.core.agent.LiveMessages;
 import ai.core.cli.DebugLog;
 import ai.core.cli.agent.AgentSessionRunnerHelper;
 import ai.core.cli.memory.MdMemoryProvider;
@@ -214,18 +215,17 @@ class AcpSlashCommandHandler {
     }
 
     private String handleCompact(ai.core.agent.Agent agent, AcpSession session) {
-        var msgs = agent.getMessages();
+        var msgs = LiveMessages.snapshot(agent.getMessages());
         var compression = agent.getCompression();
         if (compression == null || msgs.size() <= 4) return "Nothing to compact.";
         int before = msgs.size();
         int beforeTokens = MessageTokenCounterUtil.count(msgs);
         var compressed = compression.forceCompress(msgs, session.sessionId(), agent.getExecutionContext().getSandbox());
         if (compressed.equals(msgs)) return nothingToCompact(compression);
-        msgs.clear();
-        msgs.addAll(compressed);
+        LiveMessages.replaceFirst(agent.getMessages(), before, compressed);
         boolean persisted = TurnPersistence.save(agent, session.sessionId(), LOGGER, "compact");
-        int afterTokens = MessageTokenCounterUtil.count(msgs);
-        return "Compacted: " + before + " \u2192 " + msgs.size() + " messages, "
+        int afterTokens = MessageTokenCounterUtil.count(agent.getMessages());
+        return "Compacted: " + before + " \u2192 " + agent.getMessages().size() + " messages, "
                 + String.format(Locale.ROOT, "%,d \u2192 %,d tokens", beforeTokens, afterTokens) + "."
                 + (persisted ? "" : " The session could not be saved.");
     }

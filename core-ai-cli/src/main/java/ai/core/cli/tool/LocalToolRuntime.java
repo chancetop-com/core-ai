@@ -10,6 +10,7 @@ import ai.core.cli.hub.HubCredentialResolver;
 import ai.core.cli.media.MediaModelCatalog;
 import ai.core.cli.speech.SpeechClient;
 import ai.core.cli.utils.PathUtils;
+import ai.core.internal.http.InsecureTlsHosts;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.cli.config.LlmProviderStore;
@@ -99,6 +100,7 @@ public final class LocalToolRuntime {
 
     static LocalToolRuntime load(Path workspace, HubCredentialResolver.HubCredentials credentials, AuthConfig auth,
                                  PropertiesFileSource props, LlmProviderStore providerStore) {
+        InsecureTlsHosts.configure(props.property(InsecureTlsHosts.PROPERTY).orElse(null));
         CliAppHelper.injectLiteLLMFallback(props, auth);
         var imageProvider = CliAppHelper.imageMediaProvider(props);
         var videoProvider = CliAppHelper.videoMediaProvider(props);
@@ -120,6 +122,7 @@ public final class LocalToolRuntime {
     public static ToolCallResult pollVideoTask(Path workspace, HubCredentialResolver.HubCredentials credentials,
                                                Path configFile, String videoId) {
         var props = properties(workspace, configFile);
+        InsecureTlsHosts.configure(props.property(InsecureTlsHosts.PROPERTY).orElse(null));
         CliAppHelper.injectLiteLLMFallback(props, auth(credentials));
         var provider = CliAppHelper.videoMediaProvider(props);
         if (provider == null) provider = CliAppHelper.sharedMediaProvider(props);

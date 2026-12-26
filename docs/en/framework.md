@@ -37,6 +37,7 @@ repositories {
 
 dependencies {
     implementation("com.chancetop:core-ai:1.4.0-SNAPSHOT")
+    implementation("com.chancetop:core-ai-api:1.4.0-SNAPSHOT")
 }
 
 application {
@@ -44,7 +45,7 @@ application {
 }
 ```
 
-The framework depends on core-ng, so you need both repositories.
+The framework depends on core-ng, so you need both repositories. `core-ai-api` contains the annotations that [turn Java methods into tools](tutorial-tool-calling.md).
 
 ::: tip
 The published version is a SNAPSHOT, so its contents can change. If you need stable builds, keep a copy of the version you use in your own artifact repository.
@@ -205,5 +206,6 @@ When you add a module to the core-ai repository, depend on the source and regist
 ```kotlin
 dependencies {
     implementation(project(":core-ai"))
+    implementation(project(":core-ai-api"))
 }
 ```

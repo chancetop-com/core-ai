@@ -5,17 +5,21 @@ import ai.core.bootstrap.PropertiesFileSource;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.LLMProviders;
+import ai.core.llm.providers.ChatGptPlanProvider;
 import ai.core.llm.providers.LiteLLMProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -228,5 +232,27 @@ class ProviderWiringTest {
 
         assertEquals(LLMProviderType.OPENROUTER, ProviderWiring.resolveDefaultType(store, providers,
                 new PropertiesFileSource(new Properties()), true));
+    }
+
+    @Test
+    void aChatGptPlanGetsItsOwnTransportAndTheSystemProxy() {
+        var profile = new LlmProviderProfile();
+        profile.id = "chatgpt";
+        profile.protocol = LlmProviderProfile.PROTOCOL_CHATGPT_PLAN;
+        profile.baseUrl = "https://api.openai.com/v1";
+        profile.models = new ArrayList<>(List.of("gpt-6.1-sol"));
+        LlmProviderValidator.validate(profile, List.of(), true);
+        var file = tempDir.resolve("plan-providers.json");
+        LlmProviderStore.load(file).saveProfile(profile);
+        var providers = new LLMProviders();
+        ProviderWiring.applyProfiles(LlmProviderStore.load(file), providers, new PropertiesFileSource(new Properties()), null);
+
+        var provider = providers.getProviderById("chatgpt");
+        assertInstanceOf(ChatGptPlanProvider.class, provider);
+        assertFalse(provider.chargesPerToken());
+        assertEquals("gpt-6.1-sol", provider.config.getModel());
+
+        assertEquals(InetSocketAddress.createUnresolved("proxy.corp", 8080), ProviderWiring.openAiProxy("proxy.corp:8080"));
+        for (var address : new String[]{null, "", "proxy.corp", ":80", "proxy.corp:x", "proxy.corp:99999"}) assertNull(ProviderWiring.openAiProxy(address));
     }
 }

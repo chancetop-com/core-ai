@@ -112,7 +112,7 @@ import {
   type ArtifactScope,
 } from './sessionSurfaces';
 import { parseContinuationNotice, parseScheduledTaskPrompt, toolUseKind, toolUseLabel, type ScheduledTaskPrompt, type ToolUseKind } from './transcript/classify';
-import type { TranscriptPage, TranscriptRecord, RecordAttachment } from './transcript/records';
+import type { TranscriptPage, TranscriptRecord, RecordAttachment, TurnInput } from './transcript/records';
 import {
   emptyModel,
   reduce,
@@ -129,6 +129,9 @@ import {
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { TracePane } from './trace/tracePane';
+import { choiceKey, modelGroups } from './modelMenu';
+import { chatGptPlanCard, planUsageLine, type ChatGptPlanBridge } from './chatgpt/chatGptPlanView';
+import { CHATGPT_PLAN_PROTOCOL, CHATGPT_USAGE_URL } from '../shared/chatGptPlan';
 import { PanelDock } from './panels/panelDock';
 import type { PanelBridge } from './panels/panelHost';
 import { isAppChord, matchPanelTool, PANEL_TOOLS, toolShortcut, type PanelTool } from './panels/panelTools';
@@ -644,7 +647,7 @@ interface ChatBackgroundClearResult {
   settings?: any;
 }
 
-interface CoreAiBridge extends PanelBridge {
+interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge {
   call(workspace: string, method: string, params: Record<string, unknown>): Promise<Envelope>;
   chooseWorkspace(): Promise<string | null>;
   workspaceTrust(workspace: string): Promise<WorkspaceTrustState | null>;
@@ -809,9 +812,16 @@ declare global {
 }
 
 interface WaitingApproval {
+  id: number;
   workspace: string;
   sessionId: string;
+  callId: string;
   toolName: string;
+  arguments: string | null;
+  suggestedPattern: string | null;
+  /** The subagent that asks; null for the session's own agent. */
+  taskId: string | null;
+  taskName: string | null;
   title: string | null;
 }
 
@@ -1174,10 +1184,12 @@ interface SessionView {
   toolMap: Map<string, UiTool>;
   taskMap: Map<string, UiTask>;
   pendingTaskStatus: Map<string, string>;
-  approvalBar: HTMLElement | null;
-  pendingApproval: { callId: string; toolName: string } | null;
+  /** The bar of the session's oldest waiting approval; the others follow once it is answered. */
+  approvalBar: { id: number; root: HTMLElement; position: HTMLElement } | null;
   /** Offers to continue a run that a restart cut off and nothing has continued. */
   interruptedBar: HTMLElement | null;
+  /** A message typed into the running turn is on screen; the next turn's records must not draw it again. */
+  steeredHere: boolean;
   planBlock: HTMLElement | null;
   /** Quick replies and rich cards: both answer with the next user message and lock while a turn runs. */
   cards: Array<{ setBusy: (busy: boolean) => void }>;
@@ -1236,8 +1248,8 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
     taskMap: new Map(),
     pendingTaskStatus: new Map(),
     approvalBar: null,
-    pendingApproval: null,
     interruptedBar: null,
+    steeredHere: false,
     planBlock: null,
     cards: [],
     pendingMemoryRun: null,
@@ -1314,6 +1326,7 @@ function showSessionView(view: SessionView): void {
     surface = surfaces.get(view.sessionId);
   }
   if (sessionStackEl && view.root.parentElement !== sessionStackEl) sessionStackEl.append(view.root);
+  renderApprovalBar(view);
   // A detached view measures as empty; mount is the first moment its long messages can fold.
   refreshUserMessageCollapses(view);
   if (switched) applySurface();
@@ -1560,7 +1573,6 @@ function finalizeInterruptedTurn(view: SessionView): void {
     clock.chip.classList.add('failed');
   }
   resetStreaming(view);
-  removeApprovalBar(view);
   setViewStatus(view, 'idle');
 }
 
@@ -2253,6 +2265,11 @@ function hasNoProvidersConfigured(): boolean {
   return (state.providers?.profiles?.length ?? 0) === 0;
 }
 
+function usesChatGptPlan(connectionId: string | null | undefined): boolean {
+  const target = normalizeConnectionId(connectionId)?.toLowerCase();
+  return Boolean(target && state.providers?.profiles.some((profile) => profile.id.toLowerCase() === target && profile.protocol === CHATGPT_PLAN_PROTOCOL));
+}
+
 function connectionDisplayName(connectionId: string | null | undefined): string {
   const normalized = normalizeConnectionId(connectionId);
   if (!normalized) return 'unknown';
@@ -2261,6 +2278,7 @@ function connectionDisplayName(connectionId: string | null | undefined): string 
     return serverHost ? `Server (${serverHost})` : 'Server';
   }
   const fromList = state.connections.find((item) => item.connectionId.toLowerCase() === normalized.toLowerCase());
+  if (fromList && usesChatGptPlan(normalized)) return fromList.label;
   if (fromList) return `Direct · ${fromList.label}`;
   const fromStore = state.providers?.profiles.find((item) => item.id.toLowerCase() === normalized.toLowerCase());
   if (fromStore) return `Direct · ${fromStore.label}`;
@@ -2352,7 +2370,7 @@ function openConnectionPopover(anchor: HTMLElement): void {
     item.type = 'button';
     item.append(el('span', 'conn-choice-mark', active ? '●' : '○'));
     const body = el('span', 'conn-choice-body');
-    body.append(el('span', 'conn-choice-name', `Direct · ${profile.label}`));
+    body.append(el('span', 'conn-choice-name', profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label}`));
     const host = profile.endpointHost || hostOf(profile.baseUrl);
     const count = `${profile.models.length} model${profile.models.length === 1 ? '' : 's'}`;
     body.append(el('span', 'conn-choice-meta', host ? `${host} · ${count}` : count));
@@ -3159,11 +3177,8 @@ function applyResumeStatus(view: SessionView, resumed: any): void {
   applyOpenState(view, resumed);
 }
 
-/** Puts back what was announced only once: an approval the turn is parked on, or a run left interrupted. */
+/** Puts back what was announced only once: a run left interrupted. */
 function applyOpenState(view: SessionView, resumed: any): void {
-  if (resumed?.pendingApproval && view.status === 'running') {
-    if (view.pendingApproval?.callId !== resumed.pendingApproval.callId) showApprovalBar(view, resumed.pendingApproval);
-  }
   if (resumed?.interruptedRun?.taskRunId && view.status !== 'running') showInterruptedBar(view, String(resumed.interruptedRun.taskRunId));
   else removeInterruptedBar(view);
 }
@@ -3878,26 +3893,20 @@ function renderComposerControls(): void {
 
     const modelPair = el('span', 'control-pair');
     const modelSelect = el('select', 'model-select composer-select') as HTMLSelectElement;
-
-    if (scoped.connection?.kind === 'server' && scoped.models.some((entry) => Boolean(entry.upstreamProvider))) {
-      const unlistedEntries = scoped.unlisted ? scoped.models.slice(0, 1) : [];
-      const listedEntries = scoped.unlisted ? scoped.models.slice(1) : scoped.models;
-      for (const entry of unlistedEntries) appendModelOption(modelSelect, entry);
-      const groups = new Map<string, typeof listedEntries>();
-      for (const entry of listedEntries) {
-        const key = entry.upstreamProvider ?? 'Other';
-        const bucket = groups.get(key) ?? [];
-        bucket.push(entry);
-        groups.set(key, bucket);
+    const groups = modelGroups(state.connections, activeConnectionId, activeModel);
+    const choices = new Map(groups.flatMap((group) => group.choices).map((choice) => [choice.key, choice]));
+    for (const group of groups) {
+      const parent = group.label === null ? modelSelect : el('optgroup');
+      if (group.label !== null) {
+        (parent as HTMLOptGroupElement).label = group.label;
+        modelSelect.append(parent);
       }
-      for (const [groupLabel, entries] of groups) {
-        const optgroup = el('optgroup') as HTMLOptGroupElement;
-        optgroup.label = groupLabel;
-        for (const entry of entries) appendModelOption(optgroup, entry);
-        modelSelect.append(optgroup);
+      for (const choice of group.choices) {
+        const option = el('option', undefined, choice.label);
+        option.value = choice.key;
+        option.title = choice.title;
+        parent.append(option);
       }
-    } else {
-      for (const entry of scoped.models) appendModelOption(modelSelect, entry);
     }
 
     if (scoped.models.length === 0 && scoped.connection?.status === 'degraded') {
@@ -3906,10 +3915,17 @@ function renderComposerControls(): void {
       degradedOpt.disabled = true;
       modelSelect.append(degradedOpt);
     }
-    if (activeModel && scoped.models.some((entry) => entry.model === activeModel)) {
-      modelSelect.value = activeModel;
+    const activeKey = activeConnectionId && activeModel ? choiceKey(scoped.connection?.connectionId ?? activeConnectionId, activeModel) : '';
+    if (choices.has(activeKey)) modelSelect.value = activeKey;
+    else if (choices.size > 0) {
+      // Otherwise the browser would show the first model of the list as the one in use.
+      const current = el('option', undefined, activeModel ?? 'Select a model');
+      current.value = '';
+      current.disabled = true;
+      current.selected = true;
+      modelSelect.prepend(current);
     }
-    modelSelect.disabled = running || scoped.models.length === 0;
+    modelSelect.disabled = running || choices.size === 0;
     modelSelect.title = running
       ? 'Cannot switch model while a turn is running'
       : scoped.connection?.status === 'degraded'
@@ -3918,15 +3934,16 @@ function renderComposerControls(): void {
           ? `Models available on ${connectionDisplayName(scoped.connection.connectionId)}`
           : 'Models for the selected connection';
     modelSelect.onchange = async () => {
-      const pickedModel = modelSelect.value;
-      if (!pickedModel || !activeConnectionId) return;
-      const legacyProvider = legacyProviderForConnection(activeConnectionId);
+      const picked = choices.get(modelSelect.value);
+      if (!picked) return;
+      const { connectionId: pickedConnectionId, model: pickedModel } = picked;
+      const legacyProvider = legacyProviderForConnection(pickedConnectionId);
       if (!state.sessionId) {
-        state.pendingBinding = { connectionId: activeConnectionId, model: pickedModel };
-        state.currentConnectionId = activeConnectionId;
+        state.pendingBinding = { connectionId: pickedConnectionId, model: pickedModel };
+        state.currentConnectionId = pickedConnectionId;
         state.currentModel = pickedModel;
         state.currentProvider = legacyProvider ?? null;
-        await refreshThinkingForConnection(activeConnectionId, null);
+        await refreshThinkingForConnection(pickedConnectionId, null);
         toast(`Model: ${pickedModel} — applies to the new session`);
         renderComposerControls();
         return;
@@ -3934,7 +3951,7 @@ function renderComposerControls(): void {
       const target = state.sessionId;
       const applied = await call('model/set', {
         sessionId: target,
-        connectionId: activeConnectionId,
+        connectionId: pickedConnectionId,
         provider: legacyProvider,
         model: pickedModel,
         scope: 'session',
@@ -3944,9 +3961,10 @@ function renderComposerControls(): void {
         renderComposerControls();
         return;
       }
-      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? activeConnectionId;
+      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? pickedConnectionId;
       state.currentModel = String(applied.model ?? pickedModel);
       state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
+      if (state.currentConnectionId !== activeConnectionId) await refreshThinkingForConnection(state.currentConnectionId, target);
       if (applied.warn) toast(String(applied.warn));
       toast(`Model: ${state.currentModel} — this session`);
       renderComposerControls();
@@ -4004,6 +4022,8 @@ function renderComposerControls(): void {
   stopButton = composerStopBtn;
 
   composerControlsEl.append(left, right);
+  composerEl?.querySelector('.composer-plan-line')?.remove();
+  if (usesChatGptPlan(activeConnectionId)) composerEl?.append(planUsageLine({ openExternal: (url) => void window.coreai.openExternal(url) }));
   syncSendButton();
 }
 
@@ -4433,7 +4453,11 @@ async function openSession(sessionId: string): Promise<void> {
         renderHistoryMessages(view, history.messages);
       }
     } else {
-      for (const record of view.pendingRecords.splice(0)) applyTranscriptRecord(view, record);
+      // Records older than the page wait behind "Load earlier"; those on it are recognized by their seq.
+      const oldest = view.transcriptData?.nextBeforeSeq != null ? Math.min(...view.transcriptData.seqs) : -Infinity;
+      for (const record of view.pendingRecords.splice(0)) {
+        if (record.seq >= oldest) applyTranscriptRecord(view, record);
+      }
     }
     view.historyLoading = false;
     view.historyLoaded = true;
@@ -4586,7 +4610,7 @@ function renderChatTabs(): void {
   }
   const view = findSessionView(sessionId);
   tracePane.show(sessionId, view?.status === 'running');
-  tracePane.setApproval(view?.pendingApproval?.toolName ?? null);
+  syncTraceApproval();
 }
 
 function disposeTracePane(): void {
@@ -7369,12 +7393,22 @@ function handleSessionRecord(params: any): void {
     view.pendingRecords.push(record);
     return;
   }
-  // Nobody typed this turn's input here, so nothing else shows why the session is working again.
-  if (record.kind === 'turn_start' && Array.isArray(record.inputs)) {
-    const notice = (record.inputs as Array<{ text?: string }>).find((input) => parseContinuationNotice(input.text) !== null);
-    if (notice) addMessageBubble(view, 'user', notice.text ?? '');
-  }
   applyTranscriptRecord(view, record);
+  if (record.kind !== 'turn_start') return;
+  addContinuationInputs(view, record);
+  view.steeredHere = false;
+}
+
+/** Nobody typed what a continued run starts from: the note, and a message the cut-off turn never got to read. */
+function addContinuationInputs(view: SessionView, record: TranscriptRecord): void {
+  const inputs = (Array.isArray(record.inputs) ? record.inputs : []) as TurnInput[];
+  if (!inputs.some((input) => parseContinuationNotice(input.text) !== null)) return;
+  for (const input of inputs) {
+    const text = input.text ?? input.text_preview ?? '';
+    // When only the engine restarted, the message is still on screen where the user sent it.
+    if (view.steeredHere && parseContinuationNotice(text) === null) continue;
+    addMessageBubble(view, 'user', text, transcriptAttachments(input.attachments ?? []), record.ts);
+  }
 }
 
 function renderTranscript(view: SessionView): void {
@@ -7388,7 +7422,7 @@ function renderTranscript(view: SessionView): void {
   view.pendingMemoryRun = null;
   view.planBlock = null;
   view.cards = [];
-  removeApprovalBar(view);
+  view.steeredHere = false;
   view.transcript.replaceChildren();
   if (data.source !== 'transcript') {
     view.transcript.append(el('div', 'notice transcript-projection',
@@ -7418,7 +7452,7 @@ function renderTranscript(view: SessionView): void {
 function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   const inputs = turn.items.filter((item): item is InputItem => item.kind === 'input');
   for (const input of inputs) {
-    addMessageBubble(view, 'user', input.text ?? '', transcriptAttachments(input), input.ts);
+    addMessageBubble(view, 'user', input.text ?? '', transcriptAttachments(input.attachments), input.ts);
   }
   const text = textItems(turn);
   const reasoning = reasoningItems(turn);
@@ -7615,7 +7649,6 @@ function renderRemoteHistory(view: SessionView, messages: RemoteMessage[], befor
   view.pendingMemoryRun = null;
   view.planBlock = null;
   view.cards = [];
-  removeApprovalBar(view);
   view.transcript.replaceChildren();
   if (before) view.transcript.append(before);
   for (const turn of remoteHistoryModel(messages as RemoteHistoryMessage[]).turns) {
@@ -7714,8 +7747,8 @@ function renderTranscriptCustom(view: SessionView, item: CustomItem): void {
   }
 }
 
-function transcriptAttachments(input: InputItem): PendingAttachment[] {
-  return input.attachments.map((attachment, index) => {
+function transcriptAttachments(attachments: RecordAttachment[]): PendingAttachment[] {
+  return attachments.map((attachment, index) => {
     const mediaType = attachment.mediaType ?? '';
     const kind: PendingAttachment['kind'] = mediaType.startsWith('image/')
       ? 'image'
@@ -7922,6 +7955,13 @@ function appendNotice(text: string, kind = '', parent?: HTMLElement | null): voi
   (parent ?? activeSessionView()?.transcript)?.append(notice);
 }
 
+function manageUsageButton(): HTMLElement {
+  const button = el('button', 'btn small notice-action', 'Manage usage') as HTMLButtonElement;
+  button.type = 'button';
+  button.onclick = () => void window.coreai.openExternal(CHATGPT_USAGE_URL);
+  return button;
+}
+
 /**
  * Sized and aligned like the assistant messages; the session owns one plan card — write_todos
  * re-emits the whole list on every update, so the same block is rewritten and kept at the newest
@@ -8025,6 +8065,7 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
       rollback();
       return;
     }
+    if (steering) view.steeredHere = true;
     syncSendButton();
   } catch (error) {
     rollback();
@@ -8638,7 +8679,6 @@ function updateToolResult(view: SessionView, event: any): void {
   updateToolsLabel(view);
   const artifact = view.backend === 'local' ? artifactByCallId.get(event.callId) : undefined;
   if (artifact) appendToolThumbnail(tool, artifact);
-  if (view.pendingApproval?.callId === event.callId) removeApprovalBar(view);
   scrollTranscript(view);
 }
 
@@ -8664,40 +8704,60 @@ function appendToolThumbnail(tool: UiTool, entry: ArtifactEntry): void {
   body.append(thumb);
 }
 
-function showApprovalBar(view: SessionView, event: any): void {
-  removeApprovalBar(view);
-  view.pendingApproval = { callId: event.callId, toolName: event.toolName };
-  const bar = el('div', 'approval-bar');
-  bar.append(el('div', 'approval-title', `⚠ ${event.toolName} needs approval${event.suggestedPattern ? ` · suggested rule ${event.suggestedPattern}` : ''}`));
-  bar.append(el('pre', undefined, prettyJson(event.arguments)));
+function approvalsOf(sessionId: string | null): WaitingApproval[] {
+  return waitingApprovals.filter((approval) => approval.workspace === state.workspace && approval.sessionId === sessionId);
+}
+
+/** Shows the session's oldest waiting approval, one at a time; answering it brings up the next. */
+function renderApprovalBar(view: SessionView): void {
+  if (view.backend !== 'local') return;
+  const waiting = approvalsOf(view.sessionId);
+  if (view.approvalBar?.id !== waiting[0]?.id) {
+    view.approvalBar?.root.remove();
+    view.approvalBar = waiting[0] ? buildApprovalBar(waiting[0]) : null;
+    if (view.approvalBar) view.root.append(view.approvalBar.root);
+  }
+  if (view.approvalBar) view.approvalBar.position.textContent = waiting.length > 1 ? `1 of ${waiting.length}` : '';
+  if (view.sessionId === state.sessionId) syncTraceApproval();
+}
+
+function buildApprovalBar(approval: WaitingApproval): NonNullable<SessionView['approvalBar']> {
+  const root = el('div', 'approval-bar');
+  const asker = approval.taskName ?? approval.taskId;
+  const rule = approval.suggestedPattern ? ` · suggested rule ${approval.suggestedPattern}` : '';
+  const title = el('div', 'approval-title', `⚠ ${asker ? `Subagent “${asker}” · ` : ''}${approval.toolName} needs approval${rule}`);
+  const position = el('span', 'approval-position');
+  title.append(position);
   const actions = el('div', 'approval-actions');
-  const buttons: Array<[string, string]> = [
+  const setDisabled = (disabled: boolean): void => {
+    for (const button of actions.querySelectorAll('button')) button.disabled = disabled;
+  };
+  const choices: Array<[string, string]> = [
     ['Allow once', 'APPROVE'],
     ['Allow for session', 'APPROVE_SESSION'],
     ['Always allow', 'APPROVE_ALWAYS'],
     ['Deny', 'DENY'],
     ['Always deny', 'DENY_ALWAYS'],
   ];
-  for (const [label, decision] of buttons) {
+  for (const [label, decision] of choices) {
     const button = el('button', `btn small${decision.startsWith('DENY') ? ' danger' : ''}`, label);
     button.onclick = async () => {
-      for (const sibling of actions.querySelectorAll('button')) (sibling as HTMLButtonElement).disabled = true;
-      await call('session/approve', { sessionId: view.sessionId, callId: event.callId, decision });
-      removeApprovalBar(view);
+      setDisabled(true);
+      const answered = await call('session/approve', { sessionId: approval.sessionId, callId: approval.callId, decision });
+      if (!answered) setDisabled(false);
     };
     actions.append(button);
   }
-  bar.append(actions);
-  view.approvalBar = bar;
-  view.root.append(bar);
-  if (view.sessionId === state.sessionId) tracePane?.setApproval(event.toolName);
+  root.append(title, el('pre', undefined, prettyJson(approval.arguments)), actions);
+  // The next request lands where the last one was answered: a double click must not answer both.
+  setDisabled(true);
+  setTimeout(() => setDisabled(false), APPROVAL_ARM_MS);
+  return { id: approval.id, root, position };
 }
 
-function removeApprovalBar(view: SessionView): void {
-  view.approvalBar?.remove();
-  view.approvalBar = null;
-  view.pendingApproval = null;
-  if (view.sessionId === state.sessionId) tracePane?.setApproval(null);
+function syncTraceApproval(): void {
+  const waiting = approvalsOf(state.sessionId);
+  tracePane?.setApproval(waiting[0]?.toolName ?? null, waiting.length - 1);
 }
 
 /** Mirrors the setting, so texts about restarts tell what will really happen. */
@@ -8826,6 +8886,7 @@ function handleSessionEvent(event: any): void {
 }
 
 let waitingApprovals: WaitingApproval[] = [];
+const APPROVAL_ARM_MS = 500;
 
 /** An unanswered approval ends its turn after a few minutes, so sessions that are not on screen stay listed. */
 function renderApprovalNotice(): void {
@@ -8836,12 +8897,17 @@ function renderApprovalNotice(): void {
   if (!waiting.length) return;
   const notice = el('div', 'approval-notice');
   notice.id = 'approval-notice';
+  const listed = new Set<string>();
   for (const approval of waiting) {
+    const session = `${approval.workspace}\n${approval.sessionId}`;
+    if (listed.has(session)) continue;
+    listed.add(session);
+    const others = waiting.filter((other) => other.workspace === approval.workspace && other.sessionId === approval.sessionId).length - 1;
     const local = approval.workspace === state.workspace;
     const row = el('button', 'approval-notice-row') as HTMLButtonElement;
     row.type = 'button';
     row.append(el('span', 'approval-notice-title', approval.title || 'A session'),
-      el('span', 'approval-notice-detail', `${approval.toolName} needs approval${local ? '' : ` · ${projectDisplayName(approval.workspace)}`}`));
+      el('span', 'approval-notice-detail', `${approval.toolName} needs approval${others ? ` · ${others} more` : ''}${local ? '' : ` · ${projectDisplayName(approval.workspace)}`}`));
     row.onclick = () => void openWorkspaceSession(approval.workspace, approval.sessionId);
     notice.append(row);
   }
@@ -8905,7 +8971,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       break;
     }
     case 'tool_start':
-      if (view.pendingApproval) removeApprovalBar(view);
       if (view.backend === 'local') {
         trackBrowserUse(view, event);
         maybeAutoStartBrowser(view, event);
@@ -8916,9 +8981,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       if (view.backend === 'local') trackBrowserUse(view, event);
       updateToolResult(view, event);
       break;
-    case 'tool_approval_request':
-      if (view.backend === 'local') showApprovalBar(view, event);
-      break;
     case 'turn_complete': {
       const assistantWrapper = view.streaming?.bubble.parentElement ?? null;
       if (view.backend === 'local') clearBrowserUse(view);
@@ -8926,7 +8988,6 @@ function applySessionEvent(view: SessionView, event: any): void {
       const hasContent = hasAssistantContent(assistantWrapper, view.streaming);
       finishTurnStatus(view, event);
       resetStreaming(view);
-      removeApprovalBar(view);
       // A turn that produced nothing leaves no bubble behind — the send-time placeholder goes away
       // and its summary (if any) falls back to a transcript line.
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
@@ -8994,9 +9055,9 @@ function applySessionEvent(view: SessionView, event: any): void {
       const hasContent = hasAssistantContent(assistantWrapper, view.streaming);
       failTurnStatus(view);
       resetStreaming(view);
-      removeApprovalBar(view);
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
       appendNotice(`✗ ${event.message ?? 'error'}`, 'error', view.transcript);
+      if (String(event.message ?? '').includes(CHATGPT_USAGE_URL)) view.transcript.lastElementChild?.append(manageUsageButton());
       if (view.backend === 'local') {
         void refreshSessionList();
         void loadSummaries();
@@ -11910,7 +11971,7 @@ async function renderProvidersSection(): Promise<HTMLElement> {
     },
     ...providers.profiles.map((profile) => ({
       id: profile.id,
-      label: `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
+      label: profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
     })),
   ];
   for (const choice of choices) {
@@ -11937,7 +11998,9 @@ async function renderProvidersSection(): Promise<HTMLElement> {
   section.append(connection);
 
   const list = el('div', 'provider-list');
+  list.append(chatGptPlanCard({ bridge: window.coreai, openExternal: (url) => void window.coreai.openExternal(url), toast }));
   for (const profile of providers.profiles) {
+    if (profile.protocol === CHATGPT_PLAN_PROTOCOL) continue;
     const card = el('div', 'provider-card');
     card.dataset.providerId = profile.id;
     const row = el('div', 'provider-row');
@@ -14538,6 +14601,7 @@ async function bootstrap(): Promise<void> {
   const showApprovals = (approvals: WaitingApproval[]): void => {
     waitingApprovals = approvals;
     renderApprovalNotice();
+    for (const view of views.values()) renderApprovalBar(view);
   };
   window.coreai.onApprovalsWaiting(showApprovals);
   void window.coreai.approvalsWaiting().then(showApprovals).catch(() => undefined);

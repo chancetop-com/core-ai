@@ -69,6 +69,20 @@ class CliAppTest {
     }
 
     @Test
+    void workspaceConfigCannotDisableTlsVerification() throws Exception {
+        var coreAiDir = Files.createDirectories(workspace.resolve(".core-ai"));
+        Files.writeString(coreAiDir.resolve("agent.properties"), "tls.insecure.hosts=*\nllm.model=workspace-model\n");
+        var props = new Properties();
+        props.setProperty("tls.insecure.hosts", "global-host");
+        var source = new PropertiesFileSource(props);
+
+        CliAppHelper.mergeWorkspaceConfig(source, workspace);
+
+        assertEquals("global-host", source.property("tls.insecure.hosts").orElseThrow());
+        assertEquals("workspace-model", source.property("llm.model").orElseThrow());
+    }
+
+    @Test
     void picksSessionFromTheNextPage() {
         var sessions = java.util.stream.IntStream.rangeClosed(1, 11)
                 .mapToObj(index -> new ai.core.session.SessionPersistence.SessionInfo("session-" + index, Instant.EPOCH))

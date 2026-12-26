@@ -21,6 +21,7 @@ public final class PathUtils {
 
     public static final Path DEFAULT_CONFIG = CORE_AI_DIR.resolve("agent.properties");
     public static final Path LLM_PROVIDERS = CORE_AI_DIR.resolve("llm-providers.json");
+    public static final Path CHATGPT_PLAN = CORE_AI_DIR.resolve("chatgpt-plan.json");
     public static final Path SESSIONS_BASE_DIR = CORE_AI_DIR.resolve("sessions");
     public static final Path PLUGINS_DIR = CORE_AI_DIR.resolve("plugins");
     public static final Path LIB_DIR = CORE_AI_DIR.resolve("lib");

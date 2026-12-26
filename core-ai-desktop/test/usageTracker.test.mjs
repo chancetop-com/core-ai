@@ -102,6 +102,16 @@ test('turns a fork inherited and subagent threads are not counted twice', async 
   assert.deepEqual([totals.requests, totals.inputTokens], [1, 100]);
 });
 
+test('turns taken over from another client are not booked as work done now', async (t) => {
+  const h = harness(t);
+  h.write('s1', [
+    start(1, NOW - 9 * MINUTE, { synthetic: true }), complete(1, NOW - 9 * MINUTE, { synthetic: true }),
+    start(3, NOW - 7 * MINUTE), complete(3, NOW - 6 * MINUTE),
+  ]);
+  const { totals } = await h.tracker.report({ range: '7d' });
+  assert.deepEqual([totals.requests, totals.inputTokens], [1, 100]);
+});
+
 test('a growing transcript is read once, across a half-written line', async (t) => {
   const h = harness(t);
   h.write('s1', [start(1, NOW - 9 * MINUTE)]);

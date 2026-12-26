@@ -49,6 +49,10 @@ public class CompressionProgressListener implements CompressionListener {
     }
 
     private void print(String message) {
+        ui.dialogs().output(() -> render(message));
+    }
+
+    private void render(String message) {
         boolean wasSpinning = panel.stopSpinnerIfActive();
         ui.printStreamingChunk(message);
         // only resume the spinner of a running turn; outside a turn (e.g. /compact) it would

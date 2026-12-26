@@ -39,7 +39,7 @@ public class GeminiImageMediaProvider implements MediaProvider {
         this.baseUrl = stripTrailingSlashes(baseUrl);
         this.credential = credential;
         this.credentialHeader = credentialHeader;
-        client = new PatchedHTTPClientBuilder().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofMinutes(5)).trustAll().build();
+        client = new PatchedHTTPClientBuilder().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofMinutes(5)).build();
     }
 
     @Override

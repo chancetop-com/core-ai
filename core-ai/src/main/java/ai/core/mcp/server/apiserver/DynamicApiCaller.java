@@ -2,6 +2,7 @@ package ai.core.mcp.server.apiserver;
 
 import ai.core.api.apidefinition.ApiDefinition;
 import ai.core.api.apidefinition.ApiDefinitionType;
+import ai.core.internal.http.PatchedHTTPClientBuilder;
 import ai.core.tool.CallerHeaderProvider;
 import ai.core.tool.OutboundCallerContext;
 import ai.core.utils.JsonUtil;
@@ -62,7 +63,7 @@ public class DynamicApiCaller {
         // merge function keeps the first entry when duplicate api definitions exist (e.g. multiple service_api records with same app),
         // otherwise Collectors.toMap throws IllegalStateException and fails the whole server startup
         this.typeMap = apiDefinitions.stream().collect(Collectors.toMap(v -> v.app, v -> v.types.stream().collect(Collectors.toMap(t -> t.name, Function.identity())), (left, right) -> left));
-        this.httpClient = HTTPClient.builder().trustAll()
+        this.httpClient = new PatchedHTTPClientBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .timeout(Duration.ofSeconds(Integer.getInteger("apitool.request.timeout.seconds", 60)))
                 .build();

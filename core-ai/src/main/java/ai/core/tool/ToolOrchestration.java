@@ -119,16 +119,24 @@ public class ToolOrchestration {
         var group = resolveGroup(batch.getFirst());
         lifecycles.forEach(lc -> lc.beforeBatch(group, batch, context));
         try {
+            var refusals = new ArrayList<ToolCallResult>();
+            var allowed = new ArrayList<FunctionCall>();
             for (var tc : batch) {
-                lifecycles.forEach(lc -> lc.beforeTool(tc, context));
+                var refusal = ToolCallChecks.refusal(tc, lifecycles, context);
+                refusals.add(refusal);
+                if (refusal == null) allowed.add(tc);
             }
 
-            var toolResults = runBatchConcurrently(batch, group);
+            var toolResults = runBatchConcurrently(allowed, group).iterator();
 
             var messages = new ArrayList<Message>();
             for (int i = 0; i < batch.size(); i++) {
                 var tc = batch.get(i);
-                var tr = toolResults.get(i);
+                if (refusals.get(i) != null) {
+                    messages.addAll(buildMessages(tc, refusals.get(i)));
+                    continue;
+                }
+                var tr = toolResults.next();
                 if (tr.isWaitingUserApproval()) continue;
                 lifecycles.forEach(lc -> lc.afterTool(tc, context, tr));
                 messages.addAll(buildMessages(tc, tr));
@@ -198,7 +206,7 @@ public class ToolOrchestration {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             errored.set(true);
-            return ToolCallResult.failed("tool call interrupted");
+            return ToolCallWait.interrupted(context, "tool call interrupted");
         } catch (ExecutionException e) {
             errored.set(true);
             var cause = e.getCause();

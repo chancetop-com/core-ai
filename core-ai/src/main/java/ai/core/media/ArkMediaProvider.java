@@ -85,7 +85,6 @@ public class ArkMediaProvider implements MediaProvider {
         this.client = new PatchedHTTPClientBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .timeout(Duration.ofMinutes(5))
-                .trustAll()
                 .build();
     }
 

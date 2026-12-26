@@ -1,6 +1,7 @@
 package ai.core.cli;
 
 import ai.core.bootstrap.PropertiesFileSource;
+import ai.core.internal.http.InsecureTlsHosts;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,6 +24,8 @@ public final class CliWorkspaceConfig {
             try (var is = Files.newInputStream(localConfig)) {
                 var localProps = new Properties();
                 localProps.load(is);
+                // a checked-out repository must not be able to turn off certificate verification
+                localProps.remove(InsecureTlsHosts.PROPERTY);
                 localProps.forEach((k, v) -> global.putProperty((String) k, (String) v));
             } catch (IOException e) {
                 throw new UncheckedIOException("Failed to load workspace-local config: " + localConfig, e);

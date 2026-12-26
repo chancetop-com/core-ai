@@ -1,6 +1,6 @@
 // Electron main: window + IPC + engine supervision. Agent work (loops, file IO, compression)
 // stays in the engine child process; this process only routes.
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
 import QRCode from 'qrcode';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -31,6 +31,7 @@ import {
   without,
   writeAuthEntries,
 } from './auth/AuthStore';
+import { waitForBrowserCallback } from './auth/LoginCallback';
 import { BrowserManager } from './browser/BrowserManager';
 import { ChannelBridge, type ChannelBridgeState } from './channels/ChannelBridge';
 import { type ChannelBinding, resolveBindingWorkspace } from './channels/Bindings';
@@ -93,6 +94,8 @@ import { installArgs, UpdateService } from './update/UpdateService';
 import { isMacAppSignedForAutoUpdate, stageAndQuitWithSquirrel } from './update/MacAutoUpdate';
 import { WindowParker } from './window/WindowParker';
 import { PanelIpc } from './panels/panelIpc';
+import { ChatGptPlan } from './chatgpt/ChatGptPlan';
+import { httpProxyOf, loopbackOverride } from './chatgpt/endpoints';
 import {
   isThemeId,
   normalizeDarkThemeId,
@@ -667,6 +670,49 @@ async function reloadEnginesAtSafePoint(): Promise<void> {
   await reloadEnginesForProviderChange();
 }
 
+const chatGptTestIssuer = loopbackOverride(process.env.CORE_AI_CHATGPT_ISSUER);
+const chatGptPlan = new ChatGptPlan({
+  accountsFile: path.join(os.homedir(), '.core-ai', 'chatgpt-plan.json'),
+  issuer: chatGptTestIssuer ?? 'https://auth.openai.com',
+  apiUrl: loopbackOverride(process.env.CORE_AI_CHATGPT_API) ?? 'https://api.openai.com/v1',
+  // A test server signs in by itself; the person at this computer should not see a browser window.
+  openBrowser: (url) => void (chatGptTestIssuer ? fetch(url).catch(() => undefined) : shell.openExternal(url)),
+  request: (url, init) => net.fetch(url, init),
+  loadStore: () => loadProviderStore(),
+  saveStore: (store) => saveProviderStore(store),
+  serverSignedIn: () => authStatus().loggedIn,
+  onConnectionChanged: async () => notifyProvidersChanged('chatgpt', await reloadEnginesForProviderChange()),
+  onStatus: () => send('chatgpt:changed', null),
+});
+
+/** The engine does not know the system proxy. It uses this one for the ChatGPT plan only, not for the commands it runs. */
+async function openAiProxyEnv(): Promise<Record<string, string>> {
+  const proxy = httpProxyOf(await session.defaultSession.resolveProxy('https://api.openai.com').catch(() => ''));
+  return proxy ? { CORE_AI_OPENAI_PROXY: proxy } : {};
+}
+
+function registerChatGptIpc(): void {
+  const guarded = (channel: string, action: (clientId: string | null) => unknown): void => {
+    ipcMain.handle(channel, (event, clientId: unknown) => {
+      if (!isMainFrameSender(event)) return null;
+      return action(typeof clientId === 'string' ? clientId : null);
+    });
+  };
+  guarded('chatgpt:status', () => chatGptPlan.status());
+  guarded('chatgpt:signIn', async (clientId) => {
+    const result = await chatGptPlan.signIn(clientId);
+    showMainWindow();
+    return result;
+  });
+  guarded('chatgpt:cancelSignIn', () => chatGptPlan.cancelSignIn());
+  guarded('chatgpt:use', (clientId) => chatGptPlan.use(clientId ?? ''));
+  guarded('chatgpt:signOut', (clientId) => chatGptPlan.signOut(clientId ?? ''));
+  guarded('chatgpt:refreshModels', async () => {
+    await chatGptPlan.refreshModels();
+    return chatGptPlan.status();
+  });
+}
+
 function savedProviderKey(store: ReturnType<typeof loadProviderStore>['store'], idOrType: string | null | undefined): string | null {
   if (!idOrType) return null;
   const target = idOrType.trim().toLowerCase();
@@ -745,61 +791,8 @@ function normalizeServerUrl(value: string): string {
   const trimmed = value.trim().replace(/\/+$/, '');
   return /^https?:\/\//.test(trimmed) ? trimmed : '';
 }
-function authPage(title: string, message: string, ok: boolean): string {
-  const color = ok ? '#4ade80' : '#f87171';
-  const mark = ok ? '&#10003;' : '&#10007;';
-  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + title + '</title><style>body{font-family:-apple-system,sans-serif;display:flex;justify-content:center;align-items:center;height:100vh;margin:0;background:#1a1a2e;color:#e0e0e0}.box{text-align:center;padding:48px}h1{color:' + color + ';margin-bottom:8px}p{color:#888}</style></head><body><div class="box"><h1>' + mark + ' ' + title + '</h1><p>' + message + '</p></div></body></html>';
-}
-function waitForBrowserCallback(serverUrl: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      server.close();
-    };
-    const server = http.createServer((request, response) => {
-      try {
-        const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-        const apiKey = url.searchParams.get('api_key');
-        const error = url.searchParams.get('error');
-        if (error) {
-          response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          response.end(authPage('Login Failed', error, false));
-          finish();
-          reject(new Error(error));
-        } else if (apiKey?.trim()) {
-          response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          response.end(authPage('Login Complete', 'You may close this tab and return to the app.', true));
-          finish();
-          resolve(apiKey.trim());
-        } else {
-          response.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
-          response.end('missing api_key');
-        }
-      } catch (error) {
-        finish();
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
-    const timer = setTimeout(() => {
-      finish();
-      reject(new Error('timed out waiting for browser confirmation'));
-    }, 120_000);
-    server.on('error', (error) => {
-      finish();
-      reject(error);
-    });
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      void shell.openExternal(`${serverUrl}/login?callback=${encodeURIComponent(`http://127.0.0.1:${port}/callback`)}`);
-    });
-  });
-}
 async function loginViaBrowser(serverUrl: string, insecure: boolean): Promise<AuthStatus> {
-  const key = await waitForBrowserCallback(serverUrl);
+  const key = await waitForBrowserCallback(serverUrl, (url) => void shell.openExternal(url));
   const profile = await fetchUserProfile(serverUrl, key, insecure);
   saveAuthEntry(serverUrl, key, profile?.id ?? null, profile?.name ?? null, insecure);
   remoteConversations?.close();
@@ -2072,8 +2065,13 @@ function registerIpc(): void {
     try {
       // Deleting a session deletes its transcript; count what it used first.
       if (method === 'session/delete') await usageTracker?.sync().catch(() => undefined);
+      const settleApproval = method === 'session/approve'
+        ? waitingApprovals.answering(workspace, String(params?.sessionId ?? ''), String(params?.callId ?? '')) : null;
       const result = await supervisor.call(workspace, method, params ?? {}, settings.approvalPolicy ?? 'ask');
-      if (method === 'session/approve') waitingApprovals.answered(workspace, String(params?.sessionId ?? ''));
+      settleApproval?.();
+      if (method === 'session/delete' && Array.isArray(params?.sessionIds)) {
+        for (const id of params.sessionIds) waitingApprovals.sessionDeleted(workspace, String(id));
+      }
       if (method === 'session/continue') followManualContinue(workspace, result as Record<string, unknown> | null);
       return { ok: true, result };
     } catch (error) {
@@ -2168,6 +2166,7 @@ function registerIpc(): void {
     return true;
   });
   panelIpc.register();
+  registerChatGptIpc();
   ipcMain.handle('artifacts:base', (_event, workspace: string) => artifactBase(String(workspace ?? '')));
   // The renderer keeps live artifact entries the engine's scan does not cover yet; this tells it which
   // of those still exist, so a file deleted from the workspace drops out instead of leaving a broken preview.
@@ -2462,6 +2461,8 @@ else {
         };
       },
     });
+    // Which models a plan includes changes over time; nothing waits for the answer.
+    void chatGptPlan.refreshModels();
     builtinSkills = new BuiltinSkills({
       skillsRoot: resolveSkillsRoot(),
       desktopVersion: clientVersion,
@@ -2555,6 +2556,7 @@ else {
           ...(cuaManager?.engineEnv(settings.computerUse === true) ?? {}),
           ...(await pluginHost?.engineEnv() ?? {}),
           CORE_AI_CLI_BIN: enginePath,
+          ...(await openAiProxyEnv()),
           CORE_AI_BROWSER_TOOL: resolveExecutable('browser-use') ? 'ready' : 'missing',
           CORE_AI_SDK_BROKER: settings.sdkBrokerEnabled === true ? 'true' : 'false',
         };

@@ -7,6 +7,7 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
+import org.jline.reader.MaskingCallback;
 import org.jline.reader.Reference;
 import org.jline.reader.UserInterruptException;
 import org.jline.reader.impl.LineReaderImpl;
@@ -63,17 +64,6 @@ public class TerminalUI {
         return new PrintWriter(new CrLfFilterWriter(delegate), true);
     }
 
-    static String truncatePattern(String pattern, int limit) {
-        if (pattern == null || pattern.length() <= limit) return pattern;
-        int paren = pattern.indexOf('(');
-        if (paren < 0) return pattern;
-        String tool = pattern.substring(0, paren + 1);
-        String arg = pattern.substring(paren + 1, pattern.length() - 1);
-        int maxArg = limit - tool.length() - 4;
-        if (maxArg <= 0) return pattern;
-        return tool + arg.substring(0, Math.min(arg.length(), maxArg)) + "..." + ")";
-    }
-
     private final PrintWriter writer;
     private final LineReader jlineReader;
     private final SlashCommandCompleter slashCompleter;
@@ -81,6 +71,7 @@ public class TerminalUI {
     private final BufferedReader simpleReader;
     private final PasteBuffer pasteBuffer = new PasteBuffer();
     private final TerminalPasteHandler pasteHandler;
+    private final DialogGate dialogs;
     private Terminal terminal;
     private boolean promptMode;
 
@@ -119,7 +110,23 @@ public class TerminalUI {
             this.simpleReader = null;
             pasteHandler.enableBracketedPaste();
         }
+        this.dialogs = new DialogGate(isDumb ? _ -> announceDialog() : Thread::interrupt);
         CliLogger.setTerminalWriter(this.writer);
+    }
+
+    TerminalUI(Terminal terminal) {
+        this.terminal = terminal;
+        this.writer = terminal.writer();
+        this.slashCompleter = new SlashCommandCompleter();
+        this.agentNameCompleter = new AgentNameCompleter();
+        this.pasteHandler = new TerminalPasteHandler(terminal, this.writer);
+        this.jlineReader = buildJLineReader();
+        this.simpleReader = null;
+        this.dialogs = new DialogGate(Thread::interrupt);
+    }
+
+    public DialogGate dialogs() {
+        return dialogs;
     }
 
     public void setSlashCommands(List<ai.core.cli.command.SlashCommand> commands) {
@@ -154,13 +161,25 @@ public class TerminalUI {
     }
 
     public String readInput() {
-        return readInput(null);
+        try {
+            return dialogs.prompt(typed -> readInput(null, typed));
+        } catch (UserInterruptException e) {
+            return "/exit";
+        }
     }
 
     public String readInput(String promptPrefix) {
+        try {
+            return dialogs.dialog(_ -> readInput(promptPrefix, null), null);
+        } catch (UserInterruptException e) {
+            return "/exit";
+        }
+    }
+
+    private String readInput(String promptPrefix, String typed) {
         setBlockCursor();
         try {
-            String input = doReadInput(promptPrefix);
+            String input = doReadInput(promptPrefix, typed);
             writer.flush();
             return input;
         } finally {
@@ -168,26 +187,17 @@ public class TerminalUI {
         }
     }
 
-    public ApprovalDecision askPermission(String toolName, String arguments, String suggestedPattern) {
-        if ("edit_file".equals(toolName) || "write_file".equals(toolName)) {
-            var options = List.of("Yes", "Yes, allow all edits during this session", "No");
-            int choice = pickIndex(options);
-            return switch (choice) {
-                case 0 -> ApprovalDecision.APPROVE;
-                case 1 -> ApprovalDecision.APPROVE_SESSION;
-                default -> ApprovalDecision.DENY;
-            };
-        }
-        String displayPattern = truncatePattern(suggestedPattern, 60);
-        var options = List.of("Yes", "Yes, and don't ask again for: " + displayPattern,
-                "No", "No, and always deny: " + displayPattern);
-        int choice = pickIndex(options);
-        return switch (choice) {
-            case 0 -> ApprovalDecision.APPROVE;
-            case 1 -> ApprovalDecision.APPROVE_ALWAYS;
-            case 3 -> ApprovalDecision.DENY_ALWAYS;
-            default -> ApprovalDecision.DENY;
-        };
+    public ApprovalDecision askPermission(ApprovalQuestion question) {
+        return dialogs.dialog(unexpected -> askPermission(question, unexpected || question.asker() != null), null);
+    }
+
+    private ApprovalDecision askPermission(ApprovalQuestion question, boolean unexpected) {
+        if (unexpected) question.printHeadline(writer);
+        if (nobodyCanAnswer()) return question.denyUnanswered(writer);
+        var options = question.options();
+        int choice = pick(options, options.size(), unexpected);
+        if (unexpected) question.printAnswer(writer, choice);
+        return question.decision(choice);
     }
 
     public String readRawLine() {
@@ -195,6 +205,10 @@ public class TerminalUI {
     }
 
     public String readRawLine(String prompt) {
+        return dialogs.dialog(_ -> doReadRawLine(prompt), null);
+    }
+
+    private String doReadRawLine(String prompt) {
         if (jlineReader != null) {
             try {
                 return prompt != null ? jlineReader.readLine(prompt) : jlineReader.readLine();
@@ -218,13 +232,17 @@ public class TerminalUI {
     }
 
     private int pickIndex(List<String> items, int limit) {
+        return dialogs.dialog(_ -> Math.max(-1, pick(items, limit, false)), -1);
+    }
+
+    private int pick(List<String> items, int limit, boolean unexpected) {
         if (items.isEmpty()) return -1;
         if (terminal == null || isDumbTerminal(terminal)) {
             return pickIndexNumeric(items, limit);
         }
         var savedAttrs = terminal.enterRawMode();
         try {
-            return new TerminalPicker(terminal, writer).pickIndexRaw(items, limit);
+            return new TerminalPicker(terminal, writer, unexpected).pickIndexRaw(items, limit);
         } finally {
             terminal.setAttributes(savedAttrs);
         }
@@ -309,12 +327,26 @@ public class TerminalUI {
         return reader;
     }
 
-    private String doReadInput(String promptPrefix) {
+    private boolean nobodyCanAnswer() {
+        if (!promptMode || simpleReader == null) return false;
+        try {
+            return !simpleReader.ready();
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    private void announceDialog() {
+        writer.println("\n  " + AnsiTheme.WARNING + "⚠ A tool call needs your approval. Press Enter to answer it." + AnsiTheme.RESET);
+        writer.flush();
+    }
+
+    private String doReadInput(String promptPrefix, String typed) {
         String prompt = promptPrefix != null
                 ? AnsiTheme.PROMPT + promptPrefix + AnsiTheme.RESET
                 : AnsiTheme.PROMPT + "❯  " + AnsiTheme.RESET;
         if (jlineReader != null) {
-            return readWithJLine(prompt);
+            return readWithJLine(prompt, typed);
         }
         writer.print(prompt);
         writer.flush();
@@ -325,9 +357,9 @@ public class TerminalUI {
         }
     }
 
-    private String readWithJLine(String prompt) {
+    private String readWithJLine(String prompt, String typed) {
         try {
-            String line = jlineReader.readLine(prompt);
+            String line = jlineReader.readLine(prompt, null, (MaskingCallback) null, typed);
             if (line == null) return null;
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             if (os.contains("win")) {
@@ -335,8 +367,6 @@ public class TerminalUI {
                 if (result != null) return result;
             }
             return line;
-        } catch (UserInterruptException e) {
-            return "/exit";
         } catch (EndOfFileException | IllegalStateException e) {
             return null;
         }
@@ -358,7 +388,7 @@ public class TerminalUI {
         }
         writer.print(AnsiTheme.PROMPT + "Enter number (1-" + limit + ", q to cancel): " + AnsiTheme.RESET);
         writer.flush();
-        String line = readRawLine();
+        String line = doReadRawLine(null);
         if (line == null || line.isBlank() || "q".equalsIgnoreCase(line.trim())) return -1;
         try {
             int choice = Integer.parseInt(line.trim());

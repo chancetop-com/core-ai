@@ -133,7 +133,7 @@ export const en: LandingCopy = {
       ['Do I need Java?', 'Not for the desktop app or the CLI packages. Building from source or developing with the framework needs JDK 25.'],
       ['Which systems are supported?', 'The CLI ships for macOS, Linux and Windows. The desktop app is in preview for Apple silicon Macs and Windows x64. Preview packages are not fully signed yet, so you need to approve them on first launch.'],
       ['Where is my data stored?', 'Local sessions, sign-in state and model settings live in ~/.core-ai on your machine. Conversations are sent to the model service you choose. When you use Server, it keeps its own sessions and traces.'],
-      ['What do I need to host Server?', 'Docker, PostgreSQL 16, Redis 7 and a working model. The repository has a Compose file to start from.'],
+      ['What do I need to host Server?', 'Docker, PostgreSQL 16 and a working model. The repository has a Compose file to start from.'],
       ['What is the license?', 'The source is public under MITNC-1.0: MIT terms, with no grant to Anthropic and its affiliates. The LICENSE file in the repository is authoritative.']
     ]
   },

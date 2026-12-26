@@ -4,6 +4,7 @@
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CHATGPT_PLAN_PROTOCOL } from '../../shared/chatGptPlan';
 
 export const STORE_VERSION = 2;
 export const V1_BACKUP_NAME = 'llm-providers.v1.bak';
@@ -725,7 +726,7 @@ function validateId(raw: string | null | undefined, existingProfiles: LlmProvide
 function validateProtocol(raw: string | null | undefined): string {
   const protocol = blankToNull(raw);
   if (!protocol) return PROTOCOL_OPENAI_COMPATIBLE;
-  if (protocol !== PROTOCOL_OPENAI_COMPATIBLE) throw new Error(`unsupported protocol: ${protocol}`);
+  if (protocol !== PROTOCOL_OPENAI_COMPATIBLE && protocol !== CHATGPT_PLAN_PROTOCOL) throw new Error(`unsupported protocol: ${protocol}`);
   return protocol;
 }
 

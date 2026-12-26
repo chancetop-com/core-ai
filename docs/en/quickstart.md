@@ -78,7 +78,7 @@ Next: [CLI guide](cli.md)
 
 **Your team already has a Server**: ask your administrator for the address and an account, sign in with a browser, then pick an agent in **Chat**.
 
-**You want to host your own**: the repository has a Compose file that starts PostgreSQL, Redis and Server together. Follow the [Server guide](server.md#deploy).
+**You want to host your own**: the repository has a Compose file that starts PostgreSQL and Server together. Follow the [Server guide](server.md#deploy).
 
 <span class="legacy-anchor" id="_2-运行离线演示"></span>
 

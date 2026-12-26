@@ -1,6 +1,7 @@
 package ai.core.server.sandbox.agentsandbox;
 
 import ai.core.server.sandbox.TokenResolver;
+import ai.core.server.sandbox.kubernetes.KubernetesHttpClient;
 import core.framework.api.json.Property;
 import core.framework.http.ContentType;
 import core.framework.http.HTTPClient;
@@ -11,7 +12,6 @@ import core.framework.json.JSON;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -38,7 +38,7 @@ public class AgentSandboxClient {
         this.namespace = namespace;
         this.tokenResolver = tokenResolver;
         this.apiVersion = apiVersion == null ? AgentSandboxApiVersion.V1_ALPHA1 : apiVersion;
-        this.httpClient = HTTPClient.builder().trustAll().connectTimeout(Duration.ofSeconds(10)).timeout(Duration.ofSeconds(timeoutSeconds)).build();
+        this.httpClient = KubernetesHttpClient.create(timeoutSeconds);
     }
 
     private String baseUrl() {

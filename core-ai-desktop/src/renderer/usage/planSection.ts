@@ -58,7 +58,7 @@ function mount(root: HTMLElement, plans: PlanInfo[], bridge: PlanBridge): void {
   const title = el('div');
   title.append(
     el('h3', undefined, 'Plans'),
-    el('div', 'usage-card-note', 'What is left of the subscriptions signed in to these tools. Chats in this app don\'t use them.'),
+    el('div', 'usage-card-note', 'What is left of the subscriptions signed in to these tools.'),
   );
   head.append(title, refresh);
   const grid = el('div', 'usage-plan-grid');

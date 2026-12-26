@@ -102,7 +102,6 @@ Agent 编辑页的 **API Usage** 会生成填好地址和 ID 的示例，直接�
 git clone https://github.com/chancetop-com/core-ai.git
 cd core-ai
 docker volume create core-ai_postgres-data
-docker volume create core-ai_redis-data
 ```
 
 **2. 写入自己的设置**
@@ -148,7 +147,7 @@ Server 启动时会自动创建和升级数据表。
 - 固定镜像版本，不要使用 `latest`。
 - 更换 PostgreSQL 密码，并定期备份数据库。
 - 把 `SYS_PUBLIC_URL` 设为用户实际访问的 HTTPS 地址，分享链接和图片都依赖它。
-- 部署多个实例时，共用同一套 PostgreSQL 和 Redis，并设置相同的 `SYS_INTERNAL_TOKEN`。
+- 部署多个实例时，共用同一套 PostgreSQL，并设置相同的 `SYS_INTERNAL_TOKEN`。还要把 `SYS_SESSION_HOST` 设为它们共用的 Redis 地址。默认值 `local` 只在单个实例里保存网页登录状态，请求换到另一个实例就需要重新登录。
 
 ## 常见问题 {#faq}
 

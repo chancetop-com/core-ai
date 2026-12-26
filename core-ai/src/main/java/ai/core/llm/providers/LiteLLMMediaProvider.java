@@ -48,7 +48,6 @@ public class LiteLLMMediaProvider implements MediaProvider {
         return new PatchedHTTPClientBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
                 .timeout(timeout)
-                .trustAll()
                 .build();
     }
 

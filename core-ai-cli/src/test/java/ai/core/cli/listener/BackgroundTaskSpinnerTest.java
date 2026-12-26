@@ -4,6 +4,7 @@ import ai.core.agent.Agent;
 import ai.core.api.server.session.AgentSession;
 import ai.core.api.server.session.SessionStatus;
 import ai.core.api.server.session.StatusChangeEvent;
+import ai.core.api.server.session.TaskStatusEvent;
 import ai.core.api.server.session.TextChunkEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
@@ -105,6 +106,35 @@ class BackgroundTaskSpinnerTest {
 
         listener.onToolResult(ToolResultEvent.of(SESSION, "call-main", "read_file", "success", "content"));
         assertTrue(spinnerRunning());
+    }
+
+    @Test
+    void taskLaunchedWithoutAnIdIsTrackedFromItsFirstCall() {
+        var start = ToolStartEvent.of(SESSION, "call-task", TaskTool.TOOL_NAME, "{\"run_in_background\":true}");
+        start.runInBackground = Boolean.TRUE;
+        listener.onToolStart(start);
+        assertTrue(output.toString().contains("Task"), "the launch must be printed, actual: " + output);
+
+        listener.getPanel().stopSpinnerIfActive();
+        String launched = output.toString();
+        var early = backgroundToolStart("call-read-1");
+        early.parentCallId = "call-task";
+        listener.onToolStart(early);
+        assertEquals(launched, output.toString(), "a tool of the background task must stay invisible before the launch result");
+
+        var result = ToolResultEvent.of(SESSION, "call-task", TaskTool.TOOL_NAME, "async_launched", "<task-notification/>");
+        result.taskId = TASK_ID;
+        listener.onToolResult(result);
+        listener.onTurnComplete(TurnCompleteEvent.of(SESSION, "launched"));
+        assertTrue(output.toString().contains("1 background task running (1 tool)"), "actual: " + output);
+
+        String waiting = output.toString();
+        listener.onToolStart(backgroundToolStart("call-read-2"));
+        assertEquals(waiting, output.toString());
+        assertFalse(spinnerRunning());
+
+        listener.onTaskStatus(TaskStatusEvent.of(SESSION, TASK_ID, "completed"));
+        assertEquals(0, listener.getRunTasksCount());
     }
 
     private void launchBackgroundTask() {

@@ -19,20 +19,6 @@ services:
       timeout: 3s
       retries: 10
 
-  redis:
-    image: redis:7-alpine
-    container_name: core-ai-redis
-    restart: unless-stopped
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis-data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
   core-ai-server:
     image: chancetop/core-ai-server:latest
     pull_policy: always
@@ -40,8 +26,6 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
         condition: service_healthy
     ports:
       - "8080:8080"
@@ -54,8 +38,6 @@ services:
       SYS_DB_USER: "core_ai"
       SYS_DB_PASSWORD: "core_ai"
       SYS_STORE_MODE: "pg"
-      SYS_JEDIS_HOST: "redis"
-      SYS_JEDIS_PORT: "6379"
       SYS_PUBLIC_URL: "https://localhost:8443"
       SYS_LOG_APPENDER: "console"
       SYS_SESSION_HOST: "local"
@@ -72,7 +54,4 @@ services:
 volumes:
   postgres-data:
     name: core-ai_postgres-data
-    external: true
-  redis-data:
-    name: core-ai_redis-data
     external: true

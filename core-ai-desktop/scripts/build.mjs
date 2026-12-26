@@ -53,6 +53,7 @@ const targets = [
   { entryPoints: ['src/main/attachments/AttachmentStager.ts'], outfile: 'dist/test/attachmentStager.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/artifacts/artifactPath.ts'], outfile: 'dist/test/artifactPath.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/auth/AuthStore.ts'], outfile: 'dist/test/authStore.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/auth/LoginCallback.ts'], outfile: 'dist/test/loginCallback.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/remote/RemoteConversationClient.ts'], outfile: 'dist/test/remoteConversation.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/home/HomeDataClient.ts'], outfile: 'dist/test/homeData.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/usage/UsageStore.ts'], outfile: 'dist/test/usageStore.js', platform: 'node', target: 'node20', format: 'cjs' },
@@ -112,6 +113,11 @@ const targets = [
   { entryPoints: ['src/renderer/panels/diffModel.ts'], outfile: 'dist/test/diffModel.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/panels/sessionEdits.ts'], outfile: 'dist/test/sessionEdits.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/panels/panelTools.ts'], outfile: 'dist/test/panelTools.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/chatgpt/ChatGptPlan.ts'], outfile: 'dist/test/chatGptPlan.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/chatgpt/ChatGptAccounts.ts'], outfile: 'dist/test/chatGptAccounts.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/chatgpt/idToken.ts'], outfile: 'dist/test/idToken.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/chatgpt/endpoints.ts'], outfile: 'dist/test/chatGptEndpoints.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/modelMenu.ts'], outfile: 'dist/test/modelMenu.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/remoteProtocol.ts'], outfile: 'dist/test/remoteProtocol.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', platform: 'browser', target: 'chrome120', format: 'iife' },
 ];
@@ -130,6 +136,8 @@ for (const arch of ['arm64', 'x64']) {
 }
 copyFileSync('src/assets/logo.svg', 'dist/renderer/logo.svg');
 copyFileSync('src/assets/logo-light.svg', 'dist/renderer/logo-light.svg');
+copyFileSync('src/assets/chatgpt-logo-black.svg', 'dist/renderer/chatgpt-logo-black.svg');
+copyFileSync('src/assets/chatgpt-logo-white.svg', 'dist/renderer/chatgpt-logo-white.svg');
 copyFileSync('src/assets/logo-christmas.svg', 'dist/renderer/logo-christmas.svg');
 copyFileSync('src/assets/logo-light-christmas.svg', 'dist/renderer/logo-light-christmas.svg');
 copyFileSync('src/assets/logo.png', 'dist/logo.png');

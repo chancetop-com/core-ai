@@ -120,8 +120,11 @@ final class ModelGateway {
         try {
             var resp = func.apply(request);
             // Main-loop cost was previously ignored; addLlmUsage keeps token and estimated cost in one place.
-            var model = request.model != null ? request.model : agent.getModel();
-            agent.addLlmUsage(model, resp.usage);
+            if (agent.getLLMProvider().chargesPerToken()) {
+                agent.addLlmUsage(request.model != null ? request.model : agent.getModel(), resp.usage);
+            } else {
+                agent.addTokenCost(resp.usage);
+            }
             if (budgetCall != null) budget.settleModel(budgetCall, request, resp);
             agent.agentLifecycles.forEach(alc -> alc.afterModel(request, resp, agent.getExecutionContext()));
             if (budgetCall != null && budget.isHardLimitReached()) {

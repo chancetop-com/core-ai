@@ -139,13 +139,20 @@ public final class TranscriptStore implements AutoCloseable {
     }
 
     public synchronized long append(TranscriptRecord record) {
-        if (closed) throw new IllegalStateException("transcript store is closed: " + sessionId);
-        var line = JsonUtil.toJson(record.toMap()) + "\n";
-        var bytes = StandardCharsets.UTF_8.encode(line);
-        writeFully(bytes);
-        records.add(record);
-        if (record.seq > maxSeq) maxSeq = record.seq;
+        appendAll(List.of(record));
         return record.seq;
+    }
+
+    /** One write for all of them: a process that dies in between must not leave half of them behind. */
+    public synchronized void appendAll(List<TranscriptRecord> batch) {
+        if (closed) throw new IllegalStateException("transcript store is closed: " + sessionId);
+        var lines = new StringBuilder(256);
+        for (var record : batch) lines.append(JsonUtil.toJson(record.toMap())).append('\n');
+        writeFully(StandardCharsets.UTF_8.encode(lines.toString()));
+        for (var record : batch) {
+            records.add(record);
+            if (record.seq > maxSeq) maxSeq = record.seq;
+        }
     }
 
     /**

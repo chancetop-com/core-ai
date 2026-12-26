@@ -6,6 +6,9 @@ import core.framework.api.validate.NotNull;
 import java.time.ZonedDateTime;
 
 /**
+ * {@code taskId} and {@code taskName} name the subagent that is asking; both are null when the session's
+ * own agent asks.
+ *
  * @author stephen
  */
 public class ToolApprovalRequestEvent implements AgentEvent {
@@ -36,6 +39,12 @@ public class ToolApprovalRequestEvent implements AgentEvent {
 
     @Property(name = "suggestedPattern")
     public String suggestedPattern;
+
+    @Property(name = "taskId")
+    public String taskId;
+
+    @Property(name = "taskName")
+    public String taskName;
 
     @Property(name = "approval_id")
     public String approvalId;

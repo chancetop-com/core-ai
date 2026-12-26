@@ -19,6 +19,8 @@ import java.util.Map;
  */
 public class LlmProviderProfile {
     public static final String PROTOCOL_OPENAI_COMPATIBLE = "openai-compatible";
+    /** Runs on the user's ChatGPT plan; the sign-in is kept in its own file instead of {@link #apiKey}. */
+    public static final String PROTOCOL_CHATGPT_PLAN = "chatgpt-plan";
     private static final String DEFAULT_CHAT_MODEL = "gpt-4o";
 
     public static LlmProviderProfile preset(LLMProviderType type) {
@@ -120,6 +122,10 @@ public class LlmProviderProfile {
     /** Whether the profile can be wired as a connection. The API key may be empty, e.g. for a local server. */
     public boolean hasEndpoint() {
         return id != null && baseUrl != null && !id.isBlank() && !baseUrl.isBlank();
+    }
+
+    public boolean usesChatGptPlan() {
+        return PROTOCOL_CHATGPT_PLAN.equals(protocol);
     }
 
     public String effectiveDefaultModel() {

@@ -1,6 +1,7 @@
 package ai.core.cli.appserver;
 
 import ai.core.agent.Agent;
+import ai.core.agent.LiveMessages;
 import ai.core.api.server.session.ApprovalDecision;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.InProcessAgentSession;
@@ -119,8 +120,7 @@ public class EngineSession {
         node.put("sessionId", id);
         node.put("status", running() ? "running" : "idle");
         node.put("messageCount", agent.getHistory().size());
-        var waiting = approval.toNode();
-        if (waiting != null) node.set("pendingApproval", waiting);
+        approval.describe(node);
         var interrupted = session.hasPendingWork() ? null : interruptedRun();
         if (interrupted != null) {
             var cut = node.putObject("interruptedRun");
@@ -131,7 +131,6 @@ public class EngineSession {
     }
 
     void approve(String callId, ApprovalDecision decision) {
-        approval.answered(callId);
         session.approveToolCall(callId, decision);
     }
 
@@ -227,7 +226,7 @@ public class EngineSession {
 
     public ObjectNode compact() {
         var node = JsonUtil.OBJECT_MAPPER.createObjectNode();
-        var messages = agent.getMessages();
+        var messages = LiveMessages.snapshot(agent.getMessages());
         var compression = agent.getCompression();
         if (messages.size() <= 4 || compression == null) {
             node.put("compacted", false);
@@ -245,15 +244,14 @@ public class EngineSession {
             }
             return node;
         }
-        messages.clear();
-        messages.addAll(compressed);
+        LiveMessages.replaceFirst(agent.getMessages(), beforeCount, compressed);
         boolean persisted = TurnPersistence.save(agent, id, LOGGER, "compact");
         node.put("compacted", true);
         node.put("persisted", persisted);
         node.put("beforeCount", beforeCount);
-        node.put("afterCount", messages.size());
+        node.put("afterCount", agent.getMessages().size());
         node.put("beforeTokens", beforeTokens);
-        node.put("afterTokens", MessageTokenCounterUtil.count(messages));
+        node.put("afterTokens", MessageTokenCounterUtil.count(agent.getMessages()));
         return node;
     }
 

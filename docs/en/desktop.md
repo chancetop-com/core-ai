@@ -31,12 +31,29 @@ These are preview builds, and the installers are not fully signed yet.
 
 ## Set up a model {#configure-model}
 
-Pick one, or use both:
+Pick one, or combine them:
 
 - **Your own key**: open **Settings → Models & Gateway** and add a provider, key and model. Keys are stored on your machine in `~/.core-ai/llm-providers.json`.
 - **Your team's models**: sign in to Server from **Hub** and choose from the models it provides.
+- **Your ChatGPT plan**: see below.
 
-You can switch models at any time below the message box.
+You can switch models at any time below the message box. With more than one source, the menu lists all of them, grouped by source.
+
+### Use your ChatGPT plan {#chatgpt-plan}
+
+With a ChatGPT plan, you can use the models it includes without an API key:
+
+1. Open **Settings → Models & Gateway** and select **Continue with ChatGPT**.
+2. Sign in in the browser and allow core-ai to use your plan.
+3. Back in the app, pick one of the plan's models below the message box.
+
+While you use one of these models, **Using ChatGPT plan** is shown below the message box. The usage counts towards your ChatGPT plan. Select **Manage usage** to check it or to set a limit for core-ai. When a limit is reached, the conversation stops and tells you; it never switches to another way of paying.
+
+- This is a permission of its own. Being signed in to Codex does not cover it.
+- The sign-in is stored on your machine in `~/.core-ai/chatgpt-plan.json` and sent only to OpenAI. **Sign out** also ends the permission's session.
+- To use another account, select **Add account**.
+- When the sign-in expires, the card asks you to sign in again. Select **Remove** if you no longer want the connection.
+- OpenAI decides which accounts, workspaces and regions can use this.
 
 <span class="legacy-anchor" id="what-the-window-offers"></span>
 
@@ -44,7 +61,7 @@ You can switch models at any time below the message box.
 
 1. Choose a folder as the workspace. If you skip this, the app uses a dated folder, `~/.core-ai/workspaces/<date>`.
 2. Select **New chat** (<kbd>⌘N</kbd> or <kbd>Ctrl+N</kbd>) and describe the task.
-3. When the agent needs your permission, an approval bar appears in the conversation and shows what it wants to do. You can allow it once, for this session or always, or deny it.
+3. When the agent needs your permission, an approval bar appears in the conversation and shows what it wants to do. You can allow it once, for this session or always, or deny it. Subagents ask as well, even after the reply has ended; the bar names the subagent, and several requests are shown one after another. When you deny a subagent, or nobody answers within 5 minutes, it skips that action, finishes the rest and says what it left out; denying the main agent ends the reply.
 
 Expand **Thinking** and **Tool use** at the top of a reply to see each tool call with its arguments, duration and result.
 
@@ -133,9 +150,9 @@ Open **Library → Usage** to see the tokens, requests, success rate and estimat
   **Models by source** lists every model under the source that served it: each core-ai connection, plus Claude Code, Codex and Antigravity on this machine. Those three are read from their local session records, model names and token counts only.
 - **Cloud account**: the usage Server recorded for your account, per day and per model. Requires signing in.
 
-**Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool you are signed in to. It is hidden when there is none. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials, and its chats don't use these subscriptions.
+**Plans** at the top shows what is left of your Claude Code, Codex and Antigravity subscriptions and when they reset, for each tool you are signed in to. It is hidden when there is none. The numbers come from those tools' own command lines. The desktop app doesn't read their credentials.
 
-Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill.
+Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill. Requests on a ChatGPT plan are counted in tokens only.
 
 ## Add capabilities {#extend}
 

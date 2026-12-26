@@ -4,12 +4,14 @@ import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.transcript.TranscriptKinds;
 import ai.core.session.transcript.TranscriptRecord;
+import ai.core.tool.tools.TaskTool;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Tells the model that the engine went away under its unfinished work. The conversation it still sees ends
@@ -26,6 +28,10 @@ final class ContinuationPrompt {
     private static final int MAX_REQUEST = 8_000;
     private static final int MIN_MATCH = 200;
     private static final String FINISHED = "finished, but its result was not delivered to you";
+    private static final String STOPPED = "stopped";
+    private static final String KILLED = "stopped before it finished; processes it had started may still be running";
+    // the process of a shell command outlives the engine, and nothing recorded what became of it
+    private static final String UNTRACKED = "outcome unknown: the command may still be running or may have finished since, and its output was not kept";
 
     /**
      * @param turn       every transcript record of the turn that was cut off
@@ -77,10 +83,9 @@ final class ContinuationPrompt {
         text.append("\nTool calls you had already made in the step that was cut off; their output never reached you:\n");
         if (lost.size() > MAX_CALLS) text.append("- ").append(lost.size() - MAX_CALLS).append(" earlier ones\n");
         for (var call : lost.subList(Math.max(0, lost.size() - MAX_CALLS), lost.size())) {
-            var result = turn.stream().filter(record -> TranscriptKinds.TOOL_RESULT.equals(record.kind)
-                    && call.text("callId").equals(record.text("callId"))).findFirst();
+            var records = turn.stream().filter(record -> call.text("callId").equals(record.text("callId"))).toList();
             text.append("- ").append(call.text("toolName")).append(' ').append(arguments(call)).append(" -> ")
-                    .append(outcome(result.map(record -> record.text("status")).orElse(null))).append('\n');
+                    .append(outcome(records)).append('\n');
         }
         text.append("Check the current state before you make any of these calls again. A shell command may have left files half"
                 + " written, and processes it started may still be running.\n");
@@ -96,7 +101,8 @@ final class ContinuationPrompt {
         for (var record : turn) {
             var callId = record.text("callId");
             if (TranscriptKinds.COMPRESSION.equals(record.kind)) {
-                lost.clear();
+                // one that never finished replaced nothing
+                if (Boolean.TRUE.equals(record.bool("completed"))) lost.clear();
             } else if (callId != null) {
                 if (known.contains(callId)) lost.clear();
                 // a subagent's own calls are part of the call that launched it
@@ -106,7 +112,13 @@ final class ContinuationPrompt {
         return lost;
     }
 
-    private static String outcome(String status) {
+    private static String outcome(List<TranscriptRecord> records) {
+        var approvals = records.stream().filter(record -> TranscriptKinds.TOOL_APPROVAL.equals(record.kind)).toList();
+        var decision = approvals.stream().map(record -> record.text("decision")).filter(Objects::nonNull).findFirst().orElse(null);
+        if (decision != null && decision.startsWith("DENY")) return "never ran: the user refused it";
+        if (decision == null && !approvals.isEmpty()) return "never ran: it was still waiting for the user's approval";
+        var status = records.stream().filter(record -> TranscriptKinds.TOOL_RESULT.equals(record.kind)).findFirst()
+                .map(record -> record.text("status")).orElse(null);
         if (status == null) return "outcome unknown: it may have run fully, partly or not at all";
         if ("success".equals(status)) return "finished successfully";
         return "ended with status " + status + ", it may have run partly";
@@ -119,8 +131,9 @@ final class ContinuationPrompt {
     }
 
     /**
-     * The model was promised a notification for each of these. The status alone does not tell whether it came:
-     * the shutdown cancels what is running, and a task that finished during the turn was still waiting its turn.
+     * The model was promised a notification for each of these. The status alone does not tell whether it came: a
+     * task that finished during the turn was still waiting its turn. A subagent ends with the engine, a shell
+     * command does not.
      */
     private static void appendUnreportedTasks(StringBuilder text, List<TranscriptRecord> transcript, long runStartedAtMs) {
         Map<String, String> unreported = new LinkedHashMap<>();
@@ -131,16 +144,18 @@ final class ContinuationPrompt {
             var status = record.text("status");
             if (taskId == null || status == null) continue;
             if (TranscriptKinds.TOOL_RESULT.equals(record.kind)) {
-                if ("async_launched".equals(status)) unreported.put(taskId, "stopped");
+                if ("async_launched".equals(status)) unreported.put(taskId, TaskTool.TOOL_NAME.equals(record.text("toolName")) ? STOPPED : UNTRACKED);
                 else if (FINISHED.equals(unreported.get(taskId))) unreported.remove(taskId);
-            } else if (TranscriptKinds.TASK_STATUS.equals(record.kind) && unreported.containsKey(taskId)) {
-                unreported.put(taskId, "completed".equals(status) || "failed".equals(status) ? FINISHED : "stopped");
+            } else if (TranscriptKinds.TASK_STATUS.equals(record.kind)) {
+                if ("cancelled".equals(status)) unreported.replace(taskId, UNTRACKED, KILLED);
+                else if ("completed".equals(status) || "failed".equals(status)) unreported.replace(taskId, FINISHED);
             }
         }
         if (unreported.isEmpty()) return;
         text.append("\nBackground tasks you started; core-ai no longer tracks them and will not notify you about them:\n");
         unreported.forEach((taskId, state) -> text.append("- ").append(taskId).append(": ").append(state).append('\n'));
-        text.append("Read the output they left behind and start again only what you still need.\n");
+        text.append("Check what they left behind, and whether a command is still running, before you start any of them again."
+                + " Start again only what you still need.\n");
     }
 
     private static boolean notifies(TranscriptRecord turnStart, String taskId) {

@@ -1,6 +1,7 @@
 package ai.core.cli.agent;
 
 import ai.core.agent.Agent;
+import ai.core.agent.LiveMessages;
 import ai.core.cli.CliAppHelper;
 import ai.core.cli.appserver.SessionTitleStore;
 import ai.core.cli.ui.AnsiTheme;
@@ -217,7 +218,7 @@ class AgentSessionRunnerCommandHandler {
     }
 
     void handleCompact() {
-        var messages = agent.getMessages();
+        var messages = LiveMessages.snapshot(agent.getMessages());
         var compression = agent.getCompression();
         if (messages.size() <= 4 || compression == null) {
             printNothingToCompact(null);
@@ -231,12 +232,11 @@ class AgentSessionRunnerCommandHandler {
             printNothingToCompact(compression);
             return;
         }
-        messages.clear();
-        messages.addAll(compressed);
+        LiveMessages.replaceFirst(agent.getMessages(), beforeCount, compressed);
         boolean persisted = TurnPersistence.save(agent, sessionId, LOGGER, "compact");
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Compacted: "
-                + beforeCount + " → " + messages.size() + " messages, "
-                + String.format(Locale.ROOT, "%,d → %,d tokens", beforeTokens, MessageTokenCounterUtil.count(messages)) + "\n\n");
+                + beforeCount + " → " + agent.getMessages().size() + " messages, "
+                + String.format(Locale.ROOT, "%,d → %,d tokens", beforeTokens, MessageTokenCounterUtil.count(agent.getMessages())) + "\n\n");
         if (!persisted) {
             ui.printStreamingChunk(AnsiTheme.WARNING + "  Session not saved; it will be retried on the next turn.\n" + AnsiTheme.RESET);
         }

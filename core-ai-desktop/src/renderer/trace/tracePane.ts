@@ -134,13 +134,13 @@ export class TracePane {
     if (this.visible) this.rebuild();
   }
 
-  setApproval(toolName: string | null): void {
+  setApproval(toolName: string | null, others = 0): void {
     this.approval.hidden = toolName === null;
     if (toolName === null) return;
     const review = createEl('button', 'btn small primary', 'Review in Chat') as HTMLButtonElement;
     review.type = 'button';
     review.onclick = () => this.host.showChat();
-    this.approval.replaceChildren(createEl('span', undefined, `${toolName} is waiting for your approval`), review);
+    this.approval.replaceChildren(createEl('span', undefined, `${toolName} is waiting for your approval${others > 0 ? ` · ${others} more` : ''}`), review);
   }
 
   onRecord(sessionId: string, seq: number, kind: string): void {

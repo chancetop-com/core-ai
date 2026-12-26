@@ -87,8 +87,8 @@ public class TranscriptRecorder implements AgentEventListener {
 
     public synchronized TranscriptUsage sessionStart(List<Message> messages, CommittedContextLog contextLog) {
         var result = new TranscriptStartup(store, metadata, messages, contextLog).start();
+        store.appendAll(result.append());
         for (var record : result.append()) {
-            store.append(record);
             debug(record);
             notifySink(record);
         }

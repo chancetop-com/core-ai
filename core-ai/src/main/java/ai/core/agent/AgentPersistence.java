@@ -34,7 +34,7 @@ public class AgentPersistence implements Persistence<Agent> {
 
     @Override
     public String serialization(Agent agent) {
-        return JSON.toJSON(AgentPersistenceDomain.of(agent.getMessages(), agent.getHistory(), agent.getNodeStatus()));
+        return JSON.toJSON(AgentPersistenceDomain.of(LiveMessages.snapshot(agent.getMessages()), LiveMessages.snapshot(agent.getHistory()), agent.getNodeStatus()));
     }
 
     @Override

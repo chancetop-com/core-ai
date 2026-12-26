@@ -59,7 +59,16 @@ public static class OrderTools {
 }
 ```
 
-The annotations are in `ai.core.api.tool.function`. The model sees only the names and descriptions and uses them to decide whether and how to call the tool, so be clear about:
+The annotations are in the `ai.core.api.tool.function` package of `core-ai-api`. Add it next to `core-ai`, or the code does not compile:
+
+```kotlin
+dependencies {
+    implementation("com.chancetop:core-ai:1.4.0-SNAPSHOT")
+    implementation("com.chancetop:core-ai-api:1.4.0-SNAPSHOT")
+}
+```
+
+The model sees only the names and descriptions and uses them to decide whether and how to call the tool, so be clear about:
 
 - when to use the tool
 - the format of each parameter, ideally with an example

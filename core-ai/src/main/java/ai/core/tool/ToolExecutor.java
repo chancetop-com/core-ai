@@ -88,7 +88,8 @@ public class ToolExecutor {
         tool.normalizeArguments(args);
         functionCall.function.arguments = JsonUtil.toJson(args);
 
-        lifecycles.forEach(lc -> lc.beforeTool(functionCall, context));
+        var refusal = ToolCallChecks.refusal(functionCall, lifecycles, context);
+        if (refusal != null) return refusal;
         var result = executeWithoutLifecycle(tool, functionCall, args, context);
         if (!result.isWaitingUserApproval()) {
             lifecycles.forEach(lc -> lc.afterTool(functionCall, context, result));
@@ -367,7 +368,7 @@ public class ToolExecutor {
             future.cancel(true);
             var asyncThread = threadRef.get();
             if (asyncThread != null) asyncThread.interrupt();
-            return ToolCallResult.failed(Strings.format("tool call interrupted: {}", functionCall.function.name));
+            return ToolCallWait.interrupted(context, Strings.format("tool call interrupted: {}", functionCall.function.name));
         } catch (ExecutionException e) {
             var cause = e.getCause();
             return ToolCallResult.hardFailed(Strings.format("tool call failed<execute>:\n{}, cause:\n{}", JSON.toJSON(functionCall), cause != null ? cause.getMessage() : e.getMessage()), cause instanceof RuntimeException ex ? ex : new RuntimeException(cause != null ? cause : e));
