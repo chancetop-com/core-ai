@@ -7,7 +7,7 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
-## Unreleased
+## 0.1.137 (2026-12-26)
 
 - **Chats on a ChatGPT plan work again.** They waited for minutes and then failed with "invalid sse response".
 - **Chat in Antigravity.** With Google's Antigravity CLI (agy) installed, connect it under Settings → Models & Gateway and pick one of its models in a new chat. Antigravity does the work on your Google plan, and you approve its commands and edits here.
