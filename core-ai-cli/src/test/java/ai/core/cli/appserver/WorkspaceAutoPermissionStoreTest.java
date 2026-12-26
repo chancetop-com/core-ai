@@ -9,6 +9,7 @@ import ai.core.session.PermissionGate;
 import ai.core.session.ServerPermissionLifecycle;
 import ai.core.utils.JsonUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -95,9 +96,11 @@ class WorkspaceAutoPermissionStoreTest {
         Files.createSymbolicLink(workspace.resolve("alias.json"), coreAi.resolve("tool-permissions.json"));
         var store = new WorkspaceAutoPermissionStore(delegate, workspace);
 
-        for (var path : List.of(".core-ai/tool-permissions.json", coreAi.resolve("tool-permissions.json").toString(),
-                "src/../.core-ai/tool-permissions.json", "link/tool-permissions.json", "deep/../tool-permissions.json",
-                "alias.json", ".CORE-AI/Tool-Permissions.json")) {
+        var aliases = new ArrayList<>(List.of(".core-ai/tool-permissions.json", coreAi.resolve("tool-permissions.json").toString(),
+                "src/../.core-ai/tool-permissions.json", "link/tool-permissions.json", "alias.json", ".CORE-AI/Tool-Permissions.json"));
+        // Windows drops "deep/.." from the text before it follows the link, so there the path names another file
+        if (!OS.WINDOWS.isCurrentOs()) aliases.add("deep/../tool-permissions.json");
+        for (var path : aliases) {
             assertTrue(store.checkPermission("write_file", Map.of("file_path", path)).isEmpty(), path);
             assertTrue(store.checkPermission("edit_file", Map.of("file_path", path)).isEmpty(), path);
         }
