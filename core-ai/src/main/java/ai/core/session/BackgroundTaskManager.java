@@ -298,7 +298,12 @@ public class BackgroundTaskManager {
 
     private void recordTerminal(String taskId, String status, String result, String error, String outputRef,
                                 TaskCompletionRegistry.Entry completion) {
-        var terminal = new TerminalTask(status, TaskNotificationText.terminalResult(result, outputRef), error, outputRef);
+        var terminalResult = TaskNotificationText.terminalResult(result, outputRef);
+        // the durable row lands before any reader can see the settled task: a pod that only has the store
+        // (a restarted one, or a sibling) would otherwise find the row still open and answer SERVER_TASK_LOST
+        persistence.recordTerminal(new BackgroundTaskStore.StoredTask(
+                taskId, sessionId, status, terminalResult, error, outputRef, true));
+        var terminal = new TerminalTask(status, terminalResult, error, outputRef);
         terminalTasks.put(taskId, terminal);
         trimTerminalTasks();
         completion.complete(terminal.toResult().withStats("taskStatus", status));
@@ -358,8 +363,6 @@ public class BackgroundTaskManager {
                                  RunningTask running) {
         var generation = running.completion.ref().generation();
         boolean continuationExpected = running.notify && !running.completion.isNotificationSuppressed();
-        persistence.recordTerminal(new BackgroundTaskStore.StoredTask(
-                taskId, sessionId, status, TaskNotificationText.terminalResult(result, outputRef), error, outputRef, true));
         if (taskRuns != null) {
             taskRuns.taskSettled(taskId, generation, outcomeOfStatus(status), continuationExpected, status);
         }
