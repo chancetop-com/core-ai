@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 final class SessionLifecycle {
     private static final Logger LOGGER = LoggerFactory.getLogger(SessionLifecycle.class);
     private static final long IDLE_TIMEOUT_MILLIS = 30L * 60L * 1000L;
+    private static final long TURN_UNWIND_MILLIS = 2_000L;
 
     static Path stagingDir(String sessionId) {
         return Path.of(System.getProperty("user.home"), ".core-ai", "app-server", "staging", sessionId);
@@ -84,6 +85,7 @@ final class SessionLifecycle {
             var id = SessionIds.check(rawId);
             var live = sessions.remove(id);
             if (live != null) {
+                live.inProcess().taskRuns().interrupt("session_deleted");
                 live.close();
             }
             var acquire = SessionLock.tryAcquire(bootstrap.sessionsDir, id, "engine");
@@ -128,6 +130,12 @@ final class SessionLifecycle {
     }
 
     void closeAll() {
+        for (var session : sessions.values()) session.inProcess().interruptForClose();
+        // the turns unwind side by side, so one shared wait covers all of them; the host kills a slow engine
+        long deadline = System.currentTimeMillis() + TURN_UNWIND_MILLIS;
+        for (var session : sessions.values()) {
+            session.inProcess().awaitTurnEnd(Math.max(0, deadline - System.currentTimeMillis()));
+        }
         for (var session : sessions.values()) {
             saveQuietly(session);
             closeQuietly(session);

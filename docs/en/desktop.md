@@ -170,6 +170,17 @@ By default, the app downloads new versions in the background and asks before ins
 
 Closing the window leaves the app running in the system tray. Use the tray menu to quit.
 
+### Continue unfinished sessions after a restart {#continue-after-restart}
+
+Sessions still running when you quit, update, crash or reboot carry on by themselves the next time you open the app. You don't have to open them first. The conversation shows **Continued after restart**; click it to see what the agent was told.
+
+- Only interrupted sessions continue. Sessions you stopped, sessions that finished, and sessions interrupted more than a day ago don't.
+- A command that was running at that moment is not replayed. The agent is told its outcome is unknown and checks the current state first.
+- Actions that need your approval ask again. If the session isn't on screen, a notice at the top right of the window opens it.
+- Tasks sent from your phone are not part of this: the message channel delivers them again and they run again. A message that is too old for the desktop to run is not continued.
+
+To turn this off, use **Settings → General → Continue interrupted sessions**. To continue a session yourself, open it and click **Continue**.
+
 <span class="legacy-anchor" id="relationship-to-the-cli"></span>
 
 ## Use it with the CLI {#with-cli}

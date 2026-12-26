@@ -2407,6 +2407,20 @@ select.rich-card-input[multiple] { padding: 3px; }
 .approval-bar pre { margin: 0 0 8px; font-family: var(--mono); font-size: 12px; color: var(--text); white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
 .approval-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
+.interrupted-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(var(--chat-column-width), calc(100% - 36px));
+  margin: 0 auto 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  color: var(--muted);
+  font-size: 12.5px;
+  padding: 8px 14px;
+}
+
 /* ---------- composer (always-ready calm 2-zone card) ---------- */
 
 .composer { padding: 8px max(16px, calc((100% - var(--composer-column-width)) / 2)) var(--composer-bottom-gap); }
@@ -2951,6 +2965,32 @@ select.rich-card-input[multiple] { padding: 3px; }
 }
 
 .toast.show { opacity: 1; transform: translateY(0); }
+/* Stays until answered, away from the composer and from the corner where toasts and the update card appear. */
+.approval-notice { position: absolute; right: 18px; top: 56px; z-index: 60; display: flex; flex-direction: column; gap: 6px; max-width: 360px; }
+.approval-notice-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 13px;
+  border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--border));
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-float);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.approval-notice-title { color: var(--text); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.approval-notice-detail { color: var(--amber); font-size: 11.5px; white-space: nowrap; }
+/* The browser and plugin pages are native views that paint above the page: keep clear of them. */
+#app:not(.dock-fullscreen) #main:has(.right-dock:not([hidden])) .approval-notice {
+  right: calc(max(340px, min(var(--dock-width, 46vw), 72vw, calc(100% - 420px))) + 18px);
+  max-width: min(360px, calc(100% - max(340px, min(var(--dock-width, 46vw), 72vw, calc(100% - 420px))) - 36px));
+}
+#app.dock-fullscreen .approval-notice { left: 50%; right: auto; max-width: 420px; transform: translateX(-50%); }
+#app.dock-fullscreen .approval-notice, #main:has(.plugin-page-panel) .approval-notice { top: 7px; -webkit-app-region: no-drag; }
+#app.dock-fullscreen .approval-notice-row, #main:has(.plugin-page-panel) .approval-notice-row { flex-direction: row; gap: 8px; padding: 6px 12px; align-items: baseline; }
+#app.dock-fullscreen .approval-notice-row + .approval-notice-row, #main:has(.plugin-page-panel) .approval-notice-row + .approval-notice-row { display: none; }
 .toast.error { border-color: var(--red); color: var(--red); }
 
 ::-webkit-scrollbar { width: 6px; height: 6px; }

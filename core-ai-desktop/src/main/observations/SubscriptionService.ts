@@ -13,6 +13,8 @@ export interface SubscriptionOptions {
   log: (line: string) => void;
   now?: () => number;
   onDelivery?: (delivery: { watchId: string; state: string; error?: string }) => void;
+  /** True while a run an engine stop cut off may still be continued; its watchers are not told yet. */
+  mayContinue?: (workspace: string, sessionId: string, taskRunId: string) => boolean;
 }
 
 export class SubscriptionError extends Error {
@@ -194,6 +196,8 @@ export class SubscriptionService {
     const taskRunId = String(event.task_run_id ?? '');
     const runGeneration = Number(event.run_generation ?? 0);
     if (!sourceSessionId || !taskRunId || !runGeneration) return;
+    if (String(event.outcome ?? '') === 'interrupted'
+      && this.options.mayContinue?.(workspace, sourceSessionId, taskRunId)) return;
     let watches: WatchRecord[];
     try {
       watches = this.options.store.findActiveWatchesForEnded(workspace, sourceSessionId, taskRunId, runGeneration);
@@ -221,6 +225,30 @@ export class SubscriptionService {
     void this.reconcile().finally(() => this.schedule());
   }
 
+  /** Every interrupted run has been continued or given up by now: settle the watches that waited for that. */
+  runsSettled(): void {
+    if (this.running) void this.reconcile().finally(() => this.schedule());
+  }
+
+  /** Moves the watches of an interrupted run to the run that continues it, so they report how the work really ends. */
+  async followContinuation(run: { workspace: string; sessionId: string; interruptedRunId: string; taskRunId: string; runGeneration: number }): Promise<void> {
+    if (!this.running || !run.taskRunId || run.runGeneration <= 0) return;
+    const now = this.options.now?.() ?? Date.now();
+    const watches = this.options.store.listActiveWatches(50).filter((watch) => watch.sourceWorkspace === run.workspace
+      && watch.sourceSessionId === run.sessionId && watch.taskRunId === run.interruptedRunId && watch.expiresAt > now);
+    for (const watch of watches) {
+      this.options.store.moveWatch(watch.watchId, run.taskRunId, run.runGeneration);
+      await this.options.callEngine(run.workspace, 'lifecycle/bind', {
+        sessionId: run.sessionId,
+        watchId: watch.watchId,
+        taskRunId: run.taskRunId,
+        runGeneration: run.runGeneration,
+        ttlMillis: watch.expiresAt - now,
+      });
+      this.options.log(`watch ${watch.watchId} follows ${run.interruptedRunId} -> ${run.taskRunId}`);
+    }
+  }
+
   stop(): void {
     this.running = false;
   }
@@ -232,6 +260,7 @@ export class SubscriptionService {
     for (const watch of this.options.store.listActiveWatches(50)) {
       if (!this.running) return;
       if (watch.expiresAt + RECOVERY_WINDOW_MS < now) continue;
+      if (this.options.mayContinue?.(watch.sourceWorkspace, watch.sourceSessionId, watch.taskRunId)) continue;
       try {
         const bind = await this.options.callEngine(watch.sourceWorkspace, 'lifecycle/bind', {
           sessionId: watch.sourceSessionId,

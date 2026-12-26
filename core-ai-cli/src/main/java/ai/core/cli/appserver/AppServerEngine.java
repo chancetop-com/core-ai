@@ -52,6 +52,7 @@ public class AppServerEngine implements EngineApi {
     private final EngineSessionRegistry registry;
     private final SessionRunApi runApi;
     private final SessionForkApi forkApi;
+    private final SessionContinueApi continueApi;
     private final HostRequestBridge hostRequests;
     private final EngineScheduler scheduler;
     private final LocalSdkBroker sdkBroker;
@@ -77,6 +78,7 @@ public class AppServerEngine implements EngineApi {
         this.registry = new EngineSessionRegistry(bootstrap, () -> sink, hostRequests);
         this.runApi = new SessionRunApi(bootstrap, registry);
         this.forkApi = new SessionForkApi(bootstrap, registry, runApi);
+        this.continueApi = new SessionContinueApi(bootstrap, registry);
         this.sdkBroker = startSdkBroker(registry);
         this.scheduler = new EngineScheduler(bootstrap, registry, () -> sink);
         this.registry.setScheduler(scheduler);
@@ -134,6 +136,7 @@ public class AppServerEngine implements EngineApi {
         capabilities.add("task_run_lifecycle_v1");
         capabilities.add("desktop_host_requests_v1");
         capabilities.add("session_fork");
+        capabilities.add(SessionContinueApi.CAPABILITY);
         if (bootstrap.desktopMcp) capabilities.add("mcp_management_v1");
         node.put("workspace", bootstrap.workspace.toString());
         node.set("trustState", trustNode());
@@ -256,6 +259,7 @@ public class AppServerEngine implements EngineApi {
 
     private Map<String, Function<ObjectNode, JsonNode>> lifecycleHandlers() {
         return Map.of(
+                "session/continue", continueApi::continueRun,
                 "task_run/cancel", runApi::cancel,
                 "lifecycle/inspect", runApi::inspect,
                 "lifecycle/bind", runApi::bind,

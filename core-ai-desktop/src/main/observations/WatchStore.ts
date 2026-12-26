@@ -284,6 +284,12 @@ export class WatchStore {
     return this.getWatch(watchId);
   }
 
+  /** The watched work goes on under another run: the watch waits for that one instead. */
+  moveWatch(watchId: string, taskRunId: string, runGeneration: number): void {
+    this.db.prepare("UPDATE watches SET task_run_id = ?, run_generation = ? WHERE watch_id = ? AND state = 'active'")
+      .run(taskRunId, runGeneration, watchId);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;

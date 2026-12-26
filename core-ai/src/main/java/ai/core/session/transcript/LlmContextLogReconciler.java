@@ -7,6 +7,7 @@ import ai.core.session.context.ContextProjectionOptions;
 import ai.core.session.context.MessageSerializer;
 import ai.core.session.context.SessionContextMessage;
 import ai.core.session.context.SessionContextProjector;
+import ai.core.session.context.SessionContextTurn;
 import ai.core.session.context.SessionContextView;
 
 import java.nio.file.Path;
@@ -93,6 +94,11 @@ final class LlmContextLogReconciler {
             return catchUpFromLiveData(liveNonSystem, projected, snapshot, transcriptRecorder, storeSupplier);
         }
         applyProjectedToAgent(agent, live, projected);
+        if (transcriptRecorder != null && snapshot.lastCommittedEventSeq() == null) {
+            Long eventSeq = transcriptRecorder.latestCompletedEventSeq();
+            if (eventSeq == null) eventSeq = transcriptRecorder.store().maxSeq();
+            vouchForTranscript(snapshot, eventSeq, storeSupplier);
+        }
         var turnIdByMsgId = buildTurnIdByMessageId(snapshot);
         return new ReconcileOutcome(true, projected, turnIdByMsgId);
     }
@@ -128,6 +134,7 @@ final class LlmContextLogReconciler {
         var turnIdByMsgId = buildTurnIdByMessageId(snapshot);
         var eventSeq = transcriptRecorder != null ? transcriptRecorder.latestCompletedEventSeq() : null;
         if (startsWithMessages(liveNonSystem, projected)) {
+            if (liveNonSystem.size() == projected.size()) vouchForTranscript(snapshot, eventSeq, storeSupplier);
             return catchUpTrailingTurns(liveNonSystem, projected, eventSeq, storeSupplier, turnIdByMsgId);
         }
         return catchUpDivergedWindow(liveNonSystem, eventSeq, storeSupplier, turnIdByMsgId);
@@ -142,7 +149,7 @@ final class LlmContextLogReconciler {
         int prefixCount = matchPrefix(liveNonSystem, projected, matched);
         var trailing = liveNonSystem.subList(prefixCount, liveNonSystem.size());
         if (!trailing.isEmpty()) {
-            appendTurns(trailing, eventSeq, storeSupplier.get(), matched, turnIdByMsgId);
+            appendTurns(trailing, eventSeq, storeSupplier.get(), matched, turnIdByMsgId, eventSeq == null);
         }
         return new ReconcileOutcome(true, matched, turnIdByMsgId);
     }
@@ -153,7 +160,7 @@ final class LlmContextLogReconciler {
                                                           Map<String, String> turnIdByMsgId) {
         var matched = new ArrayList<SessionContextProjector.ProjectedMessage>(liveNonSystem.size());
         var store = storeSupplier.get();
-        var lastAnchor = appendTurns(liveNonSystem, eventSeq, store, matched, turnIdByMsgId);
+        var lastAnchor = appendTurns(liveNonSystem, eventSeq, store, matched, turnIdByMsgId, eventSeq == null);
         if (lastAnchor != null) {
             var keptIds = matched.stream().map(SessionContextProjector.ProjectedMessage::sourceMessageId).toList();
             store.appendCompressionView(lastAnchor.turnId(), lastAnchor.lastSeq(),
@@ -162,9 +169,28 @@ final class LlmContextLogReconciler {
         return new ReconcileOutcome(true, matched, turnIdByMsgId);
     }
 
+    /** The transcript was just brought in line with this log; from now on the log answers for it up to here. */
+    private static void vouchForTranscript(SessionSnapshotReader.LlmLogSnapshot snapshot, Long eventSeq,
+                                           Supplier<LlmContextLogStore> storeSupplier) {
+        var last = snapshot.turns().stream().filter(SessionContextTurn::isEligibleForProjection)
+                .reduce((first, second) -> second).orElse(null);
+        if (last == null || eventSeq == null) return;
+        storeSupplier.get().appendTurnCommit(last.turnId(), last.firstLlmSeq(), last.lastLlmSeq(), eventSeq, last.legacyBaseline());
+    }
+
+    /** Writes a conversation that predates the log, one committed turn per user message. */
+    static List<SessionContextProjector.ProjectedMessage> appendBaseline(List<Message> messages, Long eventSeq,
+                                                                         LlmContextLogStore store,
+                                                                         Map<String, String> turnIdByMsgId) {
+        var written = new ArrayList<SessionContextProjector.ProjectedMessage>(messages.size());
+        appendTurns(messages, eventSeq, store, written, turnIdByMsgId, true);
+        return written;
+    }
+
+    /** Copies from a snapshot that no transcript confirms are marked as legacy: they are not work the transcript missed. */
     private static TurnAnchor appendTurns(List<Message> messages, Long eventSeq, LlmContextLogStore store,
                                           List<SessionContextProjector.ProjectedMessage> outMatched,
-                                          Map<String, String> turnIdByMsgId) {
+                                          Map<String, String> turnIdByMsgId, boolean legacyBaseline) {
         var turns = splitIntoTurns(messages);
         TurnAnchor lastAnchor = null;
         for (int i = 0; i < turns.size(); i++) {
@@ -180,7 +206,7 @@ final class LlmContextLogReconciler {
             }
             if (firstSeq != null && lastSeq != null) {
                 var commitEventSeq = i == turns.size() - 1 ? eventSeq : null;
-                store.appendTurnCommit(turnId, firstSeq, lastSeq, commitEventSeq, false);
+                store.appendTurnCommit(turnId, firstSeq, lastSeq, commitEventSeq, legacyBaseline);
                 lastAnchor = new TurnAnchor(turnId, lastSeq);
             }
         }
@@ -245,11 +271,11 @@ final class LlmContextLogReconciler {
         return true;
     }
 
+    /** Names do not count: the provider clears them on the live message, after a checkpoint may have logged it. */
     private static boolean sameMessageContent(Message left, Message right) {
         if (left == null || right == null || left.role != right.role) return false;
         return Objects.equals(left.getJoinedTextContent(), right.getJoinedTextContent())
-                && Objects.equals(left.toolCallId, right.toolCallId)
-                && Objects.equals(left.name, right.name);
+                && Objects.equals(left.toolCallId, right.toolCallId);
     }
 
     private LlmContextLogReconciler() {

@@ -94,7 +94,7 @@ public class FileSessionPersistence implements SessionPersistence {
     @Override
     public boolean exists(String id) {
         return java.nio.file.Files.exists(Paths.get(path(id)))
-                || SessionSnapshotReader.hasRecoverableLlmLog(Paths.get(directory), id);
+                || SessionSnapshotReader.hasReadableLlmLog(Paths.get(directory), id);
     }
 
     @Override
@@ -110,7 +110,7 @@ public class FileSessionPersistence implements SessionPersistence {
             if (id == null) continue;
             if (name.endsWith(LlmContextLogStore.FILE_SUFFIX)
                     && !java.nio.file.Files.exists(Paths.get(path(id)))
-                    && !SessionSnapshotReader.hasRecoverableLlmLog(dirPath, id)) {
+                    && !SessionSnapshotReader.hasReadableLlmLog(dirPath, id)) {
                 continue;
             }
             latestById.merge(id, file.lastModified(), Math::max);

@@ -20,20 +20,20 @@ final class TranscriptStartup {
     private final TranscriptMetadata metadata;
     private final List<Message> messages;
     private final List<TranscriptRecord> records;
-    private final Long committedLlmEventSeq;
+    private final CommittedContextLog contextLog;
     private final List<TranscriptRecord> append = new ArrayList<>();
     private long nextSeq;
 
     TranscriptStartup(TranscriptStore store, TranscriptMetadata metadata, List<Message> messages) {
-        this(store, metadata, messages, null);
+        this(store, metadata, messages, CommittedContextLog.NONE);
     }
 
-    TranscriptStartup(TranscriptStore store, TranscriptMetadata metadata, List<Message> messages, Long committedLlmEventSeq) {
+    TranscriptStartup(TranscriptStore store, TranscriptMetadata metadata, List<Message> messages, CommittedContextLog contextLog) {
         this.store = store;
         this.metadata = metadata;
         this.messages = messages;
         this.records = store.records();
-        this.committedLlmEventSeq = committedLlmEventSeq;
+        this.contextLog = contextLog;
         this.nextSeq = store.maxSeq() + 1;
     }
 
@@ -52,12 +52,16 @@ final class TranscriptStartup {
         cancelDanglingSteers();
         var last = lastTerminalCount(baseThrough);
         var size = messages.size();
-        if (size < last && !isCoveredByCommittedLlmLog()) {
+        // with the context log in charge the counts may differ: it leaves stopped turns out and keeps compressed ones
+        var covered = isCoveredByContextLog(baseThrough);
+        if (covered && !contextLog.unrecorded().isEmpty()) {
+            gapFromContextLog();
+        } else if (size < last && !covered) {
             reset(baseThrough, size);
         } else if (size == baseThrough && !fingerprintMatches(baseFingerprint)) {
             writeReset(baseThrough);
-        } else if (size > last) {
-            gap(last, size);
+        } else if (size > last && !covered) {
+            gap(messages, last, size);
         }
         return new Result(append, seed());
     }
@@ -108,6 +112,7 @@ final class TranscriptStartup {
         if (open == null) return;
         var record = write(TranscriptKinds.TURN_COMPLETE, open.turnId);
         record.put("cancelled", Boolean.TRUE);
+        record.put("interrupted", Boolean.TRUE);
         record.put("message_count", (long) messages.size());
     }
 
@@ -197,7 +202,16 @@ final class TranscriptStartup {
         return latest;
     }
 
-    private void gap(long from, long to) {
+    /** Counting would miss these turns: stopped and compressed ones make the two sides differ anyway. */
+    private void gapFromContextLog() {
+        var unrecorded = contextLog.unrecorded();
+        var from = Math.max(0, messages.size() - unrecorded.size());
+        var shown = new ArrayList<>(messages.subList(0, from));
+        shown.addAll(unrecorded);
+        gap(shown, from, shown.size());
+    }
+
+    private void gap(List<Message> messages, long from, long to) {
         if (from >= to) return;
         var fromIndex = (int) Math.min(from, messages.size());
         var toIndex = (int) Math.min(to, messages.size());
@@ -209,16 +223,19 @@ final class TranscriptStartup {
         nextSeq = startSeq + gap.size();
     }
 
-    private boolean isCoveredByCommittedLlmLog() {
-        if (committedLlmEventSeq == null) return false;
+    private boolean isCoveredByContextLog(int baseThrough) {
+        // before any turn finished here there is nothing the log could be behind with
+        long committed = 0;
+        if (contextLog.eventSeq() != null) committed = contextLog.eventSeq();
+        else if (baseThrough > 0 || contextLog.unrecorded().isEmpty()) return false;
         var all = allRecords();
         var rewinds = TranscriptRewind.of(all);
-        long maxTerminalSeq = 0;
         for (var record : all) {
-            if (!isTerminal(record) || rewinds.covers(record.turnId)) continue;
-            if (record.seq > maxTerminalSeq) maxTerminalSeq = record.seq;
+            if (!TranscriptKinds.TURN_COMPLETE.equals(record.kind) || rewinds.covers(record.turnId)) continue;
+            // the log drops cancelled turns on purpose, so one of them never means that it is behind
+            if (!Boolean.TRUE.equals(record.bool("cancelled")) && record.seq > committed) return false;
         }
-        return maxTerminalSeq > 0 && committedLlmEventSeq >= maxTerminalSeq;
+        return true;
     }
 
     private TranscriptUsage seed() {

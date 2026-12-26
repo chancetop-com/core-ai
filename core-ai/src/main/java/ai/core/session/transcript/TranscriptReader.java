@@ -53,6 +53,17 @@ public final class TranscriptReader {
         return builder.build(eligible.size(), store.maxSeq(), isOversized(), more);
     }
 
+    /** Every record of the newest turn that was not rewound, whatever its size; empty without a turn. */
+    public List<TranscriptRecord> lastTurn() {
+        var groups = eligible(turns());
+        return groups.isEmpty() ? List.of() : List.copyOf(groups.getLast());
+    }
+
+    /** Every record of the turns that were not rewound. */
+    public List<TranscriptRecord> visibleRecords() {
+        return eligible(turns()).stream().flatMap(List::stream).toList();
+    }
+
     public int totalTurns() {
         return eligible(turns()).size();
     }

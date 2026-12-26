@@ -240,3 +240,12 @@ test('compression keeps the completed record only and carries its counts', () =>
 test('emptyModel has no turns', () => {
   assert.deepEqual(emptyModel(), { turns: [], taskIndex: {}, pendingTaskStatus: {}, orphans: [] });
 });
+
+test('a turn a restart cut off never borrows the answer of the turn before it', () => {
+  const model = reduceAll([
+    { seq: 1, turn_id: 't1', kind: 'turn_start', source: 'user', inputs: [{ text: 'q' }] },
+    { seq: 2, turn_id: 't1', kind: 'turn_complete', cancelled: true, interrupted: true, output: 'an earlier answer' },
+  ]);
+  assert.equal(model.turns[0].summary.interrupted, true);
+  assert.equal(model.turns[0].items.some((item) => item.kind === 'text'), false);
+});

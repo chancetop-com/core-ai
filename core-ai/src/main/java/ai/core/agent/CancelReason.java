@@ -13,5 +13,6 @@ public enum CancelReason {
     REPLACED,
     TIMEOUT,
     SIBLING_ERROR,
-    BUDGET_LIMITED
+    BUDGET_LIMITED,
+    SESSION_CLOSED
 }

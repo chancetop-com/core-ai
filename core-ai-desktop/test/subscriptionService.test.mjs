@@ -31,7 +31,7 @@ function inbound() {
   };
 }
 
-function harness(t, callEngine) {
+function harness(t, callEngine, options = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'coreai-subscription-'));
   const store = WatchStore.open(path.join(dir, 'observations.db'));
   const origins = new OriginStore();
@@ -46,6 +46,7 @@ function harness(t, callEngine) {
     },
     sessionTitle: () => '报表任务',
     log: () => undefined,
+    ...options,
   });
   service.start();
   t.after(() => {
@@ -206,4 +207,33 @@ test('late engine lifecycle events after stop and store close do not throw', (t)
       event: { type: 'task_run.ended', task_run_id: 'run-1', run_generation: 1, outcome: 'cancelled' },
     });
   });
+});
+
+test('a watch follows its run through a restart and reports how the work really ended', async (t) => {
+  const binds = [];
+  let pending = true;
+  const { store, service, sent } = harness(t, async (_workspace, method, params) => {
+    binds.push([method, params.taskRunId, params.runGeneration]);
+    return { status: 'bound' };
+  }, { mayContinue: (_workspace, _sessionId, taskRunId) => pending && taskRunId === 'run-cut' });
+  store.createActiveWatch({
+    watchId: 'watch-1', originId: 'origin-1', ownerSessionId: 'channel-session', sourceWorkspace: 'ws-1', sourceSessionId: 'source',
+    taskRunId: 'run-cut', runGeneration: 3, scope: 'current_task_run', action: 'notify_origin', sourceAlias: '报表任务',
+    target: { channel: 'openclaw-weixin', accountId: 'acct', target: 'peer', chatType: 'direct' }, expiresAt: Date.now() + 60_000,
+  });
+  const ended = (runId, generation, outcome) => service.onEngineEvent('ws-1', 'session/lifecycle', {
+    sessionId: 'source', event: { type: 'task_run.ended', task_run_id: runId, run_generation: generation, outcome, event_id: `e-${runId}` },
+  });
+
+  ended('run-cut', 3, 'interrupted');
+  service.runsSettled();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual([sent.length, binds], [0, []], 'nobody is told while the run may still go on');
+
+  await service.followContinuation({ workspace: 'ws-1', sessionId: 'source', interruptedRunId: 'run-cut', taskRunId: 'run-next', runGeneration: 1 });
+  pending = false;
+  assert.deepEqual(binds, [['lifecycle/bind', 'run-next', 1]]);
+  ended('run-next', 1, 'returned');
+  await waitFor(() => sent.length === 1);
+  assert.match(sent[0].text, /已正常收尾/);
 });

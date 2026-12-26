@@ -12,6 +12,8 @@ import ai.core.session.SessionLoads;
 import ai.core.session.SessionLock;
 import ai.core.cli.upgrade.VersionUtil;
 import ai.core.session.ToolPermissionStore;
+import ai.core.session.transcript.CommittedContextLog;
+import ai.core.session.transcript.InterruptedTurnRecovery;
 import ai.core.session.transcript.LlmContextLogRecorder;
 import ai.core.session.transcript.TranscriptMetadata;
 import ai.core.session.transcript.TranscriptRecorder;
@@ -21,7 +23,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -39,8 +40,6 @@ public class EngineSessionRegistry {
     private static final NotificationSink NOOP_SINK = (method, params) -> { };
     private static final Function<String, String> NO_INTERACTIVE_USER =
             question -> "(no interactive user is attached to this session; proceed with best judgment)";
-    private static final int DEFAULT_HISTORY_LIMIT = 100;
-    private static final int MAX_HISTORY_LIMIT = 500;
 
     private static RpcException sessionNotFound(String id) {
         return RpcException.business("SESSION_NOT_FOUND", "session not found: " + id, "sessionId", id);
@@ -155,12 +154,7 @@ public class EngineSessionRegistry {
 
     public ObjectNode resume(ObjectNode params) {
         var id = SessionIds.check(Params.requiredText(params, "sessionId"));
-        var session = resumeSession(id);
-        var node = Params.object();
-        node.put("sessionId", id);
-        node.put("status", session.running() ? "running" : "idle");
-        node.put("messageCount", session.agent().getHistory().size());
-        return node;
+        return resumeSession(id).openState();
     }
 
     public ObjectNode close(ObjectNode params) {
@@ -224,29 +218,7 @@ public class EngineSessionRegistry {
     }
 
     public ObjectNode history(ObjectNode params) {
-        var session = requireSession(params);
-        int limit = Math.max(1, Math.min(Params.intParam(params, "limit", DEFAULT_HISTORY_LIMIT), MAX_HISTORY_LIMIT));
-        var history = session.agent().getHistory();
-        int total = history.size();
-        var cursor = Params.optionalInt(params, "cursor");
-        int end = cursor == null ? total : Math.max(0, Math.min(cursor, total));
-        int begin = Math.max(0, end - limit);
-        var node = Params.object();
-        var array = node.putArray("messages");
-        for (var message : history.subList(begin, end)) {
-            var text = message.getTextContent();
-            if (text == null || text.isBlank()) {
-                continue;
-            }
-            var item = array.addObject();
-            item.put("role", message.role.name().toLowerCase(Locale.ROOT));
-            item.put("text", text);
-        }
-        node.put("total", total);
-        if (begin > 0) {
-            node.put("nextCursor", String.valueOf(begin));
-        }
-        return node;
+        return requireSession(params).history(params);
     }
 
     public ObjectNode cancel(ObjectNode params) {
@@ -268,7 +240,7 @@ public class EngineSessionRegistry {
         } catch (IllegalArgumentException e) {
             throw RpcException.invalidParams("invalid decision: " + decisionText, e);
         }
-        session.inProcess().approveToolCall(callId, decision);
+        session.approve(callId, decision);
         return Params.object();
     }
 
@@ -363,6 +335,7 @@ public class EngineSessionRegistry {
                         "failed to read session: " + sessionId, null, error.cause());
             }
         }
+        var recovered = load && InterruptedTurnRecovery.recover(bootstrap.sessionsDir, sessionId, agent);
         models.applyStored(sessionId, agent);
         var sink = sinkSupplier.get();
         var notification = sink != null ? sink : NOOP_SINK;
@@ -371,11 +344,12 @@ public class EngineSessionRegistry {
             agent::getModel, null);
         var recorder = new TranscriptRecorder(store, metadata, () -> agent.getMessages().size(),
             record -> SessionNotifications.notifyRecord(notification, sessionId, record));
-        var committedEventSeq = load ? LlmContextLogRecorder.committedTranscriptEventSeq(bootstrap.sessionsDir, sessionId) : null;
-        var seed = recorder.sessionStart(agent.getMessages(), committedEventSeq);
+        var contextLog = load ? CommittedContextLog.read(bootstrap.sessionsDir, sessionId) : CommittedContextLog.NONE;
+        var seed = recorder.sessionStart(agent.getMessages(), contextLog);
         agent.seedTokenUsage(seed.toUsage(), seed.costUsd());
         var inProcess = new InProcessAgentSession(sessionId, agent, "full".equals(approvalPolicy), permissionStore(),
             false, recorder);
+        var approval = PendingApproval.attach(inProcess);
         inProcess.onEvent(new EventBridge(sessionId, notification));
         inProcess.onEvent(recorder);
         DesktopSessionTools.install(bootstrap.workspace, agent, this);
@@ -385,9 +359,10 @@ public class EngineSessionRegistry {
             var brokerUrl = sdkBroker.bind(sessionId);
             agent.getExecutionContext().setProcessEnvironment(Map.of("CORE_AI_HUB", brokerUrl, "CORE_AI_SESSION_ID", sessionId));
         }
-        var engineSession = new EngineSession(sessionId, agent, inProcess, lock, recorder);
+        var engineSession = new EngineSession(sessionId, agent, inProcess, lock, recorder, approval);
         engineSession.setLlmContextLogRecorder(LlmContextLogRecorder.attach(bootstrap.sessionsDir, sessionId, inProcess, recorder, load));
         engineSession.setLifecycle(new SessionLifecycleSource(sessionId, inProcess, bootstrap.sessionsDir, sinkSupplier));
+        if (recovered) engineSession.save();
         return engineSession;
     }
 

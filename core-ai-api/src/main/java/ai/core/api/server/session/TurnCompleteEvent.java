@@ -56,6 +56,13 @@ public class TurnCompleteEvent implements AgentEvent {
     @Property(name = "cancelled")
     public Boolean cancelled;
 
+    /**
+     * Set together with {@link #cancelled} when the runtime stopped the turn (shutdown, forced close)
+     * and nobody asked for it, so the work may be continued later. Null for a user stop.
+     */
+    @Property(name = "interrupted")
+    public Boolean interrupted;
+
     @NotNull
     @Property(name = "max_turns_reached")
     public Boolean maxTurnsReached = Boolean.FALSE;

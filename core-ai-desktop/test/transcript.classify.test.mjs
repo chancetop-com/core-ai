@@ -70,3 +70,11 @@ test('watch rows name the watched session and scope, or the list / cancel action
   assert.equal(toolUseLabel('watch', 'cancel_session_watch', JSON.stringify({ watch_id: 'watch-3ad9' })), 'cancel · watch-3ad9');
   assert.equal(toolUseLabel('watch', 'list_session_watches', JSON.stringify({})), 'list');
 });
+
+test('recognizes the note the engine leaves when it carries on after a restart', () => {
+  const { parseContinuationNotice } = classify;
+  assert.equal(parseContinuationNotice('<system-reminder>\n[Continued after restart]\ncore-ai was closed.\n</system-reminder>'), 'core-ai was closed.');
+  assert.equal(parseContinuationNotice('<system-reminder>something else</system-reminder>'), null);
+  assert.equal(parseContinuationNotice('why does it say [Continued after restart]?'), null);
+  assert.equal(parseContinuationNotice(undefined), null);
+});

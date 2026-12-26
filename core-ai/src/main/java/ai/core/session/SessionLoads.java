@@ -52,10 +52,10 @@ public final class SessionLoads {
             return new SessionLoad.Missing();
         }
         var dir = filePersistence.directoryPath();
-        if (!SessionSnapshotReader.hasRecoverableLlmLog(dir, id)) {
+        if (!SessionSnapshotReader.hasReadableLlmLog(dir, id)) {
             return new SessionLoad.Missing();
         }
-        var snapshot = SessionSnapshotReader.readLlmLog(dir, id);
+        var snapshot = SessionSnapshotReader.readLlmLogWithOpenTurn(dir, id);
         var projected = SessionContextProjector.project(
                 snapshot.turns(), snapshot.messages(), snapshot.views(),
                 snapshot::readBlob, ContextProjectionOptions.forResume());

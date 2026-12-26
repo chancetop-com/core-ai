@@ -32,7 +32,8 @@ export function hasOutput(turn: Turn): boolean {
 export function summaryText(summary: TurnSummary | null): string[] {
   if (!summary) return [];
   const parts: string[] = [];
-  if (summary.cancelled) parts.push('turn cancelled');
+  if (summary.interrupted) parts.push('interrupted by a restart');
+  else if (summary.cancelled) parts.push('turn cancelled');
   if (summary.maxTurnsReached) parts.push('max turns reached');
   const bits: string[] = [];
   if (summary.durationMs !== undefined) bits.push(formatElapsed(summary.durationMs));

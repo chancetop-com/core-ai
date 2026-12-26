@@ -83,6 +83,9 @@ import { PluginHost } from './plugins/PluginHost';
 import { WorkspaceTrustStore } from './plugins/workspaceTrust';
 import { downloadRegistryPlugin, getRegistryPlugin } from './plugins/registryClient';
 import type { PluginView } from '../shared/pluginManifest';
+import { WaitingApprovals, type WaitingApproval } from './sessions/WaitingApprovals';
+import { RunLedger } from './sessions/RunLedger';
+import { RunResumer } from './sessions/RunResumer';
 import { ScheduleWaker } from './schedule/ScheduleWaker';
 import { listWorkspaceSessions, readFirstUserTextFromLlmLog, sessionExistsInDir, sessionsDirOf } from './sessions/sessionDirs';
 import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './update/CliUpdate';
@@ -133,6 +136,8 @@ interface DesktopSettings {
   launchAtLogin?: boolean;
   /** Download a newer release in the background; installing still asks first (default on). */
   autoUpdate?: boolean;
+  /** Continue sessions that were still working when the app or their engine stopped (default on). */
+  continueInterrupted?: boolean;
   /** Copied chat background image file name under {userData}/chat-background. */
   chatBackgroundImage?: string;
   /** Original background image file name, shown in Settings. */
@@ -177,6 +182,7 @@ let usageTracker: UsageTracker | null = null;
 const toolUsage = new ToolUsageClient(startToolUsageWorker, () => send('usage:tools-updated', {}));
 const planQuotas = new PlanQuotaService({ readers: PLAN_READERS, resolve: resolveExecutable, run: runCli });
 let subscriptionService: SubscriptionService | null = null;
+let runResumer: RunResumer | null = null;
 let remoteConversations: RemoteConversationClient | null = null;
 let homeData: HomeDataClient | null = null;
 let ocgAdmin: OcgHttpPort | null = null;
@@ -207,6 +213,8 @@ const USAGE_SCAN_DELAY_MS = 5_000;
 const UPDATE_RECHECK_INTERVAL_MS = 30 * 60 * 1000;
 const UPDATE_RECHECK_JITTER_MS = 5 * 60 * 1000;
 const CLI_SYNC_DELAY_MS = 4_000;
+/** The window and the engine of the workspace it opens go first. */
+const RESUME_DELAY_MS = 2_000;
 type ColorScheme = 'system' | 'light' | 'dark';
 function normalizeColorScheme(value: unknown): ColorScheme {
   return value === 'light' || value === 'dark' ? value : 'system';
@@ -285,6 +293,7 @@ function normalizeSettings(loaded: DesktopSettings): DesktopSettings {
   if (result.browserSkillEnabled === undefined) result.browserSkillEnabled = true;
   if (result.launchAtLogin === undefined) result.launchAtLogin = true;
   if (result.autoUpdate === undefined) result.autoUpdate = true;
+  if (result.continueInterrupted === undefined) result.continueInterrupted = true;
   if (!isChatBackgroundFile(result.chatBackgroundImage)) {
     delete result.chatBackgroundImage;
     delete result.chatBackgroundName;
@@ -968,6 +977,7 @@ async function prepareForUpdateQuit(): Promise<void> {
     mcpService?.notifyShutdown();
     await browserManager?.stop();
     scheduleWaker?.stop();
+    runResumer?.stop();
     channelBridge?.stop();
     subscriptionService?.stop();
     await supervisor?.shutdownAll();
@@ -1227,6 +1237,52 @@ function configureBackgroundScheduling(): void {
     scheduleWaker.start();
   }
 }
+const waitingApprovals = new WaitingApprovals(() => send('approvals:waiting', approvalsForWindow()));
+
+function approvalsForWindow(): Array<WaitingApproval & { title: string | null }> {
+  return waitingApprovals.list().map((approval) => ({ ...approval, title: readSessionTitle(approval.workspace, approval.sessionId) }));
+}
+
+/** The user continued a session by hand: whoever watches the interrupted run watches its continuation from now on. */
+function followManualContinue(workspace: string, result: Record<string, unknown> | null): void {
+  if (result?.status !== 'continued') return;
+  const taskRun = (result.taskRun ?? {}) as Record<string, unknown>;
+  void subscriptionService?.followContinuation({
+    workspace,
+    sessionId: String(result.sessionId ?? ''),
+    interruptedRunId: String(result.interruptedRunId ?? ''),
+    taskRunId: String(taskRun.taskRunId ?? ''),
+    runGeneration: Number(taskRun.runGeneration ?? 0),
+  }).catch((error: Error) => console.error(`[observations] watch did not follow the continued run: ${error.message}`))
+    // the continued run may have ended before every watch was moved
+    .finally(() => subscriptionService?.runsSettled());
+}
+
+/** Continues what the last app run left unfinished, and what an engine restart cuts off while the app runs. */
+function startRunResumer(ledger: RunLedger): void {
+  const leftovers = ledger.list();
+  runResumer = new RunResumer({
+    ledger,
+    enabled: () => settings.continueInterrupted !== false,
+    workspaceExists: (workspace) => existsSync(workspace),
+    startEngine: async (workspace) => {
+      if (!supervisor) throw new Error('engine supervisor not ready');
+      await supervisor.ensureRunning(workspace, settings.approvalPolicy ?? 'ask');
+      return supervisor.capabilities(workspace);
+    },
+    callEngine: (workspace, method, params) => {
+      if (!supervisor) return Promise.reject(new Error('engine supervisor not ready'));
+      return supervisor.call(workspace, method, params, settings.approvalPolicy ?? 'ask');
+    },
+    sessionTitle: (workspace, sessionId) => readSessionTitle(workspace, sessionId),
+    onContinued: (run) => subscriptionService?.followContinuation(run),
+    onReport: (report) => send('runs:resumed', report),
+    onSettled: () => subscriptionService?.runsSettled(),
+    log: (line) => console.log(`[resume] ${line}`),
+  });
+  if (leftovers.length > 0) setTimeout(() => void runResumer?.resume(leftovers), RESUME_DELAY_MS);
+}
+
 function remoteConversationClient(): RemoteConversationClient {
   if (!remoteConversations) {
     remoteConversations = new RemoteConversationClient({
@@ -1991,6 +2047,8 @@ function registerIpc(): void {
       : null;
     return sendOcgNotification(target, notifyHandshakeText(title));
   });
+  ipcMain.handle('approvals:waiting', () => approvalsForWindow());
+  ipcMain.handle('runs:lastResumed', () => runResumer?.lastReport() ?? null);
   ipcMain.handle('update:status', () => updateService?.snapshot() ?? null);
   ipcMain.handle('update:check', async () => updateService?.check() ?? null);
   ipcMain.handle('update:download', async () => updateService?.download() ?? null);
@@ -2008,6 +2066,8 @@ function registerIpc(): void {
       // Deleting a session deletes its transcript; count what it used first.
       if (method === 'session/delete') await usageTracker?.sync().catch(() => undefined);
       const result = await supervisor.call(workspace, method, params ?? {}, settings.approvalPolicy ?? 'ask');
+      if (method === 'session/approve') waitingApprovals.answered(workspace, String(params?.sessionId ?? ''));
+      if (method === 'session/continue') followManualContinue(workspace, result as Record<string, unknown> | null);
       return { ok: true, result };
     } catch (error) {
       if (error instanceof RpcCallError) return { ok: false, error: { code: error.code, message: error.message, data: error.data } };
@@ -2450,6 +2510,10 @@ else {
       void syncBundledCli().catch((error: Error) => console.error(`[cli] sync failed: ${error.message}`));
     }, CLI_SYNC_DELAY_MS);
     const mcpStore = new McpStore(path.join(app.getPath('userData'), 'mcp'));
+    const ledger = new RunLedger({
+      file: path.join(app.getPath('userData'), 'sessions', 'active-runs.json'),
+      log: (line) => console.error(`[resume] ${line}`),
+    });
     supervisor = new EngineSupervisor({
       enginePath: resolveEnginePath(),
       clientVersion,
@@ -2497,6 +2561,8 @@ else {
       onEvent: (workspace, method, params) => {
         trackProviderTurnStatus(workspace, method, params);
         trackUsage(method, params);
+        ledger.onEngineEvent(workspace, method, params);
+        waitingApprovals.onEngineEvent(workspace, method, params);
         pluginPageHost?.onEngineEvent(workspace, method, params);
         channelBridge?.onEngineEvent(workspace, method, params);
         completionNotifier?.onEngineEvent(workspace, method, params);
@@ -2504,6 +2570,13 @@ else {
         if (method === 'host/request') void handleHostRequest(workspace, params);
         if (method === 'session/lifecycle' && !quitting) subscriptionService?.onEngineEvent(workspace, method, params);
         send('engine:event', { workspace, method, params });
+      },
+      onStopped: (workspace) => {
+        // Nothing runs in a dead engine: a stale entry would hold back every later provider reload.
+        providerRunningSessions.delete(workspace);
+        ledger.engineStopped(workspace);
+        waitingApprovals.engineStopped(workspace);
+        if (!quitting) runResumer?.engineStopped(workspace);
       },
       onLog: (workspace, line) => {
         const safeLine = mcpRedactor.redact(line);
@@ -2603,6 +2676,9 @@ else {
         sessionTitle: (workspace, sessionId) => readSessionTitle(workspace, sessionId),
         log: (line) => console.log(`[observations] ${line}`),
         onDelivery: (delivery) => send('observations:delivery', delivery),
+        // Only until the first attempt: a run that could not be continued has stopped as far as its watcher knows.
+        mayContinue: (workspace, sessionId, taskRunId) => settings.continueInterrupted !== false
+          && ledger.list(workspace).some((run) => run.sessionId === sessionId && run.taskRunId === taskRunId && run.attempts === 0),
       });
       subscriptionService.start();
     } catch (error) {
@@ -2656,6 +2732,7 @@ else {
     registerChatBackgroundProtocol(chatBackgroundDir());
     registerArtifactProtocol();
     configureBackgroundScheduling();
+    startRunResumer(ledger);
     void sweepStaging(stagingRoot(), 7 * 24 * 60 * 60 * 1000)
       .then((removed) => {
         if (removed > 0) console.log(`[attachments] swept ${removed} stale staging dir(s)`);
@@ -2690,6 +2767,7 @@ else {
     void browserManager?.stop();
     panelIpc.shutdown();
     scheduleWaker?.stop();
+    runResumer?.stop();
     channelBridge?.stop();
     subscriptionService?.stop();
     const failsafe = setTimeout(() => {

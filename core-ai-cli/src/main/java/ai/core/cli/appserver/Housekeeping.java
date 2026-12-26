@@ -112,7 +112,7 @@ public final class Housekeeping {
         try (var workspaces = Files.list(sessionsBase)) {
             return workspaces.filter(Files::isDirectory).anyMatch(dir ->
                     Files.exists(dir.resolve(id + ".data"))
-                            || SessionSnapshotReader.hasRecoverableLlmLog(dir, id)
+                            || SessionSnapshotReader.hasReadableLlmLog(dir, id)
                             || SessionLock.isHeld(dir, id));
         } catch (IOException e) {
             return true; // do not delete when the index cannot be checked

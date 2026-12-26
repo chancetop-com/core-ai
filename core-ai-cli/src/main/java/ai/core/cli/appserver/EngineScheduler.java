@@ -118,7 +118,7 @@ public class EngineScheduler implements AutoCloseable {
         var now = ZonedDateTime.now();
         for (var task : store.findDue(now)) {
             try {
-                if (!owns(task)) continue;
+                if (!owns(task) || sessions.awaitsContinuation(task.sessionId)) continue;
                 // claim mutates the task in place, so capture the due time before advancing it
                 var scheduledFor = task.nextRunAt;
                 var next = new CronExpression(task.cronExpression).nextAfter(now, ZoneId.of(task.timezone));
@@ -306,10 +306,18 @@ public class EngineScheduler implements AutoCloseable {
         boolean exists(String sessionId);
 
         void evictIdle();
+
+        /** True while a client may still continue interrupted work in this session; the task stays due meanwhile. */
+        default boolean awaitsContinuation(String sessionId) {
+            return false;
+        }
     }
 
     static final class RegistrySessions implements Sessions {
+        private static final long CONTINUATION_GRACE_MILLIS = 60_000L;
+
         private final EngineSessionRegistry registry;
+        private final long startedAtMillis = System.currentTimeMillis();
 
         RegistrySessions(EngineSessionRegistry registry) {
             this.registry = registry;
@@ -333,6 +341,14 @@ public class EngineScheduler implements AutoCloseable {
         @Override
         public void evictIdle() {
             registry.evictIdle();
+        }
+
+        @Override
+        public boolean awaitsContinuation(String sessionId) {
+            if (sessionId == null || System.currentTimeMillis() - startedAtMillis > CONTINUATION_GRACE_MILLIS) return false;
+            var live = registry.find(sessionId);
+            var session = live != null ? live : registry.resumeQuietly(sessionId);
+            return session != null && !session.inProcess().hasPendingWork() && session.interruptedRun() != null;
         }
 
         private Session wrap(EngineSession session) {

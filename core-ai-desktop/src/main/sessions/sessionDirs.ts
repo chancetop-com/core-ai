@@ -108,6 +108,7 @@ function parseLlmLog(sessionsDir: string, sessionId: string): ParsedLlmLog | nul
     const messagesByTurn = new Map<string, Map<number, LlmMessageEntry>>();
     const commits: Array<{ turnId: string; firstSeq: number; lastSeq: number }> = [];
     const rewound = new Set<string>();
+    let lastMessageTurnId = '';
     for (const line of raw.split('\n')) {
       const trimmed = line.trim();
       if (!trimmed) continue;
@@ -132,6 +133,7 @@ function parseLlmLog(sessionsDir: string, sessionId: string): ParsedLlmLog | nul
           messagesByTurn.set(turnId, bySeq);
         }
         bySeq.set(seq, { seq, role, payloadJson, blobRef });
+        lastMessageTurnId = turnId;
       } else if (kind === 'turn_commit') {
         const firstSeq = typeof record.first_llm_seq === 'number' ? record.first_llm_seq : Number.NaN;
         const lastSeq = typeof record.last_llm_seq === 'number' ? record.last_llm_seq : Number.NaN;
@@ -141,6 +143,11 @@ function parseLlmLog(sessionsDir: string, sessionId: string): ParsedLlmLog | nul
       } else if (kind === 'turn_rewind') {
         rewound.add(turnId);
       }
+    }
+    // A process that died mid-turn leaves its last turn uncommitted; the engine reads that one as well.
+    if (lastMessageTurnId && !commits.some((commit) => commit.turnId === lastMessageTurnId)) {
+      const seqs = [...(messagesByTurn.get(lastMessageTurnId)?.keys() ?? [])];
+      commits.push({ turnId: lastMessageTurnId, firstSeq: Math.min(...seqs), lastSeq: Math.max(...seqs) });
     }
     const eligibleTurnIds = new Set<string>();
     for (const commit of commits) {

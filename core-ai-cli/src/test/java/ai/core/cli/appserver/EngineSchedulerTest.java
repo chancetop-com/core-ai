@@ -83,6 +83,25 @@ class EngineSchedulerTest {
     }
 
     @Test
+    void aDueTaskWaitsWhileInterruptedWorkMayStillBeContinued() {
+        var workspace = tempDir.resolve("ws-a");
+        var store = store(workspace);
+        dueTask(store, "s-1");
+        var sessions = new FakeSessions();
+        var session = new FakeSession();
+        sessions.live.put("s-1", session);
+        sessions.awaiting.add("s-1");
+        var scheduler = new EngineScheduler(store, workspace, sessions, () -> new FakeSink());
+
+        scheduler.tick();
+        assertTrue(session.sent.isEmpty());
+
+        sessions.awaiting.clear();
+        scheduler.tick();
+        assertEquals(1, session.sent.size(), "the occurrence was not claimed, so it is still due");
+    }
+
+    @Test
     void tickResumesSessionNotInMemory() {
         var workspace = tempDir.resolve("ws-a");
         var store = store(workspace);
@@ -259,6 +278,12 @@ class EngineSchedulerTest {
         final Map<String, FakeSession> live = new HashMap<>();
         final Map<String, FakeSession> resumable = new HashMap<>();
         final Set<String> existing = new HashSet<>();
+        final Set<String> awaiting = new HashSet<>();
+
+        @Override
+        public boolean awaitsContinuation(String sessionId) {
+            return awaiting.contains(sessionId);
+        }
 
         @Override
         public boolean exists(String sessionId) {

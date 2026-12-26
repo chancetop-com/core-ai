@@ -256,8 +256,8 @@ class AgentSessionRunnerCommandHandler {
             ui.printStreamingChunk(AnsiTheme.MUTED + "  Nothing to undo.\n" + AnsiTheme.RESET);
             return;
         }
-        String preview = messages.get(idx).getTextContent();
-        if (preview != null && preview.length() > 60) preview = preview.substring(0, 57) + "...";
+        var asked = messages.get(idx).getTextContent();
+        var preview = asked != null && asked.length() > 60 ? asked.substring(0, 57) + "..." : asked;
         int removed = messages.size() - idx;
         var removedMessages = messages.subList(idx, messages.size());
         for (var message : removedMessages) {
@@ -267,7 +267,7 @@ class AgentSessionRunnerCommandHandler {
         removedMessages.clear();
         if (removedCopy != null) llmContextLogRecorder.rewindRemovedMessages(removedCopy);
         boolean persisted = TurnPersistence.save(agent, sessionId, LOGGER, "undo");
-        rewindTranscript(idx);
+        rewindTranscript(idx, asked);
         ui.printStreamingChunk("\n  " + AnsiTheme.SUCCESS + "✓" + AnsiTheme.RESET + " Undone " + removed
                 + " message(s): " + AnsiTheme.MUTED + preview + AnsiTheme.RESET + "\n\n");
         if (!persisted) {
@@ -275,11 +275,9 @@ class AgentSessionRunnerCommandHandler {
         }
     }
 
-    private void rewindTranscript(int lastUserIndex) {
+    private void rewindTranscript(int lastUserIndex, String asked) {
         if (recorder == null) return;
-        var start = recorder.lastTurnStartMessageCount();
-        if (start == null || lastUserIndex < start) return;
-        var usage = recorder.rewindLast();
+        var usage = recorder.rewindAsked(asked, lastUserIndex);
         if (usage == null || usage.isEmpty()) return;
         agent.subtractTokenUsage(usage.toUsage(), usage.costUsd());
     }

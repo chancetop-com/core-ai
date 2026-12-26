@@ -1,12 +1,14 @@
 package ai.core.cli.appserver;
 
 import ai.core.agent.Agent;
+import ai.core.api.server.session.ApprovalDecision;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.InProcessAgentSession;
 import ai.core.session.SessionLock;
 import ai.core.session.TurnPersistence;
 import ai.core.session.transcript.LlmContextLogRecorder;
 import ai.core.session.transcript.TranscriptReader;
+import ai.core.session.transcript.TranscriptRecord;
 import ai.core.session.transcript.TranscriptRecorder;
 import ai.core.utils.JsonUtil;
 import ai.core.utils.MessageTokenCounterUtil;
@@ -16,6 +18,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ConcurrentModificationException;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * One live engine session: the agent, its {@link InProcessAgentSession} and the headless equivalents
@@ -25,6 +28,8 @@ import java.util.List;
  */
 public class EngineSession {
     private static final Logger LOGGER = LoggerFactory.getLogger(EngineSession.class);
+    private static final int DEFAULT_HISTORY_LIMIT = 100;
+    private static final int MAX_HISTORY_LIMIT = 500;
 
     private final String id;
     private final Agent agent;
@@ -32,18 +37,25 @@ public class EngineSession {
     private final SessionLock lock;
     private final TranscriptRecorder recorder;
     private final TranscriptReader transcript;
+    private final PendingApproval approval;
     private LlmContextLogRecorder llmContextLogRecorder;
     private SessionLifecycleSource lifecycle;
     private volatile long lastActivityMillis = System.currentTimeMillis();
 
     EngineSession(String id, Agent agent, InProcessAgentSession session,
                   SessionLock lock, TranscriptRecorder recorder) {
+        this(id, agent, session, lock, recorder, PendingApproval.attach(session));
+    }
+
+    EngineSession(String id, Agent agent, InProcessAgentSession session,
+                  SessionLock lock, TranscriptRecorder recorder, PendingApproval approval) {
         this.id = id;
         this.agent = agent;
         this.session = session;
         this.lock = lock;
         this.recorder = recorder;
         this.transcript = new TranscriptReader(recorder.store());
+        this.approval = approval;
     }
 
     void setLifecycle(SessionLifecycleSource lifecycle) {
@@ -81,6 +93,67 @@ public class EngineSession {
 
     SessionLifecycleSource lifecycle() {
         return lifecycle;
+    }
+
+    /** The run an engine stop cut off, as long as its turn is still the newest one: terminals keep no journal. */
+    InterruptedRun interruptedRun() {
+        var run = lifecycle == null ? null : lifecycle.interruptedRun();
+        return run != null && run.isNewest(lastTurn()) ? run : null;
+    }
+
+    List<TranscriptRecord> lastTurn() {
+        return transcript.lastTurn();
+    }
+
+    List<TranscriptRecord> visibleRecords() {
+        return transcript.visibleRecords();
+    }
+
+    SendParts.Parsed undeliveredInput(List<TranscriptRecord> turn) {
+        return UndeliveredInputs.of(turn, recorder.store());
+    }
+
+    /** What a client needs to show this session right after opening it, whoever started its turn. */
+    ObjectNode openState() {
+        var node = JsonUtil.OBJECT_MAPPER.createObjectNode();
+        node.put("sessionId", id);
+        node.put("status", running() ? "running" : "idle");
+        node.put("messageCount", agent.getHistory().size());
+        var waiting = approval.toNode();
+        if (waiting != null) node.set("pendingApproval", waiting);
+        var interrupted = session.hasPendingWork() ? null : interruptedRun();
+        if (interrupted != null) {
+            var cut = node.putObject("interruptedRun");
+            cut.put("taskRunId", interrupted.taskRunId());
+            cut.put("interruptedAtMs", interrupted.interruptedAtMs());
+        }
+        return node;
+    }
+
+    void approve(String callId, ApprovalDecision decision) {
+        approval.answered(callId);
+        session.approveToolCall(callId, decision);
+    }
+
+    ObjectNode history(ObjectNode params) {
+        int limit = Math.max(1, Math.min(Params.intParam(params, "limit", DEFAULT_HISTORY_LIMIT), MAX_HISTORY_LIMIT));
+        var history = agent.getHistory();
+        int total = history.size();
+        var cursor = Params.optionalInt(params, "cursor");
+        int end = cursor == null ? total : Math.max(0, Math.min(cursor, total));
+        int begin = Math.max(0, end - limit);
+        var node = JsonUtil.OBJECT_MAPPER.createObjectNode();
+        var array = node.putArray("messages");
+        for (var message : history.subList(begin, end)) {
+            var text = message.getTextContent();
+            if (text == null || text.isBlank()) continue;
+            var item = array.addObject();
+            item.put("role", message.role.name().toLowerCase(Locale.ROOT));
+            item.put("text", text);
+        }
+        node.put("total", total);
+        if (begin > 0) node.put("nextCursor", String.valueOf(begin));
+        return node;
     }
 
     public boolean running() {
@@ -196,6 +269,7 @@ public class EngineSession {
             return node;
         }
         int removed = messages.size() - index;
+        var asked = messages.get(index).getTextContent();
         var removedMessages = messages.subList(index, messages.size());
         for (var message : removedMessages) {
             agent.removeHistory(message);
@@ -204,7 +278,7 @@ public class EngineSession {
         removedMessages.clear();
         if (removedCopy != null) llmContextLogRecorder.rewindRemovedMessages(removedCopy);
         boolean persisted = TurnPersistence.save(agent, id, LOGGER, "undo");
-        rewindTranscript(index);
+        rewindTranscript(index, asked);
         node.put("removed", removed);
         node.put("persisted", persisted);
         return node;
@@ -249,11 +323,8 @@ public class EngineSession {
         return node;
     }
 
-    private void rewindTranscript(int lastUserIndex) {
-        if (lastUserIndex < 0) return;
-        var start = recorder.lastTurnStartMessageCount();
-        if (start == null || lastUserIndex < start) return;
-        var usage = recorder.rewindLast();
+    private void rewindTranscript(int lastUserIndex, String asked) {
+        var usage = recorder.rewindAsked(asked, lastUserIndex);
         if (usage == null || usage.isEmpty()) return;
         agent.subtractTokenUsage(usage.toUsage(), usage.costUsd());
     }

@@ -142,6 +142,7 @@ test('direct message creates a session and replies with the turn output', async 
   assert.equal(created.length, 1);
   assert.equal(created[0].title, '微信 · 你好');
   assert.equal(engineSends[0].turnId, 'm_1');
+  assert.equal(engineSends[0].requestId, 'channel:m_1');
   assert.deepEqual(replies[0], { id: 'm_1', text: '你好，我是助手', isError: false });
 });
 

@@ -82,11 +82,11 @@ public class TranscriptRecorder implements AgentEventListener {
      * or reset. Returns the usage the host must seed on the node.
      */
     public synchronized TranscriptUsage sessionStart(List<Message> messages) {
-        return sessionStart(messages, null);
+        return sessionStart(messages, CommittedContextLog.NONE);
     }
 
-    public synchronized TranscriptUsage sessionStart(List<Message> messages, Long committedLlmEventSeq) {
-        var result = new TranscriptStartup(store, metadata, messages, committedLlmEventSeq).start();
+    public synchronized TranscriptUsage sessionStart(List<Message> messages, CommittedContextLog contextLog) {
+        var result = new TranscriptStartup(store, metadata, messages, contextLog).start();
         for (var record : result.append()) {
             store.append(record);
             debug(record);
@@ -158,6 +158,7 @@ public class TranscriptRecorder implements AgentEventListener {
         var record = writeLocked(TranscriptKinds.TURN_COMPLETE, currentTurnId);
         TranscriptPayloads.putText(store, record, "output", event.output);
         record.put("cancelled", event.cancelled);
+        record.put("interrupted", event.interrupted);
         record.put("max_turns_reached", event.maxTurnsReached);
         record.put("duration_ms", event.durationMs);
         record.put("waiting_ms", event.waitingMs);
@@ -192,15 +193,18 @@ public class TranscriptRecorder implements AgentEventListener {
     /** Writes a rewind for the last file turn and returns its usage; null when there is no file turn. */
     public synchronized TranscriptUsage rewindLast() {
         var turn = lastTurnStart();
-        if (turn == null) return null;
-        var seq = TranscriptRewind.turnSeq(turn.turnId);
-        var inherited = TranscriptInherited.inheritedTurnIds(store.records());
-        var usage = inherited.contains(turn.turnId) ? TranscriptUsage.EMPTY : turnUsage(seq);
-        var record = writeLocked(TranscriptKinds.REWIND, null);
-        record.put("to_seq", seq);
-        record.put("message_count", messageCount.getAsLong());
-        commitLocked(record);
-        return usage;
+        return turn == null ? null : rewind(List.of(turn));
+    }
+
+    /**
+     * Takes the turn this user message started out of the transcript, and the ones after it.
+     *
+     * @param messageIndex where the message stood in the model's context
+     * @return the usage of those turns; null when none matches
+     */
+    public synchronized TranscriptUsage rewindAsked(String asked, int messageIndex) {
+        var turns = UndoneTurns.of(store.records(), asked, messageIndex);
+        return turns.isEmpty() ? null : rewind(turns);
     }
 
     public synchronized Long latestCompletedEventSeq() {
@@ -215,17 +219,13 @@ public class TranscriptRecorder implements AgentEventListener {
         return latest;
     }
 
-    public synchronized Long lastTurnStartMessageCount() {
-        var turn = lastTurnStart();
-        return turn == null ? null : turn.number("message_count_before");
-    }
-
     public synchronized void close() {
         if (closed) return;
         writer.flushLocked();
         if (currentTurnId != null) {
             var record = writeLocked(TranscriptKinds.TURN_COMPLETE, currentTurnId);
             record.put("cancelled", Boolean.TRUE);
+            record.put("interrupted", Boolean.TRUE);
             record.put("message_count", messageCount.getAsLong());
             commitLocked(record);
             currentTurnId = null;
@@ -379,6 +379,19 @@ public class TranscriptRecorder implements AgentEventListener {
         record.put("output_tokens", usage.outputTokens());
         record.put("cached_tokens", usage.cachedTokens());
         record.put("cost_usd", usage.costUsd());
+    }
+
+    private TranscriptUsage rewind(List<TranscriptRecord> turns) {
+        var inherited = TranscriptInherited.inheritedTurnIds(store.records());
+        var usage = TranscriptUsage.EMPTY;
+        for (var turn : turns) {
+            if (!inherited.contains(turn.turnId)) usage = usage.add(turnUsage(TranscriptRewind.turnSeq(turn.turnId)));
+        }
+        var record = writeLocked(TranscriptKinds.REWIND, null);
+        record.put("to_seq", TranscriptRewind.turnSeq(turns.getFirst().turnId));
+        record.put("message_count", messageCount.getAsLong());
+        commitLocked(record);
+        return usage;
     }
 
     private TranscriptRecord lastTurnStart() {

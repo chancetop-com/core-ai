@@ -109,7 +109,7 @@ import {
   type DockTabEntry,
   type ArtifactScope,
 } from './sessionSurfaces';
-import { parseScheduledTaskPrompt, toolUseKind, toolUseLabel, type ScheduledTaskPrompt, type ToolUseKind } from './transcript/classify';
+import { parseContinuationNotice, parseScheduledTaskPrompt, toolUseKind, toolUseLabel, type ScheduledTaskPrompt, type ToolUseKind } from './transcript/classify';
 import type { TranscriptPage, TranscriptRecord, RecordAttachment } from './transcript/records';
 import {
   emptyModel,
@@ -730,6 +730,10 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   observationsList(): Promise<{ ok: boolean; watches?: ObservationWatchView[]; error?: string }>;
   observationsCancel(watchId: string): Promise<{ ok: boolean; watchId?: string; deliveryState?: string | null; error?: string }>;
   onNotificationDelivery(callback: (result: { ok: boolean; error?: string; targetLabel?: string }) => void): () => void;
+  approvalsWaiting(): Promise<WaitingApproval[]>;
+  onApprovalsWaiting(callback: (approvals: WaitingApproval[]) => void): () => void;
+  runsLastResumed(): Promise<ResumeReport | null>;
+  onRunsResumed(callback: (report: ResumeReport) => void): () => void;
   updateStatus(): Promise<UpdateState | null>;
   updateCheck(): Promise<UpdateState | null>;
   updateDownload(): Promise<UpdateState | null>;
@@ -793,6 +797,20 @@ declare global {
   interface Window {
     coreai: CoreAiBridge;
   }
+}
+
+interface WaitingApproval {
+  workspace: string;
+  sessionId: string;
+  toolName: string;
+  title: string | null;
+}
+
+/** What the main process continued after a restart, across all workspaces. */
+interface ResumeReport {
+  id: number;
+  continued: Array<{ workspace: string; sessionId: string; title: string | null }>;
+  failed: Array<{ workspace: string; sessionId: string; title: string | null; error: string }>;
 }
 
 type NavKey = 'sessions' | 'hub' | 'skills' | 'memory' | 'schedules' | 'plugins' | 'usage' | 'settings';
@@ -1149,6 +1167,8 @@ interface SessionView {
   pendingTaskStatus: Map<string, string>;
   approvalBar: HTMLElement | null;
   pendingApproval: { callId: string; toolName: string } | null;
+  /** Offers to continue a run that a restart cut off and nothing has continued. */
+  interruptedBar: HTMLElement | null;
   planBlock: HTMLElement | null;
   /** Quick replies and rich cards: both answer with the next user message and lock while a turn runs. */
   cards: Array<{ setBusy: (busy: boolean) => void }>;
@@ -1208,6 +1228,7 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
     pendingTaskStatus: new Map(),
     approvalBar: null,
     pendingApproval: null,
+    interruptedBar: null,
     planBlock: null,
     cards: [],
     pendingMemoryRun: null,
@@ -1273,6 +1294,7 @@ function applySurface(): void {
 
 /** Mounts a view (unmounting the previous one) and freezes idle off-screen views. */
 function showSessionView(view: SessionView): void {
+  renderApprovalNotice();
   const switched = mountedView !== view;
   if (switched) {
     if (mountedView) {
@@ -1493,7 +1515,7 @@ function finishTurnStatus(view: SessionView, event: any): void {
   const reported = typeof event?.waiting_ms === 'number' && event.waiting_ms > 0 ? event.waiting_ms : clock.waitingMs;
   const waiting = reported > 0 ? ` · Waiting · ${formatElapsed(reported)}` : '';
   const cancelled = Boolean(event?.cancelled);
-  clock.chip.textContent = `${cancelled ? 'Cancelled' : 'Done'} · ${formatElapsed(elapsed)}${waiting}`;
+  clock.chip.textContent = `${event?.interrupted ? 'Interrupted' : cancelled ? 'Cancelled' : 'Done'} · ${formatElapsed(elapsed)}${waiting}`;
   clock.chip.classList.remove('busy');
   clock.chip.classList.add(cancelled ? 'cancelled' : 'done');
 }
@@ -3125,6 +3147,16 @@ function applyResumeStatus(view: SessionView, resumed: any): void {
     finalizeInterruptedTurn(view);
   }
   setViewStatus(view, status);
+  applyOpenState(view, resumed);
+}
+
+/** Puts back what was announced only once: an approval the turn is parked on, or a run left interrupted. */
+function applyOpenState(view: SessionView, resumed: any): void {
+  if (resumed?.pendingApproval && view.status === 'running') {
+    if (view.pendingApproval?.callId !== resumed.pendingApproval.callId) showApprovalBar(view, resumed.pendingApproval);
+  }
+  if (resumed?.interruptedRun?.taskRunId && view.status !== 'running') showInterruptedBar(view, String(resumed.interruptedRun.taskRunId));
+  else removeInterruptedBar(view);
 }
 
 function withCount(label: string, workspace: string | null): string {
@@ -3151,6 +3183,11 @@ function resumeTarget(): WorkspaceSummary | null {
 async function resumeLastSession(summary: WorkspaceSummary): Promise<void> {
   if (!summary.latestSessionId) return;
   await openWorkspaceSession(summary.path, summary.latestSessionId);
+}
+
+/** What installing an update does to sessions that are still running. */
+function runningSessionsAfterUpdate(): string {
+  return continueInterrupted ? 'continue after the restart' : 'are interrupted and wait for you to continue them';
 }
 
 function renderSessionItems(): void {
@@ -4391,6 +4428,8 @@ async function openSession(sessionId: string): Promise<void> {
     }
     view.historyLoading = false;
     view.historyLoaded = true;
+    // Rendering the history dropped the bars; events buffered since then may already settle them.
+    if (resumed) applyOpenState(view, resumed);
     // Events that arrived during the load apply after the history they belong behind.
     for (const buffered of view.pendingEvents.splice(0)) applySessionEvent(view, buffered);
     if (view === mountedView) scrollTranscript(view, true);
@@ -7090,6 +7129,23 @@ function taskNoteElement(notification: TaskNotification): HTMLElement {
   return note;
 }
 
+/** Marks where the engine carried on after a restart; what it told the model opens on click. */
+function continuationNoteElement(detail: string): HTMLElement {
+  const note = el('div', 'task-note continuation-note');
+  const head = el('button', 'task-note-head') as HTMLButtonElement;
+  const chevron = el('span', 'task-note-chevron', '▸');
+  head.append(chevron, el('span', 'task-note-title', 'Continued after restart'));
+  const body = el('div', 'task-note-body');
+  body.hidden = true;
+  body.append(el('pre', undefined, detail));
+  head.onclick = () => {
+    body.hidden = !body.hidden;
+    chevron.textContent = body.hidden ? '▸' : '▾';
+  };
+  note.append(head, body);
+  return note;
+}
+
 /** Scheduled triggers are engine prompts, not something the user typed: one hint line, full input on click. */
 function scheduledNoteElement(prompt: ScheduledTaskPrompt): HTMLElement {
   const note = el('div', 'task-note scheduled-note');
@@ -7304,6 +7360,11 @@ function handleSessionRecord(params: any): void {
     view.pendingRecords.push(record);
     return;
   }
+  // Nobody typed this turn's input here, so nothing else shows why the session is working again.
+  if (record.kind === 'turn_start' && Array.isArray(record.inputs)) {
+    const notice = (record.inputs as Array<{ text?: string }>).find((input) => parseContinuationNotice(input.text) !== null);
+    if (notice) addMessageBubble(view, 'user', notice.text ?? '');
+  }
   applyTranscriptRecord(view, record);
 }
 
@@ -7391,7 +7452,8 @@ function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   }
   const turnTail = view.backend === 'local' ? turnTailActions() : null;
   if (turnTail) view.transcript.append(turnTail);
-  if (turn.partial !== 'none') {
+  // A turn that is still running has no end to load yet.
+  if (turn.partial === 'head' || (turn.partial === 'tail' && view.status !== 'running')) {
     view.transcript.append(el('div', 'notice', 'Part of this turn was not loaded yet.'));
   }
 }
@@ -7772,6 +7834,12 @@ function addMessageBubble(view: SessionView, role: 'user' | 'assistant', text: s
       const notes = notifications.map((notification) => taskNoteElement(notification));
       for (const note of notes) view.transcript.append(note);
       return notes[notes.length - 1];
+    }
+    const continuation = parseContinuationNotice(text);
+    if (continuation !== null) {
+      const note = continuationNoteElement(continuation);
+      view.transcript.append(note);
+      return note;
     }
     const reminder = systemReminderText(text);
     if (reminder !== null) {
@@ -8623,6 +8691,46 @@ function removeApprovalBar(view: SessionView): void {
   if (view.sessionId === state.sessionId) tracePane?.setApproval(null);
 }
 
+/** Mirrors the setting, so texts about restarts tell what will really happen. */
+let continueInterrupted = true;
+/** Newest report already shown; the pushed event and the start-up query deliver the same one. */
+let lastResumeReport = 0;
+
+function showInterruptedBar(view: SessionView, taskRunId: string): void {
+  removeInterruptedBar(view);
+  const bar = el('div', 'interrupted-bar');
+  const button = el('button', 'btn small', 'Continue') as HTMLButtonElement;
+  button.onclick = async () => {
+    button.disabled = true;
+    const result = await call('session/continue', { sessionId: view.sessionId, taskRunId, manual: true });
+    if (result?.status === 'continued' || result?.reason === 'superseded') removeInterruptedBar(view);
+    else button.disabled = false;
+  };
+  bar.append(el('span', undefined, 'This session was still working when core-ai stopped.'), button);
+  view.interruptedBar = bar;
+  view.root.append(bar);
+}
+
+function removeInterruptedBar(view: SessionView): void {
+  view.interruptedBar?.remove();
+  view.interruptedBar = null;
+}
+
+function showResumeReport(report: ResumeReport | null): void {
+  if (!report || report.id <= lastResumeReport) return;
+  lastResumeReport = report.id;
+  const name = (run: { title: string | null; sessionId: string }): string => run.title || run.sessionId;
+  if (report.failed.length) {
+    toast(report.failed.length === 1
+      ? `Could not continue “${name(report.failed[0])}”: ${report.failed[0].error}`
+      : `Could not continue ${report.failed.length} interrupted sessions`, 'error');
+  } else if (report.continued.length) {
+    toast(report.continued.length === 1
+      ? `Continuing “${name(report.continued[0])}”`
+      : `Continuing ${report.continued.length} interrupted sessions`);
+  }
+}
+
 function applyComposerStatus(status: string): void {
   const wasRunning = state.status === 'running';
   state.status = status.toLowerCase();
@@ -8641,6 +8749,7 @@ function setViewStatus(view: SessionView, status: string): void {
   // Cards answer with the next user message: a running turn must not accept them (the web renderer
   // disables the same controls), and an idle view must give them back.
   const busy = view.status === 'running';
+  if (busy) removeInterruptedBar(view);
   for (const card of view.cards) card.setBusy(busy);
   if (view === mountedView) applyComposerStatus(view.status);
 }
@@ -8705,6 +8814,29 @@ function handleSessionEvent(event: any): void {
     return;
   }
   applySessionEvent(view, event);
+}
+
+let waitingApprovals: WaitingApproval[] = [];
+
+/** An unanswered approval ends its turn after a few minutes, so sessions that are not on screen stay listed. */
+function renderApprovalNotice(): void {
+  const chatVisible = state.nav === 'sessions' && state.sessionsTab === 'local';
+  const waiting = waitingApprovals.filter((approval) => !chatVisible || approval.workspace !== state.workspace
+    || approval.sessionId !== state.sessionId);
+  document.getElementById('approval-notice')?.remove();
+  if (!waiting.length) return;
+  const notice = el('div', 'approval-notice');
+  notice.id = 'approval-notice';
+  for (const approval of waiting) {
+    const local = approval.workspace === state.workspace;
+    const row = el('button', 'approval-notice-row') as HTMLButtonElement;
+    row.type = 'button';
+    row.append(el('span', 'approval-notice-title', approval.title || 'A session'),
+      el('span', 'approval-notice-detail', `${approval.toolName} needs approval${local ? '' : ` · ${projectDisplayName(approval.workspace)}`}`));
+    row.onclick = () => void openWorkspaceSession(approval.workspace, approval.sessionId);
+    notice.append(row);
+  }
+  (document.getElementById('main') ?? document.body).append(notice);
 }
 
 function applySessionEvent(view: SessionView, event: any): void {
@@ -8791,7 +8923,8 @@ function applySessionEvent(view: SessionView, event: any): void {
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
       const keptWrapper = hasContent ? assistantWrapper : null;
       const parts: string[] = [];
-      if (event.cancelled) parts.push('turn cancelled');
+      if (event.interrupted) parts.push('interrupted by a restart');
+      else if (event.cancelled) parts.push('turn cancelled');
       if (event.max_turns_reached) parts.push('max turns reached');
       const bits: string[] = [];
       if (typeof event.duration_ms === 'number') bits.push(formatElapsed(event.duration_ms));
@@ -10776,6 +10909,21 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
       launchToggle,
     ));
   }
+
+  const continueToggle = el('input', 'switch') as HTMLInputElement;
+  continueToggle.type = 'checkbox';
+  continueToggle.checked = currentSettings?.continueInterrupted !== false;
+  continueToggle.onchange = async () => {
+    const saved = await window.coreai.setSettings({ continueInterrupted: continueToggle.checked });
+    continueInterrupted = saved?.continueInterrupted !== false;
+    continueToggle.checked = continueInterrupted;
+    toast(continueToggle.checked ? 'Interrupted sessions will continue by themselves' : 'Interrupted sessions will wait for you');
+  };
+  desktopCard.append(formRow(
+    'Continue interrupted sessions',
+    'Sessions still working when core-ai quits, updates or crashes pick up where they left off on the next start (within a day).',
+    continueToggle,
+  ));
 
   const backgroundToggle = el('input', 'switch') as HTMLInputElement;
   backgroundToggle.type = 'checkbox';
@@ -13569,7 +13717,7 @@ function paintUpdate(nodes: AboutUpdateNodes, current: UpdateState): void {
     nodes.fill.style.width = `${percent}%`;
   } else if (current.phase === 'downloaded') {
     nodes.status.textContent = `Update ${latest} downloaded and verified — not installed yet. “Install now” closes the app `
-      + 'and stops any agent sessions that are still running.';
+      + `and restarts it; agent sessions that are still running ${runningSessionsAfterUpdate()}.`;
     nodes.action.style.display = '';
     nodes.action.textContent = 'Install now';
     nodes.notes.style.display = '';
@@ -13781,6 +13929,7 @@ const usageHost: UsageHost = {
 
 async function renderContent(): Promise<void> {
   const token = ++contentRenderToken;
+  renderApprovalNotice();
   const content = document.getElementById('content') as HTMLElement;
   const info = state.info ?? (await window.coreai.info());
   state.info = info;
@@ -14189,6 +14338,7 @@ async function bootstrap(): Promise<void> {
       }
       return localRunning;
     },
+    sessionsContinue: () => continueInterrupted,
     onToast: (text, kind) => toast(text, kind),
     onRevealSurface: () => {
       if (state.pluginPage) {
@@ -14345,6 +14495,16 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('resize', () => {
     scheduleBrowserBounds();
   });
+
+  void window.coreai.getSettings().then((saved) => { continueInterrupted = saved?.continueInterrupted !== false; }).catch(() => undefined);
+  const showApprovals = (approvals: WaitingApproval[]): void => {
+    waitingApprovals = approvals;
+    renderApprovalNotice();
+  };
+  window.coreai.onApprovalsWaiting(showApprovals);
+  void window.coreai.approvalsWaiting().then(showApprovals).catch(() => undefined);
+  window.coreai.onRunsResumed((report) => showResumeReport(report));
+  void window.coreai.runsLastResumed().then((report) => showResumeReport(report)).catch(() => undefined);
 
   window.coreai.onEvent((payload: any) => {
     if (!payload) return;

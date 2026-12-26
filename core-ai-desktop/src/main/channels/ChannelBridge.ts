@@ -6,6 +6,7 @@
 // bindings/authorization/journaling.
 import type { StagedAttachment } from '../attachments/AttachmentStager';
 import { BridgeStore, type BridgeSessionRecord } from './BridgeStore';
+import { CHANNEL_REQUEST_PREFIX } from '../sessions/RunLedger';
 import type { OcgInboundMessage, OcgResult } from './OcgCli';
 import type { OriginStore } from './OriginStore';
 
@@ -384,6 +385,7 @@ export class ChannelBridge {
       const result = await this.options.callEngine(workspace, 'session/send', {
         sessionId,
         turnId: message.id,
+        requestId: `${CHANNEL_REQUEST_PREFIX}${message.id}`,
         parts,
       }) as SendAdmission | null;
       admission = typeof result?.admission === 'string' ? result.admission : undefined;

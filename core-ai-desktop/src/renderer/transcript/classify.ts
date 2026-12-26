@@ -150,6 +150,16 @@ function xmlTag(xml: string, tag: string): string | null {
   return value ? value : null;
 }
 
+/** First line of the engine's prompt for a run it carries on after a restart (ContinuationPrompt.MARKER). */
+const CONTINUATION_MARKER = '[Continued after restart]';
+
+/** The engine's note to the model when it carries on with a run a restart cut off; null for any other text. */
+export function parseContinuationNotice(text: string | undefined): string | null {
+  const match = /^\s*<system-reminder>\s*([\s\S]*?)\s*<\/system-reminder>\s*$/.exec(text ?? '');
+  if (!match || !match[1].startsWith(CONTINUATION_MARKER)) return null;
+  return match[1].slice(CONTINUATION_MARKER.length).trim();
+}
+
 /** Engine-injected scheduled trigger: `[Scheduled task: <name>]` followed by the task input, if any. */
 export function parseScheduledTaskPrompt(text: string | undefined): ScheduledTaskPrompt | null {
   if (!text) return null;

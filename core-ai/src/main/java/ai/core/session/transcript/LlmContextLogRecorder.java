@@ -36,13 +36,6 @@ import java.util.UUID;
 public final class LlmContextLogRecorder implements AgentEventListener, CompressionSnapshotListener, AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(LlmContextLogRecorder.class);
 
-    public static Long committedTranscriptEventSeq(Path sessionsDir, String sessionId) {
-        if (!SessionSnapshotReader.hasRecoverableLlmLog(sessionsDir, sessionId)) {
-            return null;
-        }
-        return SessionSnapshotReader.readLlmLog(sessionsDir, sessionId).lastCommittedEventSeq();
-    }
-
     public static LlmContextLogRecorder attach(Path sessionsDir, String sessionId, InProcessAgentSession session,
                                                TranscriptRecorder transcriptRecorder, boolean loadExisting) {
         var recorder = attachToAgent(sessionsDir, sessionId, session.agent(), transcriptRecorder, loadExisting);
@@ -58,6 +51,8 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
         }
         var compression = agent.getCompression();
         if (compression != null) compression.addSnapshotListener(recorder);
+        // added last, so a compression that runs before the same model call is already part of the messages
+        agent.addLifecycle(new ContextCheckpointLifecycle(recorder));
         return recorder;
     }
 
@@ -171,15 +166,14 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
                 return;
             }
             try {
-                if (event != null && Boolean.TRUE.equals(event.cancelled)) {
-                    invalidateTurnTracking(turnId);
-                    markUntrackedMessagesIgnored();
+                // a turn the runtime cut off is unfinished work to continue, not work somebody gave up on
+                if (event != null && Boolean.TRUE.equals(event.cancelled) && !Boolean.TRUE.equals(event.interrupted)) {
+                    discardTurn(turnId);
                 } else {
                     commitActiveTurn(turnId);
                 }
             } catch (RuntimeException e) {
-                invalidateTurnTracking(turnId);
-                markUntrackedMessagesIgnored();
+                discardTurn(turnId);
                 LOGGER.warn("failed to commit local llm context turn, sessionId={}, turnId={}", sessionId, turnId, e);
             } finally {
                 clearActiveTurn();
@@ -191,10 +185,23 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
     @Override
     public void onError(ErrorEvent event) {
         synchronized (lock) {
-            if (activeTurnId != null) invalidateTurnTracking(activeTurnId);
-            markUntrackedMessagesIgnored();
+            if (activeTurnId != null) discardTurn(activeTurnId);
+            else markUntrackedMessagesIgnored();
             clearActiveTurn();
             pruneTrackingMaps();
+        }
+    }
+
+    /** Writes what the running turn has done so far; if the process dies, the log still holds it. */
+    void checkpoint() {
+        synchronized (lock) {
+            if (activeTurnId == null || activeTurnWriteFailed) return;
+            try {
+                flushNewMessages(activeTurnId);
+            } catch (RuntimeException e) {
+                activeTurnWriteFailed = true;
+                LOGGER.warn("failed to checkpoint local llm context, sessionId={}", sessionId, e);
+            }
         }
     }
 
@@ -281,15 +288,9 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
     }
 
     private void commitActiveTurn(String turnId) {
-        if (activeTurnWriteFailed) {
-            invalidateTurnTracking(turnId);
-            markUntrackedMessagesIgnored();
-            return;
-        }
-        flushNewMessages(turnId);
-        if (activeTurnFirstSeq == null || activeTurnLastSeq == null) {
-            invalidateTurnTracking(turnId);
-            markUntrackedMessagesIgnored();
+        if (!activeTurnWriteFailed) flushNewMessages(turnId);
+        if (activeTurnWriteFailed || activeTurnFirstSeq == null || activeTurnLastSeq == null) {
+            discardTurn(turnId);
             return;
         }
         var eventSeq = transcriptRecorder != null ? transcriptRecorder.store().maxSeq() : null;
@@ -340,29 +341,14 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
 
     private void ensureLegacyBaselineIfNeeded() {
         if (baselineChecked) return;
-        if (SessionSnapshotReader.hasRecoverableLlmLog(sessionsDir, sessionId)) {
-            baselineChecked = true;
-            return;
-        }
-        var existing = LlmContextLogReconciler.extractNonSystem(agent.getMessages());
-        if (existing.isEmpty()) {
-            baselineChecked = true;
-            return;
-        }
-        var targetStore = openOrGetStore();
-        for (var group : LlmContextLogReconciler.splitIntoTurns(existing)) {
-            var baselineTurnId = UUID.randomUUID().toString();
-            Long firstSeq = null;
-            Long lastSeq = null;
-            for (var message : group) {
-                var trackingId = message.ensureContextTrackingId();
-                var appended = targetStore.appendMessage(baselineTurnId, message, false);
-                persistedByTrackingId.put(trackingId, new PersistedRef(appended.id(), appended.seq(), baselineTurnId));
-                if (firstSeq == null) firstSeq = appended.seq();
-                lastSeq = appended.seq();
-            }
-            if (firstSeq != null && lastSeq != null) {
-                targetStore.appendTurnCommit(baselineTurnId, firstSeq, lastSeq, null, true);
+        var existing = SessionSnapshotReader.hasRecoverableLlmLog(sessionsDir, sessionId)
+                ? List.<Message>of() : LlmContextLogReconciler.extractNonSystem(agent.getMessages());
+        if (!existing.isEmpty()) {
+            var turnIdByMessageId = new HashMap<String, String>();
+            var eventSeq = transcriptRecorder != null ? transcriptRecorder.latestCompletedEventSeq() : null;
+            for (var written : LlmContextLogReconciler.appendBaseline(existing, eventSeq, openOrGetStore(), turnIdByMessageId)) {
+                persistedByTrackingId.put(written.message().ensureContextTrackingId(), new PersistedRef(
+                        written.sourceMessageId(), written.sourceSeq(), turnIdByMessageId.get(written.sourceMessageId())));
             }
         }
         baselineChecked = true;
@@ -385,6 +371,18 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
             }
         }
         return null;
+    }
+
+    /** A checkpointed turn that was stopped or failed must not read like one a crash left open. */
+    private void discardTurn(String turnId) {
+        invalidateTurnTracking(turnId);
+        markUntrackedMessagesIgnored();
+        if (activeTurnLastSeq == null) return;
+        try {
+            openOrGetStore().appendTurnRewind(turnId);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to discard local llm context turn, sessionId={}, turnId={}", sessionId, turnId, e);
+        }
     }
 
     private void invalidateTurnTracking(String turnId) {

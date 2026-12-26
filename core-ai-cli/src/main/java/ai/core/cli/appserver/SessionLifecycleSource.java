@@ -88,7 +88,7 @@ final class SessionLifecycleSource implements TaskRunObserver, AutoCloseable {
         this.sinkSupplier = sinkSupplier;
         this.journal = LifecycleJournal.open(sessionsDir, sessionId);
         session.taskRuns().setSessionIncarnation(journal.incarnation());
-        recoverUnfinishedRun();
+        journal.unfinishedRuns().forEach(this::closeUnfinishedRun);
         session.taskRuns().setObserver(this);
     }
 
@@ -104,9 +104,12 @@ final class SessionLifecycleSource implements TaskRunObserver, AutoCloseable {
         return storageError;
     }
 
-    private void recoverUnfinishedRun() {
-        var run = journal.unfinishedRun();
-        if (run == null) return;
+    /** The run an engine stop cut off and nothing has replaced since, or null. */
+    InterruptedRun interruptedRun() {
+        return InterruptedRun.find(journal.records());
+    }
+
+    private void closeUnfinishedRun(JsonNode run) {
         var now = System.currentTimeMillis();
         var startedAt = run.path("startedAtMs").asLong(now);
         var payload = Params.object();
@@ -117,7 +120,7 @@ final class SessionLifecycleSource implements TaskRunObserver, AutoCloseable {
         ended.put("taskRunId", run.path("taskRunId").asText());
         ended.put("runGeneration", run.path("runGeneration").asLong());
         ended.put("outcome", "interrupted");
-        ended.put("reason", "engine_restarted");
+        ended.put("reason", InterruptedRun.ENGINE_RESTARTED);
         ended.put("endedAtMs", now);
         ended.put("durationMs", Math.max(0, now - startedAt));
         ended.put("coverage", run.path("coverage").asText("unknown"));
@@ -176,6 +179,7 @@ final class SessionLifecycleSource implements TaskRunObserver, AutoCloseable {
         event.put("task_run_id", snapshot.taskRunId());
         event.put("run_generation", snapshot.runGeneration());
         event.put("run_version", snapshot.version());
+        event.put("request_id", snapshot.requestId());
         event.put("type", switch (journalType) {
             case "run_registered" -> "task_run.registered";
             case "run_state" -> "task_run.state_changed";

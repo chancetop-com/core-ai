@@ -14,6 +14,8 @@ export interface UpdateUiCallbacks {
   onRetryCheck(): Promise<UpdateState | null>;
   onOpenRelease(url: string): void;
   getRunningSessions(): Promise<number>;
+  /** Whether running sessions carry on by themselves after the restart. */
+  sessionsContinue(): boolean;
   onToast(text: string, kind?: string): void;
   onRevealSurface?: () => void;
 }
@@ -100,9 +102,11 @@ export function createUpdateUi(callbacks: UpdateUiCallbacks): UpdateUiController
     if (!warn) return;
     if (runningCount > 0) {
       warn.hidden = false;
-      warn.textContent = runningCount === 1
-        ? '1 local conversation is running. Restarting will stop it.'
-        : `${runningCount} local conversations are running. Restarting will stop them.`;
+      const one = runningCount === 1;
+      const running = one ? '1 local conversation is running.' : `${runningCount} local conversations are running.`;
+      warn.textContent = callbacks.sessionsContinue()
+        ? `${running} ${one ? 'It continues' : 'They continue'} after the restart.`
+        : `${running} Restarting will stop ${one ? 'it' : 'them'}.`;
     } else {
       warn.hidden = true;
       warn.textContent = '';

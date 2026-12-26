@@ -101,10 +101,12 @@ test('listWorkspaceSessions and sessionExistsInDir include recoverable llm-only 
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, 'both.data'), JSON.stringify({ messages: [] }));
   writeFileSync(path.join(dir, 'both.llm.jsonl'), '');
-  writeFileSync(path.join(dir, 'uncommitted.llm.jsonl'), JSON.stringify({
+  const openTurn = JSON.stringify({
     v: 1, kind: 'llm_message', turn_id: 't1', seq: 1, role: 'USER',
-    payload_json: JSON.stringify({ role: 'USER', content: [{ type: 'TEXT', text: 'aborted' }] }),
-  }) + '\n');
+    payload_json: JSON.stringify({ role: 'USER', content: [{ type: 'TEXT', text: 'cut off' }] }),
+  });
+  writeFileSync(path.join(dir, 'killed.llm.jsonl'), `${openTurn}\n`);
+  writeFileSync(path.join(dir, 'stopped.llm.jsonl'), `${openTurn}\n${JSON.stringify({ v: 1, kind: 'turn_rewind', turn_id: 't1' })}\n`);
   writeFileSync(path.join(dir, 'recoverable.llm.jsonl'), [
     JSON.stringify({
       v: 1, kind: 'llm_message', turn_id: 't1', seq: 1, role: 'USER',
@@ -121,10 +123,11 @@ test('listWorkspaceSessions and sessionExistsInDir include recoverable llm-only 
   ].join('\n') + '\n');
 
   const listedIds = listWorkspaceSessions(dir).map((entry) => entry.id).sort();
-  assert.deepEqual(listedIds, ['both', 'recoverable']);
+  assert.deepEqual(listedIds, ['both', 'killed', 'recoverable']);
   assert.equal(sessionExistsInDir(dir, 'both'), true);
   assert.equal(sessionExistsInDir(dir, 'recoverable'), true);
-  assert.equal(sessionExistsInDir(dir, 'uncommitted'), false);
+  assert.equal(sessionExistsInDir(dir, 'killed'), true, 'a session killed in its first turn is still there');
+  assert.equal(sessionExistsInDir(dir, 'stopped'), false);
   assert.equal(hasRecoverableLlmLog(dir, 'uncommitted'), false);
   assert.equal(hasRecoverableLlmLog(dir, 'recoverable~sub~child'), false);
   assert.equal(readFirstUserTextFromLlmLog(dir, 'recoverable'), 'hello from llm log');

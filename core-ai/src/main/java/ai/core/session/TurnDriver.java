@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 public class TurnDriver {
     private static final long IDLE_RENEW_INTERVAL_SECONDS = 25;
     private static final long PROCESSING_HEARTBEAT_INTERVAL_MS = 10_000;
+    private static final long IDLE_POLL_INTERVAL_MS = 10;
 
     private final Logger logger = LoggerFactory.getLogger(TurnDriver.class);
 
@@ -42,6 +43,7 @@ public class TurnDriver {
                     renewOwnership();
                     continue;
                 }
+                if (!running) break;
                 var batch = commandQueue.drainSameMode();
                 if (batch.isEmpty()) continue;
                 renewOwnership();
@@ -113,6 +115,26 @@ public class TurnDriver {
      */
     public boolean isProcessing() {
         return heartbeatScheduler != null && driverThread.isAlive();
+    }
+
+    /** Starts no further batch; the one that is executing goes on until it ends or is cancelled. */
+    public void stopAfterCurrent() {
+        running = false;
+    }
+
+    /** Waits for the executing batch to unwind; false when it still runs after the timeout. */
+    public boolean awaitIdle(long timeoutMillis) {
+        var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+        while (isProcessing()) {
+            if (System.nanoTime() >= deadline) return false;
+            try {
+                Thread.sleep(IDLE_POLL_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     public void shutdown() {

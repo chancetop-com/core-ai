@@ -206,3 +206,16 @@ test('D5/T3: shutdownAll during ready barrier kills starting engine and never po
   await assert.rejects(() => pending, /shutting down|engine exited|stopped/);
   assert.equal(supervisor.isRunning(ws), false);
 });
+
+test('reports an engine that is gone, whether it was restarted or crashed', async () => {
+  const stopped = [];
+  const { supervisor } = createSupervisor({ onStopped: (workspace) => stopped.push(workspace) });
+  const workspace = path.dirname(fakeEngine);
+  await supervisor.call(workspace, 'echo', {});
+  await supervisor.restart(workspace);
+  assert.deepEqual(stopped, [workspace]);
+  await supervisor.call(workspace, 'echo', {});
+  await assert.rejects(() => supervisor.call(workspace, 'exit', {}));
+  assert.deepEqual(stopped, [workspace, workspace]);
+  await supervisor.shutdownAll();
+});

@@ -172,7 +172,7 @@ class SessionSnapshotReaderTest {
         try (var reopened = TranscriptStore.open(dir, "s-sync")) {
             var lastEventSeq = reopened.maxSeq();
             var restoredWithoutSystem = List.of(Message.of(RoleType.USER, "hi"), Message.of(RoleType.ASSISTANT, "hello"));
-            var result = new TranscriptStartup(reopened, metadata, restoredWithoutSystem, lastEventSeq).start();
+            var result = new TranscriptStartup(reopened, metadata, restoredWithoutSystem, new CommittedContextLog(lastEventSeq, List.of())).start();
             assertFalse(result.append().stream().anyMatch(r -> TranscriptKinds.REWIND.equals(r.kind)));
             assertEquals(100L, result.seed().inputTokens());
             assertEquals(50L, result.seed().outputTokens());

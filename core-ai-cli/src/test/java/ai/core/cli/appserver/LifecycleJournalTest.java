@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * @author stephen
@@ -58,7 +59,43 @@ class LifecycleJournalTest {
         assertEquals(incarnation, reopened.incarnation());
         assertEquals(seq, reopened.seq());
         assertNotNull(reopened.lastEnded());
-        assertNull(reopened.unfinishedRun());
+        assertTrue(reopened.unfinishedRuns().isEmpty());
+        reopened.close();
+    }
+
+    @Test
+    void anInterruptedWriterStillRecordsTheEndAndWhatFollows() {
+        var journal = LifecycleJournal.open(tempDir, "session-1");
+        journal.append("run_registered", payload(run("run-1", 1, null)));
+
+        Thread.currentThread().interrupt();
+        journal.append("run_ended", endedPayload(run("run-1", 1, null), "interrupted"));
+        assertTrue(Thread.interrupted(), "the interrupt stays pending for the code that asked for it");
+        journal.append("run_registered", payload(run("run-2", 2, null)));
+        journal.close();
+
+        var reopened = LifecycleJournal.open(tempDir, "session-1");
+        assertEquals(3, reopened.records().size());
+        assertNotNull(reopened.endedForRun("run-1"));
+        reopened.close();
+    }
+
+    @Test
+    void interruptsThatLandDuringAWriteLoseNothing() throws InterruptedException {
+        var journal = LifecycleJournal.open(tempDir, "session-1");
+        var writer = new Thread(() -> {
+            for (int i = 0; i < 200; i++) journal.append("run_registered", payload(run("run-" + i, i, null)));
+        });
+        writer.start();
+        while (writer.isAlive()) {
+            writer.interrupt();
+            writer.join(1);
+        }
+        journal.close();
+
+        var reopened = LifecycleJournal.open(tempDir, "session-1");
+        assertEquals(200, reopened.records().size());
+        assertEquals(200, reopened.seq());
         reopened.close();
     }
 
@@ -69,9 +106,23 @@ class LifecycleJournalTest {
         journal.close();
 
         var reopened = LifecycleJournal.open(tempDir, "session-2");
-        var unfinished = reopened.unfinishedRun();
-        assertNotNull(unfinished);
-        assertEquals("run-2", unfinished.path("taskRunId").asText());
+        var unfinished = reopened.unfinishedRuns();
+        assertEquals(1, unfinished.size());
+        assertEquals("run-2", unfinished.getFirst().path("taskRunId").asText());
+        reopened.close();
+    }
+
+    @Test
+    void findsTheOpenRunBehindAnotherThatEndedLater() {
+        var journal = LifecycleJournal.open(tempDir, "session-steered");
+        journal.append("run_registered", payload(run("run-open", 1, null)));
+        journal.append("run_registered", payload(run("run-steered", 2, null)));
+        journal.append("run_ended", endedPayload(run("run-steered", 2, null), "interrupted"));
+        journal.close();
+
+        var reopened = LifecycleJournal.open(tempDir, "session-steered");
+        assertEquals(1, reopened.unfinishedRuns().size());
+        assertEquals("run-open", reopened.unfinishedRuns().getFirst().path("taskRunId").asText());
         reopened.close();
     }
 

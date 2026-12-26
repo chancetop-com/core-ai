@@ -23,3 +23,8 @@ test('short turns keep whole seconds', () => {
   assert.deepEqual(summaryText({ durationMs: 37000 }), ['✦ 37s']);
   assert.deepEqual(summaryText({ durationMs: 5500, waitingMs: 3300 }), ['✦ 6s | Waiting · 3s']);
 });
+
+test('a turn a restart cut off does not read like one the user cancelled', () => {
+  assert.deepEqual(summaryText({ cancelled: true, interrupted: true }), ['interrupted by a restart']);
+  assert.deepEqual(summaryText({ cancelled: true }), ['turn cancelled']);
+});

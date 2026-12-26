@@ -27,6 +27,8 @@ export interface MemoryRun {
 
 export interface TurnSummary {
   cancelled?: boolean;
+  /** The app or its engine stopped, not the user. */
+  interrupted?: boolean;
   maxTurnsReached?: boolean;
   durationMs?: number;
   /** Sum of the turn's LLM first-token latencies (TTFT), when the engine measured them. */
@@ -682,6 +684,7 @@ function applyTurnComplete(model: TranscriptModel, record: TranscriptRecord): vo
   if (!turn) return;
   turn.summary = {
     cancelled: recordBool(record, 'cancelled'),
+    interrupted: recordBool(record, 'interrupted'),
     maxTurnsReached: recordBool(record, 'max_turns_reached'),
     durationMs: recordNumber(record, 'duration_ms'),
     waitingMs: recordNumber(record, 'waiting_ms'),
@@ -692,7 +695,8 @@ function applyTurnComplete(model: TranscriptModel, record: TranscriptRecord): vo
   };
   const output = recordText(record, 'output');
   const hasText = turn.items.some((item) => item.kind === 'text' && item.text);
-  if (!hasText && output) {
+  // A turn that was cut off has no answer of its own yet; the engine may still report an earlier one.
+  if (!hasText && output && !turn.summary.interrupted) {
     turn.items.push({
       seq: record.seq,
       key: `${record.seq}:0`,

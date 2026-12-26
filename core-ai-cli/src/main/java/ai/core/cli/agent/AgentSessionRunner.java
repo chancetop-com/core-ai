@@ -26,6 +26,8 @@ import ai.core.session.SessionManager;
 import ai.core.session.SessionPersistence;
 import ai.core.session.ToolPermissionStore;
 import ai.core.session.TurnPersistence;
+import ai.core.session.transcript.CommittedContextLog;
+import ai.core.session.transcript.InterruptedTurnRecovery;
 import ai.core.session.transcript.LlmContextLogRecorder;
 import ai.core.session.transcript.TranscriptMetadata;
 import ai.core.session.transcript.TranscriptRecorder;
@@ -220,13 +222,13 @@ public class AgentSessionRunner {
     }
 
     private TranscriptRecorder createRecorder() {
+        if (InterruptedTurnRecovery.recover(sessionsDir, sessionId, agent)) TurnPersistence.save(agent, sessionId, LOGGER, "recovery");
         var store = TranscriptStore.open(sessionsDir, sessionId);
         var metadata = new TranscriptMetadata(workspace.toString(), VersionUtil.getCurrentVersion(), "cli",
             agent::getModel, this::thinkingLevel);
         var transcript = new TranscriptRecorder(store, metadata, () -> agent.getMessages().size(), record -> {
         });
-        var committedEventSeq = LlmContextLogRecorder.committedTranscriptEventSeq(sessionsDir, sessionId);
-        var seed = transcript.sessionStart(agent.getMessages(), committedEventSeq);
+        var seed = transcript.sessionStart(agent.getMessages(), CommittedContextLog.read(sessionsDir, sessionId));
         agent.seedTokenUsage(seed.toUsage(), seed.costUsd());
         return transcript;
     }

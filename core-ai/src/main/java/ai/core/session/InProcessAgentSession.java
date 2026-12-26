@@ -108,6 +108,8 @@ public class InProcessAgentSession implements AgentSession {
     private final Set<String> settledVideoJobs = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
     private volatile ToolApprovalPauseHandler toolApprovalPauseHandler;
+    // a close that lands on a turn the user just stopped must not report it as cut off by the runtime
+    private volatile boolean stopRequested;
     public final SessionFootprintTracker footprint;
     public InProcessAgentSession(String sessionId, Agent agent, boolean autoApproveAll, ToolPermissionStore permissionStore) {
         this(sessionId, agent, autoApproveAll, permissionStore, false, null);
@@ -218,6 +220,11 @@ public class InProcessAgentSession implements AgentSession {
         return commandQueue.enqueueUserInput(message, variables, attachedContents, turnId);
     }
 
+    /** Queues several inputs as one turn: the driver cannot start on the first one without the rest. */
+    public void enqueueTogether(List<SessionCommandQueue.QueuedMessage> messages) {
+        commandQueue.requeueUserInputs(messages);
+    }
+
     public boolean enqueueEventTrigger(String prompt) {
         return commandQueue.enqueueEventTrigger(prompt);
     }
@@ -306,6 +313,7 @@ public class InProcessAgentSession implements AgentSession {
     }
 
     private void beginExecution(SessionCommandQueue.CommandBatch batch, String turnId) {
+        stopRequested = false;
         var kind = batch.mode() == SessionCommandQueue.CommandMode.USER_INPUT
                 ? TaskRunCoordinator.ExecutionKind.ROOT
                 : TaskRunCoordinator.ExecutionKind.TASK_NOTIFICATION;
@@ -585,6 +593,7 @@ public class InProcessAgentSession implements AgentSession {
     @Override
     public void cancelTurn() {
         debug("cancelling current turn");
+        stopRequested = true;
         var token = agent.getExecutionContext().getCancellationToken();
         if (token != null) {
             boolean cancelled = token.cancel();
@@ -677,12 +686,31 @@ public class InProcessAgentSession implements AgentSession {
         return commandQueue.dropUserInputs(turnIds);
     }
 
+    /**
+     * Ends the running turn because the runtime is going away; nobody asked for the work to stop.
+     * {@link #close()} does this too. A host that can wait a moment calls it first and then
+     * {@link #awaitTurnEnd}, so the turn thread still records the step it was in.
+     */
+    public void interruptForClose() {
+        closed = true;
+        taskRuns.interrupt(stopRequested ? "user_cancelled" : "session_closed");
+        turnDriver.stopAfterCurrent();
+        // Cancel before interrupting: the interrupt alone leaves the agent loop running (it would try another
+        // model call), and a call it breaks first would be reported as a failed turn instead of a cut-off one.
+        var token = turnActive.get() ? agent.getExecutionContext().getCancellationToken() : null;
+        if (token != null) token.cancel(CancelReason.SESSION_CLOSED);
+        turnDriver.shutdown();
+    }
+
+    /** @return false when the turn is still unwinding after the timeout; {@link #close()} then cuts it off */
+    public boolean awaitTurnEnd(long timeoutMillis) {
+        return turnDriver.awaitIdle(timeoutMillis);
+    }
+
     @Override
     public void close() {
         logger.debug("closing agent session, sessionId={}", sessionId);
-        closed = true;
-        taskRuns.interrupt("session_closed");
-        turnDriver.shutdown();
+        interruptForClose();
         // subagent threads persist after every run; this covers a session closed before that
         var context = agent.getExecutionContext();
         if (context.hasSubagentThreads()) context.getSubagentThreads().persistAll();
@@ -692,10 +720,6 @@ public class InProcessAgentSession implements AgentSession {
         // dispatchTerminal is a CAS, so whichever side gets there first is the only one that fires.
         if (turnActive.get()) {
             logger.warn("session closed while a turn was still running, aborting it, sessionId={}", sessionId);
-            // The interrupt alone wakes a parked wait but leaves the agent loop running (it would try
-            // another model call); cancelling the turn token is what actually ends the turn.
-            var token = agent.getExecutionContext().getCancellationToken();
-            if (token != null) token.cancel(CancelReason.USER_CANCELLED);
             TurnPersistence.save(agent, sessionId, logger, "forced close");
             var cancelled = TurnCompleteEvent.cancelled(sessionId, agent.getOutput());
             cancelled.turnId = currentTurnId;
@@ -776,6 +800,7 @@ public class InProcessAgentSession implements AgentSession {
             turnComplete.durationMs = System.currentTimeMillis() - turnStartedAtMs;
             var waitingMs = turnWaitingMs.get();
             if (waitingMs > 0) turnComplete.waitingMs = waitingMs;
+            if (closed && !stopRequested && Boolean.TRUE.equals(turnComplete.cancelled)) turnComplete.interrupted = Boolean.TRUE;
             if (recorder != null) {
                 try {
                     recorder.completeTurn(turnComplete);

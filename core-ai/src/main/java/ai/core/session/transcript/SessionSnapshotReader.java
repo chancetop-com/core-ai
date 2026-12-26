@@ -88,11 +88,26 @@ public final class SessionSnapshotReader {
         return snapshot.turns().stream().anyMatch(SessionContextTurn::isEligibleForProjection);
     }
 
-    public static LlmLogSnapshot readLlmLog(Path dir, String sessionId) {
-        return readLlmLog(dir, sessionId, false);
+    /**
+     * {@link #readLlmLog} plus the trailing turn that was neither committed nor rewound, as if it had been
+     * committed. Only a process that stopped mid-turn leaves one behind; {@code openTurnId} names it.
+     */
+    public static LlmLogSnapshot readLlmLogWithOpenTurn(Path dir, String sessionId) {
+        return readLlmLog(dir, sessionId, false, true);
     }
 
-    private static LlmLogSnapshot readLlmLog(Path dir, String sessionId, boolean strictIo) {
+    /** True when the log can rebuild the session: from a committed turn, or from one a dead process left open. */
+    public static boolean hasReadableLlmLog(Path dir, String sessionId) {
+        SessionFileNames.check(sessionId);
+        if (!LlmContextLogStore.exists(dir, sessionId)) return false;
+        return readLlmLogWithOpenTurn(dir, sessionId).turns().stream().anyMatch(SessionContextTurn::isEligibleForProjection);
+    }
+
+    public static LlmLogSnapshot readLlmLog(Path dir, String sessionId) {
+        return readLlmLog(dir, sessionId, false, false);
+    }
+
+    private static LlmLogSnapshot readLlmLog(Path dir, String sessionId, boolean strictIo, boolean includeOpenTurn) {
         SessionFileNames.check(sessionId);
         var file = dir.resolve(sessionId + LlmContextLogStore.FILE_SUFFIX);
         var blobsDir = dir.resolve(sessionId + LlmContextLogStore.BLOB_SUFFIX);
@@ -102,11 +117,12 @@ public final class SessionSnapshotReader {
             var map = parseJsonMap(line, sessionId, "llm log");
             if (map != null) state.apply(map);
         }
+        if (includeOpenTurn) state.commitOpenTurn();
         return state.build(blobsDir);
     }
 
     public static LlmLogSnapshot readLlmLogStrict(Path dir, String sessionId) {
-        return readLlmLog(dir, sessionId, true);
+        return readLlmLog(dir, sessionId, true, false);
     }
 
     public static String readBlob(Path blobsDir, String ref) {
@@ -228,7 +244,9 @@ public final class SessionSnapshotReader {
                                  long maxViewSeq,
                                  Long lastCommittedEventSeq,
                                  Path blobsDir,
-                                 Map<String, Long> eventSeqByTurnId) {
+                                 Map<String, Long> eventSeqByTurnId,
+                                 Set<String> unrecordedTurnIds,
+                                 String openTurnId) {
         public String readBlob(String ref) {
             return SessionSnapshotReader.readBlob(blobsDir, ref);
         }
@@ -244,12 +262,13 @@ public final class SessionSnapshotReader {
         private final List<SessionContextView> rawViews = new ArrayList<>();
         private final Map<String, SessionContextTurn> committedTurns = new LinkedHashMap<>();
         private final Map<String, Long> eventSeqByTurnId = new HashMap<>();
+        private final Set<String> unrecordedTurnIds = new HashSet<>();
         private final Set<String> rewoundTurnIds = new HashSet<>();
         private final Set<String> invalidatedViewIds = new HashSet<>();
         private long maxLlmSeq;
         private long maxTurnSeq;
         private long maxViewSeq;
-        private Long lastCommittedEventSeq;
+        private String openTurnId;
 
         LlmLogAccumulator(String sessionId) {
             this.sessionId = sessionId;
@@ -306,8 +325,10 @@ public final class SessionSnapshotReader {
             if (lastLlmSeq > maxLlmSeq) maxLlmSeq = lastLlmSeq;
             var eventSeq = map.get("event_seq") instanceof Number number ? number.longValue() : null;
             if (eventSeq != null) {
-                lastCommittedEventSeq = eventSeq;
+                unrecordedTurnIds.clear();
                 if (turnId != null) eventSeqByTurnId.put(turnId, eventSeq);
+            } else if (turnId != null && !Boolean.TRUE.equals(map.get("legacy_baseline"))) {
+                unrecordedTurnIds.add(turnId);
             }
             committedTurns.put(turnId, new SessionContextTurn(
                     turnId,
@@ -335,6 +356,17 @@ public final class SessionSnapshotReader {
             if (turnId.equals(view.afterTurnId())) return true;
             return rewoundTurn != null && rewoundTurn.firstLlmSeq() != null
                     && view.afterLlmSeq() >= rewoundTurn.firstLlmSeq();
+        }
+
+        void commitOpenTurn() {
+            if (rawMessages.isEmpty()) return;
+            var turnId = rawMessages.getLast().turnId();
+            if (turnId == null || committedTurns.containsKey(turnId) || rewoundTurnIds.contains(turnId)) return;
+            var seqs = rawMessages.stream().filter(message -> turnId.equals(message.turnId()))
+                    .mapToLong(SessionContextMessage::seq).summaryStatistics();
+            openTurnId = turnId;
+            committedTurns.put(turnId, new SessionContextTurn(turnId, maxTurnSeq + 1, SessionContextTurn.STATUS_COMPLETED,
+                    false, seqs.getMin(), seqs.getMax(), false));
         }
 
         LlmLogSnapshot build(Path blobsDir) {
@@ -365,8 +397,14 @@ public final class SessionSnapshotReader {
                 committedViews.add(new SessionContextView(view.id(), view.viewSeq(), view.afterTurnId(),
                         view.afterLlmSeq(), view.viewType(), view.syntheticMessagesJson(), view.keptMessageIdsJson(), invalidated));
             }
+            // a turn that was taken back no longer vouches for the transcript
+            var lastCommittedEventSeq = eventSeqByTurnId.entrySet().stream()
+                    .filter(entry -> intactTurns.containsKey(entry.getKey()) && !rewoundTurnIds.contains(entry.getKey()))
+                    .map(Map.Entry::getValue).max(Long::compare).orElse(null);
+            var intactOpenTurnId = intactTurns.containsKey(openTurnId) ? openTurnId : null;
             return new LlmLogSnapshot(new ArrayList<>(intactTurns.values()), committedMessages, committedViews,
-                    maxLlmSeq, maxTurnSeq, maxViewSeq, lastCommittedEventSeq, blobsDir, Map.copyOf(eventSeqByTurnId));
+                    maxLlmSeq, maxTurnSeq, maxViewSeq, lastCommittedEventSeq, blobsDir, Map.copyOf(eventSeqByTurnId),
+                    Set.copyOf(unrecordedTurnIds), intactOpenTurnId);
         }
 
         private Map<String, Set<Long>> collectMessageSeqsByTurn() {

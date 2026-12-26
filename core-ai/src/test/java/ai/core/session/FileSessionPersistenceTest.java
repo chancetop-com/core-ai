@@ -113,14 +113,30 @@ class FileSessionPersistenceTest {
     }
 
     @Test
-    void uncommittedLlmLogResidueIsNotDiscoverable(@TempDir Path dir) {
+    void sessionKilledInItsFirstTurnStaysDiscoverable(@TempDir Path dir) {
         var persistence = new FileSessionPersistence(dir.toString());
         try (var store = LlmContextLogStore.open(dir, "s-uncommitted")) {
             store.appendMessage("t1", Message.of(RoleType.USER, "crashed before commit"), false);
         }
 
-        assertFalse(persistence.exists("s-uncommitted"));
+        assertTrue(persistence.exists("s-uncommitted"));
+        assertEquals(1, persistence.listSessions().size());
+        var load = SessionLoads.load(persistence, "s-uncommitted");
+        assertTrue(load instanceof SessionLoad.Ok);
+        assertEquals("crashed before commit", ((SessionLoad.Ok) load).domain().messages.getFirst().getJoinedTextContent());
+        assertEquals("crashed before commit", new SessionManager(persistence).title("s-uncommitted").text());
+    }
+
+    @Test
+    void discardedFirstTurnIsNotDiscoverable(@TempDir Path dir) {
+        var persistence = new FileSessionPersistence(dir.toString());
+        try (var store = LlmContextLogStore.open(dir, "s-discarded")) {
+            store.appendMessage("t1", Message.of(RoleType.USER, "stopped by the user"), false);
+            store.appendTurnRewind("t1");
+        }
+
+        assertFalse(persistence.exists("s-discarded"));
         assertTrue(persistence.listSessions().isEmpty());
-        assertTrue(SessionLoads.load(persistence, "s-uncommitted") instanceof SessionLoad.Missing);
+        assertTrue(SessionLoads.load(persistence, "s-discarded") instanceof SessionLoad.Missing);
     }
 }

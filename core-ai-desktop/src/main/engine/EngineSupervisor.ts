@@ -31,6 +31,8 @@ export interface EngineSupervisorOptions {
   onLog?: (workspace: string, line: string) => void;
   /** Fired after ready succeeds and engines.set completes; must not re-push MCP config. */
   onReady?: (workspace: string) => void;
+  /** Fired when an engine that had become ready is gone: restarted, shut down or crashed. */
+  onStopped?: (workspace: string) => void;
 }
 
 interface EngineState {
@@ -287,6 +289,7 @@ export class EngineSupervisor {
       return { ok: false, client, error: new Error('engine stopped before ready completed') };
     }
     this.engines.set(key, created);
+    client.onExited(() => this.options.onStopped?.(workspace));
     this.options.onReady?.(workspace);
     return { ok: true, state: created };
   }

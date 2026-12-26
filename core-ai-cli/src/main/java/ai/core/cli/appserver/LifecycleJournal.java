@@ -9,12 +9,14 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
@@ -133,15 +135,41 @@ final class LifecycleJournal implements AutoCloseable {
             node.put("type", type);
             node.setAll(payload);
             try {
-                var buffer = StandardCharsets.UTF_8.encode(node + "\n");
-                while (buffer.hasRemaining()) channel.write(buffer);
-                channel.force(false);
+                writeFully(StandardCharsets.UTF_8.encode(node + "\n"));
             } catch (IOException e) {
                 throw new UncheckedIOException("failed to append lifecycle journal: " + file, e);
             }
             seq = next;
             records.add(node);
             return node;
+        }
+    }
+
+    /**
+     * A stop interrupts the thread that runs the turn, and the JDK closes a channel whose writer is
+     * interrupted. The end of that very run is what is being written then: reopen and finish the line, or
+     * the next engine takes a run the user stopped for one that was cut off. The interrupt stays pending.
+     */
+    private void writeFully(ByteBuffer line) throws IOException {
+        boolean interrupted = Thread.interrupted();
+        try {
+            while (!written(line)) {
+                interrupted |= Thread.interrupted();
+                channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private boolean written(ByteBuffer line) throws IOException {
+        try {
+            while (line.hasRemaining()) channel.write(line);
+            channel.force(false);
+            return true;
+        } catch (ClosedChannelException e) {
+            LOGGER.debug("lifecycle journal channel was closed during a write, file={}", file, e);
+            return false;
         }
     }
 
@@ -183,22 +211,24 @@ final class LifecycleJournal implements AutoCloseable {
     }
 
     /**
-     * The run that was still open when the previous engine process stopped. A new engine cannot
-     * inherit its execution; the source records it as interrupted and never replays its side effects.
+     * The runs that were still open when the previous engine process stopped, in their newest state. A new
+     * engine cannot inherit their execution; the source records them as interrupted and never replays
+     * their side effects. A run is looked up by its id: the last record may belong to another, ended one.
      */
-    JsonNode unfinishedRun() {
+    List<JsonNode> unfinishedRuns() {
         synchronized (lock) {
-            for (int i = records.size() - 1; i >= 0; i--) {
-                var record = records.get(i);
-                var type = record.path("type").asText();
-                if ("run_state".equals(type) || "run_registered".equals(type)) {
-                    var run = record.path("run");
-                    var taskRunId = run.path("taskRunId").asText(null);
-                    if (taskRunId == null) return null;
-                    return endedForRun(taskRunId) == null ? run : null;
-                }
+            var open = new LinkedHashMap<String, JsonNode>();
+            for (var record : records) {
+                var run = record.path("run");
+                var taskRunId = run.path("taskRunId").asText(null);
+                if (taskRunId == null) continue;
+                var known = open.get(taskRunId);
+                if (known == null || run.path("version").asLong() >= known.path("version").asLong()) open.put(taskRunId, run);
             }
-            return null;
+            for (var record : records) {
+                if ("run_ended".equals(record.path("type").asText())) open.remove(record.path("ended").path("taskRunId").asText());
+            }
+            return List.copyOf(open.values());
         }
     }
 

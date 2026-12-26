@@ -40,6 +40,7 @@ export class RpcClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<number, Pending>();
   private readonly handlers = new Set<NotificationHandler>();
+  private readonly exitHandlers = new Set<() => void>();
   private readonly defaultTimeoutMs: number;
   private buffer = '';
   private nextId = 1;
@@ -75,6 +76,7 @@ export class RpcClient {
     this.child.on('error', (error) => {
       this.exited = true;
       this.rejectPending(new Error(`engine process failed: ${error.message}`));
+      this.notifyExited();
     });
   }
 
@@ -84,6 +86,12 @@ export class RpcClient {
 
   get isRunning(): boolean {
     return !this.exited;
+  }
+
+  /** Fires once when the process is gone, however it went. */
+  onExited(handler: () => void): void {
+    if (this.exited) handler();
+    else this.exitHandlers.add(handler);
   }
 
   get exitCode(): number | null {
@@ -157,6 +165,13 @@ export class RpcClient {
     this.lastExitCode = code;
     const detail = this.lastStderrLine ? `: ${this.lastStderrLine}` : '';
     this.rejectPending(new Error(`engine exited (code=${code ?? 'null'}, signal=${signal ?? 'null'})${detail}`));
+    this.notifyExited();
+  }
+
+  private notifyExited(): void {
+    const handlers = [...this.exitHandlers];
+    this.exitHandlers.clear();
+    for (const handler of handlers) handler();
   }
 
   private rejectPending(error: Error): void {
