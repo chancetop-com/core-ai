@@ -168,17 +168,27 @@ public class PgTraceAnalytics {
         var sql = "SELECT date_trunc(?, started_at) AS bucket" + TREND_METRICS
             + " FROM " + TABLE + " WHERE started_at >= ? AND started_at < ? GROUP BY 1 ORDER BY 1";
         return database.select(sql, PgTraceTrendRow.class, HOUR, from, to).stream()
-            .map(row -> {
-                var value = new TraceTrendRow();
-                value.bucket = row.bucket;
-                value.inputTokens = row.inputTokens;
-                value.outputTokens = row.outputTokens;
-                value.cachedTokens = row.cachedTokens;
-                value.callCount = row.callCount;
-                value.costUsd = row.costUsd;
-                return value;
-            })
+            .map(this::trendRow)
             .toList();
+    }
+
+    List<TraceTrendRow> userHourlyTrend(String userId, ZonedDateTime from, ZonedDateTime to) {
+        var sql = "SELECT date_trunc(?, started_at) AS bucket" + TREND_METRICS
+            + " FROM " + TABLE + " WHERE user_id = ? AND started_at >= ? AND started_at < ? GROUP BY 1 ORDER BY 1";
+        return database.select(sql, PgTraceTrendRow.class, HOUR, userId, from, to).stream()
+            .map(this::trendRow)
+            .toList();
+    }
+
+    private TraceTrendRow trendRow(PgTraceTrendRow row) {
+        var value = new TraceTrendRow();
+        value.bucket = row.bucket;
+        value.inputTokens = row.inputTokens;
+        value.outputTokens = row.outputTokens;
+        value.cachedTokens = row.cachedTokens;
+        value.callCount = row.callCount;
+        value.costUsd = row.costUsd;
+        return value;
     }
 
     List<TraceDimensionTrendRow> realtimeDimensionTrend(ZonedDateTime from, ZonedDateTime to,

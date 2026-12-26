@@ -5,6 +5,7 @@ import ai.core.server.trace.TraceDailyStatsStore;
 import ai.core.server.trace.TraceDailyUsageRow;
 import ai.core.server.trace.TraceStatsRow;
 import ai.core.server.trace.TraceStore;
+import ai.core.server.trace.TraceTrendRow;
 import ai.core.server.trace.domain.Trace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,6 +75,17 @@ class ForYouServiceTest {
         return row;
     }
 
+    private static TraceTrendRow hourRow(LocalDate date, int hour, long input, long output, double cost) {
+        var row = new TraceTrendRow();
+        row.bucket = utc(date).plusHours(hour);
+        row.inputTokens = input;
+        row.outputTokens = output;
+        row.cachedTokens = input / 2;
+        row.costUsd = cost;
+        row.callCount = 1L;
+        return row;
+    }
+
     private final ForYouService service = new ForYouService();
 
     @BeforeEach
@@ -125,28 +137,54 @@ class ForYouServiceTest {
     }
 
     @Test
-    void yesterdayRangeCoversOnlyYesterdayAndNeverReadsLiveTraces() {
+    void yesterdayRangeCoversOnlyYesterdayWithHourlyBreakdownAndNeverReadsLiveTraces() {
         service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
         var yesterday = LocalDate.of(2026, 12, 24);
+        var today = LocalDate.of(2026, 12, 25);
         when(service.dailyStatsStore.dailyUsage("u1", utc(yesterday), utc(yesterday)))
             .thenReturn(List.of(day(yesterday, 2000, 300, 0.25)));
         when(service.analyticsStatsStore.modelUsage("u1", utc(yesterday), utc(yesterday)))
             .thenReturn(List.of(stats("m", 2, 2000, 300, 0.25)));
+        when(service.traceStore.userHourlyTrend("u1", utc(yesterday), utc(today)))
+            .thenReturn(List.of(hourRow(yesterday, 14, 2000, 300, 0.25)));
 
         var data = service.tokenUsage("u1", "yesterday", null, null);
 
         assertEquals(List.of("2026-12-24"), data.daily.stream().map(item -> item.date).toList());
         assertEquals(2300, data.totalTokens);
         assertEquals(0.25, data.totalCostUsd, 0.00001);
+        assertEquals(24, data.hourly.size());
+        assertEquals("2026-12-24T00:00:00Z", data.hourly.get(0).hour);
+        assertEquals("2026-12-24T23:00:00Z", data.hourly.get(23).hour);
+        assertEquals(0, data.hourly.get(0).totalTokens);
+        assertEquals(2300, data.hourly.get(14).totalTokens);
+        assertEquals(0.25, data.hourly.get(14).costUsd, 0.00001);
         verify(service.traceStore, never()).list(any());
     }
 
     @Test
-    void yesterdayRangeReturnsZeroEntryWhenUnused() {
+    void archivedSingleDayOmitsHourlyWhenRawTracesAreGone() {
+        service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
+        var oldDay = LocalDate.of(2026, 10, 1);
+        when(service.dailyStatsStore.dailyUsage("u1", utc(oldDay), utc(oldDay)))
+            .thenReturn(List.of(day(oldDay, 5000, 500, 0.40)));
+        when(service.analyticsStatsStore.modelUsage("u1", utc(oldDay), utc(oldDay))).thenReturn(List.of());
+        when(service.traceStore.userHourlyTrend("u1", utc(oldDay), utc(oldDay.plusDays(1)))).thenReturn(List.of());
+
+        var data = service.tokenUsage("u1", null, oldDay.toString(), oldDay.toString());
+
+        assertEquals(5500, data.totalTokens);
+        assertTrue(data.hourly.isEmpty());
+    }
+
+    @Test
+    void yesterdayRangeReturnsZeroEntryAnd24ZeroHoursWhenUnused() {
         service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
         var yesterday = LocalDate.of(2026, 12, 24);
+        var today = LocalDate.of(2026, 12, 25);
         when(service.dailyStatsStore.dailyUsage("u1", utc(yesterday), utc(yesterday))).thenReturn(List.of());
         when(service.analyticsStatsStore.modelUsage("u1", utc(yesterday), utc(yesterday))).thenReturn(List.of());
+        when(service.traceStore.userHourlyTrend("u1", utc(yesterday), utc(today))).thenReturn(List.of());
 
         var data = service.tokenUsage("u1", "yesterday", null, null);
 
@@ -156,6 +194,9 @@ class ForYouServiceTest {
         assertEquals("2026-12-24", data.daily.get(0).date);
         assertEquals(0, data.daily.get(0).totalTokens);
         assertEquals(0.0, data.daily.get(0).costUsd, 0.00001);
+        assertEquals(24, data.hourly.size());
+        assertEquals(0, data.hourly.get(0).totalTokens);
+        assertEquals(0, data.hourly.get(23).totalTokens);
     }
 
     @Test
@@ -183,7 +224,9 @@ class ForYouServiceTest {
         assertEquals(300_700, data.daily.get(6).totalTokens);
         assertEquals(501_700, data.totalTokens);
         assertEquals(0.41, data.totalCostUsd, 0.00001);
+        assertTrue(data.hourly.isEmpty());
         verify(service.traceStore).list(argThat(q -> utc(today).equals(q.startFrom) && utc(today.plusDays(1)).equals(q.startBefore)));
+        verify(service.traceStore, never()).userHourlyTrend(any(), any(), any());
     }
 
     @Test
@@ -209,16 +252,23 @@ class ForYouServiceTest {
     }
 
     @Test
-    void todayRangeReadsOnlyLiveTracesAndReturnsZeroDayWhenUnused() {
+    void todayRangeReadsOnlyLiveTracesAndPopulatesHourlyBuckets() {
         service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
-        when(service.traceStore.list(any())).thenReturn(List.of());
+        var today = LocalDate.of(2026, 12, 25);
+        var morningTrace = trace(today, "m", 1000, 200, 0.05);
+        morningTrace.startedAt = utc(today).plusHours(9).plusMinutes(15);
+        when(service.traceStore.list(any())).thenReturn(List.of(morningTrace));
 
         var data = service.tokenUsage("u1", "today", null, null);
 
         assertEquals(List.of("2026-12-25"), data.daily.stream().map(item -> item.date).toList());
-        assertEquals(0, data.daily.get(0).totalTokens);
+        assertEquals(24, data.hourly.size());
+        assertEquals(1200, data.hourly.get(9).totalTokens);
+        assertEquals(0.05, data.hourly.get(9).costUsd, 0.00001);
+        assertEquals(0, data.hourly.get(0).totalTokens);
         verify(service.dailyStatsStore, never()).dailyUsage(any(), any(), any());
         verify(service.analyticsStatsStore, never()).modelUsage(any(), any(), any());
+        verify(service.traceStore, never()).userHourlyTrend(any(), any(), any());
     }
 
     @Test

@@ -166,8 +166,9 @@ class PgTraceSqlParamsTest {
                 Map.of("p1", "Pn1"));
         }
         store.realtimeTrend(from, to, Map.of(), Map.of());
+        store.userHourlyTrend("u1", from, to);
 
-        assertEquals(20, database.statementCount());
+        assertEquals(21, database.statementCount());
     }
 
     @Test

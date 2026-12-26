@@ -26,6 +26,9 @@ public class ForYouTokenUsageView {
     @Property(name = "daily")
     public List<ForYouDailyUsageView> daily;
 
+    @Property(name = "hourly")
+    public List<ForYouHourlyUsageView> hourly;
+
     @Property(name = "models")
     public List<ForYouModelUsageView> models;
 }

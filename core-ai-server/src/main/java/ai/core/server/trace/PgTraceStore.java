@@ -410,6 +410,11 @@ public class PgTraceStore implements TraceStore {
     }
 
     @Override
+    public List<TraceTrendRow> userHourlyTrend(String userId, ZonedDateTime from, ZonedDateTime to) {
+        return analytics.userHourlyTrend(userId, from, to);
+    }
+
+    @Override
     public List<TraceDimensionTrendRow> realtimeDimensionTrend(ZonedDateTime from, ZonedDateTime to,
                                                                TraceDimension dimension, List<String> keys,
                                                                Map<String, String> modelToProvider,

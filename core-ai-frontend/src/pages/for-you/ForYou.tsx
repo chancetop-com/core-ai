@@ -1,14 +1,14 @@
 import { lazy, Suspense, useEffect, useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  LineChart,
+  ComposedChart,
+  Bar,
   Line,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
 } from 'recharts';
 import {
   Circle,
@@ -497,18 +497,28 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
     );
   }
 
-  // Build chart data: two lines — total tokens + cost
-  const chartData = tokenUsage.daily.map(d => ({
-    date: d.date,
-    tokens: d.input_tokens + d.output_tokens,
-    cost: Math.round(d.cost_usd * 10000) / 10000,
-    // detail for tooltip
-    input: d.input_tokens,
-    output: d.output_tokens,
-  }));
-  const singleDay = chartData.length === 1;
+  const hourly = tokenUsage.hourly ?? [];
+  const isHourly = hourly.length > 0;
+  const chartData = isHourly
+    ? hourly.map(h => ({
+      bucket: `${h.hour.slice(0, 10)} ${h.hour.slice(11, 16)} UTC`,
+      tokens: h.input_tokens + h.output_tokens,
+      cost: Math.round(h.cost_usd * 10000) / 10000,
+    }))
+    : tokenUsage.daily.length > 1
+      ? tokenUsage.daily.map(d => ({
+        bucket: `${d.date} UTC`,
+        tokens: d.input_tokens + d.output_tokens,
+        cost: Math.round(d.cost_usd * 10000) / 10000,
+      }))
+      : [];
   const hasTokenActivity = chartData.some(d => d.tokens > 0);
   const hasCostActivity = chartData.some(d => d.cost > 0);
+  const chartCaption = isHourly
+    ? `${hourly[0].hour.slice(0, 10)} · Hourly (UTC)`
+    : tokenUsage.daily.length > 1
+      ? `${tokenUsage.daily[0].date} – ${tokenUsage.daily[tokenUsage.daily.length - 1].date} · UTC`
+      : '';
 
   return (
     <section className="mb-6">
@@ -536,33 +546,60 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
       {/* Chart */}
       {chartData.length > 0 && (
         <div className="rounded-lg border p-4" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-          <ResponsiveContainer width="100%" height={220}>
-            <LineChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+          <div className="flex items-center justify-between gap-3 mb-3 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            <div className="flex items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#6366f1' }} />
+                Tokens
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-0.5 rounded-full" style={{ background: '#f59e0b' }} />
+                Cost
+              </span>
+            </div>
+            {chartCaption && <span className="tabular-nums">{chartCaption}</span>}
+          </div>
+          <ResponsiveContainer width="100%" height={200}>
+            <ComposedChart data={chartData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="forYouTokensGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#818cf8" stopOpacity={0.85} />
+                  <stop offset="100%" stopColor="#6366f1" stopOpacity={0.25} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--color-border)" strokeOpacity={0.6} />
               <XAxis
-                dataKey="date"
+                dataKey="bucket"
+                axisLine={false}
+                tickLine={false}
                 tick={{ fontSize: 11, fill: 'var(--color-text-secondary)' }}
-                tickFormatter={(value: string) => (singleDay ? value : value.slice(5))}
+                tickFormatter={(value: string) => (isHourly ? value.slice(11, 16) : value.slice(5, 10))}
+                minTickGap={isHourly ? 24 : 16}
                 interval="preserveStartEnd"
               />
               <YAxis
                 yAxisId="tokens"
                 orientation="left"
-                tick={{ fontSize: 11, fill: '#6366f1' }}
+                axisLine={false}
+                tickLine={false}
+                tick={{ fontSize: 11, fill: '#818cf8' }}
                 tickFormatter={formatLargeNum}
                 domain={hasTokenActivity ? [0, 'auto'] : [0, 4]}
                 allowDecimals={false}
-                width={50}
+                width={48}
               />
               <YAxis
                 yAxisId="cost"
                 orientation="right"
+                axisLine={false}
+                tickLine={false}
                 tick={{ fontSize: 11, fill: '#f59e0b' }}
                 tickFormatter={(v: number) => `$${v.toFixed(2)}`}
                 domain={hasCostActivity ? [0, 'auto'] : [0, 1]}
-                width={50}
+                width={48}
               />
               <Tooltip
+                cursor={{ fill: 'var(--color-bg-tertiary)', fillOpacity: 0.45 }}
                 contentStyle={{
                   background: 'var(--color-bg-secondary)',
                   border: '1px solid var(--color-border)',
@@ -577,16 +614,13 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
                   return [String(v), label];
                 }}
               />
-              <Legend />
-              <Line
+              <Bar
                 yAxisId="tokens"
-                type="monotone"
                 dataKey="tokens"
                 name="Tokens"
-                stroke="#6366f1"
-                strokeWidth={2}
-                dot={singleDay ? { r: 4, fill: '#6366f1' } : false}
-                activeDot={{ r: 4, fill: '#6366f1' }}
+                fill="url(#forYouTokensGrad)"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={isHourly ? 18 : 28}
               />
               <Line
                 yAxisId="cost"
@@ -595,10 +629,10 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
                 name="Cost"
                 stroke="#f59e0b"
                 strokeWidth={2}
-                dot={singleDay ? { r: 4, fill: '#f59e0b' } : false}
-                activeDot={{ r: 4, fill: '#f59e0b' }}
+                dot={false}
+                activeDot={{ r: 4, fill: '#f59e0b', stroke: 'var(--color-bg-secondary)', strokeWidth: 2 }}
               />
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}

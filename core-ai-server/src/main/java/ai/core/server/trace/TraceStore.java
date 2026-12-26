@@ -74,6 +74,10 @@ public interface TraceStore {
                                       Map<String, String> modelToProvider,
                                       Map<String, String> providerIdToName);
 
+    default List<TraceTrendRow> userHourlyTrend(String userId, ZonedDateTime from, ZonedDateTime to) {
+        return List.of();
+    }
+
     List<TraceDimensionTrendRow> realtimeDimensionTrend(ZonedDateTime from, ZonedDateTime to,
                                                         TraceDimension dimension, List<String> keys,
                                                         Map<String, String> modelToProvider,

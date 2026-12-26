@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, type ForYouDashboard, type ForYouTokenUsage } from '../../api/client';
+import { api, type ForYouDashboard, type ForYouTokenUsage, type HourlyTokenUsage } from '../../api/client';
 import ForYou from './ForYou';
 
 vi.mock('../../api/auth', () => ({
@@ -39,7 +39,23 @@ function makeDay(date: string, input = 0, output = 0, cost = 0) {
   };
 }
 
-function makeUsage(daily: ReturnType<typeof makeDay>[]): ForYouTokenUsage {
+function makeHours(date: string, active: Record<number, { input: number; output: number; cost: number }> = {}): HourlyTokenUsage[] {
+  return Array.from({ length: 24 }, (_, hour) => {
+    const entry = active[hour];
+    const input = entry?.input ?? 0;
+    const output = entry?.output ?? 0;
+    return {
+      hour: `${date}T${String(hour).padStart(2, '0')}:00:00Z`,
+      input_tokens: input,
+      output_tokens: output,
+      total_tokens: input + output,
+      cached_tokens: 0,
+      cost_usd: entry?.cost ?? 0,
+    };
+  });
+}
+
+function makeUsage(daily: ReturnType<typeof makeDay>[], hourly: HourlyTokenUsage[] = []): ForYouTokenUsage {
   const input = daily.reduce((sum, d) => sum + d.input_tokens, 0);
   const output = daily.reduce((sum, d) => sum + d.output_tokens, 0);
   const cost = Math.round(daily.reduce((sum, d) => sum + d.cost_usd, 0) * 10000) / 10000;
@@ -50,6 +66,7 @@ function makeUsage(daily: ReturnType<typeof makeDay>[]): ForYouTokenUsage {
     total_cached_tokens: 0,
     total_cost_usd: cost,
     daily,
+    hourly,
   };
 }
 
@@ -72,12 +89,7 @@ describe('ForYou Token & Cost', () => {
       observe() {}
       disconnect() {}
     });
-    vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLDivElement) {
-      if (this.classList.contains('recharts-legend-wrapper')) {
-        return new DOMRect(0, 0, 960, 24);
-      }
-      return new DOMRect(0, 0, 960, 220);
-    });
+    vi.spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 960, 200));
     vi.spyOn(api.forYou, 'dashboard').mockResolvedValue(EMPTY_DASHBOARD);
   });
 
@@ -86,7 +98,7 @@ describe('ForYou Token & Cost', () => {
     vi.restoreAllMocks();
   });
 
-  it('displays 0 totals, $0.00 cost, and the zero-filled chart when there is no usage in the period', async () => {
+  it('displays 0 totals, $0.00 cost, and the zero-filled daily chart when there is no usage in the period', async () => {
     const emptyWeek = makeUsage([
       makeDay('2026-12-19'),
       makeDay('2026-12-20'),
@@ -104,12 +116,13 @@ describe('ForYou Token & Cost', () => {
     expect(screen.queryByText('< $0.01')).toBeNull();
     expect(screen.queryByText('No token usage data for this period.')).toBeNull();
     expect(screen.getAllByText('0').length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText('2026-12-19 – 2026-12-25 · UTC')).toBeTruthy();
     await waitFor(() => {
       expect(xAxisTicks(container)).toEqual(['12-19', '12-20', '12-21', '12-22', '12-23', '12-24', '12-25']);
     });
   });
 
-  it('renders all 7 days including unused days and formats single-day yesterday range with full date and dots', async () => {
+  it('renders a 24-hour bar + line chart for Yest and omits empty single-point chart when hourly is absent', async () => {
     const sevenDays = makeUsage([
       makeDay('2026-12-19'),
       makeDay('2026-12-20'),
@@ -119,11 +132,12 @@ describe('ForYou Token & Cost', () => {
       makeDay('2026-12-24', 250_000, 1000, 0.30),
       makeDay('2026-12-25', 336_900, 700, 0.11),
     ]);
-    const yesterdayOnly = makeUsage([
-      makeDay('2026-12-24', 250_000, 1000, 0.30),
-    ]);
+    const yesterdayHourly = makeUsage(
+      [makeDay('2026-12-24', 250_000, 1000, 0.30)],
+      makeHours('2026-12-24', { 0: { input: 250_000, output: 1000, cost: 0.30 } }),
+    );
     const tokenUsageSpy = vi.spyOn(api.forYou, 'tokenUsage').mockImplementation(async (range) => (
-      range === 'yesterday' ? yesterdayOnly : sevenDays
+      range === 'yesterday' ? yesterdayHourly : sevenDays
     ));
 
     const { container } = renderForYou();
@@ -137,16 +151,28 @@ describe('ForYou Token & Cost', () => {
 
     expect(await screen.findByText('$0.30')).toBeTruthy();
     expect(tokenUsageSpy).toHaveBeenLastCalledWith('yesterday');
+    expect(screen.getByText('2026-12-24 · Hourly (UTC)')).toBeTruthy();
     await waitFor(() => {
-      expect(xAxisTicks(container)).toEqual(['2026-12-24']);
-      expect(container.querySelectorAll('.recharts-line-dots circle').length).toBe(2);
+      const ticks = xAxisTicks(container);
+      expect(ticks[0]).toBe('00:00');
+      expect(ticks[ticks.length - 1]).toBe('23:00');
     });
 
     fireEvent.focus(screen.getByRole('application'));
     const tooltip = within(screen.getByRole('status'));
-    expect(await tooltip.findByText('2026-12-24')).toBeTruthy();
+    expect(await tooltip.findByText('2026-12-24 00:00 UTC')).toBeTruthy();
     expect(tooltip.getByText('251.0K')).toBeTruthy();
     expect(tooltip.getByText('$0.3000')).toBeTruthy();
+  });
+
+  it('omits the trend chart when a single archived day has no hourly data', async () => {
+    const archivedSingleDay = makeUsage([makeDay('2026-10-01', 120_000, 500, 0.15)], []);
+    vi.spyOn(api.forYou, 'tokenUsage').mockResolvedValue(archivedSingleDay);
+
+    renderForYou();
+
+    expect(await screen.findByText('$0.15')).toBeTruthy();
+    expect(screen.queryByRole('application')).toBeNull();
   });
 
   it('pre-fills Custom date inputs with the same 7-day UTC window as 7d', async () => {

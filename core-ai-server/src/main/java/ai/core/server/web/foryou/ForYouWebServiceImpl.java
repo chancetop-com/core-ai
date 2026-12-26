@@ -4,6 +4,7 @@ import ai.core.api.server.foryou.DeleteForYouItemResponse;
 import ai.core.api.server.foryou.ForYouDailyUsageView;
 import ai.core.api.server.foryou.ForYouDashboardView;
 import ai.core.api.server.foryou.ForYouFileView;
+import ai.core.api.server.foryou.ForYouHourlyUsageView;
 import ai.core.api.server.foryou.ForYouModelUsageView;
 import ai.core.api.server.foryou.ForYouReportRequest;
 import ai.core.api.server.foryou.ForYouReportView;
@@ -27,6 +28,7 @@ import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.web.foryou.ForYouService.DailyUsageItem;
+import ai.core.server.web.foryou.ForYouService.HourlyUsageItem;
 import ai.core.server.web.foryou.ForYouService.ModelUsageItem;
 import ai.core.server.web.foryou.ForYouService.TokenUsageData;
 import ai.core.server.web.foryou.ForYouService.UpdateTodoRequest;
@@ -40,6 +42,7 @@ import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 /**
  * @author stephen
@@ -253,7 +256,19 @@ public class ForYouWebServiceImpl implements ForYouWebService {
         view.totalCachedTokens = data.totalCachedTokens;
         view.totalCostUsd = data.totalCostUsd;
         view.daily = data.daily.stream().map(this::toDailyUsageView).toList();
+        view.hourly = data.hourly != null ? data.hourly.stream().map(this::toHourlyUsageView).toList() : List.of();
         view.models = data.models.stream().map(this::toModelUsageView).toList();
+        return view;
+    }
+
+    private ForYouHourlyUsageView toHourlyUsageView(HourlyUsageItem item) {
+        var view = new ForYouHourlyUsageView();
+        view.hour = item.hour;
+        view.inputTokens = item.inputTokens;
+        view.outputTokens = item.outputTokens;
+        view.totalTokens = item.totalTokens;
+        view.cachedTokens = item.cachedTokens;
+        view.costUsd = item.costUsd;
         return view;
     }
 

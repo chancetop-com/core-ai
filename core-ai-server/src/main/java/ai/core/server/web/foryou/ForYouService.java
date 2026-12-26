@@ -9,27 +9,16 @@ import ai.core.server.home.HomeTodoDigestStore;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.trace.AnalyticsStatsStore;
 import ai.core.server.trace.TraceDailyStatsStore;
-import ai.core.server.trace.TraceQuery;
 import ai.core.server.trace.TraceStore;
 import core.framework.inject.Inject;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
 
 public class ForYouService {
-    private static final ZoneId UTC = ZoneId.of("UTC");
-    /** The name the daily rollup stores for traces without a model; live traces must match it. */
-    private static final String UNKNOWN_MODEL = "unknown";
-
     Clock clock = Clock.systemUTC();
 
     @Inject
@@ -177,179 +166,8 @@ public class ForYouService {
     // --- Token Usage ---
 
     public TokenUsageData tokenUsage(String userId, String range, String fromDate, String toDate) {
-        LocalDate today = LocalDate.now(clock);
-        DateRange dateRange = resolveDateRange(range, fromDate, toDate, today);
-        if (dateRange.from.isAfter(dateRange.to)) {
-            return emptyUsage();
-        }
-
-        Map<LocalDate, DailyUsage> dailyMap = new TreeMap<>();
-        for (LocalDate d = dateRange.from; !d.isAfter(dateRange.to); d = d.plusDays(1)) {
-            dailyMap.put(d, new DailyUsage());
-        }
-        Map<String, ModelUsageItem> models = new HashMap<>();
-
-        boolean includeToday = !dateRange.from.isAfter(today) && !dateRange.to.isBefore(today);
-        if (includeToday) {
-            accumulateFromTraces(dailyMap, models, userId, today.atStartOfDay(UTC), today.plusDays(1).atStartOfDay(UTC));
-        }
-
-        LocalDate historicalEnd = dateRange.to.isBefore(today) ? dateRange.to : today.minusDays(1);
-        if (!dateRange.from.isAfter(historicalEnd)) {
-            accumulateFromStats(dailyMap, userId, dateRange.from, historicalEnd);
-            accumulateModelsFromStats(models, userId, dateRange.from, historicalEnd);
-        }
-
-        var data = buildResult(dailyMap);
-        data.models = rankModels(models);
-        return data;
-    }
-
-    private TokenUsageData emptyUsage() {
-        var data = new TokenUsageData();
-        data.daily = List.of();
-        data.models = List.of();
-        return data;
-    }
-
-    private void accumulateFromTraces(Map<LocalDate, DailyUsage> dailyMap, Map<String, ModelUsageItem> models,
-                                       String userId, ZonedDateTime start, ZonedDateTime end) {
-        var query = new TraceQuery();
-        query.userId = userId;
-        query.startFrom = start;
-        query.startBefore = end;
-        var traces = traceStore.list(query);
-        for (var trace : traces) {
-            if (trace.startedAt == null) continue;
-            var date = trace.startedAt.withZoneSameInstant(UTC).toLocalDate();
-            var daily = dailyMap.computeIfAbsent(date, d -> new DailyUsage());
-
-            long input = trace.inputTokens != null ? trace.inputTokens : 0;
-            long output = trace.outputTokens != null ? trace.outputTokens : 0;
-            long cached = trace.cachedTokens != null ? trace.cachedTokens : 0;
-            double cost = trace.costUsd != null ? trace.costUsd : 0;
-
-            daily.inputTokens += input;
-            daily.outputTokens += output;
-            daily.totalTokens += trace.totalTokens != null ? trace.totalTokens : (input + output);
-            daily.cachedTokens += cached;
-            daily.costUsd += cost;
-
-            var model = modelUsage(models, trace.model);
-            model.callCount++;
-            model.inputTokens += input;
-            model.outputTokens += output;
-            model.cachedTokens += cached;
-            model.costUsd += cost;
-        }
-    }
-
-    private void accumulateModelsFromStats(Map<String, ModelUsageItem> models, String userId, LocalDate from, LocalDate to) {
-        for (var row : analyticsStatsStore.modelUsage(userId, from.atStartOfDay(UTC), to.atStartOfDay(UTC))) {
-            var model = modelUsage(models, row.key);
-            model.callCount += row.callCount != null ? row.callCount : 0L;
-            model.inputTokens += row.inputTokens != null ? row.inputTokens : 0L;
-            model.outputTokens += row.outputTokens != null ? row.outputTokens : 0L;
-            model.cachedTokens += row.cachedTokens != null ? row.cachedTokens : 0L;
-            model.costUsd += row.costUsd != null ? row.costUsd : 0.0;
-        }
-    }
-
-    private ModelUsageItem modelUsage(Map<String, ModelUsageItem> models, String name) {
-        return models.computeIfAbsent(name == null || name.isBlank() ? UNKNOWN_MODEL : name, key -> {
-            var item = new ModelUsageItem();
-            item.model = key;
-            return item;
-        });
-    }
-
-    /** Heaviest first; a model whose calls spent nothing (all failed) is not usage. */
-    private List<ModelUsageItem> rankModels(Map<String, ModelUsageItem> models) {
-        var ranked = new ArrayList<ModelUsageItem>(models.size());
-        for (var item : models.values()) {
-            item.totalTokens = item.inputTokens + item.outputTokens;
-            item.costUsd = Math.round(item.costUsd * 10000.0) / 10000.0;
-            if (item.totalTokens > 0 || item.costUsd > 0) ranked.add(item);
-        }
-        ranked.sort(Comparator.comparingLong((ModelUsageItem item) -> item.totalTokens).reversed()
-            .thenComparing(item -> item.model));
-        return ranked;
-    }
-
-    private DateRange resolveDateRange(String range, String fromDate, String toDate, LocalDate today) {
-        if (fromDate != null && toDate != null && !fromDate.isBlank() && !toDate.isBlank()) {
-            return new DateRange(LocalDate.parse(fromDate), LocalDate.parse(toDate));
-        }
-        String effectiveRange = range != null ? range : "7d";
-        return switch (effectiveRange) {
-            case "today" -> new DateRange(today, today);
-            case "yesterday" -> {
-                LocalDate yesterday = today.minusDays(1);
-                yield new DateRange(yesterday, yesterday);
-            }
-            case "30d" -> new DateRange(today.minusDays(29), today);
-            default -> new DateRange(today.minusDays(6), today);
-        };
-    }
-
-    private void accumulateFromStats(Map<LocalDate, DailyUsage> dailyMap, String userId,
-                                       LocalDate from, LocalDate to) {
-        var rows = dailyStatsStore.dailyUsage(userId, from.atStartOfDay(UTC), to.atStartOfDay(UTC));
-        for (var row : rows) {
-            if (row.date == null) continue;
-            LocalDate date = row.date.withZoneSameInstant(UTC).toLocalDate();
-            var daily = dailyMap.computeIfAbsent(date, k -> new DailyUsage());
-            daily.inputTokens += row.inputTokens != null ? row.inputTokens : 0L;
-            daily.outputTokens += row.outputTokens != null ? row.outputTokens : 0L;
-            daily.totalTokens += row.totalTokens != null ? row.totalTokens : 0L;
-            daily.cachedTokens += row.cachedTokens != null ? row.cachedTokens : 0L;
-            daily.costUsd += row.costUsd != null ? row.costUsd : 0.0;
-        }
-    }
-
-    private TokenUsageData buildResult(Map<LocalDate, DailyUsage> dailyMap) {
-        long totalInput = 0;
-        long totalOutput = 0;
-        long totalCached = 0;
-        double totalCost = 0;
-
-        var data = new TokenUsageData();
-        data.daily = new ArrayList<>(dailyMap.size());
-        for (var entry : dailyMap.entrySet()) {
-            var d = entry.getValue();
-            var item = new DailyUsageItem();
-            item.date = entry.getKey().toString();
-            item.inputTokens = d.inputTokens;
-            item.outputTokens = d.outputTokens;
-            item.totalTokens = d.totalTokens;
-            item.cachedTokens = d.cachedTokens;
-            item.costUsd = Math.round(d.costUsd * 10000.0) / 10000.0;
-            data.daily.add(item);
-
-            totalInput += d.inputTokens;
-            totalOutput += d.outputTokens;
-            totalCached += d.cachedTokens;
-            totalCost += d.costUsd;
-        }
-
-        data.totalInputTokens = totalInput;
-        data.totalOutputTokens = totalOutput;
-        data.totalTokens = totalInput + totalOutput;
-        data.totalCachedTokens = totalCached;
-        data.totalCostUsd = Math.round(totalCost * 10000.0) / 10000.0;
-        return data;
-    }
-
-    private record DateRange(LocalDate from, LocalDate to) {
-
-    }
-
-    private static final class DailyUsage {
-        long inputTokens;
-        long outputTokens;
-        long totalTokens;
-        long cachedTokens;
-        double costUsd;
+        var calculator = new ForYouTokenUsageCalculator(traceStore, dailyStatsStore, analyticsStatsStore);
+        return calculator.compute(userId, range, fromDate, toDate, LocalDate.now(clock));
     }
 
     public static class TokenUsageData {
@@ -359,7 +177,17 @@ public class ForYouService {
         public long totalCachedTokens;
         public double totalCostUsd;
         public List<DailyUsageItem> daily;
+        public List<HourlyUsageItem> hourly;
         public List<ModelUsageItem> models;
+    }
+
+    public static class HourlyUsageItem {
+        public String hour;
+        public long inputTokens;
+        public long outputTokens;
+        public long totalTokens;
+        public long cachedTokens;
+        public double costUsd;
     }
 
     public static class ModelUsageItem {

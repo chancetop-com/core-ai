@@ -3929,10 +3929,20 @@ export interface ForYouTokenUsage {
   total_cached_tokens: number;
   total_cost_usd: number;
   daily: DailyTokenUsage[];
+  hourly?: HourlyTokenUsage[];
 }
 
 export interface DailyTokenUsage {
   date: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cached_tokens: number;
+  cost_usd: number;
+}
+
+export interface HourlyTokenUsage {
+  hour: string;
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;
