@@ -88,8 +88,8 @@ public class BackgroundTaskManager {
         this(commandQueue, sinkFactory, sessionId, dispatcher, executor, newSharedState(null, null));
     }
 
-    private BackgroundTaskManager(SessionCommandQueue commandQueue, SubagentOutputSinkFactory sinkFactory, String sessionId,
-                                  Consumer<AgentEvent> dispatcher, ExecutorService executor, SharedTaskState sharedState) {
+    BackgroundTaskManager(SessionCommandQueue commandQueue, SubagentOutputSinkFactory sinkFactory, String sessionId,
+                          Consumer<AgentEvent> dispatcher, ExecutorService executor, SharedTaskState sharedState) {
         this.commandQueue = commandQueue;
         this.sinkFactory = sinkFactory;
         this.sessionId = sessionId;
@@ -216,9 +216,10 @@ public class BackgroundTaskManager {
 
     /** A fast status read for a background task; the terminal result stays available for later readers. */
     public ToolCallResult pollTask(String taskId) {
+        boolean running = runningTasks.containsKey(taskId);
         var terminal = terminalTasks.get(taskId);
         if (terminal != null) return terminal.toResult();
-        if (runningTasks.containsKey(taskId)) return ToolCallResult.pending(taskId, "Background task is still running");
+        if (running) return ToolCallResult.pending(taskId, "Background task is still running");
         return persistence.pollStored(sessionId, taskId)
                 .orElseGet(() -> ToolCallResult.failed("Task not found: " + taskId));
     }
@@ -228,9 +229,9 @@ public class BackgroundTaskManager {
      * result, so its completion notification is suppressed when the session drains the queue.
      */
     public ToolCallResult awaitTask(String taskId, long timeoutMs) {
+        var running = runningTasks.get(taskId);
         var terminal = terminalTasks.get(taskId);
         if (terminal != null) return terminal.toResult();
-        var running = runningTasks.get(taskId);
         if (running == null) return ToolCallResult.failed("Task not found: " + taskId);
         var future = running.future;
         if (future == null) return ToolCallResult.pending(taskId, "Background task is starting");
@@ -251,8 +252,10 @@ public class BackgroundTaskManager {
     }
 
     public ToolCallResult cancelTask(String taskId) {
-        if (terminalTasks.containsKey(taskId)) return ToolCallResult.failed("Task already finished: " + taskId);
+        boolean running = runningTasks.containsKey(taskId);
         if (cancel(taskId)) return ToolCallResult.completed("Task cancelled: " + taskId);
+        // still listed but no longer cancellable: it is settling, and its stored row is about to be closed
+        if (running || terminalTasks.containsKey(taskId)) return ToolCallResult.failed("Task already finished: " + taskId);
         return persistence.cancelStored(sessionId, taskId)
                 .orElseGet(() -> ToolCallResult.failed("Task not found or not running: " + taskId));
     }
@@ -345,7 +348,7 @@ public class BackgroundTaskManager {
         publishTerminal(taskId, status, running.outputRef, result, error, running);
     }
 
-    /** Drops the in-flight entry once its terminal record exists: readers then always find one of the two. */
+    /** Drops the in-flight entry once its terminal record exists: who reads the entry first, then the record, finds one. */
     private void endRunning(String taskId, RunningTask running) {
         runningTasks.remove(taskId, running);
         activeTaskCount.decrementAndGet();
