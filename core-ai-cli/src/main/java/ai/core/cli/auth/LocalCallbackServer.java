@@ -13,17 +13,29 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
+ * Receives the API key from the server's authorize page. The callback path carries a one-time secret, so
+ * another page or local process that finds the port can neither inject its own key nor abort the login.
+ * The secret has to be in the path: the authorize page appends {@code ?api_key=} to the callback as it is.
+ *
  * author cyril
- * description
  * createTime  2026/6/8
  **/
 public class LocalCallbackServer implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(LocalCallbackServer.class);
     private static final Path PORT_FILE = Path.of(System.getProperty("user.home"), ".core-ai", "cli.port");
+
+    private static String escapeHtml(String text) {
+        return text.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
+    }
 
     private static void sendHtml(HttpExchange exchange, String html) throws IOException {
         var bytes = html.getBytes(StandardCharsets.UTF_8);
@@ -58,7 +70,7 @@ public class LocalCallbackServer implements AutoCloseable {
     }
 
     private static String errorPage(String message) {
-        var msg = message != null ? message : "Unknown error";
+        var msg = escapeHtml(message != null ? message : "Unknown error");
         return "<!DOCTYPE html>\n"
                 + "<html>\n"
                 + "<head><meta charset=\"utf-8\"><title>Login Failed</title>\n"
@@ -81,9 +93,16 @@ public class LocalCallbackServer implements AutoCloseable {
 
     private final HttpServer server;
     private final int port;
+    private final String callbackPath = "/callback/" + UUID.randomUUID();
+    private final Path portFile;
     private final CompletableFuture<String> apiKeyFuture = new CompletableFuture<>();
 
     public LocalCallbackServer() {
+        this(PORT_FILE);
+    }
+
+    LocalCallbackServer(Path portFile) {
+        this.portFile = portFile;
         try {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", this::handle);
@@ -97,6 +116,12 @@ public class LocalCallbackServer implements AutoCloseable {
     }
 
     private void handle(HttpExchange exchange) throws IOException {
+        // Stays outside the try block: nothing a stranger sends, not even a dropped connection, may settle the login.
+        if (!callbackPath.equals(exchange.getRequestURI().getRawPath())) {
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+            return;
+        }
         try {
             var params = parseQuery(exchange.getRequestURI().getRawQuery());
             var apiKey = params.get("api_key");
@@ -132,8 +157,9 @@ public class LocalCallbackServer implements AutoCloseable {
         return params;
     }
 
-    public int port() {
-        return port;
+    /** The address the authorize page sends the API key to. */
+    public String callbackUrl() {
+        return "http://127.0.0.1:" + port + callbackPath;
     }
 
     /**
@@ -153,7 +179,7 @@ public class LocalCallbackServer implements AutoCloseable {
     public void close() {
         try {
             server.stop(0);
-            Files.deleteIfExists(PORT_FILE);
+            Files.deleteIfExists(portFile);
             LOGGER.debug("LocalCallbackServer stopped");
         } catch (Exception e) {
             LOGGER.warn("Failed to stop LocalCallbackServer: {}", e.getMessage());
@@ -162,10 +188,10 @@ public class LocalCallbackServer implements AutoCloseable {
 
     private void writePortFile() {
         try {
-            Path parent = PORT_FILE.getParent();
+            Path parent = portFile.getParent();
             if (parent == null) return;
             Files.createDirectories(parent);
-            Files.writeString(PORT_FILE, String.valueOf(port));
+            Files.writeString(portFile, String.valueOf(port));
         } catch (IOException e) {
             LOGGER.warn("Failed to write port file: {}", e.getMessage());
         }

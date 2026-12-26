@@ -8,6 +8,8 @@ import { useChristmasTheme } from '../../hooks/useChristmasTheme';
 import ChristmasLightsBar from '../../components/christmas/ChristmasLightsBar';
 import ChristmasSnowfall from '../../components/christmas/ChristmasSnowfall';
 import { ChristmasAuthControls, ChristmasLoginBackdrop, ChristmasLogo, ChristmasSnowCap } from '../../components/christmas/ChristmasDecorations';
+import { sanitizeCallback } from './callback';
+import InvalidCallback from './InvalidCallback';
 import { sanitizeReturnTo } from './returnTo';
 
 export default function Login() {
@@ -22,7 +24,8 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const callback = searchParams.get('callback');
+  const rawCallback = searchParams.get('callback');
+  const callback = sanitizeCallback(rawCallback);
   const returnTo = sanitizeReturnTo(searchParams.get('returnTo'));
 
   useEffect(() => {
@@ -31,6 +34,8 @@ export default function Login() {
       navigate('/login', { replace: true });
     }
   }, [location.state, navigate]);
+
+  if (rawCallback && !callback) return <InvalidCallback />;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

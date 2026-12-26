@@ -102,7 +102,7 @@ public final class AuthService {
     private static String loginViaBrowser(TerminalUI ui, String serverUrl, boolean insecure) {
         try (LocalCallbackServer callback = new LocalCallbackServer()) {
             var authUrl = serverUrl + "/login?callback="
-                    + URLEncoder.encode("http://127.0.0.1:" + callback.port() + "/callback", StandardCharsets.UTF_8);
+                    + URLEncoder.encode(callback.callbackUrl(), StandardCharsets.UTF_8);
             ui.printStreamingChunk("\n" + AnsiTheme.PROMPT + "  Browser Login" + AnsiTheme.RESET + "\n\n");
             ui.printStreamingChunk(AnsiTheme.MUTED + "  " + authUrl + AnsiTheme.RESET + "\n");
             ui.printStreamingChunk(AnsiTheme.MUTED
