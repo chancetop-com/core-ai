@@ -15,6 +15,13 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 - **Archive conversations.** Archive in a conversation's "…" menu takes it out of the list; it moves to Archived below your projects, where you can read, restore or delete it. It comes back by itself when it starts working again.
 - Conversations of projects that aren't open now have the same "…" menu, so you can pin, rename, archive or delete them without opening the project first.
 - Renaming a pinned conversation now also renames it in the Pinned section.
+- **Choose the model new chats start with.** Settings → Models & Gateway → Default model lists every model you have connected, Antigravity included. When you switch models in a new chat, "Use for new chats" does the same in one click.
+- **Thinking goes with the model.** Each model lists the levels it takes and remembers the one you picked. A change applies right away; it used to restart the engine, which could cut off other chats of the project.
+- What was called "Thinking: off" is now "default": it leaves the choice to the model and never turned thinking off.
+- A chat always runs on the model shown below the message box. If that model can't be used, you are told before anything is sent.
+- In the default project you can pick a model and how much it thinks before the first message of the day.
+- An Antigravity chat no longer offers "Use default", which it had to refuse.
+- Settings → Models & Gateway → Add provider no longer squashes its fields in a low window, and the arrow of a menu no longer disappears under the pointer.
 
 ## 0.1.137 (2026-12-26)
 

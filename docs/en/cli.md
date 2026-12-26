@@ -127,7 +127,7 @@ Type `/` to open the command list. The most useful ones:
 | --- | --- |
 | `/help` | Show all commands |
 | `/model` | Choose a model or add a provider |
-| `/thinking` | Set the reasoning effort |
+| `/thinking` | Set how much the current model thinks, shared with the desktop app |
 | `/compact` | Compress older messages to free up context |
 | `/undo` | Remove the last message and its reply |
 | `/resume` | Switch to an earlier session |

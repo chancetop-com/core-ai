@@ -46,7 +46,7 @@ function content(host: AntigravityHost, status: AntigravityStatus): HTMLElement[
   const busy = status.step === 'working';
   const nodes: HTMLElement[] = [];
   const buttons: HTMLElement[] = [];
-  const connect = (label: string): HTMLButtonElement => button(busy ? 'Working…' : label, () => finish(host, host.bridge.antigravityConnect(), 'Antigravity is ready. Pick one of its models in a new chat.'), busy);
+  const connect = (label: string): HTMLButtonElement => button(busy ? 'Working…' : label, () => finish(host, host.bridge.antigravityConnect(), 'Antigravity is ready. Pick one of its models in a new chat, or start every new chat with it below.'), busy);
   if (!status.installed) {
     nodes.push(header('Use Antigravity', 'Install the Antigravity CLI (agy) to run chats on your Google plan.'));
     buttons.push(button('How to install', () => host.openExternal(ANTIGRAVITY_INSTALL_URL)), button('Check again', () => finish(host, host.bridge.antigravityConnect())));

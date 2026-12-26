@@ -19,23 +19,10 @@ public class AgentSessionRunnerHelper {
     private static final Logger LOGGER = LoggerFactory.getLogger(AgentSessionRunnerHelper.class);
     private static final Path CONFIG_FILE = Path.of(System.getProperty("user.home"), ".core-ai", "agent.properties");
 
-    // read active provider from agent.properties, merge reasoning_effort into its extra_body
-    // returns null on success, or error message on failure
-    public static String persistReasoningEffortToExtraBody(ReasoningEffort level) {
-        var props = loadAgentPropertiesQuietly();
-        String prefix = props == null ? "llm" : resolveProviderPrefix(props);
-        return persistReasoningEffortToExtraBody(prefix,
-                level == null ? null : level.name().toLowerCase(java.util.Locale.ROOT));
-    }
-
     /**
      * Provider-scoped variant used by the app-server: the level is written to {@code <prefix>.request.extra_body}
      * so a direct provider's thinking is independent from the gateway-wide value. A null value removes the key.
      */
-    public static String persistReasoningEffortToExtraBody(String prefix, String wireLevel) {
-        return persistReasoningEffortToExtraBody(CONFIG_FILE, prefix, wireLevel);
-    }
-
     public static String persistReasoningEffortToExtraBody(Path configFile, String prefix, String wireLevel) {
         try {
             var props = loadAgentProperties(configFile);
@@ -147,20 +134,10 @@ public class AgentSessionRunnerHelper {
         return sb.toString().equals(key);
     }
 
-    public static ReasoningEffort loadReasoningEffortFromExtraBody() {
-        var props = loadAgentPropertiesQuietly();
-        String prefix = props == null ? "llm" : resolveProviderPrefix(props);
-        return loadReasoningEffortFromExtraBody(prefix, true);
-    }
-
     /**
      * Provider-scoped read. Direct profiles do not inherit the gateway-wide value (their config strips
      * {@code reasoning_effort}); legacy/bootstrap providers keep falling back to {@code llm.*}.
      */
-    public static ReasoningEffort loadReasoningEffortFromExtraBody(String prefix, boolean fallbackToLlm) {
-        return loadReasoningEffortFromExtraBody(CONFIG_FILE, prefix, fallbackToLlm);
-    }
-
     public static ReasoningEffort loadReasoningEffortFromExtraBody(Path configFile, String prefix, boolean fallbackToLlm) {
         var raw = loadRawReasoningEffortFromExtraBody(configFile, prefix, fallbackToLlm);
         return raw == null ? null : parseLevel(raw.toLowerCase(java.util.Locale.ROOT));
@@ -188,20 +165,6 @@ public class AgentSessionRunnerHelper {
         return null;
     }
 
-    /**
-     * Provider prefix for effort storage: the active provider when set, otherwise the base
-     * "llm" config prefix that every provider inherits from (AgentBootstrap.setupLLMProperties),
-     * so single-provider setups without active.provider still work.
-     */
-    private static String resolveProviderPrefix(Properties props) {
-        var active = props.getProperty("active.provider");
-        return active != null && !active.isBlank() ? active : "llm";
-    }
-
-    private static Properties loadAgentProperties() throws IOException {
-        return loadAgentProperties(CONFIG_FILE);
-    }
-
     private static Properties loadAgentProperties(Path configFile) throws IOException {
         var props = new Properties();
         if (configFile != null && Files.exists(configFile)) {
@@ -210,15 +173,6 @@ public class AgentSessionRunnerHelper {
             }
         }
         return props;
-    }
-
-    private static Properties loadAgentPropertiesQuietly() {
-        try {
-            return loadAgentProperties();
-        } catch (IOException e) {
-            LOGGER.warn("Failed to read agent.properties", e);
-            return null;
-        }
     }
 
     public static ReasoningEffort parseLevel(String level) {

@@ -133,6 +133,8 @@ import { TracePane } from './trace/tracePane';
 import { choiceKey, modelGroups, type AgentConnections } from './modelMenu';
 import { chatGptPlanCard, planUsageLine, type ChatGptPlanBridge } from './chatgpt/chatGptPlanView';
 import { CHATGPT_PLAN_PROTOCOL, CHATGPT_USAGE_URL } from '../shared/chatGptPlan';
+import { fillModelSelect, modelDefaultsSection, showUnlisted } from './modelDefaults';
+import { savedThinkingLevel, thinkingLabel, thinkingLevels } from './thinkingMenu';
 import { antigravityCard, antigravityLine, type AntigravityBridge } from './antigravity/antigravityView';
 import { ANTIGRAVITY_PROTOCOL } from '../shared/antigravity';
 import { PanelDock } from './panels/panelDock';
@@ -510,6 +512,7 @@ interface ProviderProfileView {
   models: string[];
   defaultModel?: string | null;
   reasoningLevels?: string[];
+  modelReasoningLevels?: Record<string, string[]>;
   reasoningEffortMap?: Record<string, string>;
   reasoningEffort?: string | null;
   legacyAliases?: string[];
@@ -522,7 +525,10 @@ interface ProviderProfileView {
 interface ProviderListResult {
   signedIn: boolean;
   defaultConnection: string | null;
+  /** What chats from a phone and the CLI start with. */
   effectiveDefaultConnection?: EffectiveDefaultConnection;
+  newChat?: EffectiveDefaultConnection;
+  thinkingLevels?: Record<string, Record<string, string>>;
   defaultReason?: EffectiveDefaultConnection['reason'];
   activeServerHost?: string | null;
   pendingReloadWorkspaces?: string[];
@@ -696,7 +702,8 @@ interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge, AntigravityBridge
     list(): Promise<ProviderListResult>;
     save(payload: Record<string, unknown>): Promise<ProviderSaveResult>;
     delete(id: string): Promise<ProviderSaveResult>;
-    setDefault(connectionId: string): Promise<ProviderSaveResult>;
+    setDefault(connectionId: string, model?: string | null): Promise<ProviderSaveResult>;
+    setNewChat(connectionId: string, model?: string | null): Promise<ProviderSaveResult>;
     rename(payload: Record<string, unknown>): Promise<ProviderSaveResult>;
     test(payload: Record<string, unknown>): Promise<ProviderProbeResult>;
     discover(payload: Record<string, unknown>): Promise<ProviderProbeResult>;
@@ -930,6 +937,7 @@ const state: {
   dismissedStaleKey: string | null;
   providers: ProviderListResult | null;
   thinkingLevel: string;
+  pendingThinking: { connectionId: string; model: string; level: string } | null;
   pendingEngineRestart: boolean;
   browserStatus: BrowserStatus | null;
   browserStarting: boolean;
@@ -983,6 +991,7 @@ const state: {
   dismissedStaleKey: null,
   providers: null,
   thinkingLevel: 'off',
+  pendingThinking: null,
   pendingEngineRestart: false,
   browserStatus: null,
   browserStarting: false,
@@ -2268,9 +2277,14 @@ function reloadToastSuffix(reloadState: ProviderReloadState | undefined): string
   return '';
 }
 
-function effectiveProviderConnection(): EffectiveDefaultConnection {
-  const cached = state.providers?.effectiveDefaultConnection;
-  if (cached) return cached;
+/** What a new chat in this window starts with. */
+function newChatConnection(): EffectiveDefaultConnection {
+  const cached = state.providers?.newChat ?? state.providers?.effectiveDefaultConnection;
+  if (cached) {
+    // Only an engine knows which model the server starts with and what it calls it.
+    const listed = cached.kind === 'server' ? state.connections.find((connection) => connection.kind === 'server')?.defaultModel : null;
+    return listed ? { ...cached, defaultModel: listed } : cached;
+  }
   const profiles = state.providers?.profiles ?? [];
   const signedIn = Boolean(state.providers?.signedIn ?? state.auth?.loggedIn);
   if (profiles.length > 0) {
@@ -2308,6 +2322,7 @@ function providerStoreConnections(providers: ProviderListResult | null = state.p
       models: profile.models,
       defaultModel: profile.defaultModel ?? null,
       reasoningLevels: profile.reasoningLevels,
+      modelReasoningLevels: profile.modelReasoningLevels,
     })),
     signedIn: providers.signedIn,
     serverHost: providers.activeServerHost || hostOf(state.auth?.serverUrl) || null,
@@ -2315,9 +2330,18 @@ function providerStoreConnections(providers: ProviderListResult | null = state.p
   });
 }
 
+/** An engine goes on listing a connection that was removed until it has reloaded. */
+function stillConnected(connections: ConnectionOption[]): ConnectionOption[] {
+  const { providers } = state;
+  if (!providers) return connections;
+  return connections.filter((connection) => (connection.kind === 'server'
+    ? providers.signedIn !== false
+    : providers.profiles.some((profile) => profile.id.toLowerCase() === connection.connectionId.toLowerCase())));
+}
+
 function applyProviderStoreConnections(): void {
-  const effective = effectiveProviderConnection();
-  state.connections = mergeConnectionsWithProviderStore(state.connections, providerStoreConnections(), effective.connectionId);
+  const effective = newChatConnection();
+  state.connections = mergeConnectionsWithProviderStore(stillConnected(state.connections), providerStoreConnections(), effective.connectionId);
   state.models = state.connections.flatMap((connection) => connection.models);
   if (state.workspace) {
     state.defaultConnectionId = normalizeConnectionId(effective.connectionId) ?? state.defaultConnectionId;
@@ -2325,7 +2349,7 @@ function applyProviderStoreConnections(): void {
 }
 
 function hasNoProvidersConfigured(): boolean {
-  const effective = effectiveProviderConnection();
+  const effective = newChatConnection();
   if (effective.connectionId) return false;
   if (state.connections.length > 0 || state.models.length > 0) return false;
   if (state.auth?.loggedIn) return false;
@@ -2365,18 +2389,21 @@ function connectionDisplayName(connectionId: string | null | undefined): string 
   return `Direct · ${normalized}`;
 }
 
-async function refreshProviderState(previousDefault: string | null = null): Promise<void> {
+async function refreshProviderState(previousDefault: EffectiveDefaultConnection | null = null): Promise<void> {
+  const host = state.providers?.activeServerHost ?? null;
   try {
     state.providers = await window.coreai.providers.list();
   } catch {
     // Keep last known snapshot when IPC is unavailable.
   }
+  // Another server has other models.
+  if ((state.providers?.activeServerHost ?? null) !== host) state.connections = state.connections.filter((connection) => connection.kind !== 'server');
   if (!state.workspace) {
-    const effective = effectiveProviderConnection();
+    const effective = newChatConnection();
     state.defaultConnectionId = effective.connectionId;
   }
   applyProviderStoreConnections();
-  followDefaultConnectionChange(previousDefault, normalizeConnectionId(effectiveProviderConnection().connectionId));
+  followDefaultConnectionChange(previousDefault, newChatConnection());
   renderSidebarFooter();
   renderComposerControls();
   updateChatHeader();
@@ -2385,14 +2412,19 @@ async function refreshProviderState(previousDefault: string | null = null): Prom
 /**
  * A global default change redirects only windows without a session. A blank window that had
  * pinned a model on the previous connection follows the new default instead of keeping a
- * now-stale pending binding.
+ * now-stale pending binding, and one whose picked connection is gone falls back to the default.
  */
-function followDefaultConnectionChange(previousDefault: string | null, nextDefault: string | null): boolean {
-  if (!shouldClearPendingBindingOnDefaultChange({
+function followDefaultConnectionChange(previous: EffectiveDefaultConnection | null, next: EffectiveDefaultConnection): boolean {
+  const pending = state.sessionId ? null : state.pendingBinding;
+  const gone = pending !== null && !state.connections.some((connection) => connection.connectionId.toLowerCase() === pending.connectionId.toLowerCase());
+  if (!gone && !shouldClearPendingBindingOnDefaultChange({
     sessionId: state.sessionId,
-    pendingConnectionId: state.pendingBinding?.connectionId ?? null,
-    previousDefault,
-    nextDefault,
+    pendingConnectionId: pending?.connectionId ?? null,
+    pendingModel: pending?.model ?? null,
+    previousDefault: previous?.connectionId ?? next.connectionId,
+    previousModel: previous ? previous.defaultModel : next.defaultModel,
+    nextDefault: next.connectionId,
+    nextModel: next.defaultModel,
   })) return false;
   state.pendingBinding = null;
   state.currentConnectionId = null;
@@ -2401,14 +2433,21 @@ function followDefaultConnectionChange(previousDefault: string | null, nextDefau
   return true;
 }
 
+/** Without a model, the one the connection starts with by itself. */
+async function chooseNewChatModel(connectionId: string, model: string | null = null): Promise<void> {
+  const result = await window.coreai.providers.setNewChat(connectionId, model);
+  if (result.ok) toast(`New chats start with ${result.newChat?.defaultModel ?? result.newChat?.label ?? 'it'}`);
+  else toast(`Could not change it: ${result.error ?? 'unknown error'}`, 'error');
+}
+
 function openConnectionPopover(anchor: HTMLElement): void {
   closeConnectionPopover();
   closeProfileMenu();
   const providers = state.providers;
-  const effective = effectiveProviderConnection();
+  const effective = newChatConnection();
   const menu = el('div', 'profile-menu connection-popover');
-  menu.append(el('div', 'profile-menu-title', 'Default chat connection'));
-  menu.append(el('div', 'profile-menu-sub', 'Used for new Local chats. Cloud agents use the server’s models.'));
+  menu.append(el('div', 'profile-menu-title', 'New chats start with'));
+  menu.append(el('div', 'profile-menu-sub', 'For Local chats. Cloud agents use the server’s models.'));
   menu.append(el('div', 'profile-menu-sep'));
 
   const signedIn = Boolean(providers?.signedIn ?? state.auth?.loggedIn);
@@ -2420,13 +2459,11 @@ function openConnectionPopover(anchor: HTMLElement): void {
     item.append(el('span', 'conn-choice-mark', serverActive ? '●' : '○'));
     const body = el('span', 'conn-choice-body');
     body.append(el('span', 'conn-choice-name', 'core-ai server'));
-    body.append(el('span', 'conn-choice-meta', serverHost || 'Gateway'));
+    body.append(el('span', 'conn-choice-meta', [providers?.serverModel, serverHost || 'Gateway'].filter(Boolean).join(' · ')));
     item.append(body);
     item.onclick = async () => {
       closeConnectionPopover();
-      const result = await window.coreai.providers.setDefault('server');
-      if (result.ok) toast(`Default connection: core-ai server${reloadToastSuffix(result.reloadState)}`);
-      else toast(`Could not change default: ${result.error ?? 'unknown error'}`, 'error');
+      await chooseNewChatModel('server');
     };
     menu.append(item);
   } else {
@@ -2445,30 +2482,26 @@ function openConnectionPopover(anchor: HTMLElement): void {
   }
 
   for (const profile of providers?.profiles ?? []) {
-    // It is picked per chat, in the model menu.
-    if (profile.protocol === ANTIGRAVITY_PROTOCOL) continue;
     const active = effective.connectionId?.toLowerCase() === profile.id.toLowerCase();
     const item = el('button', `profile-menu-item conn-choice${active ? ' active' : ''}`) as HTMLButtonElement;
     item.type = 'button';
     item.append(el('span', 'conn-choice-mark', active ? '●' : '○'));
     const body = el('span', 'conn-choice-body');
-    body.append(el('span', 'conn-choice-name', profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label}`));
+    body.append(el('span', 'conn-choice-name', profile.label));
     const host = profile.endpointHost || hostOf(profile.baseUrl);
     const count = `${profile.models.length} model${profile.models.length === 1 ? '' : 's'}`;
-    body.append(el('span', 'conn-choice-meta', host ? `${host} · ${count}` : count));
+    body.append(el('span', 'conn-choice-meta', `${profile.defaultModel ?? profile.models[0] ?? host} · ${count}`));
     item.append(body);
     item.title = profile.baseUrl;
     item.onclick = async () => {
       closeConnectionPopover();
-      const result = await window.coreai.providers.setDefault(profile.id);
-      if (result.ok) toast(`Default connection: Direct · ${profile.label}${reloadToastSuffix(result.reloadState)}`);
-      else toast(`Could not change default: ${result.error ?? 'unknown error'}`, 'error');
+      await chooseNewChatModel(profile.id);
     };
     menu.append(item);
   }
 
   menu.append(el('div', 'profile-menu-sep'));
-  const manage = el('button', 'profile-menu-item', 'Manage providers…') as HTMLButtonElement;
+  const manage = el('button', 'profile-menu-item', 'Choose a model, manage connections…') as HTMLButtonElement;
   manage.type = 'button';
   manage.onclick = () => openProviderSettings();
   menu.append(manage);
@@ -2564,7 +2597,7 @@ function renderSidebarFooter(): void {
   };
   footer.append(libRow);
 
-  const effective = effectiveProviderConnection();
+  const effective = newChatConnection();
   const pendingReload = (state.providers?.pendingReloadWorkspaces?.length ?? 0) > 0;
   if (!inCloud && !effective.connectionId) {
     const warnRow = el('button', 'connection-row warn') as HTMLButtonElement;
@@ -2843,7 +2876,7 @@ async function openProfileMenu(anchor: HTMLElement): Promise<void> {
     swatchRow.append(btn);
   }
   menu.append(swatchRow);
-  const switchConn = el('button', 'profile-menu-item', '⇄ Switch model connection…');
+  const switchConn = el('button', 'profile-menu-item', '⇄ What new chats start with…');
   switchConn.onclick = (event) => {
     event.stopPropagation();
     closeProfileMenu();
@@ -3116,15 +3149,22 @@ function summaryCount(workspace: string): number {
 }
 
 /** Model registry + current connection / model / thinking level, straight from the engine. */
-async function refreshThinkingForConnection(connectionId: string | null, sessionId: string | null): Promise<void> {
-  if (!state.workspace) return;
+async function savedThinking(connectionId: string | null, model: string | null, sessionId: string | null): Promise<string> {
   const normalized = normalizeConnectionId(connectionId);
-  const thinking = await call('thinking/get', {
+  const thinking = state.workspace ? await call('thinking/get', {
     sessionId: sessionId ?? undefined,
     connectionId: normalized ?? undefined,
     provider: legacyProviderForConnection(normalized),
-  });
-  if (thinking?.level) state.thinkingLevel = String(thinking.level);
+    model: model ?? undefined,
+  }) : null;
+  return thinking?.level ? String(thinking.level) : state.thinkingLevel;
+}
+
+/** A level that was picked before the first message, when no engine ran that could save it. */
+async function applyPendingThinking(): Promise<void> {
+  const pending = state.pendingThinking;
+  state.pendingThinking = null;
+  if (pending) await call('thinking/set', { ...pending, provider: legacyProviderForConnection(pending.connectionId) });
 }
 
 /** Guards overlapping refreshes: a slower `model/list` must not overwrite a newer answer. */
@@ -3137,13 +3177,14 @@ async function refreshModelState(): Promise<void> {
     updateChatHeader();
     return;
   }
+  await applyPendingThinking();
   const sessionId = state.sessionId;
   const listed = await call('model/list', {}) as RawModelListResponse | null;
   if (token !== modelStateToken) return;
   const serverHost = state.providers?.activeServerHost || hostOf(state.auth?.serverUrl) || null;
-  const effective = effectiveProviderConnection();
+  const effective = newChatConnection();
   const engineConnections = listed ? normalizeConnectionsFromModelList(listed, serverHost) : [];
-  state.connections = mergeConnectionsWithProviderStore(engineConnections, providerStoreConnections(), effective.connectionId);
+  state.connections = mergeConnectionsWithProviderStore(stillConnected(engineConnections), providerStoreConnections(), effective.connectionId);
   // The provider store is authoritative for the global default: the engine may still serve the
   // previous connection while a reload is pending (or not run yet).
   state.defaultConnectionId = normalizeConnectionId(effective.connectionId)
@@ -3222,15 +3263,16 @@ async function refreshModelState(): Promise<void> {
     currentModel: state.currentModel,
     connections: state.connections,
     defaultConnectionId: state.defaultConnectionId,
-    providerEffectiveDefault: effectiveProviderConnection(),
+    providerEffectiveDefault: newChatConnection(),
   });
-  await refreshThinkingForConnection(resolved.connectionId, state.sessionId);
+  const level = await savedThinking(resolved.connectionId, resolved.model, state.sessionId);
   if (token !== modelStateToken) return;
+  state.thinkingLevel = level;
   renderComposerControls();
   updateChatHeader();
 }
 
-/** Reasoning effort only takes effect in a fresh engine process: dispose + lazily respawn. */
+/** For settings that only take effect in a fresh engine process: dispose + lazily respawn. */
 async function restartWorkspaceEngine(): Promise<void> {
   const workspace = state.workspace;
   if (!workspace) return;
@@ -4122,20 +4164,12 @@ function renderComposerControls(): void {
   }
 
   const running = state.status === 'running';
-  const effectiveDefault = effectiveProviderConnection();
+  const effectiveDefault = newChatConnection();
   const zeroProviders = hasNoProvidersConfigured();
 
   let activeConnectionId: string | null = null;
   let activeModel: string | null = null;
-  let activeModelEfforts: string[] = [];
-
-  const appendModelOption = (parent: HTMLElement, entry: { model: string; displayName?: string; upstreamProvider?: string }): void => {
-    const label = entry.displayName && entry.displayName !== entry.model ? entry.displayName : entry.model;
-    const option = el('option', undefined, label);
-    option.value = entry.model;
-    option.title = entry.upstreamProvider ? `${entry.upstreamProvider} · ${entry.model}` : entry.model;
-    parent.append(option);
-  };
+  let activeModelEfforts: string[] | undefined;
 
   if (zeroProviders) {
     const guide = el('span', 'composer-provider-guide');
@@ -4147,30 +4181,6 @@ function renderComposerControls(): void {
     signInBtn.onclick = () => openLoginDialog();
     guide.append(addBtn, signInBtn);
     right.append(guide);
-  } else if (!state.workspace) {
-    const preview = scopedModelsForConnection(providerStoreConnections(), effectiveDefault.connectionId, effectiveDefault.defaultModel);
-    const previewModels = preview.models.length > 0
-      ? preview.models
-      : (effectiveDefault.defaultModel
-        ? [{ model: effectiveDefault.defaultModel, connectionId: effectiveDefault.connectionId ?? '', source: effectiveDefault.kind ?? '' }]
-        : []);
-    const modelPair = el('span', 'control-pair');
-    const modelSelect = el('select', 'model-select composer-select') as HTMLSelectElement;
-    for (const entry of previewModels) appendModelOption(modelSelect, entry);
-    if (previewModels.length === 0) {
-      const modelOpt = el('option', undefined, 'Default model');
-      modelOpt.value = '';
-      modelSelect.append(modelOpt);
-    }
-    modelSelect.value = effectiveDefault.defaultModel && previewModels.some((entry) => entry.model === effectiveDefault.defaultModel)
-      ? effectiveDefault.defaultModel
-      : previewModels[0]?.model ?? '';
-    modelSelect.disabled = true;
-    modelSelect.title = 'Default model preview — workspace is created on first message';
-    modelPair.append(iconMenuButton('cpu', modelSelect, 'Model'), modelSelect);
-    right.append(modelPair);
-    activeConnectionId = effectiveDefault.connectionId;
-    activeModel = effectiveDefault.defaultModel;
   } else {
     const active = resolveActiveBinding({
       sessionId: state.sessionId,
@@ -4186,26 +4196,12 @@ function renderComposerControls(): void {
 
     const scoped = scopedModelsForConnection(state.connections, activeConnectionId, activeModel);
     const activeEntry = scoped.models.find((entry) => entry.model === activeModel);
-    activeModelEfforts = activeEntry?.reasoningEfforts ?? [];
+    activeModelEfforts = activeEntry?.reasoningEfforts;
 
     const modelPair = el('span', 'control-pair');
     const modelSelect = el('select', 'model-select composer-select') as HTMLSelectElement;
     const groups = modelGroups(state.connections, activeConnectionId, activeModel, agentConnections());
-    const choices = new Map(groups.flatMap((group) => group.choices).map((choice) => [choice.key, choice]));
-    for (const group of groups) {
-      const parent = group.label === null ? modelSelect : el('optgroup');
-      if (group.label !== null) {
-        (parent as HTMLOptGroupElement).label = group.label;
-        (parent as HTMLOptGroupElement).disabled = group.disabled === true;
-        modelSelect.append(parent);
-      }
-      for (const choice of group.choices) {
-        const option = el('option', undefined, choice.label);
-        option.value = choice.key;
-        option.title = choice.title;
-        parent.append(option);
-      }
-    }
+    const choices = fillModelSelect(modelSelect, groups);
 
     if (scoped.models.length === 0 && scoped.connection?.status === 'degraded') {
       const degradedOpt = el('option', undefined, 'Models unavailable');
@@ -4215,14 +4211,7 @@ function renderComposerControls(): void {
     }
     const activeKey = activeConnectionId && activeModel ? choiceKey(scoped.connection?.connectionId ?? activeConnectionId, activeModel) : '';
     if (choices.has(activeKey)) modelSelect.value = activeKey;
-    else if (choices.size > 0) {
-      // Otherwise the browser would show the first model of the list as the one in use.
-      const current = el('option', undefined, activeModel ?? 'Select a model');
-      current.value = '';
-      current.disabled = true;
-      current.selected = true;
-      modelSelect.prepend(current);
-    }
+    else if (choices.size > 0 || modelSelect.options.length === 0) showUnlisted(modelSelect, activeModel ?? (choices.size > 0 ? 'Select a model' : 'Default model'));
     modelSelect.disabled = running || choices.size === 0;
     modelSelect.title = running
       ? 'Cannot switch model while a turn is running'
@@ -4241,8 +4230,16 @@ function renderComposerControls(): void {
         state.currentConnectionId = pickedConnectionId;
         state.currentModel = pickedModel;
         state.currentProvider = legacyProvider ?? null;
-        await refreshThinkingForConnection(pickedConnectionId, null);
-        toast(`Model: ${pickedModel} — applies to the new session`);
+        const level = await savedThinking(pickedConnectionId, pickedModel, null);
+        // Another chat was opened, or another model picked, in the meantime.
+        if (state.pendingBinding?.model !== pickedModel || state.pendingBinding.connectionId !== pickedConnectionId) return;
+        state.thinkingLevel = level;
+        const start = newChatConnection();
+        const isDefault = start.connectionId?.toLowerCase() === pickedConnectionId.toLowerCase() && start.defaultModel === pickedModel;
+        toast(`Model: ${picked.label} — this chat`, '', isDefault ? undefined : {
+          label: 'Use for new chats',
+          run: () => void chooseNewChatModel(pickedConnectionId, pickedModel),
+        });
         renderComposerControls();
         return;
       }
@@ -4262,9 +4259,10 @@ function renderComposerControls(): void {
       state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? pickedConnectionId;
       state.currentModel = String(applied.model ?? pickedModel);
       state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
-      if (state.currentConnectionId !== activeConnectionId) await refreshThinkingForConnection(state.currentConnectionId, target);
-      if (applied.warn) toast(String(applied.warn));
-      toast(`Model: ${state.currentModel} — this session`);
+      const level = await savedThinking(state.currentConnectionId, state.currentModel, target);
+      if (state.sessionId !== target) return;
+      state.thinkingLevel = level;
+      toast(applied.warn ? String(applied.warn) : `Model: ${picked.label} — this chat`);
       renderComposerControls();
     };
     modelPair.append(iconMenuButton('cpu', modelSelect, 'Model'), modelSelect);
@@ -4272,42 +4270,55 @@ function renderComposerControls(): void {
   }
 
   // Antigravity's models come in variants per thinking level, so there is nothing to set beside them.
-  if (composerThinkingEl && !usesAntigravity(activeConnectionId)) {
+  // Without an engine the levels of a server's models are not known.
+  const thinkingShown = Boolean(activeModel) && !zeroProviders && !usesAntigravity(activeConnectionId)
+    && (Boolean(state.workspace) || normalizeConnectionId(activeConnectionId) !== 'server');
+  if (!state.workspace) {
+    const pending = state.pendingThinking;
+    state.thinkingLevel = pending && pending.connectionId === normalizeConnectionId(activeConnectionId) && pending.model === activeModel
+      ? pending.level
+      : savedThinkingLevel(state.providers, activeConnectionId, activeModel);
+  }
+  const levels = thinkingShown ? thinkingLevels(activeModelEfforts, state.thinkingLevel) : null;
+  if (composerThinkingEl && levels) {
     const thinkingSelect = el('select', 'thinking-select composer-select') as HTMLSelectElement;
-    const efforts = activeModelEfforts;
-    const levels = efforts.length ? [...efforts] : ['none', 'low', 'high', 'max'];
-    if (state.thinkingLevel !== 'off' && !levels.includes(state.thinkingLevel)) levels.unshift(state.thinkingLevel);
-    levels.push('off');
     for (const level of levels) {
-      const option = el('option', undefined, level === 'off' ? 'Thinking: off' : `Thinking: ${level}`);
+      const option = el('option', undefined, `Thinking: ${thinkingLabel(level)}`);
       option.value = level;
       thinkingSelect.append(option);
     }
     thinkingSelect.value = state.thinkingLevel;
-    thinkingSelect.disabled = !state.workspace || zeroProviders;
-    thinkingSelect.setAttribute('aria-label', 'Thinking effort');
-    thinkingSelect.title = 'Thinking effort (reloads engine on change)';
+    thinkingSelect.setAttribute('aria-label', 'Thinking');
+    thinkingSelect.title = `How much ${activeModel} thinks, in every chat that uses it`;
     thinkingSelect.onchange = async () => {
-      const picked = thinkingSelect.value;
-      const normalizedConn = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
+      const connectionId = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
+      if (!state.workspace) {
+        state.thinkingLevel = thinkingSelect.value;
+        state.pendingThinking = connectionId && activeModel ? { connectionId, model: activeModel, level: thinkingSelect.value } : null;
+        return;
+      }
       const applied = await call('thinking/set', {
-        level: picked,
+        level: thinkingSelect.value,
+        model: activeModel,
         sessionId: state.sessionId ?? undefined,
-        connectionId: normalizedConn ?? undefined,
-        provider: legacyProviderForConnection(normalizedConn),
+        connectionId: connectionId ?? undefined,
+        provider: legacyProviderForConnection(connectionId),
       });
-      if (!applied) {
-        thinkingSelect.value = state.thinkingLevel;
+      if (applied) {
+        toast(`${activeModel} · Thinking: ${thinkingLabel(String(applied.level))}`);
+        // The engine saved it; a window without one shows it from here.
+        if (state.providers && connectionId && activeModel) {
+          const levels = (state.providers.thinkingLevels ??= {});
+          levels[connectionId.toLowerCase()] = { ...levels[connectionId.toLowerCase()], [activeModel]: String(applied.level) };
+        }
+      }
+      if (!thinkingSelect.isConnected) {
+        // Another chat or model may be on screen by now, or this one was drawn anew with the level from before.
+        void refreshModelState();
         return;
       }
-      state.thinkingLevel = String(applied.level ?? picked);
-      if (state.status === 'running') {
-        state.pendingEngineRestart = true;
-        toast(`Thinking effort: ${state.thinkingLevel} — applies when this turn ends`);
-        return;
-      }
-      toast(`Thinking effort: ${state.thinkingLevel} — reloading engine…`);
-      await restartWorkspaceEngine();
+      if (applied) state.thinkingLevel = String(applied.level);
+      thinkingSelect.value = state.thinkingLevel;
     };
     composerThinkingEl.replaceChildren(thinkingSelect);
     right.append(composerThinkingEl);
@@ -4344,7 +4355,8 @@ async function connect(workspace: string, keepDraftView: SessionView | null = nu
   state.sessionTitle = '';
   sessionRename = null;
   state.pendingSessionIds.clear();
-  state.pendingBinding = null;
+  // The first message is on its way with the model that was picked for it.
+  if (!keepDraftView) state.pendingBinding = null;
   state.currentConnectionId = null;
   state.currentProvider = null;
   state.modelGetMeta = null;
@@ -4431,9 +4443,10 @@ async function openWorkspaceSession(workspace: string, sessionId: string): Promi
 }
 
 async function enterDefaultMode(): Promise<void> {
-  // A project that is still being opened, and a listing of it, must not write into the blank window later.
+  // A project that is still being opened, a listing of it and its models must not write into the blank window later.
   connectToken += 1;
   sessionListToken += 1;
+  modelStateToken += 1;
   state.workspace = null;
   state.capabilities = [];
   state.workspaceTrust = null;
@@ -4447,8 +4460,9 @@ async function enterDefaultMode(): Promise<void> {
   state.currentProvider = null;
   state.modelGetMeta = null;
   state.dismissedStaleKey = null;
-  state.connections = [];
-  state.models = [];
+  // The models of a server are only known from an engine, and there is none until the first message.
+  state.connections = state.connections.filter((connection) => connection.kind === 'server');
+  applyProviderStoreConnections();
   state.notifyPending = false;
   state.sessionCursor = null;
   state.hasMoreSessions = false;
@@ -4616,42 +4630,41 @@ function startNewSession(firstMessage: string): Promise<string | null> {
 }
 
 async function createNewSession(firstMessage: string): Promise<string | null> {
-  const preservedPending = state.pendingBinding;
   const draftView = findSessionView(null);
   if (!state.workspace) {
     await materializeDefaultWorkspace(draftView);
     if (!state.workspace) return null;
-    if (preservedPending && !state.pendingBinding) state.pendingBinding = preservedPending;
   }
   const workspace = state.workspace;
-  const created = await call('session/create', {});
-  if (!created || state.workspace !== workspace) return null;
-  const createdId = created.sessionId as string;
-  // Unconditionally pin this session's initial (connectionId, model) to the sidecar (R2)
-  // so future global default changes never silently rewrite this conversation's route.
-  const initialBinding = resolveInitialSessionBinding({
+  // The chat is created with its model or not at all: it must never go on with another one than the composer
+  // shows, and later changes of the default must not reach it.
+  const binding = resolveInitialSessionBinding({
     pendingBinding: state.pendingBinding,
     currentConnectionId: state.currentConnectionId,
     currentModel: state.currentModel,
     connections: state.connections,
-    providerEffectiveDefault: effectiveProviderConnection(),
+    providerEffectiveDefault: newChatConnection(),
   });
+  const envelope = await callEnvelope('session/create', binding ? {
+    connectionId: binding.connectionId,
+    provider: legacyProviderForConnection(binding.connectionId),
+    model: binding.model,
+  } : {});
+  if (!envelope.ok) {
+    const waits = envelope.error?.data?.code === 'MODEL_UNAVAILABLE' && (state.providers?.pendingReloadWorkspaces?.length ?? 0) > 0;
+    toast(waits
+      ? `${connectionDisplayName(binding?.connectionId)} can be used here once the running chats are done. Pick another model to start now.`
+      : `✗ The chat could not be started: ${envelope.error?.message ?? 'the engine did not answer'}`, 'error');
+    return null;
+  }
+  if (state.workspace !== workspace) return null;
+  const createdId = envelope.result.sessionId as string;
   state.pendingBinding = null;
-  if (initialBinding) {
-    const legacyProvider = legacyProviderForConnection(initialBinding.connectionId);
-    const applied = await call('model/set', {
-      sessionId: createdId,
-      connectionId: initialBinding.connectionId,
-      provider: legacyProvider,
-      model: initialBinding.model,
-      scope: 'session',
-    });
-    if (state.workspace !== workspace) return null;
-    if (applied) {
-      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? initialBinding.connectionId;
-      state.currentModel = String(applied.model ?? initialBinding.model);
-      state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
-    }
+  // The user may have opened another chat in the meantime.
+  if (binding && state.sessionId === null) {
+    state.currentConnectionId = binding.connectionId;
+    state.currentModel = binding.model;
+    state.currentProvider = legacyProviderForConnection(binding.connectionId) ?? null;
   }
   // Remember it until an engine listing carries it: refreshes triggered before its first save
   // point (another session starting, any turn ending) rebuild the list from disk alone.
@@ -4822,8 +4835,9 @@ function updateChatHeader(): void {
         };
         badge.append(openBtn, closeBtn);
         chatBadgesEl.append(badge);
-      } else if (meta.isOverride && !meta.stale) {
-        const defaultId = meta.defaultConnectionId ?? state.defaultConnectionId ?? effectiveProviderConnection().connectionId;
+      } else if (meta.isOverride && !meta.stale && usesAntigravity(state.currentConnectionId) === usesAntigravity(newChatConnection().connectionId)) {
+        // Not between Antigravity and the other models: a chat cannot move there, so there is no way back to offer.
+        const defaultId = meta.defaultConnectionId ?? state.defaultConnectionId ?? newChatConnection().connectionId;
         const badge = el('span', 'header-badge override');
         badge.append(el('span', 'header-badge-text',
           `Using ${connectionDisplayName(state.currentConnectionId)} (default: ${connectionDisplayName(defaultId)})`));
@@ -4838,8 +4852,8 @@ function updateChatHeader(): void {
             if (!state.sessionId) return;
             const targetConn = state.connections.find((c) => c.connectionId.toLowerCase() === defaultId.toLowerCase());
             const targetModel = pickModelForConnectionSwitch(targetConn)
-              ?? (effectiveProviderConnection().connectionId?.toLowerCase() === defaultId.toLowerCase()
-                ? effectiveProviderConnection().defaultModel
+              ?? (newChatConnection().connectionId?.toLowerCase() === defaultId.toLowerCase()
+                ? newChatConnection().defaultModel
                 : null)
               ?? state.currentModel
               ?? '';
@@ -9393,7 +9407,7 @@ function applySessionEvent(view: SessionView, event: any): void {
 }
 
 /**
- * A deferred engine reload (reasoning effort changed mid-turn) waits for the viewed turn to end;
+ * A deferred engine reload (a setting changed mid-turn) waits for the viewed turn to end;
  * reloading while a background turn runs would kill it.
  */
 function maybeApplyPendingEngineRestart(view: SessionView): void {
@@ -11415,7 +11429,7 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
   appearancePane.append(bgCard);
 
   // --- Tab 3: Models & Gateway ---
-  const modelsPane = makePane('models', 'Models & Gateway', 'Configure direct LLM vendor keys, default model connection, and media generation.');
+  const modelsPane = makePane('models', 'Models & Gateway', 'Where your chats get their models, what a new chat starts with, and media generation.');
   modelsPane.append(await renderProvidersSection());
   if (state.workspace) modelsPane.append(await renderMediaGenerationSection());
 
@@ -12228,18 +12242,11 @@ function validateProviderSlugInput(value: string, existingIds: Set<string>, allo
   return null;
 }
 
-function defaultReasonDescription(providers: ProviderListResult): string {
-  const reason = providers.defaultReason ?? providers.effectiveDefaultConnection?.reason ?? 'none';
-  if (reason === 'explicit') return 'Explicitly selected as the global default connection.';
-  if (reason === 'first_direct') {
-    if (providers.defaultConnection === 'server' && !providers.signedIn) {
-      return 'Default is core-ai server, but you are signed out — falling back to the first direct provider.';
-    }
-    return 'No default explicitly set — automatically using the first direct provider.';
-  }
-  if (reason === 'signed_in_server') return 'No direct provider configured — automatically using core-ai server.';
-  if (reason === 'legacy') return 'Inherited from legacy active.provider configuration.';
-  return 'No connection available yet. Add a direct provider or sign in to core-ai-server.';
+/** Why new chats do not start with what was chosen; null when they do. */
+function defaultFallbackNote(providers: ProviderListResult): string | null {
+  if (providers.defaultConnection !== 'server' || providers.signedIn) return null;
+  const used = providers.effectiveDefaultConnection;
+  return used?.connectionId ? `You are signed out of core-ai server, so ${used.label ?? used.connectionId} is used in its place.` : null;
 }
 
 function suggestedRenameTarget(profile: ProviderProfileView, taken: Set<string>): { id: string; preset: string | null } {
@@ -12251,21 +12258,46 @@ function suggestedRenameTarget(profile: ProviderProfileView, taken: Set<string>)
   return { id: slugifyProviderId(profile.label || host || 'provider', taken), preset: 'custom' };
 }
 
+function serverConnectionCard(providers: ProviderListResult): HTMLElement {
+  const card = el('div', 'provider-card server');
+  const row = el('div', 'provider-row');
+  const identity = el('div', 'provider-identity');
+  identity.append(el('div', 'provider-name', 'core-ai server'));
+  row.append(identity);
+  if (providers.signedIn) {
+    const connection = state.connections.find((item) => item.kind === 'server');
+    const count = connection?.models.length ?? 0;
+    const problem = connection?.status === 'degraded' ? connection.error ?? 'its models cannot be listed now' : null;
+    identity.append(el('div', 'provider-meta', [
+      providers.activeServerHost || hostOf(state.auth?.serverUrl), state.auth?.name, count > 1 ? `${count} models` : null, problem,
+    ].filter(Boolean).join(' · ')));
+  } else {
+    identity.append(el('div', 'provider-meta', 'Use the models your team shares on a server.'));
+    const actions = el('div', 'provider-actions');
+    const signIn = el('button', 'btn small', 'Sign in') as HTMLButtonElement;
+    signIn.type = 'button';
+    signIn.onclick = () => openLoginDialog();
+    actions.append(signIn);
+    row.append(actions);
+  }
+  card.append(row);
+  return card;
+}
+
 /**
- * Settings → Model providers. The data lives in ~/.core-ai/llm-providers.json and is managed by the
+ * Settings → Models & Gateway: the connections, then what new chats start with. The data lives in ~/.core-ai/llm-providers.json and is managed by the
  * main process, so this section works without an engine, a workspace or a server login.
  */
 async function renderProvidersSection(): Promise<HTMLElement> {
   const section = el('div');
-  section.append(el('h2', undefined, 'Model providers'));
+  section.append(el('h2', undefined, 'Connections'));
   const providers = await window.coreai.providers.list().catch(() => null);
   if (!providers) {
     section.append(el('div', 'notice error', 'Provider settings are unavailable.'));
     return section;
   }
   state.providers = providers;
-  section.append(el('div', 'hint', 'Uses a vendor API key stored on this machine (~/.core-ai/llm-providers.json). '
-    + 'It is independent of core-ai-server sign-in and environment switching.'));
+  section.append(el('div', 'hint', 'The accounts and API keys your chats can use. API keys stay on this computer, in ~/.core-ai/llm-providers.json.'));
   if (providers.error) {
     section.append(el('div', 'notice error', providers.error));
     const reset = el('button', 'btn small', 'Reset store');
@@ -12279,47 +12311,8 @@ async function renderProvidersSection(): Promise<HTMLElement> {
     return section;
   }
 
-  const connection = el('div', 'provider-connection');
-  connection.append(el('div', 'composer-label', 'Default connection'));
-  const effectiveId = providers.effectiveDefaultConnection?.connectionId ?? null;
-  const serverHost = providers.activeServerHost || hostOf(state.auth?.serverUrl);
-  const choices: Array<{ id: string; label: string; disabled?: boolean }> = [
-    {
-      id: 'server',
-      label: providers.signedIn
-        ? `core-ai server${serverHost ? ` · ${serverHost}` : ''}${state.auth?.name ? ` (${state.auth.name})` : ''}`
-        : 'core-ai server (sign in first)',
-      disabled: !providers.signedIn,
-    },
-    ...providers.profiles.filter((profile) => profile.protocol !== ANTIGRAVITY_PROTOCOL).map((profile) => ({
-      id: profile.id,
-      label: profile.protocol === CHATGPT_PLAN_PROTOCOL ? profile.label : `Direct · ${profile.label} (${profile.endpointHost || hostOf(profile.baseUrl)})`,
-    })),
-  ];
-  for (const choice of choices) {
-    const row = el('label', 'schedule-filter');
-    const radio = el('input') as HTMLInputElement;
-    radio.type = 'radio';
-    radio.name = 'provider-connection';
-    radio.checked = effectiveId !== null && effectiveId.toLowerCase() === choice.id.toLowerCase();
-    radio.disabled = choice.disabled === true;
-    radio.onchange = async () => {
-      const result = await window.coreai.providers.setDefault(choice.id);
-      toast(result.ok
-        ? `Default connection: ${choice.label}${reloadToastSuffix(result.reloadState)}`
-        : `Could not change default: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
-      void renderContent();
-    };
-    row.append(radio, document.createTextNode(` ${choice.label}`));
-    connection.append(row);
-  }
-  connection.append(el('div', 'hint', defaultReasonDescription(providers)));
-  if ((providers.pendingReloadWorkspaces?.length ?? 0) > 0) {
-    connection.append(el('div', 'notice', 'Engine reload is pending — changes will take effect after the running turn finishes.'));
-  }
-  section.append(connection);
-
   const list = el('div', 'provider-list');
+  list.append(serverConnectionCard(providers));
   list.append(chatGptPlanCard({ bridge: window.coreai, openExternal: (url) => void window.coreai.openExternal(url), toast }));
   list.append(antigravityCard({ bridge: window.coreai, openExternal: (url) => void window.coreai.openExternal(url), toast }));
   for (const profile of providers.profiles) {
@@ -12373,6 +12366,30 @@ async function renderProvidersSection(): Promise<HTMLElement> {
   const add = el('button', 'btn small primary', 'Add provider');
   add.onclick = () => openProviderDialog(providers);
   section.append(add);
+
+  const newChat = newChatConnection();
+  if (!newChat.connectionId) return section;
+  section.append(el('h2', undefined, 'Default model'));
+  section.append(modelDefaultsSection({
+    connections: state.connections,
+    agentIds: agentConnections().ids,
+    newChat,
+    background: providers.effectiveDefaultConnection ?? newChat,
+    setNewChat: async (connectionId, model) => {
+      await chooseNewChatModel(connectionId, model);
+      void renderContent();
+    },
+    setBackground: async (connectionId, model) => {
+      const result = await window.coreai.providers.setDefault(connectionId, model);
+      toast(result.ok ? `Everything else uses ${result.effectiveDefaultConnection?.defaultModel ?? 'it'}` : `Could not change it: ${result.error ?? 'unknown error'}`, result.ok ? '' : 'error');
+      void renderContent();
+    },
+  }));
+  const note = defaultFallbackNote(providers);
+  if (note) section.append(el('div', 'hint', note));
+  if ((providers.pendingReloadWorkspaces?.length ?? 0) > 0) {
+    section.append(el('div', 'notice', 'Some changes take effect when the running chats are done.'));
+  }
   return section;
 }
 
@@ -12557,7 +12574,7 @@ function openProviderDialog(providers: ProviderListResult, existing?: ProviderPr
   levelsInput.value = (existing?.reasoningLevels ?? PROVIDER_PRESETS[initialPresetKey].reasoningLevels).join(', ');
   dialog.append(levelsInput);
 
-  dialog.append(el('div', 'login-label', 'Thinking (reasoning effort)'));
+  dialog.append(el('div', 'login-label', 'Default thinking level (one picked below the message box wins)'));
   const effortSelect = el('select', 'login-input') as HTMLSelectElement;
   effortSelect.dataset.providerField = 'reasoningEffort';
   const parseLevels = (): string[] => levelsInput.value
@@ -12568,7 +12585,7 @@ function openProviderDialog(providers: ProviderListResult, existing?: ProviderPr
     const parsed = parseLevels();
     const choices = parsed.length > 0 ? parsed : ['none', 'low', 'high', 'max'];
     effortSelect.replaceChildren();
-    const offOpt = el('option', undefined, 'off (provider default)');
+    const offOpt = el('option', undefined, 'default (the model decides)');
     offOpt.value = 'off';
     effortSelect.append(offOpt);
     for (const lvl of choices) {
@@ -14879,7 +14896,7 @@ async function bootstrap(): Promise<void> {
       if (payload?.reason?.startsWith('auth:')) {
         await refreshAuth();
       }
-      const previousDefault = normalizeConnectionId(effectiveProviderConnection().connectionId);
+      const previousDefault = newChatConnection();
       await refreshProviderState(previousDefault);
       if (state.nav === 'settings') void renderContent();
       if (payload?.reason === 'reloaded') {

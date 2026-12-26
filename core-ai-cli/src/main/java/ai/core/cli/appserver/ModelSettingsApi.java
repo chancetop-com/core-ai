@@ -6,6 +6,7 @@ import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.config.LlmProviderProfile;
 import ai.core.cli.config.LlmProviderStore;
 import ai.core.cli.config.ModelRegistry;
+import ai.core.cli.config.ModelThinking;
 import ai.core.cli.config.ProviderWiring;
 import ai.core.cli.hub.model.ModelHubClient;
 import ai.core.llm.LLMProvider;
@@ -87,7 +88,8 @@ class ModelSettingsApi {
         this.listBuilder = new ModelListBuilder(deps.providers(), deps.providerStore(), deps.modelRegistry(),
                 deps.serverModelFetcher(), this::defaultModelFor);
         this.thinking = new ThinkingSettingsApi(deps.providers(), deps.providerStore(), deps.agentPropertiesFile(),
-                this::sessionConnectionId, this::defaultConnectionId);
+                this::sessionConnectionId, this::defaultConnectionId,
+                new ModelThinking(deps.providerStore(), deps.providers(), deps.agentPropertiesFile(), listBuilder::serverThinkingLevels));
     }
 
     ObjectNode list() {

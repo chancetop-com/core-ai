@@ -60,6 +60,7 @@ public final class ProviderWiring {
             if (tracer != null) provider.setTracer(tracer);
             providers.addProvider(profile.id, type, provider);
         }
+        ModelThinking.apply(store, providers);
     }
 
     /** The desktop app passes on the system's HTTP proxy as {@code host:port}. */

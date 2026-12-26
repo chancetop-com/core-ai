@@ -1,8 +1,9 @@
 package ai.core.cli.acp;
 
+import ai.core.agent.Agent;
 import ai.core.agent.LiveMessages;
 import ai.core.cli.DebugLog;
-import ai.core.cli.agent.AgentSessionRunnerHelper;
+import ai.core.cli.agent.SessionThinking;
 import ai.core.cli.memory.MdMemoryProvider;
 import ai.core.cli.memory.MemoryIndexMaintainer;
 import ai.core.cli.memory.MemoryTriggerService;
@@ -58,7 +59,7 @@ class AcpSlashCommandHandler {
                       /help           Show this help
                       /models         List available models
                       /model <name>   Switch to model
-                      /thinking [lvl] Show or set reasoning effort (none/low/high/max/off)
+                      /thinking [lvl] Show or set how much the model thinks
                       /debug          Toggle debug mode
                       /init           Create .core-ai/AGENTS.md
                       /tools          List available tools
@@ -74,7 +75,7 @@ class AcpSlashCommandHandler {
                     """;
             case "/models" -> handleModels(providers);
             case "/model" -> handleModel(parts, providers);
-            case "/thinking" -> handleThinking(parts);
+            case "/thinking" -> handleThinking(parts, agent, providers);
             case "/debug" -> handleDebug();
             case "/init" -> handleInit();
             case "/tools" -> handleTools(agent);
@@ -128,21 +129,17 @@ class AcpSlashCommandHandler {
         return "Debug mode: ON";
     }
 
-    private String handleThinking(String[] parts) {
+    private String handleThinking(String[] parts, Agent agent, LLMProviders providers) {
+        var thinking = new SessionThinking(agent, providers);
         if (parts.length < 2 || parts[1].isBlank()) {
-            var current = AgentSessionRunnerHelper.loadReasoningEffortFromExtraBody();
-            String level = current != null ? current.name().toLowerCase(Locale.ROOT) : "off (provider default)";
-            return "Reasoning effort: " + level + "\nUsage: /thinking [none|low|high|max|off]";
+            return "Thinking of " + thinking.model() + ": " + SessionThinking.label(thinking.level())
+                    + "\nUsage: /thinking [" + String.join("|", thinking.choices()) + "]";
         }
-        var arg = parts[1].trim().toLowerCase(Locale.ROOT);
-        var level = AgentSessionRunnerHelper.parseLevel(arg);
-        if (level != null || "off".equals(arg) || "none".equals(arg) || "default".equals(arg)) {
-            String error = AgentSessionRunnerHelper.persistReasoningEffortToExtraBody(level);
-            if (error != null) return "Error: " + error;
-            String label = level != null ? level.name().toLowerCase(Locale.ROOT) : "off (provider default)";
-            return "Reasoning effort set to " + label;
+        try {
+            return thinking.set(parts[1]);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return e.getMessage();
         }
-        return "Invalid level: " + arg + ". Use none, low, high, max, or off.";
     }
 
     private String handleInit() {
@@ -173,7 +170,7 @@ class AcpSlashCommandHandler {
         }
     }
 
-    private String handleTools(ai.core.agent.Agent agent) {
+    private String handleTools(Agent agent) {
         var tools = agent.getToolCalls();
         if (tools == null || tools.isEmpty()) return "No tools available.";
         var sb = new StringBuilder("Available tools (").append(tools.size()).append("):\n");
@@ -187,7 +184,7 @@ class AcpSlashCommandHandler {
         return sb.toString();
     }
 
-    private String handleStats(AcpSession session, ai.core.agent.Agent agent) {
+    private String handleStats(AcpSession session, Agent agent) {
         var usage = agent.getCurrentTokenUsage();
         long turns = agent.getHistory().stream().filter(m -> m.role == RoleType.USER).count();
         return "Session: " + session.sessionId()
@@ -197,7 +194,7 @@ class AcpSlashCommandHandler {
                 + ", completion: " + usage.getCompletionTokens() + ")";
     }
 
-    private String handleUndo(ai.core.agent.Agent agent, AcpSession session) {
+    private String handleUndo(Agent agent, AcpSession session) {
         var msgs = agent.getMessages();
         int idx = msgs.size() - 1;
         while (idx >= 0 && msgs.get(idx).role != RoleType.USER) idx--;
@@ -214,7 +211,7 @@ class AcpSlashCommandHandler {
         return "Undone " + removed + " message(s)." + (persisted ? "" : " The session could not be saved.");
     }
 
-    private String handleCompact(ai.core.agent.Agent agent, AcpSession session) {
+    private String handleCompact(Agent agent, AcpSession session) {
         var msgs = LiveMessages.snapshot(agent.getMessages());
         var compression = agent.getCompression();
         if (compression == null || msgs.size() <= 4) return "Nothing to compact.";
@@ -235,7 +232,7 @@ class AcpSlashCommandHandler {
         return reason != null ? "Nothing to compact (" + reason + ")." : "Nothing to compact.";
     }
 
-    private String handleExport(String[] parts, AcpSession session, ai.core.agent.Agent agent) {
+    private String handleExport(String[] parts, AcpSession session, Agent agent) {
         String path = parts.length > 1 && !parts[1].isBlank()
                 ? parts[1].trim() : "session-" + session.sessionId() + ".md";
         var sb = new StringBuilder(4096);
@@ -338,7 +335,7 @@ class AcpSlashCommandHandler {
         return sbn.toString();
     }
 
-    private String handleResume(String[] parts, AcpSession session, ai.core.agent.Agent agent) {
+    private String handleResume(String[] parts, AcpSession session, Agent agent) {
         if (parts.length < 2 || parts[1].isBlank()) {
             return "Usage: /resume <sessionId>\nUse /sessions to list available sessions.";
         }
@@ -415,7 +412,7 @@ class AcpSlashCommandHandler {
                 new CommandInfo("/help", "Show this help"),
                 new CommandInfo("/models", "List available models"),
                 new CommandInfo("/model <name>", "Switch to model"),
-                new CommandInfo("/thinking [level]", "Show or set reasoning effort (none/low/high/max/off)"),
+                new CommandInfo("/thinking [level]", "Show or set how much the model thinks"),
                 new CommandInfo("/debug", "Toggle debug mode"),
                 new CommandInfo("/init", "Create .core-ai/AGENTS.md"),
                 new CommandInfo("/tools", "List available tools"),

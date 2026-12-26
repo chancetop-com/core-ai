@@ -44,6 +44,8 @@ public class LLMProviderConfig {
     private String embeddingModel;
     private Object requestExtraBody;
     private final Map<String, Object> modelExtraBodies = new HashMap<>();
+    // replaced as a whole while requests run, so a level the user picks applies from the next call on
+    private volatile Map<String, String> modelReasoningEfforts = Map.of();
     private Duration timeout = Duration.ofSeconds(300);
     private Duration connectTimeout = Duration.ofSeconds(3);
     // how long a client keeps retrying while the core-ai-server CLI proxy is unreachable
@@ -67,6 +69,7 @@ public class LLMProviderConfig {
         this.embeddingModel = other.embeddingModel;
         this.requestExtraBody = other.requestExtraBody;
         this.modelExtraBodies.putAll(other.modelExtraBodies);
+        this.modelReasoningEfforts = other.modelReasoningEfforts;
         this.timeout = other.timeout;
         this.connectTimeout = other.connectTimeout;
         this.serverRetryDuration = other.serverRetryDuration;
@@ -148,7 +151,22 @@ public class LLMProviderConfig {
         }
     }
 
+    /**
+     * Sets {@code reasoning_effort} per model, ahead of what the extra bodies say. A blank value sends none,
+     * which leaves the choice to the model.
+     */
+    public void setModelReasoningEfforts(Map<String, String> efforts) {
+        modelReasoningEfforts = Map.copyOf(efforts);
+    }
+
     public Object resolveExtraBody(String modelName) {
+        var body = configuredExtraBody(modelName);
+        var effort = modelName == null ? null : modelReasoningEfforts.get(modelName);
+        if (effort == null) return body;
+        return effort.isBlank() ? stripReasoningEffort(body) : putReasoningEffort(body, effort);
+    }
+
+    private Object configuredExtraBody(String modelName) {
         if (modelName == null) {
             return requestExtraBody;
         }

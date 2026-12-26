@@ -378,6 +378,36 @@ class ModelSettingsApiTest {
         assertNotNull(g2);
     }
 
+    @Test
+    void thinkingOfOneModelAppliesWithoutARestart() {
+        var f = createFixture(true, true, false);
+        f.api.list();
+        var set = Params.object();
+        set.put("connectionId", "minimax");
+        set.put("model", "MiniMax-M4");
+        set.put("level", "high");
+        var applied = f.api.thinkingSet(set);
+        assertEquals("high", applied.path("level").asText());
+        assertEquals("MiniMax-M4", applied.path("model").asText());
+        assertFalse(applied.path("restartRequired").asBoolean());
+        assertNull(f.store.profile("minimax").orElseThrow().reasoningEffort);
+
+        var get = Params.object();
+        get.put("connectionId", "minimax");
+        get.put("model", "MiniMax-M3");
+        assertEquals("off", f.api.thinkingGet(get).path("level").asText());
+        get.put("model", "MiniMax-M4");
+        assertEquals("high", f.api.thinkingGet(get).path("level").asText());
+
+        set.put("connectionId", "server");
+        set.put("model", "deepseek-chat");
+        set.put("level", "max");
+        assertThrows(RpcException.class, () -> f.api.thinkingSet(set));
+        set.put("level", "low");
+        assertEquals("low", f.api.thinkingSet(set).path("level").asText());
+        assertFalse(Files.exists(f.agentPropsFile));
+    }
+
     private EngineSession stubSession(Path sessionsDir, String id, Agent agent, AtomicBoolean runningFlag) {
         var store = TranscriptStore.open(sessionsDir, id);
         var recorder = new TranscriptRecorder(store,

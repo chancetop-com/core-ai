@@ -32,6 +32,10 @@ class ModelPicker {
         this.serverModels = serverModels;
     }
 
+    LLMProviders providers() {
+        return llmProviders;
+    }
+
     void showModelPicker() {
         String currentModel = getCurrentModelName();
         var currentProviderType = llmProviders.getProviderType(agent.getLLMProvider());

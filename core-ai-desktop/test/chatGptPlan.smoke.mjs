@@ -36,7 +36,7 @@ try {
   await shot('chatgpt-welcome');
   await click('.chatgpt-welcome .btn', 'Got it');
   await until(async () => (await text('.chatgpt-plan .provider-meta'))[0] === 'someone@example.com · 2 models', 'the signed-in card');
-  assert.equal((await text('.provider-card:not(.antigravity)')).length, 1, 'the connection is not listed a second time as an API-key provider');
+  assert.equal((await text('.provider-card:not(.antigravity, .server)')).length, 1, 'the connection is not listed a second time as an API-key provider');
   await shot('chatgpt-signed-in');
   const store = readFileSync(path.join(home, '.core-ai', 'llm-providers.json'), 'utf8');
   assert.equal(JSON.parse(store).default, 'chatgpt');

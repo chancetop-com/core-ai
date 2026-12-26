@@ -51,7 +51,9 @@ test('the first sign-in registers the app, proves who answered and creates the c
   assert.ok(query.scope.includes('offline_access') && query.scope.includes('chatgpt.tokens.use.direct'));
   assert.deepEqual(box.store.profiles[0], {
     id: 'chatgpt', protocol: 'chatgpt-plan', preset: null, label: 'ChatGPT plan', baseUrl: openAi.api, models: ['gpt-6.1-sol', 'gpt-6-luna'],
-    defaultModel: 'gpt-6.1-sol', reasoningLevels: ['low', 'medium', 'high'], reasoningEffortMap: {}, reasoningEffort: null, legacyAliases: [],
+    defaultModel: 'gpt-6.1-sol', reasoningLevels: ['low', 'medium', 'high'],
+    modelReasoningLevels: { 'gpt-6.1-sol': ['low', 'medium', 'high', 'xhigh'], 'gpt-6-luna': ['low', 'medium', 'high'] },
+    reasoningEffortMap: {}, reasoningEffort: null, legacyAliases: [],
   });
   assert.equal(box.store.default, 'chatgpt', 'the only connection becomes the default');
   assert.equal(seen.reloads, 1);
@@ -273,7 +275,7 @@ test('a failed model list keeps the sign-in and says why; a refused token is ren
 });
 
 test('catalogs without documented thinking levels get the common ones', () => {
-  assert.deepEqual(parseCatalog({ models: [{ slug: 'a', visibility: 'list' }, { slug: 'b' }, null] }), { models: ['a'], efforts: ['low', 'medium', 'high'] });
+  assert.deepEqual(parseCatalog({ models: [{ slug: 'a', visibility: 'list' }, { slug: 'b' }, null] }), { models: ['a'], efforts: ['low', 'medium', 'high'], modelEfforts: {} });
   assert.deepEqual(parseCatalog(null).models, []);
 });
 

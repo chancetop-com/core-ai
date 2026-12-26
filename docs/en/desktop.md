@@ -38,7 +38,11 @@ Pick one, or combine them:
 - **Your ChatGPT plan**: see below.
 - **Antigravity**: the Antigravity CLI on your machine does the work in the chat, see below.
 
-You can switch models at any time below the message box. With more than one source, the menu lists all of them, grouped by source.
+You can switch models at any time below the message box. With more than one source, the menu lists all of them, grouped by source. What you pick there applies to that chat only.
+
+Choose what new chats start with in **Settings → Models & Gateway → Default model**. When you switch models in a new chat, you can also select **Use for new chats** in the message that appears. Chats from your phone and the CLI use this model too.
+
+**Thinking**, next to the model, sets how much it thinks. Each model lists the levels it supports and remembers your last choice, which applies to every chat that uses it. **default** leaves it to the model.
 
 ### Use your ChatGPT plan {#chatgpt-plan}
 
@@ -72,7 +76,8 @@ This differs from the other sources. Google allows other apps to be a window for
 - You approve commands and file changes in the app as usual. Your approval policy and saved rules apply.
 - If a project brings its own Antigravity hooks, MCP servers, plugins or agents, you are asked before Antigravity starts, because they run commands on your machine directly. After **Always allow**, you are asked again only when those files change.
 - The app doesn't read or store your Google sign-in. **Disconnect** only removes Antigravity from the app. To sign out of Antigravity itself, run `agy logout` in a terminal.
-- Antigravity can't be the default connection, because memory, subagents and similar features need a model.
+- You can make it the default for new chats. Chats from your phone and the CLI can't use it, so you then also choose a model under **Everything else uses**.
+- How much it thinks is part of the model name, so there is no separate **Thinking**.
 
 <span class="legacy-anchor" id="what-the-window-offers"></span>
 

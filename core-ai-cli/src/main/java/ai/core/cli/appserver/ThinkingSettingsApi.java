@@ -3,6 +3,7 @@ package ai.core.cli.appserver;
 import ai.core.cli.agent.AgentSessionRunnerHelper;
 import ai.core.cli.config.LlmProviderProfile;
 import ai.core.cli.config.LlmProviderStore;
+import ai.core.cli.config.ModelThinking;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.LLMProviders;
 import ai.core.llm.domain.ReasoningEffort;
@@ -14,9 +15,11 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
- * Handles {@code thinking/get} and {@code thinking/set}: direct profiles persist their reasoning
- * effort in {@code llm-providers.json}, while the server connection continues reading and writing
- * {@code litellm.request.extra_body} in {@code agent.properties}.
+ * Handles {@code thinking/get} and {@code thinking/set}. With a {@code model} they are about that model
+ * and apply at once, see {@link ModelThinking}. Without one, as desktop apps up to 0.1.137 send them, they
+ * are about the whole connection: direct profiles persist their reasoning effort in
+ * {@code llm-providers.json}, the server connection in {@code litellm.request.extra_body} of
+ * {@code agent.properties}, and the engine has to restart.
  *
  * @author stephen
  */
@@ -33,19 +36,25 @@ final class ThinkingSettingsApi {
     private final Path agentPropertiesFile;
     private final BiFunction<String, Boolean, String> sessionConnectionResolver;
     private final Function<Boolean, String> defaultConnectionResolver;
+    private final ModelThinking modelThinking;
 
     ThinkingSettingsApi(LLMProviders providers, LlmProviderStore providerStore, Path agentPropertiesFile,
                         BiFunction<String, Boolean, String> sessionConnectionResolver,
-                        Function<Boolean, String> defaultConnectionResolver) {
+                        Function<Boolean, String> defaultConnectionResolver, ModelThinking modelThinking) {
         this.providers = providers;
         this.providerStore = providerStore;
         this.agentPropertiesFile = agentPropertiesFile;
         this.sessionConnectionResolver = sessionConnectionResolver;
         this.defaultConnectionResolver = defaultConnectionResolver;
+        this.modelThinking = modelThinking;
     }
 
     ObjectNode get(ObjectNode params, boolean signedIn) {
         var connId = resolveConnectionId(params, signedIn);
+        var model = Params.optionalText(params, "model");
+        if (connId != null && model != null && !model.isBlank()) {
+            return modelLevel(connId, model.trim(), modelThinking.level(connId, model.trim()));
+        }
         var profile = directProfile(connId);
         var node = Params.object();
         if (profile != null) {
@@ -66,6 +75,16 @@ final class ThinkingSettingsApi {
     ObjectNode set(ObjectNode params, boolean signedIn) {
         var level = Params.requiredText(params, "level").trim().toLowerCase(Locale.ROOT);
         var connId = resolveConnectionId(params, signedIn);
+        var model = Params.optionalText(params, "model");
+        if (connId != null && model != null && !model.isBlank()) {
+            try {
+                return modelLevel(connId, model.trim(), modelThinking.pick(connId, model.trim(), level));
+            } catch (IllegalArgumentException e) {
+                throw RpcException.invalidParams(e.getMessage(), e);
+            } catch (IllegalStateException e) {
+                throw RpcException.business("CONFIG_WRITE_FAILED", e.getMessage(), e);
+            }
+        }
         var profile = directProfile(connId);
         if (profile != null) {
             return applyDirectThinking(profile, level);
@@ -83,6 +102,16 @@ final class ThinkingSettingsApi {
         node.put("connectionId", connId != null ? connId : prefix);
         node.put("provider", prefix);
         node.put("restartRequired", true);
+        return node;
+    }
+
+    private ObjectNode modelLevel(String connectionId, String model, String level) {
+        var node = Params.object();
+        node.put("level", level);
+        node.put("model", model);
+        node.put("connectionId", connectionId);
+        node.put("provider", SessionModelStore.legacyProviderFor(connectionId));
+        node.put("restartRequired", false);
         return node;
     }
 

@@ -5,6 +5,7 @@ import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.config.LlmProviderProfile;
 import ai.core.cli.config.LlmProviderStore;
 import ai.core.cli.config.ModelRegistry;
+import ai.core.cli.config.ModelThinking;
 import ai.core.llm.LLMProviderType;
 import ai.core.llm.LLMProviders;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -42,6 +43,11 @@ final class ModelListBuilder {
             if (slash < 0) return null;
             candidate = candidate.substring(slash + 1);
         }
+    }
+
+    private static List<String> namedLevels(LlmProviderProfile profile, String model) {
+        var levels = profile.reasoningLevelsFor(model);
+        return levels.isEmpty() ? null : levels;
     }
 
     private static boolean isServerModelListed(List<GatewayAvailableModelView> serverModels, String modelId) {
@@ -103,6 +109,14 @@ final class ModelListBuilder {
         return cachedServerModels;
     }
 
+    /** The levels a server model declares; null when the server has not been asked or does not say. */
+    List<String> serverThinkingLevels(String modelId) {
+        var models = cachedServerModels;
+        if (models == null) return null;
+        return models.stream().filter(model -> modelId.equals(model.modelId)).findFirst()
+                .map(model -> model.reasoningEfforts).orElse(null);
+    }
+
     private void appendLocalRegistryModels(ArrayNode flatModels, Set<String> seenFlat, Set<String> directIds) {
         for (var entry : modelRegistry.getAllEntries()) {
             var connId = entry.effectiveConnectionId();
@@ -134,7 +148,7 @@ final class ModelListBuilder {
         for (var model : serverModels) {
             var row = new ModelRow(model.modelId, model.displayName, LLMProviders.SERVER_CONNECTION_ID,
                     LLMProviderType.LITELLM.getName(), model.providerName, model.providerName,
-                    "server", model.reasoningEfforts);
+                    "server", ModelThinking.serverLevels(model.reasoningEfforts));
             putModel(connModels, seenConn, row);
             putModel(flatModels, seenFlat, row);
         }
@@ -166,13 +180,13 @@ final class ModelListBuilder {
         for (var model : profile.models) {
             if (model == null || model.isBlank()) continue;
             var row = new ModelRow(model.trim(), null, profile.id, profile.id, profile.labelOrType(),
-                    null, "direct", profile.reasoningLevels);
+                    null, "direct", namedLevels(profile, model.trim()));
             putModel(connModels, seenConn, row);
             putModel(flatModels, seenFlat, row);
         }
         if (defaultModel != null && !defaultModel.isBlank()) {
             var row = new ModelRow(defaultModel.trim(), null, profile.id, profile.id, profile.labelOrType(),
-                    null, "direct", profile.reasoningLevels);
+                    null, "direct", namedLevels(profile, defaultModel.trim()));
             putModel(connModels, seenConn, row);
             putModel(flatModels, seenFlat, row);
         }
@@ -192,7 +206,8 @@ final class ModelListBuilder {
             item.put("upstreamProvider", row.upstreamProvider());
         }
         if (row.provider() != null && !row.provider().isBlank()) item.put("provider", row.provider());
-        if (row.reasoningEfforts() != null && !row.reasoningEfforts().isEmpty()) {
+        // an empty list says that the model leaves no choice, none at all that nothing is known
+        if (row.reasoningEfforts() != null) {
             var efforts = item.putArray("reasoningEfforts");
             row.reasoningEfforts().forEach(efforts::add);
         }

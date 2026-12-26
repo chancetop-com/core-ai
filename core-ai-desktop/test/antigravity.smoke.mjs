@@ -75,7 +75,10 @@ try {
   const store = JSON.parse(readFileSync(storeFile, 'utf8'));
   assert.equal(store.default, 'local', 'new chats stay on the connection they used');
   assert.equal(store.profiles.length, 2);
-  assert.equal((await text('.provider-connection .schedule-filter')).some((label) => label.includes('Antigravity')), false, 'it is not offered as the default');
+  // The page is drawn anew when the connection arrives.
+  await until(async () => (await text('.model-defaults .form-row-label')).length, 'the default model');
+  assert.deepEqual(await text('.model-defaults .form-row-label'), ['New chats start with']);
+  assert.equal(await run("document.querySelector('.model-default-select').selectedOptions[0].textContent"), 'local-model', 'connecting it changes nothing for new chats');
 
   // --- its models are in the menu
   await run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

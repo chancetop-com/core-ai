@@ -2,7 +2,7 @@
 // in llm-providers.json that lets a chat be bound to it. agy keeps its sign-in to itself.
 import { ANTIGRAVITY_PROTOCOL, type AntigravityResult, type AntigravityStatus } from '../../shared/antigravity';
 import type { CliRunner } from '../plans/cliSession';
-import { deleteProfile, effectiveDefaultConnection, slugifyLabel, upsertProfile, type LlmProviderProfile, type ProviderStoreFile } from '../providers/ProviderStore';
+import { deleteProfile, settleDefault, slugifyLabel, upsertProfile, type LlmProviderProfile, type ProviderStoreFile } from '../providers/ProviderStore';
 import type { SignInAttempt } from './agySignIn';
 
 const LABEL = 'Antigravity';
@@ -155,7 +155,7 @@ export class Antigravity {
     const existing = this.connection(store);
     const before = JSON.stringify(store);
     // Connecting must not move new chats away from the connection they use today.
-    if (!existing && !store.default) store.default = effectiveDefaultConnection(store, this.options.serverSignedIn()).connectionId;
+    if (!existing) settleDefault(store, this.options.serverSignedIn());
     upsertProfile(store, {
       id: existing?.id ?? slugifyLabel(ANTIGRAVITY_PROTOCOL, store.profiles.map((entry) => entry.id)),
       protocol: ANTIGRAVITY_PROTOCOL,

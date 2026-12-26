@@ -6,6 +6,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -51,5 +52,31 @@ class LLMProviderConfigReasoningTest {
         config.removeReasoningEffort();
 
         assertTrue(asMap(config.getRequestExtraBody()).isEmpty());
+    }
+
+    @Test
+    void levelOfAModelWinsAndLeavesOtherModelsAndFieldsAlone() {
+        var config = new LLMProviderConfig("a", 0.7d, null);
+        config.setRequestExtraBody("{\"reasoning_effort\":\"low\",\"top_p\":0.9}");
+
+        config.setModelReasoningEfforts(Map.of("a", "high", "b", ""));
+
+        assertEquals(Map.of("reasoning_effort", "high", "top_p", 0.9), config.resolveExtraBody("a"));
+        assertEquals(Map.of("top_p", 0.9), config.resolveExtraBody("b"));
+        assertEquals(Map.of("reasoning_effort", "low", "top_p", 0.9), config.resolveExtraBody("c"));
+        assertEquals("high", asMap(new LLMProviderConfig(config).resolveExtraBody("a")).get("reasoning_effort"));
+
+        config.setModelReasoningEfforts(Map.of());
+        assertEquals("low", asMap(config.resolveExtraBody("a")).get("reasoning_effort"));
+    }
+
+    @Test
+    void levelOfAModelNeedsNoExtraBody() {
+        var config = new LLMProviderConfig("a", 0.7d, null);
+        config.setModelReasoningEfforts(Map.of("a", "high", "b", ""));
+
+        assertEquals(Map.of("reasoning_effort", "high"), config.resolveExtraBody("a"));
+        assertNull(config.resolveExtraBody("b"));
+        assertNull(config.resolveExtraBody(null));
     }
 }

@@ -35,7 +35,6 @@ import ai.core.session.transcript.TranscriptStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -235,8 +234,7 @@ public class AgentSessionRunner {
     }
 
     private String thinkingLevel() {
-        var effort = AgentSessionRunnerHelper.loadReasoningEffortFromExtraBody();
-        return effort == null ? "off" : effort.name().toLowerCase(Locale.ROOT);
+        return new SessionThinking(agent, modelPicker.providers()).level();
     }
 
     private boolean loadSession() {

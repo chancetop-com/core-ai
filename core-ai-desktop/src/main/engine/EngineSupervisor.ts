@@ -140,6 +140,11 @@ export class EngineSupervisor {
     return this.engines.get(normalizeWorkspaceKey(workspace))?.mcpDegraded ?? false;
   }
 
+  /** Resolves when no engine is on its way up any more; one that is has already read its configuration. */
+  async startsSettled(): Promise<void> {
+    await Promise.allSettled([...this.creating.values()]);
+  }
+
   runningWorkspaces(): string[] {
     return [...this.engines.values()]
       .filter((state) => state.client.isRunning)

@@ -96,6 +96,8 @@ public class LlmProviderProfile {
     public List<String> models = new ArrayList<>();
     public String defaultModel;
     public List<String> reasoningLevels = new ArrayList<>();
+    /** Only for models that differ from {@link #reasoningLevels}. */
+    public Map<String, List<String>> modelReasoningLevels = new LinkedHashMap<>();
     public Map<String, String> reasoningEffortMap = new LinkedHashMap<>();
     public String reasoningEffort;
     public List<String> legacyAliases = new ArrayList<>();
@@ -148,6 +150,13 @@ public class LlmProviderProfile {
 
     public boolean hasModel(String model) {
         return models != null && models.stream().anyMatch(m -> m != null && m.equals(model));
+    }
+
+    /** The thinking levels the model takes; empty when the connection does not name any. */
+    public List<String> reasoningLevelsFor(String model) {
+        var own = model == null || modelReasoningLevels == null ? null : modelReasoningLevels.get(model);
+        if (own != null && !own.isEmpty()) return own;
+        return reasoningLevels == null ? List.of() : reasoningLevels;
     }
 
     public boolean hasLegacyAlias(String alias) {

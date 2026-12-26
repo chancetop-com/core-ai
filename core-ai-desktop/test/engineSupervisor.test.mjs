@@ -46,6 +46,17 @@ test('ensureTrustState starts the engine and returns the handshake trust state',
   await supervisor.shutdownAll();
 });
 
+test('an engine that is still starting is waited for, so that a change it missed can be applied to it', async () => {
+  const { supervisor } = createSupervisor();
+  const workspace = path.dirname(fakeEngine);
+  const starting = supervisor.ensureRunning(workspace);
+  assert.deepEqual(supervisor.runningWorkspaces(), []);
+  await supervisor.startsSettled();
+  assert.deepEqual(supervisor.runningWorkspaces(), [workspace]);
+  await starting;
+  await supervisor.shutdownAll();
+});
+
 test('discards a dead engine entry and respawns it on the next call', async () => {
   const { supervisor, logs } = createSupervisor();
   const workspace = path.dirname(fakeEngine);

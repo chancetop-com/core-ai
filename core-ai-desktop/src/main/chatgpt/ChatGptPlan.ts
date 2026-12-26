@@ -1,7 +1,7 @@
 // The ChatGPT plan as a model connection: sign-in on one side, the connection the engines read
 // (llm-providers.json) on the other. The connection exists exactly while an account is signed in.
 import { CHATGPT_PLAN_PROTOCOL, type ChatGptPlanResult, type ChatGptPlanStatus } from '../../shared/chatGptPlan';
-import { effectiveDefaultConnection, slugifyLabel, upsertProfile, deleteProfile, type LlmProviderProfile, type ProviderStoreFile } from '../providers/ProviderStore';
+import { settleDefault, slugifyLabel, upsertProfile, deleteProfile, type LlmProviderProfile, type ProviderStoreFile } from '../providers/ProviderStore';
 import { activeAccount, ChatGptAccounts, dropTokens, type ChatGptAccount, type Fetch } from './ChatGptAccounts';
 import { PlanNotAllowedError, revokeSession, signInWithChatGpt } from './chatGptSignIn';
 
@@ -28,7 +28,9 @@ export interface ChatGptPlanOptions {
 
 interface Catalog {
   models: string[];
+  /** Works for each of the models. */
   efforts: string[];
+  modelEfforts: Record<string, string[]>;
 }
 
 export class ChatGptPlan {
@@ -194,7 +196,7 @@ export class ChatGptPlan {
     const before = JSON.stringify(store);
     // Without a chosen default, the first direct connection becomes it. Signing in must not move new
     // chats away from the connection they use today.
-    if (!existing && !store.default) store.default = effectiveDefaultConnection(store, this.options.serverSignedIn()).connectionId;
+    if (!existing) settleDefault(store, this.options.serverSignedIn());
     const profile = upsertProfile(store, {
       ...(existing ? { id: existing.id } : { id: slugifyLabel('chatgpt', store.profiles.map((entry) => entry.id)) }),
       protocol: CHATGPT_PLAN_PROTOCOL,
@@ -203,6 +205,7 @@ export class ChatGptPlan {
       models: catalog.models,
       defaultModel: existing?.defaultModel && catalog.models.includes(existing.defaultModel) ? existing.defaultModel : catalog.models[0],
       reasoningLevels: catalog.efforts,
+      modelReasoningLevels: catalog.modelEfforts,
       reasoningEffort: existing?.reasoningEffort && catalog.efforts.includes(existing.reasoningEffort) ? existing.reasoningEffort : null,
     });
     store.default ??= profile.id;
@@ -232,10 +235,15 @@ export function parseCatalog(answer: unknown): Catalog {
   const listed = (answer as { models?: unknown } | null)?.models;
   const entries = (Array.isArray(listed) ? listed : []).filter((entry): entry is Record<string, unknown> =>
     Boolean(entry) && typeof entry === 'object' && typeof (entry as { slug?: unknown }).slug === 'string' && (entry as { visibility?: unknown }).visibility === 'list');
-  const efforts = entries.map((entry) => levelsOf(entry.supported_reasoning_levels)).filter((levels) => levels.length > 0);
-  // The level is set per connection, so it has to work for each of its models.
-  const shared = EFFORTS.filter((level) => efforts.length > 0 && efforts.every((levels) => levels.includes(level)));
-  return { models: [...new Set(entries.map((entry) => String(entry.slug)))], efforts: shared.length ? shared : COMMON_EFFORTS };
+  const known = entries.map((entry) => [String(entry.slug), levelsOf(entry.supported_reasoning_levels)] as const)
+    .map(([slug, levels]) => [slug, EFFORTS.filter((level) => levels.includes(level))] as const)
+    .filter(([, levels]) => levels.length > 0);
+  const shared = EFFORTS.filter((level) => known.length > 0 && known.every(([, levels]) => levels.includes(level)));
+  return {
+    models: [...new Set(entries.map((entry) => String(entry.slug)))],
+    efforts: shared.length ? shared : COMMON_EFFORTS,
+    modelEfforts: Object.fromEntries(known),
+  };
 }
 
 function levelsOf(value: unknown): string[] {

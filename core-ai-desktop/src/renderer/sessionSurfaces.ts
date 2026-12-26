@@ -355,19 +355,19 @@ export interface ProviderStoreProfileSource {
   models?: string[] | null;
   defaultModel?: string | null;
   reasoningLevels?: string[] | null;
+  modelReasoningLevels?: Record<string, string[]> | null;
 }
 
 function modelRowsForProfile(profile: ProviderStoreProfileSource, connectionId: string): ConnectionModelOption[] {
   const seen = new Set<string>();
   const out: ConnectionModelOption[] = [];
-  const efforts = Array.isArray(profile.reasoningLevels)
-    ? profile.reasoningLevels.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-    : undefined;
+  // Without named levels nothing is known about the model, which is not the same as leaving no choice.
+  const efforts = profile.reasoningLevels?.length ? profile.reasoningLevels : undefined;
   const add = (raw: string | null | undefined): void => {
     const model = typeof raw === 'string' ? raw.trim() : '';
     if (!model || seen.has(model)) return;
     seen.add(model);
-    out.push({ model, connectionId, source: 'direct', reasoningEfforts: efforts });
+    out.push({ model, connectionId, source: 'direct', reasoningEfforts: profile.modelReasoningLevels?.[model] ?? efforts });
   };
   for (const model of profile.models ?? []) add(model);
   add(profile.defaultModel);
@@ -446,7 +446,8 @@ export function mergeConnectionsWithProviderStore(
       endpointHost: source.endpointHost ?? existing.endpointHost,
       defaultModel: source.kind === 'direct'
         ? source.defaultModel ?? existing.defaultModel
-        : existing.defaultModel ?? source.defaultModel,
+        // What was just picked wins over an engine that has not read it yet; it knows the model under this name.
+        : existing.models.some((entry) => entry.model === source.defaultModel) ? source.defaultModel : existing.defaultModel ?? source.defaultModel,
       models: preferStoreModels ? source.models : existing.models,
     };
   }
@@ -530,12 +531,9 @@ export function resolveActiveBinding(input: {
     ?? input.connections[0]
     ?? null;
   if (defaultConn) {
-    const matchesCurrent = input.currentConnectionId
-      && normalizeConnectionId(input.currentConnectionId)?.toLowerCase() === defaultConn.connectionId.toLowerCase();
-    const model = (matchesCurrent && input.currentModel)
-      ? input.currentModel
-      : pickModelForConnectionSwitch(defaultConn);
-    return { connectionId: defaultConn.connectionId, model };
+    // The same choice as resolveInitialSessionBinding, or the chat would start on another model than shown.
+    const matchesCurrent = normalizeConnectionId(input.currentConnectionId)?.toLowerCase() === defaultConn.connectionId.toLowerCase();
+    return { connectionId: defaultConn.connectionId, model: pickModelForConnectionSwitch(defaultConn) ?? (matchesCurrent ? input.currentModel : null) };
   }
   return {
     connectionId: normalizeConnectionId(input.providerEffectiveDefault?.connectionId ?? input.currentConnectionId),
@@ -550,15 +548,19 @@ export function resolveActiveBinding(input: {
 export function shouldClearPendingBindingOnDefaultChange(input: {
   sessionId: string | null;
   pendingConnectionId: string | null;
+  pendingModel?: string | null;
   previousDefault: string | null;
+  previousModel?: string | null;
   nextDefault: string | null;
+  nextModel?: string | null;
 }): boolean {
   if (input.sessionId || !input.pendingConnectionId) return false;
   const next = normalizeConnectionId(input.nextDefault);
   const pending = normalizeConnectionId(input.pendingConnectionId);
   if (!next || !pending) return false;
-  if (normalizeConnectionId(input.previousDefault)?.toLowerCase() === next.toLowerCase()) return false;
-  return pending.toLowerCase() !== next.toLowerCase();
+  const nextModel = input.nextModel ?? null;
+  if (normalizeConnectionId(input.previousDefault)?.toLowerCase() === next.toLowerCase() && (input.previousModel ?? null) === nextModel) return false;
+  return pending.toLowerCase() !== next.toLowerCase() || (nextModel !== null && input.pendingModel !== nextModel);
 }
 
 /**
@@ -571,7 +573,10 @@ export function resolveInitialSessionBinding(input: {
   connections: ConnectionOption[];
   providerEffectiveDefault?: EffectiveConnectionSummary | null;
 }): PendingBinding | null {
-  if (input.pendingBinding && input.pendingBinding.connectionId && input.pendingBinding.model) {
+  const pendingId = normalizeConnectionId(input.pendingBinding?.connectionId)?.toLowerCase();
+  // As in resolveActiveBinding: a pick whose connection is gone is not shown, so it must not be used either.
+  const offered = input.connections.length === 0 || input.connections.some((item) => item.connectionId.toLowerCase() === pendingId);
+  if (input.pendingBinding && pendingId && input.pendingBinding.model && offered) {
     return {
       connectionId: normalizeConnectionId(input.pendingBinding.connectionId) ?? input.pendingBinding.connectionId,
       model: input.pendingBinding.model,

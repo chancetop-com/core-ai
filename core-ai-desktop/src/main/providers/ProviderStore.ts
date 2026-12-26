@@ -49,16 +49,22 @@ export interface LlmProviderProfile {
   models: string[];
   defaultModel?: string | null;
   reasoningLevels: string[];
+  /** Only for models that differ from `reasoningLevels`. */
+  modelReasoningLevels?: Record<string, string[]>;
   reasoningEffortMap: ReasoningEffortMap;
   reasoningEffort?: string | null;
   legacyAliases: string[];
 }
+
+/** The level picked for each model, by connection; `off` leaves it to the model. The engine writes them. */
+export type ThinkingLevels = Record<string, Record<string, string>>;
 
 export interface ProviderStoreFile {
   version: number;
   /** "server" or a profile id; null/absent means the authoritative default resolution applies. */
   default?: string | null;
   serverModel?: string | null;
+  thinkingLevels?: ThinkingLevels;
   profiles: LlmProviderProfile[];
 }
 
@@ -84,7 +90,11 @@ export interface ProviderStoreView {
   storePath: string;
   signedIn?: boolean;
   defaultConnection: string | null;
+  /** What everything but the chats of this window starts with: chats from a phone, the CLI. Always a model. */
   effectiveDefaultConnection: EffectiveDefaultConnection;
+  /** What a new chat in this window starts with; an agent of its own, such as Antigravity, can only be this. */
+  newChat: EffectiveDefaultConnection;
+  thinkingLevels: ThinkingLevels;
   defaultReason: EffectiveDefaultReason;
   activeServerHost: string | null;
   pendingReloadWorkspaces: string[];
@@ -104,6 +114,7 @@ export interface ProviderDraft {
   models?: string[];
   defaultModel?: string | null;
   reasoningLevels?: string[];
+  modelReasoningLevels?: Record<string, string[]>;
   reasoningEffortMap?: ReasoningEffortMap;
   reasoningEffort?: string | null;
   legacyAliases?: string[];
@@ -233,6 +244,21 @@ function normalizeEffortMap(raw: unknown): ReasoningEffortMap {
     if (k && v) out[k] = v;
   }
   return out;
+}
+
+function normalizeModelLevels(raw: unknown): Record<string, string[]> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>)
+    .map(([model, levels]) => [model, deduplicateStrings(levels, true)] as const)
+    .filter(([, levels]) => levels.length > 0));
+}
+
+function normalizeThinkingLevels(raw: unknown): ThinkingLevels {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>)
+    .filter((entry): entry is [string, Record<string, unknown>] => Boolean(entry[1]) && typeof entry[1] === 'object')
+    .map(([connection, levels]) => [connection.toLowerCase(), Object.fromEntries(Object.entries(levels)
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0))]));
 }
 
 export function normalizeEffortValue(effort: string | null | undefined): string | null {
@@ -371,6 +397,7 @@ export function normalizeStore(
   store.version = parsedVersion ?? 1;
   store.default = blankToNull(raw.default);
   store.serverModel = blankToNull(raw.serverModel);
+  store.thinkingLevels = normalizeThinkingLevels(raw.thinkingLevels);
   const profiles = Array.isArray(raw.profiles) ? raw.profiles : [];
   const seen = new Set<string>();
   for (const entry of profiles as Array<Partial<LlmProviderProfile>>) {
@@ -394,6 +421,7 @@ export function normalizeStore(
       models: deduplicateStrings(entry.models, false),
       defaultModel: blankToNull(entry.defaultModel),
       reasoningLevels: deduplicateStrings(entry.reasoningLevels, true),
+      modelReasoningLevels: normalizeModelLevels(entry.modelReasoningLevels),
       reasoningEffortMap: normalizeEffortMap(entry.reasoningEffortMap),
       reasoningEffort: normalizeEffortValue(entry.reasoningEffort),
       legacyAliases: deduplicateStrings(entry.legacyAliases, false),
@@ -455,6 +483,7 @@ export function saveProviderStore(store: ProviderStoreFile, file: string = provi
     version: Math.max(STORE_VERSION, Number.isInteger(store.version) ? store.version : STORE_VERSION),
     default: store.default ?? null,
     serverModel: store.serverModel ?? null,
+    thinkingLevels: store.thinkingLevels ?? {},
     profiles: store.profiles,
   };
   writeAtomic(target, `${JSON.stringify(next, null, 2)}\n`);
@@ -659,7 +688,7 @@ export function effectiveDefaultConnection(
       if (signedIn) return serverDefaultResult(store, serverHost, 'explicit');
     } else {
       const matched = resolveProfile(store, configured);
-      if (matched && matched.baseUrl.trim()) return directDefaultResult(matched, 'explicit');
+      if (matched && matched.baseUrl.trim() && !runsOwnAgent(matched)) return directDefaultResult(matched, 'explicit');
     }
   }
 
@@ -677,7 +706,7 @@ export function effectiveDefaultConnection(
 
   const direct = store.profiles.filter((profile) => Boolean(profile.id?.trim() && profile.baseUrl?.trim()));
   // Memory, subagents and the like need a model, so an agent of its own is the default only without one.
-  const firstModel = direct.find((profile) => profile.protocol !== ANTIGRAVITY_PROTOCOL);
+  const firstModel = direct.find((profile) => !runsOwnAgent(profile));
   if (firstModel) return directDefaultResult(firstModel, 'first_direct');
 
   if (signedIn) return serverDefaultResult(store, serverHost, 'signed_in_server');
@@ -693,11 +722,53 @@ export function effectiveDefaultConnection(
   };
 }
 
+/**
+ * Antigravity can run a chat but answer nothing else, so it cannot be the default everything uses. A
+ * window that starts its chats with it says so beside the store (`newChatAgent`), which the CLI shares.
+ */
+export function newChatConnection(store: ProviderStoreFile, effective: EffectiveDefaultConnection, agentId: string | null | undefined): EffectiveDefaultConnection {
+  const agent = agentId ? store.profiles.find((profile) => profile.id === agentId && runsOwnAgent(profile)) : undefined;
+  return agent ? directDefaultResult(agent, 'explicit') : effective;
+}
+
+/**
+ * The agent new chats in this window start with. One that was the only connection stays so when a model
+ * joins it: connecting something must not move new chats. Undefined once the agent is gone.
+ */
+export function newChatAgentAfter(store: ProviderStoreFile, signedIn: boolean, current: string | undefined): string | undefined {
+  const agents = store.profiles.filter(runsOwnAgent);
+  const effective = effectiveDefaultConnection(store, signedIn).connectionId;
+  return (agents.find((profile) => profile.id === current) ?? agents.find((profile) => profile.id === effective))?.id;
+}
+
+/** Writes down the default that has only been the first in line, before another connection joins. */
+export function settleDefault(store: ProviderStoreFile, signedIn: boolean): void {
+  if (store.default) return;
+  const id = effectiveDefaultConnection(store, signedIn).connectionId;
+  if (!store.profiles.some((profile) => profile.id === id && runsOwnAgent(profile))) store.default = id;
+}
+
+export function runsOwnAgent(profile: Pick<LlmProviderProfile, 'protocol'>): boolean {
+  return profile.protocol === ANTIGRAVITY_PROTOCOL;
+}
+
+/** Remembers the model a connection starts with. */
+export function setConnectionModel(store: ProviderStoreFile, connection: string, model: string): void {
+  if (connection.toLowerCase() === 'server') {
+    store.serverModel = model;
+    return;
+  }
+  const profile = store.profiles.find((item) => item.id.toLowerCase() === connection.toLowerCase());
+  if (!profile) throw new Error(`provider is not configured: ${connection}`);
+  if (profile.models.length > 0 && !profile.models.includes(model)) throw new Error(`${profile.label} has no model ${model}`);
+  profile.defaultModel = model;
+}
+
 export function storeView(
   store: ProviderStoreFile,
   file: string = providersFile(),
   error?: string,
-  options: { signedIn?: boolean; activeServerHost?: string | null; pendingReloadWorkspaces?: string[] } = {},
+  options: { signedIn?: boolean; activeServerHost?: string | null; pendingReloadWorkspaces?: string[]; newChatAgent?: string | null } = {},
 ): ProviderStoreView {
   const signedIn = options.signedIn === true;
   const activeServerHost = options.activeServerHost ?? null;
@@ -707,6 +778,8 @@ export function storeView(
     signedIn,
     defaultConnection: store.default ?? null,
     effectiveDefaultConnection: effective,
+    newChat: newChatConnection(store, effective, options.newChatAgent),
+    thinkingLevels: store.thinkingLevels ?? {},
     defaultReason: effective.reason,
     activeServerHost,
     pendingReloadWorkspaces: [...(options.pendingReloadWorkspaces ?? [])],
@@ -779,6 +852,7 @@ export function validateProfile(
   const protocol = validateProtocol(profile.protocol);
   const baseUrl = validateBaseUrl(profile.baseUrl);
   const reasoningLevels = deduplicateStrings(profile.reasoningLevels, true);
+  const modelReasoningLevels = normalizeModelLevels(profile.modelReasoningLevels);
   const reasoningEffortMap = normalizeEffortMap(profile.reasoningEffortMap);
   const reasoningEffort = validateEffortValue({ reasoningLevels }, profile.reasoningEffort);
   const legacyAliases = validateLegacyAliases(profile.legacyAliases, id, existingProfiles);
@@ -793,6 +867,7 @@ export function validateProfile(
     models: deduplicateStrings(profile.models, false),
     defaultModel: blankToNull(profile.defaultModel),
     reasoningLevels,
+    modelReasoningLevels,
     reasoningEffortMap,
     reasoningEffort,
     legacyAliases,
@@ -849,6 +924,7 @@ export function upsertProfile(
   const reasoningLevels = draft.reasoningLevels !== undefined
     ? deduplicateStrings(draft.reasoningLevels, true)
     : existing?.reasoningLevels ?? knownPreset?.reasoningLevels ?? [];
+  const modelReasoningLevels = draft.modelReasoningLevels ?? existing?.modelReasoningLevels ?? {};
   const reasoningEffortMap = draft.reasoningEffortMap !== undefined
     ? normalizeEffortMap(draft.reasoningEffortMap)
     : existing?.reasoningEffortMap ?? knownPreset?.reasoningEffortMap ?? {};
@@ -877,6 +953,7 @@ export function upsertProfile(
     models,
     defaultModel,
     reasoningLevels,
+    modelReasoningLevels,
     reasoningEffortMap,
     reasoningEffort,
     legacyAliases,
@@ -889,9 +966,7 @@ export function upsertProfile(
   if (existingIndex >= 0) {
     const oldId = store.profiles[existingIndex].id;
     store.profiles[existingIndex] = validated;
-    if (store.default && store.default.toLowerCase() === oldId.toLowerCase()) {
-      store.default = validated.id;
-    }
+    followRename(store, oldId, validated.id);
   } else {
     store.profiles.push(validated);
   }
@@ -940,10 +1015,16 @@ export function renameProfile(
   const validated = validateProfile(candidate, otherProfiles, true);
   stripConflictingAliasOnOtherProfiles(store.profiles, validated.id);
   store.profiles[index] = validated;
-  if (store.default && store.default.toLowerCase() === oldId.toLowerCase()) {
-    store.default = validated.id;
-  }
+  followRename(store, oldId, validated.id);
   return validated;
+}
+
+function followRename(store: ProviderStoreFile, oldId: string, newId: string): void {
+  if (store.default && store.default.toLowerCase() === oldId.toLowerCase()) store.default = newId;
+  const levels = store.thinkingLevels?.[oldId.toLowerCase()];
+  if (!store.thinkingLevels || !levels || oldId.toLowerCase() === newId.toLowerCase()) return;
+  delete store.thinkingLevels[oldId.toLowerCase()];
+  store.thinkingLevels[newId.toLowerCase()] = levels;
 }
 
 export function deleteProfile(store: ProviderStoreFile, id: string): boolean {
@@ -964,13 +1045,13 @@ export function setDefaultConnection(store: ProviderStoreFile, connection: strin
   if (!matched) {
     throw new Error(`provider is not configured: ${connection}`);
   }
-  if (matched.protocol === ANTIGRAVITY_PROTOCOL) throw new Error('Antigravity can only be picked for a chat');
+  if (runsOwnAgent(matched)) throw new Error('Antigravity can only be picked for a chat');
   store.default = matched.id;
 }
 
 /** Fallback used when the selected default profile disappears. */
 export function fallbackConnection(store: ProviderStoreFile, signedIn: boolean): string | null {
-  const model = store.profiles.find((profile) => profile.protocol !== ANTIGRAVITY_PROTOCOL);
+  const model = store.profiles.find((profile) => !runsOwnAgent(profile));
   if (model) return model.id;
   return signedIn ? 'server' : null;
 }

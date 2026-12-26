@@ -114,7 +114,7 @@ export async function startFakeOpenAi() {
       if (refused || flatTool || parsed.store !== false || parsed.stream !== true) {
         return json(400, { error: { code: 'subscription_sharing_unsupported_capability', message: `unsupported: ${refused ?? flatTool?.name ?? 'store or stream'}`, param: refused } });
       }
-      const events = fake.reply(parsed, fake.responses.length);
+      const events = await fake.reply(parsed, fake.responses.length);
       if (!Array.isArray(events)) return json(events.status, events.body);
       // the live service names no content type here either
       response.writeHead(200);

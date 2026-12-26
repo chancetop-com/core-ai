@@ -55,8 +55,8 @@ Root flags such as `--debug` do not apply to hub subcommands; those have their o
 |---------|-------------|
 | `/model` | Interactive model picker (`/models` is an alias); lists the server catalog when logged in, else the local registry |
 | `/model <name>` | Switch to model; a server model applies to the current session only |
-| `/thinking` | Interactive reasoning-effort picker |
-| `/thinking none\|low\|high\|max\|off` | Set reasoning effort; `off` uses the provider default |
+| `/thinking` | Interactive picker for how much the current model thinks |
+| `/thinking <level>` | Set it to one of the levels the model takes, usually `none`, `low`, `high`, `max`; `off` lets the model decide. Applies from the next request, is kept per model and shared with the desktop app |
 | `/debug` | Toggle debug mode |
 
 ### Server login
@@ -131,7 +131,7 @@ Available in ACP mode (`core-ai-cli --acp-agent`):
 | `/help` | Show available commands |
 | `/models` | List available models |
 | `/model <name>` | Switch model |
-| `/thinking [level]` | Show or set reasoning effort (`none`/`low`/`high`/`max`/`off`) |
+| `/thinking [level]` | Show or set how much the current model thinks (`off` lets the model decide) |
 | `/debug` | Toggle debug |
 | `/init` | Create `.core-ai/AGENTS.md` |
 | `/tools` | List tools |

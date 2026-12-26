@@ -623,7 +623,7 @@ html.os-mac .brand-logo { height: 15px; }
 .login-label { font-size: 12px; color: var(--faint); }
 
 .login-input {
-  background: var(--bg-input);
+  background-color: var(--bg-input);
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -635,6 +635,7 @@ html.os-mac .brand-logo { height: 15px; }
 }
 
 .login-input:focus { outline: none; border-color: var(--accent); }
+select.login-input { height: 38px; padding: 0 28px 0 10px; }
 
 .login-status { font-size: 12px; color: var(--muted); min-height: 16px; }
 .login-status.error { color: var(--red); }
@@ -695,7 +696,7 @@ select {
   background-position: right 9px center;
   background-size: 12px;
 }
-select:hover, .btn:hover { background: var(--bg-elev); }
+select:hover, .btn:hover { background-color: var(--bg-elev); }
 .btn:disabled, select:disabled { opacity: 0.45; cursor: default; }
 .btn.primary { background: var(--cta); border-color: transparent; color: var(--cta-text); }
 .btn.primary:hover:not(:disabled) { opacity: 0.88; background: var(--cta); }
@@ -2510,7 +2511,7 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer-controls .workspace-select { max-width: 120px; }
 .composer-controls .policy-select { max-width: 118px; }
 .composer-controls .model-select { max-width: 164px; }
-.composer-controls .thinking-select { max-width: 120px; }
+.composer-controls .thinking-select { max-width: 144px; }
 .composer-controls .composer-icon-btn { display: none; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; flex: 0 0 auto; }
 .composer-controls .composer-icon-btn .ic { width: 14px; height: 14px; }
 .composer-controls .composer-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -2664,11 +2665,12 @@ select.rich-card-input[multiple] { padding: 3px; }
 
 .notify-select {
   width: 100%;
-  padding: 8px 10px;
+  height: 38px;
+  padding: 0 28px 0 10px;
   font: inherit;
   font-size: 13px;
   color: var(--text);
-  background: var(--bg-input);
+  background-color: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
 }
@@ -2869,7 +2871,9 @@ select.rich-card-input[multiple] { padding: 3px; }
 .settings-section-toggle { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }
 .settings-section-chevron { display: inline-flex; }
 .settings-section-chevron .ic { width: 12px; height: 12px; }
-.provider-connection { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 14px; max-width: 820px; }
+.model-defaults { margin: 8px 0 26px; max-width: 820px; }
+.panel .provider-list ~ h2 { margin-top: 26px; }
+.model-default-select { max-width: 260px; text-overflow: ellipsis; }
 .provider-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; max-width: 820px; }
 .provider-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .provider-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; }
@@ -2906,6 +2910,8 @@ select.rich-card-input[multiple] { padding: 3px; }
   margin: 4px 0;
 }
 .provider-dialog { max-height: 90vh; overflow-y: auto; }
+/* Selects and text areas would give up their height before the dialog starts to scroll. */
+.provider-dialog > * { flex-shrink: 0; }
 
 .update-actions { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .update-bar { height: 6px; max-width: 420px; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; background: var(--bg-elev); margin: 6px 0 10px; }

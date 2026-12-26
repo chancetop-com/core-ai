@@ -9,8 +9,6 @@ import ai.core.cli.ui.TerminalUI;
 import ai.core.cli.ui.TextUtil;
 import ai.core.context.Compression;
 import ai.core.utils.MessageTokenCounterUtil;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import ai.core.llm.domain.ReasoningEffort;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.SessionManager;
 import ai.core.session.TurnPersistence;
@@ -43,6 +41,7 @@ class AgentSessionRunnerCommandHandler {
     private final String sessionId;
     private final SessionManager sessionManager;
     private final ModelPicker modelPicker;
+    private final SessionThinking thinking;
     private final TranscriptRecorder recorder;
     private final LlmContextLogRecorder llmContextLogRecorder;
     private final Path sessionsDir;
@@ -54,6 +53,7 @@ class AgentSessionRunnerCommandHandler {
         this.sessionId = sessionId;
         this.sessionManager = sessionManager;
         this.modelPicker = handlers.modelPicker();
+        this.thinking = new SessionThinking(agent, modelPicker.providers());
         this.recorder = handlers.recorder();
         this.llmContextLogRecorder = handlers.llmContextLogRecorder();
         this.sessionsDir = handlers.sessionsDir();
@@ -109,53 +109,25 @@ class AgentSessionRunnerCommandHandler {
         ui.printStreamingChunk("\n");
     }
 
-    @SuppressFBWarnings("SACM_STATIC_ARRAY_CREATED_IN_METHOD")
     void handleThinking(String trimmed) {
         String[] parts = trimmed.split("\\s+", 2);
-        if (parts.length > 1 && !parts[1].isBlank()) {
-            var arg = parts[1].trim().toLowerCase(Locale.ROOT);
-            var level = AgentSessionRunnerHelper.parseLevel(arg);
-            if (level == null && !"off".equals(arg) && !"none".equals(arg) && !"default".equals(arg)) {
-                ui.printStreamingChunk(AnsiTheme.ERROR + "  Invalid level: " + arg + ". Use none, low, high, max, or off.\n" + AnsiTheme.RESET);
-                return;
-            }
-            String error = AgentSessionRunnerHelper.persistReasoningEffortToExtraBody(level);
-            if (error != null) {
-                ui.printStreamingChunk(AnsiTheme.WARNING + "  " + error + "\n" + AnsiTheme.RESET);
-                return;
-            }
-            String label = level != null ? level.name().toLowerCase(Locale.ROOT) : "off (provider default)";
-            ui.printStreamingChunk(AnsiTheme.SUCCESS + "  \u2713 Reasoning effort set to " + label + "\n" + AnsiTheme.RESET);
-            ui.printStreamingChunk(AnsiTheme.MUTED + "  Restart CLI for the change to take effect.\n" + AnsiTheme.RESET);
-            return;
+        var chosen = parts.length > 1 && !parts[1].isBlank() ? parts[1] : pickThinkingLevel();
+        if (chosen == null) return;
+        try {
+            ui.printStreamingChunk(AnsiTheme.SUCCESS + "  \u2713 " + thinking.set(chosen) + "\n" + AnsiTheme.RESET);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            ui.printStreamingChunk(AnsiTheme.ERROR + "  " + e.getMessage() + "\n" + AnsiTheme.RESET);
         }
-        var current = AgentSessionRunnerHelper.loadReasoningEffortFromExtraBody();
-        String[] levels = {"none", "low", "high", "max", "off (provider default)"};
-        var labels = new java.util.ArrayList<String>(5);
-        for (String l : levels) {
-            boolean isCurrent = l.startsWith("off") && current == null
-                    || current != null && l.equalsIgnoreCase(current.name());
-            labels.add(l + (isCurrent ? " (current)" : ""));
-        }
-        ui.printStreamingChunk("\n" + AnsiTheme.PROMPT + "Reasoning Effort" + AnsiTheme.RESET
+    }
+
+    private String pickThinkingLevel() {
+        var levels = thinking.choices();
+        var current = thinking.level();
+        var labels = levels.stream().map(level -> SessionThinking.label(level) + (level.equals(current) ? " (current)" : "")).toList();
+        ui.printStreamingChunk("\n" + AnsiTheme.PROMPT + "Thinking of " + thinking.model() + AnsiTheme.RESET
                 + AnsiTheme.MUTED + " (\u2191\u2193 select, Enter confirm, q/Esc cancel)" + AnsiTheme.RESET + "\n");
         int choice = ui.pickIndex(labels);
-        if (choice < 0) return;
-        var newLevel = switch (choice) {
-            case 0 -> ReasoningEffort.NONE;
-            case 1 -> ReasoningEffort.LOW;
-            case 2 -> ReasoningEffort.HIGH;
-            case 3 -> ReasoningEffort.MAX;
-            default -> null;
-        };
-        String error = AgentSessionRunnerHelper.persistReasoningEffortToExtraBody(newLevel);
-        if (error != null) {
-            ui.printStreamingChunk(AnsiTheme.WARNING + "  " + error + "\n" + AnsiTheme.RESET);
-            return;
-        }
-        String label = newLevel != null ? newLevel.name().toLowerCase(Locale.ROOT) : "off (provider default)";
-        ui.printStreamingChunk(AnsiTheme.SUCCESS + "  \u2713 Reasoning effort set to " + label + "\n" + AnsiTheme.RESET);
-        ui.printStreamingChunk(AnsiTheme.MUTED + "  Restart CLI for the change to take effect.\n" + AnsiTheme.RESET);
+        return choice < 0 ? null : levels.get(choice);
     }
 
     void handleExport(String trimmed) {

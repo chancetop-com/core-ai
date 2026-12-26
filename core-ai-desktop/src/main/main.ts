@@ -62,10 +62,13 @@ import {
   extractHost,
   fallbackConnection,
   loadProviderStore,
+  newChatAgentAfter,
   providersFile,
   renameProfile,
   resolveProfile,
+  runsOwnAgent,
   saveProviderStore,
+  setConnectionModel,
   setDefaultConnection,
   storeView,
   toProfileView,
@@ -119,6 +122,8 @@ interface DesktopSettings {
   lastWorkspace?: string;
   approvalPolicy?: string;
   workspaces?: string[];
+  /** Connection of an agent that new chats start with, see newChatConnection. Unset: the default everything uses. */
+  newChatAgent?: string;
   /** Projects kept at the top of the sidebar however long ago they were opened. */
   pinnedWorkspaces?: string[];
   colorScheme?: string;
@@ -585,11 +590,44 @@ function providerListView(): Record<string, unknown> {
     signedIn: status.loggedIn,
     activeServerHost,
     pendingReloadWorkspaces: [...providerPendingReload],
+    newChatAgent: settings.newChatAgent,
   }) as unknown as Record<string, unknown>;
 }
 
 function notifyProvidersChanged(reason: string, reloadState?: ProviderReloadState): void {
   send('providers:changed', reloadState ? { reason, reloadState } : { reason });
+}
+
+/**
+ * Sets what new chats start with (`forNewChats`), or only what everything else uses. A model serves both, so
+ * choosing one for new chats moves the rest along; an agent of its own can only run chats and leaves it alone.
+ */
+async function changeDefault(connectionId: string, model: string | null | undefined, forNewChats: boolean): Promise<Record<string, unknown>> {
+  try {
+    const target = String(connectionId ?? '').trim();
+    const loaded = loadProviderStore();
+    if (loaded.error) return { ok: false, error: loaded.error };
+    const { store } = loaded;
+    if (target.toLowerCase() === 'server' && !authStatus().loggedIn) return { ok: false, error: 'sign in to core-ai server first' };
+    const before = JSON.stringify(store);
+    const agent = store.profiles.find((profile) => profile.id.toLowerCase() === target.toLowerCase() && runsOwnAgent(profile));
+    if (model) setConnectionModel(store, target, model);
+    if (!agent || !forNewChats) setDefaultConnection(store, target);
+    if (JSON.stringify(store) !== before) saveProviderStore(store);
+    if (forNewChats && settings.newChatAgent !== agent?.id) {
+      if (agent) settings.newChatAgent = agent.id;
+      else delete settings.newChatAgent;
+      saveSettings();
+    }
+    // The window shows the choice at once; an engine that is just starting is waited for.
+    notifyProvidersChanged('setDefault');
+    // An agent's chats name their model when they are created, so running engines need not know.
+    const reloadState = agent || JSON.stringify(store) === before ? undefined : await reloadEnginesForProviderChange();
+    if (reloadState) notifyProvidersChanged('setDefault', reloadState);
+    return { ok: true, reloadState, ...providerListView() };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function usableProviderDefault(defaultConnection: string | null | undefined, hasProfile: (id: string) => boolean, signedIn: boolean): boolean {
@@ -699,6 +737,7 @@ async function applyProviderReload(workspace: string, notifyAfterReload = false)
 /** Applies a provider edit: idle engines restart now, busy ones after their last turn ends. */
 async function reloadEnginesForProviderChange(): Promise<ProviderReloadState> {
   if (!supervisor) return 'no_engine';
+  await supervisor.startsSettled();
   const workspaces = supervisor.runningWorkspaces();
   if (workspaces.length === 0) return 'no_engine';
   let anyPending = false;
@@ -779,9 +818,22 @@ const antigravity = new Antigravity({
   loadStore: () => loadProviderStore(),
   saveStore: (store) => saveProviderStore(store),
   serverSignedIn: () => authStatus().loggedIn,
-  onConnectionChanged: async () => notifyProvidersChanged('antigravity', await reloadEnginesForProviderChange()),
+  onConnectionChanged: async () => {
+    keepNewChatAgent();
+    notifyProvidersChanged('antigravity', await reloadEnginesForProviderChange());
+  },
   onStatus: () => send('antigravity:changed', null),
 });
+
+function keepNewChatAgent(): void {
+  const { store, error } = loadProviderStore();
+  if (error) return;
+  const agent = newChatAgentAfter(store, authStatus().loggedIn, settings.newChatAgent);
+  if (settings.newChatAgent === agent) return;
+  if (agent) settings.newChatAgent = agent;
+  else delete settings.newChatAgent;
+  saveSettings();
+}
 
 function registerAntigravityIpc(): void {
   const guarded = (channel: string, action: (text: string) => unknown): void => {
@@ -1837,23 +1889,8 @@ function registerIpc(): void {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });
-  ipcMain.handle('providers:setDefault', async (_event, connectionId: string) => {
-    try {
-      if (String(connectionId ?? '').trim().toLowerCase() === 'server' && !authStatus().loggedIn) {
-        return { ok: false, error: 'sign in to core-ai-server before using it as the default connection' };
-      }
-      const loaded = loadProviderStore();
-      if (loaded.error) return { ok: false, error: loaded.error };
-      const store = loaded.store;
-      setDefaultConnection(store, String(connectionId ?? ''));
-      saveProviderStore(store);
-      const reloadState = await reloadEnginesForProviderChange();
-      notifyProvidersChanged('setDefault', reloadState);
-      return { ok: true, reloadState, ...providerListView() };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  });
+  ipcMain.handle('providers:setDefault', (_event, connectionId: string, model?: string | null) => changeDefault(connectionId, model, false));
+  ipcMain.handle('providers:setNewChat', (_event, connectionId: string, model?: string | null) => changeDefault(connectionId, model, true));
   ipcMain.handle('providers:rename', async (_event, payload: { id: string; newId: string; clearReasoningEffortMap?: boolean; addLegacyAlias?: boolean; newPreset?: string | null; newLabel?: string }) => {
     try {
       const loaded = loadProviderStore();
@@ -2607,6 +2644,7 @@ else {
     });
     // Which models a plan includes changes over time; nothing waits for the answer.
     void chatGptPlan.refreshModels();
+    keepNewChatAgent();
     void antigravity.refresh();
     builtinSkills = new BuiltinSkills({
       skillsRoot: resolveSkillsRoot(),

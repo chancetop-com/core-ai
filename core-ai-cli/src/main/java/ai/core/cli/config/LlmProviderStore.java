@@ -55,20 +55,24 @@ public final class LlmProviderStore {
     }
 
     public static FileModel read(Path file, Path agentPropertiesFile) {
-        if (!Files.exists(file)) return blank();
         try {
-            var rawBytes = Files.readAllBytes(file);
-            var parsed = JsonUtil.fromJson(FileModel.class, new String(rawBytes, StandardCharsets.UTF_8));
-            if (parsed == null) return blank();
-            // Jackson keeps the field initializer (VERSION) when the file has no "version";
-            // restore null here so normalize() treats a version-less file as v1.
-            parsed.version = readVersionQuietly(rawBytes);
-            normalize(parsed, agentPropertiesFile);
-            return parsed;
+            return parse(file, agentPropertiesFile);
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("failed to read llm provider store {}, ignoring it: {}", file, e.getMessage());
             return blank();
         }
+    }
+
+    private static FileModel parse(Path file, Path agentPropertiesFile) throws IOException {
+        if (!Files.exists(file)) return blank();
+        var rawBytes = Files.readAllBytes(file);
+        var parsed = JsonUtil.fromJson(FileModel.class, new String(rawBytes, StandardCharsets.UTF_8));
+        if (parsed == null) return blank();
+        // Jackson keeps the field initializer (VERSION) when the file has no "version";
+        // restore null here so normalize() treats a version-less file as v1.
+        parsed.version = readVersionQuietly(rawBytes);
+        normalize(parsed, agentPropertiesFile);
+        return parsed;
     }
 
     public static boolean isReservedId(String id) {
@@ -90,6 +94,7 @@ public final class LlmProviderStore {
         if (model.version == null) model.version = 1;
         model.defaultConnection = blankToNull(model.defaultConnection);
         model.serverModel = blankToNull(model.serverModel);
+        if (model.thinkingLevels == null) model.thinkingLevels = new LinkedHashMap<>();
         if (model.profiles == null) model.profiles = new ArrayList<>();
         model.profiles.removeIf(profile -> profile == null || isBlank(profile.id) && isBlank(profile.type));
         var seenIds = new LinkedHashSet<String>();
@@ -113,6 +118,7 @@ public final class LlmProviderStore {
         profile.preset = isV1 ? null : blankToNull(profile.preset);
         if (profile.models == null) profile.models = new ArrayList<>();
         if (profile.reasoningLevels == null) profile.reasoningLevels = new ArrayList<>();
+        if (profile.modelReasoningLevels == null) profile.modelReasoningLevels = new LinkedHashMap<>();
         if (profile.reasoningEffortMap == null) profile.reasoningEffortMap = new LinkedHashMap<>();
         if (profile.legacyAliases == null) profile.legacyAliases = new ArrayList<>();
         profile.defaultModel = blankToNull(profile.defaultModel);
@@ -233,7 +239,7 @@ public final class LlmProviderStore {
     }
 
     public void addProfile(LlmProviderProfile profile) {
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         LlmProviderValidator.validate(profile, fresh.profiles, true);
         stripConflictingAliasOnOtherProfiles(fresh.profiles, profile.id);
         fresh.profiles.add(profile);
@@ -242,7 +248,7 @@ public final class LlmProviderStore {
     }
 
     public void saveProfile(LlmProviderProfile profile) {
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         LlmProviderValidator.validate(profile, fresh.profiles, false);
         stripConflictingAliasOnOtherProfiles(fresh.profiles, profile.id);
         var existing = fresh.profiles.stream()
@@ -260,7 +266,7 @@ public final class LlmProviderStore {
     public void removeProfile(String id) {
         if (isBlank(id)) return;
         var target = id.trim();
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         fresh.profiles.removeIf(profile -> profile.id.equalsIgnoreCase(target));
         if (fresh.defaultConnection != null && fresh.defaultConnection.equalsIgnoreCase(target)) {
             fresh.defaultConnection = null;
@@ -270,14 +276,14 @@ public final class LlmProviderStore {
     }
 
     public void setDefaultConnection(String connection) {
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         fresh.defaultConnection = blankToNull(connection);
         write(fresh);
         this.model = fresh;
     }
 
     public void setServerModel(String serverModel) {
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         fresh.serverModel = blankToNull(serverModel);
         write(fresh);
         this.model = fresh;
@@ -290,7 +296,7 @@ public final class LlmProviderStore {
 
     public void setDefaultModel(String connectionId, String model) {
         if (isBlank(connectionId)) return;
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         for (var profile : fresh.profiles) {
             if (profile.id.equalsIgnoreCase(connectionId.trim())) {
                 profile.defaultModel = blankToNull(model);
@@ -309,7 +315,7 @@ public final class LlmProviderStore {
         if (isBlank(connectionId)) {
             throw new IllegalArgumentException("connectionId is required");
         }
-        var fresh = read(file, agentPropertiesFile);
+        var fresh = readToChange();
         var target = fresh.profiles.stream()
                 .filter(profile -> profile.id.equalsIgnoreCase(connectionId.trim()))
                 .findFirst()
@@ -319,6 +325,38 @@ public final class LlmProviderStore {
         write(fresh);
         this.model = fresh;
         return normalized;
+    }
+
+    /** The thinking level picked for each model of a connection; a model without one is not in it. */
+    public Map<String, String> thinkingLevels(String connectionId) {
+        var levels = isBlank(connectionId) ? null : model.thinkingLevels.get(connectionId.trim().toLowerCase(Locale.ROOT));
+        return levels == null ? Map.of() : Map.copyOf(levels);
+    }
+
+    public void setThinkingLevel(String connectionId, String modelName, String level) {
+        var fresh = readToChange();
+        fresh.thinkingLevels.computeIfAbsent(connectionId.trim().toLowerCase(Locale.ROOT), id -> new LinkedHashMap<>())
+                .put(modelName, level);
+        write(fresh);
+        this.model = fresh;
+    }
+
+    /** Takes over what another process, e.g. the engine of another project, has saved since. */
+    public void reload() {
+        try {
+            this.model = parse(file, agentPropertiesFile);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("failed to read llm provider store {} again, going on with what is known: {}", file, e.getMessage());
+        }
+    }
+
+    /** A file that cannot be read may still hold API keys, so it must not be written over. */
+    private FileModel readToChange() {
+        try {
+            return parse(file, agentPropertiesFile);
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalStateException("cannot read " + file + ", so nothing was changed: " + e.getMessage(), e);
+        }
     }
 
     private void stripConflictingAliasOnOtherProfiles(List<LlmProviderProfile> existingProfiles, String newId) {
@@ -363,6 +401,7 @@ public final class LlmProviderStore {
         @Property(name = "default")
         public String defaultConnection;
         public String serverModel;
+        public Map<String, Map<String, String>> thinkingLevels = new LinkedHashMap<>();
         public List<LlmProviderProfile> profiles = new ArrayList<>();
     }
 }
