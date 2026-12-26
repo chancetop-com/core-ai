@@ -116,7 +116,8 @@ export async function startFakeOpenAi() {
       }
       const events = fake.reply(parsed, fake.responses.length);
       if (!Array.isArray(events)) return json(events.status, events.body);
-      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      // the live service names no content type here either
+      response.writeHead(200);
       for (const event of events) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
       response.end();
       return undefined;

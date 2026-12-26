@@ -71,7 +71,8 @@ class ChatGptPlanProviderTest {
             authorizations.add(exchange.getRequestHeaders().getFirst("Authorization"));
             var answer = answers.remove();
             var body = answer.body.getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", answer.status == 200 ? "text/event-stream" : "application/json");
+            // like api.openai.com, which streams the answer of a plan request without naming its content type
+            if (answer.status != 200) exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(answer.status, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();

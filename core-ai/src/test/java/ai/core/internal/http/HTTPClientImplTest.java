@@ -23,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -140,6 +141,36 @@ class HTTPClientImplTest {
                 assertThat(event.data()).isEqualTo("test");
             }
         }
+    }
+
+    @Test
+    void sseWithoutContentTypeIsReadWhenItsBodyIsAnEventStream() throws IOException {
+        respond("event: response.created\ndata: {\"a\":1}\n\ndata: {\"b\":2}\n\n");
+
+        var events = new ArrayList<String>();
+        try (EventSource response = httpClient.sse(new HTTPRequest(HTTPMethod.POST, "http://localhost/uri"))) {
+            for (EventSource.Event event : response) events.add(event.data());
+        }
+        assertThat(events).containsExactly("{\"a\":1}", "{\"b\":2}");
+    }
+
+    @Test
+    void sseWithoutContentTypeStillReportsAnyOtherBody() throws IOException {
+        respond("{\"error\":\"overloaded\"}");
+
+        assertThatThrownBy(() -> httpClient.sse(new HTTPRequest(HTTPMethod.POST, "http://localhost/uri")))
+            .isInstanceOf(HTTPClientException.class)
+            .hasMessageContaining("content-type=null").hasMessageContaining("overloaded");
+    }
+
+    private void respond(String bodyWithoutContentType) throws IOException {
+        var httpResponse = new Response.Builder().request(new Request.Builder().url("http://localhost/sse").build())
+            .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body(ResponseBody.create(Strings.bytes(bodyWithoutContentType), null))
+            .build();
+        Call call = mock(Call.class);
+        when(okHttpClient.newCall(any())).thenReturn(call);
+        when(call.execute()).thenReturn(httpResponse);
     }
 
     @Test

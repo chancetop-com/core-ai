@@ -19,14 +19,17 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okio.ByteString;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import static java.lang.String.CASE_INSENSITIVE_ORDER;
 
@@ -36,6 +39,7 @@ import static java.lang.String.CASE_INSENSITIVE_ORDER;
  * description: copy from {@link core.framework.internal.http.HTTPClientImpl} to solve version compatibility issues
  */
 public final class CustomHTTPClientImpl implements HTTPClient {
+    private static final List<ByteString> EVENT_STREAM_FIELDS = Stream.of("event:", "data:", "id:", "retry:", ":").map(ByteString::encodeUtf8).toList();
     private static final MediaType MEDIA_TYPE_APPLICATION_JSON = MediaType.get(ContentType.APPLICATION_JSON.toString());
     public final long timeoutInNano;
     private final Logger logger = LoggerFactory.getLogger(CustomHTTPClientImpl.class);
@@ -92,7 +96,7 @@ public final class CustomHTTPClientImpl implements HTTPClient {
             logger.debug("[response] status={}", statusCode);
             Map<String, @Nullable String> headers = headers(httpResponse);
             String contentType = headers.get(HTTPHeaders.CONTENT_TYPE);
-            if (statusCode != 200 || contentType == null || !contentType.startsWith("text/event-stream")) {
+            if (statusCode != 200 || !eventStream(httpResponse, contentType)) {
                 byte[] body = body(httpResponse, statusCode);
                 logger.debug("[response] body={}", BodyLogParam.of(body, contentType == null ? null : ContentType.parse(contentType)));
                 String bodyText = new String(body, java.nio.charset.StandardCharsets.UTF_8);
@@ -155,6 +159,15 @@ public final class CustomHTTPClientImpl implements HTTPClient {
         }
 
         return builder.build();
+    }
+
+    // api.openai.com names no content type when it streams the answer of a ChatGPT plan request, so the body has to tell
+    private boolean eventStream(Response httpResponse, @Nullable String contentType) throws IOException {
+        if (contentType != null) return contentType.startsWith("text/event-stream");
+        for (ByteString field : EVENT_STREAM_FIELDS) {
+            if (httpResponse.body().source().peek().rangeEquals(0, field)) return true;
+        }
+        return false;
     }
 
     private byte[] body(Response httpResponse, int statusCode) throws IOException {
