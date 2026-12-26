@@ -87,9 +87,10 @@ public class FilesystemSkillProvider implements SkillProvider {
         Path root;
         Path dir;
         try {
-            root = Path.of(path).toAbsolutePath().normalize();
+            // SkillLoader reports skill directories below the real root, so resolve symlinks here as well
+            root = Path.of(path).toRealPath();
             dir = Path.of(skillDir).toAbsolutePath().normalize();
-        } catch (RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             return null;
         }
         if (!dir.startsWith(root)) return null;
