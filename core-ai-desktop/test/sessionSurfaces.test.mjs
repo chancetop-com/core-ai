@@ -5,6 +5,7 @@ import sessionSurfaces from '../dist/test/sessionSurfaces.js';
 const {
   connectionsFromProviderStore,
   createSurface,
+  dockEntryId,
   ensureDockTab,
   mergeConnectionsWithProviderStore,
   removeDockTab,
@@ -17,6 +18,8 @@ const {
   resolveInitialSessionBinding,
   scopedModelsForConnection,
   shouldClearPendingBindingOnDefaultChange,
+  terminalIdOf,
+  terminalIds,
 } = sessionSurfaces;
 
 test('a surface starts blank, empty-docked and unflagged', () => {
@@ -409,4 +412,22 @@ test('a blank window follows a default change while a conversation keeps its pin
     previousDefault: 'deepseek',
     nextDefault: 'deepseek',
   }), false);
+});
+
+test('terminal tabs are told apart by id and released with the surface that held them', () => {
+  const dropped = [];
+  const store = new SessionSurfaces((surface) => dropped.push(...terminalIds(surface)));
+  const tab = (id) => ({ kind: 'terminal', id });
+  let tabs = ensureDockTab(ensureDockTab(ensureDockTab([], tab('a')), tab('b')), tab('a'));
+  assert.deepEqual(tabs.map(dockEntryId), ['terminal:a', 'terminal:b']);
+  assert.deepEqual([terminalIdOf('terminal:a'), terminalIdOf('files')], ['a', null]);
+
+  store.get(null).openDockTabs = [{ kind: 'files' }, ...tabs];
+  assert.deepEqual(store.renewDraft().openDockTabs, tabs, '+New keeps running terminals and nothing else');
+  assert.deepEqual(dropped, []);
+  store.adopt('s1');
+  store.resetDraft();
+  assert.deepEqual(dropped, [], 'they moved onto the session');
+  store.delete('s1');
+  assert.deepEqual(dropped, ['a', 'b']);
 });

@@ -1,0 +1,134 @@
+// Starts the built app in a throwaway home with a scripted engine, and drives it through the DevTools
+// protocol: real key presses, real clicks, and the text a person would see.
+import { spawn } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const electron = createRequire(import.meta.url)('electron');
+const shots = process.env.SMOKE_SHOTS;
+export const isMac = process.platform === 'darwin';
+export const [CTRL, SHIFT, MOD] = [2, 8, isMac ? 4 : 2];
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function until(probe, what, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    const value = await Promise.resolve().then(probe).catch((error) => { last = error; return null; });
+    if (value) return value;
+    await sleep(40);
+  }
+  throw new Error(`timed out waiting for ${what}${last ? `: ${last.message}` : ''}`);
+}
+
+export function throwawayHome() {
+  const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'coreai-smoke-')));
+  writeFileSync(path.join(home, '.zshrc'), "PROMPT='%% '\n");
+  return home;
+}
+
+/** `answers` maps an engine method to its fixed result; every other method answers with `{}`. */
+export async function launch({ home, settings, answers = {} }) {
+  const userData = path.join(home, 'user-data');
+  mkdirSync(userData);
+  const trustState = { state: 'trusted', key: 'k', workspaceKey: 'k', fingerprint: 'f', hasExecutableInputs: false, reason: null, engineRestricted: false };
+  const replies = {
+    initialize: { protocolVersion: '1.0', engineVersion: 'fake', capabilities: ['transcript'], trustState },
+    'session/list': { sessions: [] }, 'model/list': { models: [], connections: [] }, 'artifacts/list': { files: [] }, ...answers,
+  };
+  writeFileSync(path.join(home, 'engine.mjs'), `
+import readline from 'node:readline';
+const replies = ${JSON.stringify(replies)};
+const send = (frame) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method } = JSON.parse(line);
+  send({ id, result: replies[method] ?? {} });
+  if (method === 'shutdown') process.exit(0);
+  if (method === 'initialize') send({ method: 'engine/ready', params: {} });
+});
+`);
+  const engine = path.join(home, 'engine.sh');
+  writeFileSync(engine, `#!/bin/sh
+case "$*" in *--help*) echo "Usage: core-ai-cli app-server"; exit 0;; esac
+exec "${process.execPath}" "${path.join(home, 'engine.mjs')}" "$@"
+`);
+  chmodSync(engine, 0o755);
+  writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ autoUpdate: false, computerUse: false, browserSkillEnabled: false, ...settings }));
+
+  const app = spawn(electron, [path.join(here, '..', '..'), '--remote-debugging-port=0'], {
+    env: { ...process.env, HOME: home, ZDOTDIR: home, SHELL: isMac ? '/bin/zsh' : process.env.SHELL, CORE_AI_DESKTOP_USER_DATA: userData, CORE_AI_ENGINE_PATH: engine },
+    stdio: 'ignore',
+  });
+  const close = async () => {
+    const exited = new Promise((resolve) => { app.once('exit', resolve); });
+    app.kill();
+    await Promise.race([exited, sleep(10_000).then(() => app.kill('SIGKILL'))]);
+    rmSync(home, { recursive: true, force: true });
+  };
+  try {
+    return { ...await connect(userData), close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function connect(userData) {
+  const portFile = path.join(userData, 'DevToolsActivePort');
+  const port = await until(() => existsSync(portFile) && readFileSync(portFile, 'utf8').split('\n')[0], 'the debugging port', 20_000);
+  const page = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json())
+    .find((target) => target.type === 'page' && target.url.endsWith('/renderer/index.html')), 'the app window');
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let nextId = 0;
+  const pending = new Map();
+  const failures = [];
+  socket.onmessage = ({ data }) => {
+    const frame = JSON.parse(data);
+    if (frame.method === 'Runtime.exceptionThrown') failures.push(frame.params.exceptionDetails.exception?.description ?? frame.params.exceptionDetails.text);
+    pending.get(frame.id)?.(frame.result);
+    pending.delete(frame.id);
+  };
+  const send = (method, params = {}) => new Promise((resolve) => {
+    const id = ++nextId;
+    pending.set(id, resolve);
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const run = async (expression) => {
+    const reply = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+    return reply.result?.value;
+  };
+  const key = async (letter, modifiers) => {
+    const event = { key: letter, code: `Key${letter.toUpperCase()}`, windowsVirtualKeyCode: letter.toUpperCase().charCodeAt(0), modifiers };
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event });
+  };
+  const type = async (text) => {
+    await send('Input.insertText', { text });
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' };
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+  };
+  const shot = async (name) => {
+    if (!shots) return;
+    await sleep(350);
+    writeFileSync(path.join(shots, `${name}.png`), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  };
+  const text = (selector) => run(`[...document.querySelectorAll(${JSON.stringify(selector)})].filter((node) => node.checkVisibility()).map((node) => node.innerText.replace(/\\s+/g, ' ').replaceAll('/ ', '/').trim())`);
+  const click = (selector, label = '') => run(`(() => {
+    const node = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.checkVisibility() && item.innerText.includes(${JSON.stringify(label)}));
+    if (!node) throw new Error('nothing to click: ' + ${JSON.stringify(`${selector} ${label}`)});
+    node.click();
+  })()`);
+  const tabs = () => text('.dock-tab');
+  await send('Runtime.enable');
+  const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await resize(1440, 860);
+  await until(() => run("Boolean(document.querySelector('#content .chat textarea'))"), 'the chat window');
+  return { send, run, key, type, shot, text, click, tabs, resize, failures };
+}

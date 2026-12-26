@@ -24,6 +24,18 @@ const hasMacNotarize = Boolean(
   || (process.env.APPLE_ID && process.env.APPLE_APP_SPECIFIC_PASSWORD && process.env.APPLE_TEAM_ID),
 );
 
+// node-pty ships sources, debug symbols and binaries for every platform; only its JavaScript and the
+// binaries of the target platform are needed. The whole list is given per platform on purpose: a
+// platform list made of exclusions alone counts as "everything", which packs the entire project.
+const appFiles = (unusedBinaries) => [
+  'dist/**/*',
+  '!dist/test/**',
+  '!**/node_modules/node-addon-api/**',
+  '!**/node_modules/node-pty/{deps,scripts,src,third_party,typings}/**',
+  '!**/node_modules/node-pty/**/*.pdb',
+  `!**/node_modules/node-pty/prebuilds/${unusedBinaries}/**`,
+];
+
 module.exports = {
   // appId is the install identity (NSIS uninstall GUID, shortcut AppUserModelID, mac bundle id) and
   // stays stable across renames; productName is the displayed name (installer, shortcut, exe, taskbar).
@@ -31,7 +43,10 @@ module.exports = {
   productName: 'core-ai-desktop',
   artifactName: 'core-ai-desktop-${os}-${arch}.${ext}',
   directories: { output: 'release' },
-  files: ['dist/**/*', '!dist/test/**'],
+  // The shell helper is started as a program of its own, which is impossible from inside the archive.
+  asarUnpack: ['**/node_modules/node-pty/**'],
+  // Its prebuilt binaries work with every Electron version. Rebuilding needs a C++ toolchain.
+  npmRebuild: false,
   extraMetadata: { version },
   // Generates latest.yml / latest-mac.yml for the update feed; CI passes --publish never and the
   // release job uploads the files itself (the repo latest slot stays with the CLI).
@@ -43,6 +58,7 @@ module.exports = {
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
     icon: 'src/assets/logo.png',
+    files: appFiles('{darwin-*,win32-arm64}'),
   },
   nsis: {
     oneClick: false,
@@ -69,5 +85,6 @@ module.exports = {
     ],
     icon: 'src/assets/logo.png',
     category: 'public.app-category.developer-tools',
+    files: appFiles('{win32-*,darwin-x64}'),
   },
 };

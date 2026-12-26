@@ -93,10 +93,13 @@ import {
   resolveInitialSessionBinding,
   scopedModelsForConnection,
   shouldClearPendingBindingOnDefaultChange,
+  dockEntryId,
   ensureDockTab,
   removeDockTab,
   sameDockTab,
   SessionSurfaces,
+  terminalIdOf,
+  terminalIds,
   type ConnectionOption,
   type PendingBinding,
   type RawModelListResponse,
@@ -124,6 +127,9 @@ import {
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { TracePane } from './trace/tracePane';
+import { PanelDock } from './panels/panelDock';
+import type { PanelBridge } from './panels/panelHost';
+import { isAppChord, matchPanelTool, PANEL_TOOLS, toolShortcut, type PanelTool } from './panels/panelTools';
 import { VoiceRecorder, bytesToBase64 } from './voice';
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -630,7 +636,7 @@ interface ChatBackgroundClearResult {
   settings?: any;
 }
 
-interface CoreAiBridge {
+interface CoreAiBridge extends PanelBridge {
   call(workspace: string, method: string, params: Record<string, unknown>): Promise<Envelope>;
   chooseWorkspace(): Promise<string | null>;
   workspaceTrust(workspace: string): Promise<WorkspaceTrustState | null>;
@@ -776,8 +782,6 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   chatBackgroundPick(): Promise<ChatBackgroundPickResult>;
   chatBackgroundClear(): Promise<ChatBackgroundClearResult>;
   openPath(workspace: string, relativePath: string): Promise<string | null>;
-  revealPath(workspace: string, relativePath: string): Promise<void>;
-  copyPath(workspace: string, relativePath: string): Promise<string | null>;
   openExternal(url: string): Promise<void>;
   onEvent(callback: (payload: any) => void): () => void;
   onLog(callback: (payload: any) => void): () => void;
@@ -958,6 +962,8 @@ let sessionItemsEl: HTMLElement | null = null;
 let sessionStackEl: HTMLElement | null = null;
 let chatTabsEl: HTMLElement | null = null;
 let tracePane: TracePane | null = null;
+/** Created with the first chat view and kept: running terminals outlive the view around them. */
+let panelDock: PanelDock | null = null;
 /** In-progress sidebar rename; the draft survives a list refresh so a running turn cannot eat it. */
 let sessionRename: { sessionId: string; value: string; select: boolean } | null = null;
 let sessionMenu: HTMLElement | null = null;
@@ -973,7 +979,7 @@ let voiceRecorder: VoiceRecorder | null = null;
 let voiceStatus: 'idle' | 'recording' | 'transcribing' = 'idle';
 let composerAutoGrow: (() => void) | null = null;
 /** Per-session view state: composer draft, right-dock tab, artifact selection/unread/scope. */
-const surfaces = new SessionSurfaces();
+const surfaces = new SessionSurfaces((dropped) => panelDock?.closeTerminals(terminalIds(dropped)));
 /** Artifacts attributed to each session; the workspace-wide list in `state.artifacts` stays separate. */
 const sessionArtifacts = new Map<string, ArtifactEntry[]>();
 /** Guards the two artifact-list responses against a later refresh (session switch, retoggle). */
@@ -1605,6 +1611,8 @@ const ICONS = {
   'more-horizontal': '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
   trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+  changes: '<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="12" y1="7" x2="12" y2="13"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="9" y1="17" x2="15" y2="17"/>',
+  terminal: '<polyline points="5 7 10 12 5 17"/><line x1="13" y1="17" x2="19" y2="17"/>',
   folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
   cpu: '<rect x="4" y="4" width="16" height="16" rx="2" ry="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/>',
   lightbulb: '<circle cx="12" cy="9.5" r="5"/><path d="M9.8 15h4.4"/><path d="M10.3 18h3.4"/>',
@@ -1620,8 +1628,7 @@ const ICONS = {
 };
 
 function shortcutHint(key: string): string {
-  const isMac = document.documentElement.classList.contains('os-mac') || /Mac/i.test(navigator.platform);
-  return isMac ? `⌘${key}` : `Ctrl+${key}`;
+  return isMacPlatform() ? `⌘${key}` : `Ctrl+${key}`;
 }
 
 function icon(name: keyof typeof ICONS): SVGElement {
@@ -4191,7 +4198,7 @@ async function startNewConversation(): Promise<void> {
   state.dismissedStaleKey = null;
   state.notifyPending = false;
   clearPendingAttachments();
-  surfaces.resetDraft();
+  surfaces.renewDraft();
   const previousDraft = findSessionView(null);
   if (previousDraft) disposeSessionView(previousDraft);
   renderSessionItems();
@@ -4546,6 +4553,7 @@ function renderWorkspaceTrust(): void {
   const trust = state.workspaceTrust;
   const restricted = Boolean(state.workspace && trust && trust.state === 'restricted' && trust.engineRestricted);
   workspaceTrustBannerEl.hidden = !restricted;
+  renderPanelDock();
   workspaceTrustBannerEl.replaceChildren();
   if (!restricted) return;
 
@@ -5192,6 +5200,8 @@ function buildDockToggles(): HTMLElement {
 function resolveSmartDockTab(): Exclude<DockKind, 'none'> {
   if (surface.artifactUnread) return 'artifacts';
   if (state.sessionId && browserBusy.has(state.sessionId)) return 'browser';
+  const lastTerminal = surface.lastDock ? terminalIdOf(surface.lastDock) : null;
+  if (lastTerminal !== null && !terminalIds(surface).includes(lastTerminal)) surface.lastDock = null;
   if (surface.lastDock) {
     if (surface.lastDock === 'artifacts') {
       if (activeArtifact()) return 'artifacts';
@@ -5203,7 +5213,8 @@ function resolveSmartDockTab(): Exclude<DockKind, 'none'> {
   }
   if (surface.openDockTabs.length > 0) {
     const last = surface.openDockTabs[surface.openDockTabs.length - 1];
-    if (last.kind === 'browser') return 'browser';
+    if (last.kind === 'browser' || last.kind === 'changes' || last.kind === 'files') return last.kind;
+    if (last.kind === 'terminal') return `terminal:${last.id}`;
     if (last.kind === 'plugin' && dockTabs(state.plugins).some((tab) => tab.key === last.key)) return last.key;
     if (last.kind === 'artifact' && findArtifactByPath(last.path)) {
       surface.activeArtifactPath = last.path;
@@ -5249,7 +5260,7 @@ function renderRightDockToggle(): void {
     ? 'Toggle side panel · New artifact'
     : running
       ? 'Toggle side panel · Browser running'
-      : 'Toggle side panel (Browser & Artifacts)';
+      : 'Toggle side panel';
   rightDockToggleEl.setAttribute('aria-label', rightDockToggleEl.title);
 }
 
@@ -5291,13 +5302,21 @@ function activeDockTabEntry(): DockTabEntry | null {
     const entry = activeArtifact();
     return entry ? { kind: 'artifact', path: entry.path } : null;
   }
+  if (surface.dock === 'changes' || surface.dock === 'files') return { kind: surface.dock };
+  const terminal = terminalIdOf(surface.dock);
+  if (terminal !== null) return { kind: 'terminal', id: terminal };
   if (isPluginDockKey(surface.dock)) return { kind: 'plugin', key: surface.dock as `plugin:${string}` };
   return null;
 }
 
 function activateDockTabEntry(entry: DockTabEntry): void {
-  if (entry.kind === 'browser') {
-    setRightDock('browser');
+  if (entry.kind === 'browser' || entry.kind === 'changes' || entry.kind === 'files') {
+    setRightDock(entry.kind);
+    return;
+  }
+  if (entry.kind === 'terminal') {
+    setRightDock(`terminal:${entry.id}`);
+    panelDock?.focusTerminal();
     return;
   }
   if (entry.kind === 'plugin') {
@@ -5328,6 +5347,7 @@ function closeDockTab(entry: DockTabEntry): void {
   const { tabs, removedIndex } = removeDockTab(surface.openDockTabs, entry);
   surface.openDockTabs = tabs;
   if (entry.kind === 'browser') surface.browserDismissedForTurn = true;
+  if (entry.kind === 'terminal') panelDock?.closeTerminals([entry.id]);
   if (entry.kind === 'artifact' && !tabs.some((tab) => tab.kind === 'artifact')) {
     surface.artifactDismissedForTurn = true;
   }
@@ -5352,6 +5372,10 @@ function syncOpenDockTabsFor(dock: DockKind): void {
     if (entry) {
       surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'artifact', path: entry.path });
     }
+  } else if (dock === 'changes' || dock === 'files') {
+    surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: dock });
+  } else if (terminalIdOf(dock) !== null) {
+    surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'terminal', id: terminalIdOf(dock) as string });
   } else if (isPluginDockKey(dock)) {
     surface.openDockTabs = ensureDockTab(surface.openDockTabs, { kind: 'plugin', key: dock as `plugin:${string}` });
   }
@@ -5371,9 +5395,88 @@ function openLauncherTab(): void {
   window.requestAnimationFrame(() => dockLauncherInputEl?.focus());
 }
 
+/** Today's default folder is created on first use, and a panel about the folder is a use of it. */
+async function ensurePanelWorkspace(): Promise<boolean> {
+  if (state.workspace) return true;
+  const workspace = await window.coreai.defaultWorkspace();
+  if (!state.workspace) {
+    state.defaultExists = true;
+    // Puts the chat on screen against the new folder at once; its engine keeps starting behind it.
+    void connect(workspace, findSessionView(null));
+  }
+  return Boolean(state.workspace && rightDockEl);
+}
+
+async function openPanelTool(tool: PanelTool): Promise<void> {
+  if (tool === 'browser') {
+    setRightDock('browser');
+    return;
+  }
+  if (!(await ensurePanelWorkspace())) return;
+  if (tool === 'terminal') {
+    setRightDock(`terminal:${crypto.randomUUID()}`);
+    panelDock?.focusTerminal();
+  } else setRightDock(tool);
+}
+
+/** A shortcut opens its tool, goes back to the one already open, or closes the pane when it is in front. */
+async function togglePanelTool(tool: PanelTool): Promise<void> {
+  const local = state.nav === 'sessions' && state.sessionsTab === 'local';
+  if (!local) {
+    selectSessionsTab('local');
+    await showConversationView();
+  }
+  const front = activeDockTabEntry();
+  if (local && front?.kind === tool) {
+    if (tool === 'browser') surface.browserDismissedForTurn = true;
+    setRightDock('none');
+    composerInput?.focus();
+    return;
+  }
+  const open = surface.openDockTabs.filter((tab) => tab.kind === tool);
+  const last = open.find((tab) => surface.lastDock === dockEntryId(tab)) ?? open[open.length - 1];
+  if (last) activateDockTabEntry(last);
+  else await openPanelTool(tool);
+}
+
+async function openWorkspaceFile(path: string): Promise<void> {
+  await openPanelTool('files');
+  panelDock?.openFile(path);
+}
+
+function isMacPlatform(): boolean {
+  return document.documentElement.classList.contains('os-mac') || /Mac/i.test(navigator.platform);
+}
+
+function ensurePanelDock(): PanelDock {
+  if (panelDock) return panelDock;
+  const request = async (method: string, sessionId: string, params: Record<string, unknown>): Promise<any> => {
+    const envelope = await callEnvelope(method, { sessionId, ...params });
+    if (!envelope.ok) throw new Error(envelope.error?.message ?? 'engine call failed');
+    return envelope.result;
+  };
+  panelDock = new PanelDock({
+    bridge: window.coreai,
+    icon,
+    toast,
+    records: (sessionId, params) => request('session/records', sessionId, params),
+    payload: (sessionId, params) => request('session/recordPayload', sessionId, params),
+    highlight: (code, path) => {
+      const name = baseName(path).toLowerCase();
+      const language = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name;
+      return hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : null;
+    },
+    renderMarkdown: (body, text) => renderMarkdownInto(body, text),
+    mentionFile: (path) => insertComposerText(`${/\s/.test(path) ? `@"${path}"` : `@${path}`} `),
+    openFile: (path) => void openWorkspaceFile(path),
+    trustWorkspace: () => void trustCurrentWorkspace(),
+  }, isMacPlatform());
+  return panelDock;
+}
+
 /**
  * Agy-style New Tab launcher shown when opening `+` or opening the side pane with no active tabs:
- * centered `Search or enter a URL` pill + quick tools (Browser, Plugins) + Artifacts list with count.
+ * centered `Search or enter a URL` pill + tools (Changes, Browser, Files, Terminal, plugins) + Artifacts list with count.
  */
 function buildDockLauncher(): HTMLElement {
   const root = el('div', 'dock-launcher');
@@ -5490,7 +5593,7 @@ function renderDockLauncher(): void {
     urlRow.onclick = () => void openUrlInBrowserTab(rawQuery);
     urlGroup.append(urlRow);
     container.append(urlGroup);
-  } else if (rawQuery && !hasAnyArtifactMatch && !matches('browser web url preview')) {
+  } else if (rawQuery && !hasAnyArtifactMatch && !PANEL_TOOLS.some((spec) => matches(spec.keywords))) {
     const webGroup = el('div', 'dock-launcher-group');
     const webRow = el('button', 'dock-launcher-row') as HTMLButtonElement;
     webRow.type = 'button';
@@ -5506,25 +5609,28 @@ function renderDockLauncher(): void {
     container.append(webGroup);
   }
 
-  // Primary tools (Browser + Plugins) — matching Agy's clean top vertical list.
+  // Primary tools, then plugins — matching Agy's clean top vertical list.
   const toolsGroup = el('div', 'dock-launcher-group');
   const browserRunning = Boolean(state.browserStatus?.running);
   const browserHost = state.browserStatus?.url && state.browserStatus.url !== 'about:blank'
     ? state.browserStatus.url.replace(/^https?:\/\//, '').replace(/\/.*$/, '')
     : '';
-  if (matches('browser web url preview') || (browserHost && matches(browserHost))) {
-    const browserRow = el('button', 'dock-launcher-row') as HTMLButtonElement;
-    browserRow.type = 'button';
+  for (const spec of PANEL_TOOLS) {
+    const isBrowser = spec.tool === 'browser';
+    if (!matches(spec.keywords) && !(isBrowser && browserHost && matches(browserHost))) continue;
+    const row = el('button', 'dock-launcher-row') as HTMLButtonElement;
+    row.type = 'button';
     const ic = el('span', 'dock-launcher-row-icon');
-    ic.append(icon('globe'));
-    browserRow.append(ic, el('span', 'dock-launcher-row-label', 'Browser'));
-    if (browserRunning) {
+    ic.append(icon(spec.icon));
+    row.append(ic, el('span', 'dock-launcher-row-label', spec.label));
+    if (isBrowser && browserRunning) {
       const live = el('span', 'dock-launcher-live');
       live.append(el('span', 'dock-tab-dot running'), el('span', undefined, browserHost || 'Live'));
-      browserRow.append(live);
+      row.append(live);
     }
-    browserRow.onclick = () => setRightDock('browser');
-    toolsGroup.append(browserRow);
+    row.append(el('span', 'dock-launcher-row-meta', toolShortcut(spec, isMacPlatform())));
+    row.onclick = () => void openPanelTool(spec.tool);
+    toolsGroup.append(row);
   }
 
   for (const node of pluginDockNodes) {
@@ -5680,7 +5786,7 @@ function buildRightDock(): HTMLElement {
   const browserPane = buildBrowserPanel();
   header.append(strip, actions, closeBtn);
   pluginDockPanelsEl = el('div', 'right-dock-plugin-panels');
-  dock.append(header, buildDockLauncher(), browserPane, buildArtifactPane(), pluginDockPanelsEl);
+  dock.append(header, buildDockLauncher(), browserPane, buildArtifactPane(), ...ensurePanelDock().roots, pluginDockPanelsEl);
   renderDock();
   return dock;
 }
@@ -5733,12 +5839,21 @@ function renderDock(): void {
   if (browserPanelEl) browserPanelEl.hidden = surface.dock !== 'browser';
   if (artifactPaneEl) artifactPaneEl.hidden = surface.dock !== 'artifacts';
   for (const node of pluginDockNodes) node.panel.hidden = surface.dock !== node.key;
+  renderPanelDock();
   if (surface.dock === 'launcher') renderDockLauncher();
   renderDockTabs();
   renderRightDockToggle();
   renderArtifactFullscreenButton();
   recomputeSidebarLayout();
   scheduleBrowserBounds();
+}
+
+function renderPanelDock(): void {
+  panelDock?.show(surface.dock, {
+    workspace: state.workspace,
+    sessionId: state.sessionId,
+    restricted: Boolean(state.workspaceTrust?.state === 'restricted' && state.workspaceTrust.engineRestricted),
+  });
 }
 
 /**
@@ -5826,6 +5941,15 @@ function dockTabLabel(entry: DockTabEntry): { iconName: keyof typeof ICONS; labe
       runningDot: running,
     };
   }
+  if (entry.kind === 'changes' || entry.kind === 'files') {
+    return entry.kind === 'changes'
+      ? { iconName: 'changes', label: 'Changes', title: 'Changes in this folder', runningDot: false }
+      : { iconName: 'folder', label: 'Files', title: 'Files in this folder', runningDot: false };
+  }
+  if (entry.kind === 'terminal') {
+    const position = terminalIds(surface).indexOf(entry.id) + 1;
+    return { iconName: 'terminal', label: position > 1 ? `Terminal ${position}` : 'Terminal', title: 'Terminal', runningDot: false };
+  }
   if (entry.kind === 'plugin') {
     const plugin = pluginDockNodes.find((node) => node.key === entry.key);
     const title = plugin?.title ?? 'Plugin';
@@ -5858,7 +5982,7 @@ function renderDockTabs(): void {
       info: dockTabLabel(tab),
       isActive: Boolean(activeEntry && sameDockTab(activeEntry, tab)),
     }));
-    const tabsKey = `${surface.dock === 'launcher' ? 'L' : 'T'}|${tabRenderData.map((d) => `${d.tab.kind}:${d.tab.kind === 'artifact' ? d.tab.path : d.tab.kind === 'plugin' ? d.tab.key : ''}:${d.info.label}:${d.info.runningDot ? 1 : 0}:${d.isActive ? 1 : 0}`).join('|')}`;
+    const tabsKey = `${surface.dock === 'launcher' ? 'L' : 'T'}|${tabRenderData.map((d) => `${dockEntryId(d.tab)}:${d.info.label}:${d.info.runningDot ? 1 : 0}:${d.isActive ? 1 : 0}`).join('|')}`;
     if (tabsKey !== lastDockTabsKey) {
       lastDockTabsKey = tabsKey;
       dockTabStripEl.replaceChildren();
@@ -5894,7 +6018,7 @@ function renderDockTabs(): void {
       const addBtn = el('button', `dock-new-tab-btn${surface.dock === 'launcher' ? ' active' : ''}`) as HTMLButtonElement;
       addBtn.type = 'button';
       addBtn.dataset.role = 'dock-new-tab';
-      addBtn.title = 'New tab — Search, URL, Browser & Artifacts';
+      addBtn.title = 'New tab';
       addBtn.setAttribute('aria-label', 'New side panel tab');
       addBtn.append(icon('plus'));
       addBtn.onclick = () => openLauncherTab();
@@ -7173,6 +7297,7 @@ function handleSessionRecord(params: any): void {
   const record = params?.record as TranscriptRecord | undefined;
   if (!record) return;
   tracePane?.onRecord(params.sessionId ?? state.sessionId, record.seq, record.kind);
+  panelDock?.onRecord(params.sessionId ?? state.sessionId, record.seq, record.kind);
   const view = findSessionView(params.sessionId ?? state.sessionId);
   if (!view) return;
   if (!view.historyLoaded) {
@@ -13858,6 +13983,14 @@ function openAppCommandPalette(): void {
         toast(next ? 'Christmas theme enabled' : 'Christmas theme disabled');
       },
     },
+    ...PANEL_TOOLS.map((spec): CommandPaletteItem => ({
+      id: `act:panel-${spec.tool}`,
+      group: 'Actions',
+      label: `Toggle ${spec.label} panel`,
+      meta: toolShortcut(spec, isMacPlatform()),
+      keywords: spec.keywords,
+      action: () => togglePanelTool(spec.tool),
+    })),
     {
       id: 'act:sidebar',
       group: 'Actions',
@@ -13976,9 +14109,17 @@ function setupGlobalShortcuts(): void {
       }
       return;
     }
-    const mod = event.metaKey || event.ctrlKey;
-    if (!mod) return;
+    const inTerminal = event.target instanceof Element && event.target.closest('.terminal-pane') !== null;
+    if (!isAppChord(event, isMacPlatform(), inTerminal)) return;
     const key = event.key.toLowerCase();
+    const tool = matchPanelTool(event);
+    if (tool) {
+      event.preventDefault();
+      if (hasBlockingModal() || event.repeat) return;
+      closeCommandPalette();
+      void togglePanelTool(tool);
+      return;
+    }
     if (key === 'k') {
       event.preventDefault();
       if (isCommandPaletteOpen()) closeCommandPalette();
@@ -14186,6 +14327,7 @@ async function bootstrap(): Promise<void> {
     void refreshAuth();
     // Coming back from Explorer after deleting an artifact should drop it from an open panel.
     if (surface.dock === 'artifacts') void refreshArtifactBaseline();
+    panelDock?.onFocus();
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) flushLiveRenders();
@@ -14223,6 +14365,7 @@ async function bootstrap(): Promise<void> {
       // A fresh engine process serves no live turns — every turn the old one was running died.
       finalizeTurnsForEngineRestart();
       tracePane?.onEngineReplaced();
+      panelDock?.onEngineReplaced();
       // Artifact events are live-only: reload the baseline against the restarted engine.
       state.artifacts = [];
       sessionArtifacts.clear();

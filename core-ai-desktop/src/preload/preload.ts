@@ -1,5 +1,6 @@
 // contextBridge surface: the renderer gets an explicit, minimal API — no Node, no ipcRenderer.
 import { contextBridge, ipcRenderer } from 'electron';
+import type { TerminalData, TerminalExit, TerminalStartRequest } from '../shared/terminal';
 
 contextBridge.exposeInMainWorld('coreai', {
   call: (workspace: string, method: string, params: Record<string, unknown>) =>
@@ -213,6 +214,30 @@ contextBridge.exposeInMainWorld('coreai', {
   openPath: (workspace: string, relativePath: string) => ipcRenderer.invoke('shell:openPath', workspace, relativePath),
   revealPath: (workspace: string, relativePath: string) => ipcRenderer.invoke('shell:revealPath', workspace, relativePath),
   copyPath: (workspace: string, relativePath: string) => ipcRenderer.invoke('shell:copyPath', workspace, relativePath),
+  gitChanges: (workspace: string) => ipcRenderer.invoke('git:changes', workspace),
+  gitDiff: (workspace: string, file: Record<string, unknown>) => ipcRenderer.invoke('git:diff', workspace, file),
+  filesList: (workspace: string, directory: string) => ipcRenderer.invoke('files:list', workspace, directory),
+  filesRead: (workspace: string, file: string) => ipcRenderer.invoke('files:read', workspace, file),
+  filesSearch: (workspace: string, query: string) => ipcRenderer.invoke('files:search', workspace, query),
+  terminalStart: (request: TerminalStartRequest) => ipcRenderer.invoke('terminal:start', request),
+  terminalWrite: (id: string, data: string) => ipcRenderer.send('terminal:write', id, data),
+  terminalResize: (id: string, cols: number, rows: number) => ipcRenderer.send('terminal:resize', id, cols, rows),
+  terminalAck: (id: string, length: number) => ipcRenderer.send('terminal:ack', id, length),
+  terminalKill: (id: string) => ipcRenderer.send('terminal:kill', id),
+  onTerminalData: (callback: (event: TerminalData) => void) => {
+    const listener = (_event: unknown, payload: TerminalData) => callback(payload);
+    ipcRenderer.on('terminal:data', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal:data', listener);
+    };
+  },
+  onTerminalExit: (callback: (event: TerminalExit) => void) => {
+    const listener = (_event: unknown, payload: TerminalExit) => callback(payload);
+    ipcRenderer.on('terminal:exit', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal:exit', listener);
+    };
+  },
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   artifactBase: (workspace: string) => ipcRenderer.invoke('artifacts:base', workspace),
   existingArtifacts: (workspace: string, relativePaths: string[]) => ipcRenderer.invoke('artifacts:existing', workspace, relativePaths),

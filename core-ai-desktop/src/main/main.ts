@@ -89,6 +89,7 @@ import { readEngineManifest, standaloneCliTargets, syncStandaloneClis } from './
 import { installArgs, UpdateService } from './update/UpdateService';
 import { isMacAppSignedForAutoUpdate, stageAndQuitWithSquirrel } from './update/MacAutoUpdate';
 import { WindowParker } from './window/WindowParker';
+import { PanelIpc } from './panels/panelIpc';
 import {
   isThemeId,
   normalizeDarkThemeId,
@@ -1023,6 +1024,16 @@ async function restartAfterFailedUpdate(error: unknown): Promise<void> {
 }
 function send(channel: string, payload: unknown): void { mainWindow?.webContents.send(channel, payload); }
 
+const panelIpc = new PanelIpc({
+  isAppWindow: (event) => isMainFrameSender(event),
+  isKnownWorkspace: (workspace) => isKnownWorkspace(workspace),
+  isRestricted: (workspace) => {
+    const trust = supervisor?.trustState(workspace);
+    return trust?.state === 'restricted' && trust.engineRestricted;
+  },
+  send,
+});
+
 /**
  * The composer's voice button records through getUserMedia. Electron grants no media permission by
  * default once a handler is installed, so allow audio capture for this app and deny the rest.
@@ -1106,6 +1117,7 @@ function createWindow(): void {
     browserManager?.attachWindow(null);
   });
   browserManager?.attachWindow(mainWindow);
+  panelIpc.attachWindow(mainWindow);
 }
 
 function stagingRoot(): string {
@@ -2088,6 +2100,7 @@ function registerIpc(): void {
     remoteConversationClient().unsubscribe(String(serverUrl ?? ''), String(sessionId ?? ''));
     return true;
   });
+  panelIpc.register();
   ipcMain.handle('artifacts:base', (_event, workspace: string) => artifactBase(String(workspace ?? '')));
   // The renderer keeps live artifact entries the engine's scan does not cover yet; this tells it which
   // of those still exist, so a file deleted from the workspace drops out instead of leaving a broken preview.
@@ -2302,7 +2315,7 @@ function validPluginId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value);
 }
 
-function isMainFrameSender(event: Electron.IpcMainInvokeEvent): boolean {
+function isMainFrameSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
   const contents = mainWindow?.webContents;
   return Boolean(contents) && event.sender === contents && event.senderFrame === contents.mainFrame;
 }
@@ -2675,6 +2688,7 @@ else {
     quitting = true;
     mcpService?.notifyShutdown();
     void browserManager?.stop();
+    panelIpc.shutdown();
     scheduleWaker?.stop();
     channelBridge?.stop();
     subscriptionService?.stop();

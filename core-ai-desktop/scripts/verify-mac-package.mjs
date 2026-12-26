@@ -50,6 +50,12 @@ function verify() {
   run('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', enginePath]);
   console.log('Bundled engine signature verified.');
 
+  // Every terminal fails to start when this helper loses its executable bit or its signature.
+  const ptyDir = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'node-pty', 'prebuilds', 'darwin-arm64');
+  assertExecutable(path.join(ptyDir, 'spawn-helper'));
+  for (const file of ['spawn-helper', 'pty.node']) run('/usr/bin/codesign', ['--verify', '--strict', path.join(ptyDir, file)]);
+  console.log('Terminal helper is executable and signed.');
+
   const executableName = run('/usr/bin/plutil', [
     '-extract', 'CFBundleExecutable', 'raw', '-o', '-', path.join(appPath, 'Contents', 'Info.plist'),
   ]);

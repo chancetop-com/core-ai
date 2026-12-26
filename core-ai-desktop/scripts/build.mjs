@@ -1,7 +1,7 @@
 // Bundles the desktop app with esbuild: main + preload (Electron, cjs), renderer (browser, iife)
 // and the engine client for the node:test suite. No watch mode: `npm start` rebuilds first.
 import { build } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 
 // VERSION is the release's single source of truth (packaging reads it too, see electron-builder.cjs).
 const version = readFileSync('VERSION', 'utf8').trim();
@@ -18,7 +18,7 @@ const shared = {
 };
 
 const targets = [
-  { entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
+  { entryPoints: ['src/main/main.ts'], outfile: 'dist/main.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron', 'node-pty'] },
   { entryPoints: ['src/main/toolUsage/worker.ts'], outfile: 'dist/toolUsageWorker.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/preload/preload.ts'], outfile: 'dist/preload.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
   { entryPoints: ['src/preload/pluginPagePreload.ts'], outfile: 'dist/pluginPagePreload.js', platform: 'node', target: 'node20', format: 'cjs', external: ['electron'] },
@@ -100,6 +100,13 @@ const targets = [
   { entryPoints: ['src/renderer/trace/traceTimeline.ts'], outfile: 'dist/test/traceTimeline.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/trace/traceStore.ts'], outfile: 'dist/test/traceStore.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/trace/traceFormat.ts'], outfile: 'dist/test/traceFormat.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/panels/GitChanges.ts'], outfile: 'dist/test/gitChanges.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/panels/WorkspaceFiles.ts'], outfile: 'dist/test/workspaceFiles.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/panels/TerminalService.ts'], outfile: 'dist/test/terminalService.js', platform: 'node', target: 'node20', format: 'cjs', external: ['node-pty'] },
+  { entryPoints: ['src/shared/workspaceFiles.ts'], outfile: 'dist/test/rankPaths.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/panels/diffModel.ts'], outfile: 'dist/test/diffModel.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/panels/sessionEdits.ts'], outfile: 'dist/test/sessionEdits.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/panels/panelTools.ts'], outfile: 'dist/test/panelTools.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/remoteProtocol.ts'], outfile: 'dist/test/remoteProtocol.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/app.ts'], outfile: 'dist/renderer/app.js', platform: 'browser', target: 'chrome120', format: 'iife' },
 ];
@@ -110,6 +117,12 @@ for (const target of targets) {
 
 copyFileSync('src/renderer/index.html', 'dist/renderer/index.html');
 copyFileSync('src/renderer/styles.css', 'dist/renderer/styles.css');
+copyFileSync('node_modules/@xterm/xterm/css/xterm.css', 'dist/renderer/xterm.css');
+// node-pty publishes this helper without its executable bit, and every shell start fails without it.
+for (const arch of ['arm64', 'x64']) {
+  const helper = `node_modules/node-pty/prebuilds/darwin-${arch}/spawn-helper`;
+  if (process.platform === 'darwin' && existsSync(helper)) chmodSync(helper, 0o755);
+}
 copyFileSync('src/assets/logo.svg', 'dist/renderer/logo.svg');
 copyFileSync('src/assets/logo-light.svg', 'dist/renderer/logo-light.svg');
 copyFileSync('src/assets/logo-christmas.svg', 'dist/renderer/logo-christmas.svg');

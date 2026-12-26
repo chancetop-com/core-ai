@@ -194,6 +194,10 @@ jobs:
         working-directory: core-ai-desktop
         run: npm run verify:mac
 
+      - name: Verify the terminal in the package
+        working-directory: core-ai-desktop
+        run: node scripts/verify-terminal.mjs
+
       - name: Clean up macOS signing credentials
         if: always() && matrix.target == 'mac'
         shell: bash

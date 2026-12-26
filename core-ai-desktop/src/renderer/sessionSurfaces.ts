@@ -7,12 +7,15 @@
  * @author stephen
  */
 
-/** Built-in docks keep their stable keys; plugin docks use `plugin:<pluginId>:<contributionId>`. */
-export type DockKind = 'none' | 'launcher' | 'browser' | 'artifacts' | `plugin:${string}`;
+/** Built-in docks keep their stable keys; plugin docks use `plugin:<pluginId>:<contributionId>`, terminals `terminal:<id>`. */
+export type DockKind = 'none' | 'launcher' | 'browser' | 'artifacts' | 'changes' | 'files' | `terminal:${string}` | `plugin:${string}`;
 
 /** Tabs currently pinned/open in the right side pane's single-row Agy-style tab bar. */
 export type DockTabEntry =
   | { kind: 'browser' }
+  | { kind: 'changes' }
+  | { kind: 'files' }
+  | { kind: 'terminal'; id: string }
   | { kind: 'artifact'; path: string }
   | { kind: 'plugin'; key: `plugin:${string}` };
 
@@ -63,10 +66,7 @@ export function createSurface(): SessionSurface {
 }
 
 export function sameDockTab(a: DockTabEntry, b: DockTabEntry): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === 'artifact' && b.kind === 'artifact') return a.path === b.path;
-  if (a.kind === 'plugin' && b.kind === 'plugin') return a.key === b.key;
-  return true;
+  return dockEntryId(a) === dockEntryId(b);
 }
 
 export function ensureDockTab(tabs: DockTabEntry[], entry: DockTabEntry): DockTabEntry[] {
@@ -83,6 +83,22 @@ export function removeDockTab(tabs: DockTabEntry[], entry: DockTabEntry): { tabs
   };
 }
 
+/** Identity of a tab, for keyed rendering. */
+export function dockEntryId(entry: DockTabEntry): string {
+  if (entry.kind === 'artifact') return `artifact:${entry.path}`;
+  if (entry.kind === 'plugin') return entry.key;
+  return entry.kind === 'terminal' ? `terminal:${entry.id}` : entry.kind;
+}
+
+/** The shell a dock shows, or null for every other dock. */
+export function terminalIdOf(dock: DockKind): string | null {
+  return dock.startsWith('terminal:') ? dock.slice('terminal:'.length) : null;
+}
+
+export function terminalIds(surface: SessionSurface): string[] {
+  return surface.openDockTabs.flatMap((tab) => (tab.kind === 'terminal' ? [tab.id] : []));
+}
+
 /**
  * Sessions keep their surface for as long as the app runs (a view may be swept and rebuilt while
  * its surface stays). The +New window has no session id yet: it owns a transient surface that moves
@@ -91,6 +107,9 @@ export function removeDockTab(tabs: DockTabEntry[], entry: DockTabEntry): { tabs
 export class SessionSurfaces {
   private readonly bySession = new Map<string, SessionSurface>();
   private draft: SessionSurface = createSurface();
+
+  /** `onDropped` releases what a discarded surface was holding, such as its running terminals. */
+  constructor(private readonly onDropped: (surface: SessionSurface) => void = () => undefined) {}
 
   /** `null` is the blank +New window; creating an entry for a real session is cheap. */
   get(sessionId: string | null): SessionSurface {
@@ -108,9 +127,19 @@ export class SessionSurfaces {
     return this.bySession.get(sessionId);
   }
 
-  /** +New starts a fresh window; the previous blank window's surface is discarded. */
+  /** The previous blank window's surface is discarded, with everything that was open in it. */
   resetDraft(): SessionSurface {
+    const dropped = this.draft;
     this.draft = createSurface();
+    this.onDropped(dropped);
+    return this.draft;
+  }
+
+  /** +New in the same folder: a fresh window, but a command still running in a terminal is not killed for it. */
+  renewDraft(): SessionSurface {
+    const terminals = this.draft.openDockTabs.filter((tab) => tab.kind === 'terminal');
+    this.draft = createSurface();
+    this.draft.openDockTabs = terminals;
     return this.draft;
   }
 
@@ -123,7 +152,9 @@ export class SessionSurfaces {
   }
 
   delete(sessionId: string): void {
+    const dropped = this.bySession.get(sessionId);
     this.bySession.delete(sessionId);
+    if (dropped) this.onDropped(dropped);
   }
 }
 

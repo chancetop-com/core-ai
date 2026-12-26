@@ -64,9 +64,32 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 建议从 `ask` 开始，熟悉之后换成 `workspace-auto`。
 
+## 右侧面板 {#side-panel}
+
+点右上角的面板按钮，在对话旁边打开 **Changes**、**Browser**、**Files** 或 **Terminal**。它们各占一个标签页，点 **+** 可以再开一个。每个会话记住自己打开的标签页。
+
+### 查看改动 {#changes}
+
+**Changes** 有两种视图：
+
+- **Uncommitted**：当前文件夹里还没提交到 git 的全部改动，包括你自己改的。
+- **This chat**：Agent 在这个会话里用文件工具改过的文件，提交之后也还在。通过 shell 命令改的文件不在这里，要到 Uncommitted 里看。
+
+文件夹不是 git 仓库时，默认显示 This chat。这个面板只用来查看，不能撤销改动。
+
+### 浏览文件 {#files}
+
+**Files** 列出当前文件夹里的文件，可以按名字查找，预览代码、Markdown 和图片。点预览上方的 **Mention in chat**，会把文件路径加到输入框里。文件在这里是只读的。
+
+### 使用终端 {#terminal}
+
+**Terminal** 在当前文件夹里打开你自己的 shell。切换标签页、会话或关掉面板时，命令会继续运行；关闭终端的标签页或退出应用时，命令随之结束。
+
+终端由你操作，Agent 看不到里面的内容。需要它处理某段输出时，复制到对话里。
+
 ## 使用浏览器 {#browser}
 
-点右上角的 **Browser** 打开内嵌浏览器。它是真实的 Chromium，支持多个标签页，可以登录网站。Agent 操作的就是你看到的页面，你随时可以接手。
+在右侧面板里点 **Browser** 打开内嵌浏览器。它是真实的 Chromium，支持多个标签页，可以登录网站。Agent 操作的就是你看到的页面，你随时可以接手。
 
 ## 查看产物 {#artifacts}
 
@@ -74,7 +97,7 @@ Agent 把文件作为结果交给你时，右侧会自动打开 **Artifacts** �
 
 ![产物面板：右侧预览 Agent 生成的 SUMMARY.md](../imgs/desktop/desktop-artifacts-cn.png)
 
-点右上角的 **Artifacts** 可以随时打开或关闭面板。想预览的文件不在里面时，告诉 Agent"把 SUMMARY.md 作为产物提交"。
+以前的产物列在右侧面板的首页，点 **+** 就能看到。想预览的文件不在里面时，告诉 Agent"把 SUMMARY.md 作为产物提交"。
 
 登录 Server 后，Agent 还能生成图片和视频，文件保存在工作区的 `.core-ai/media/`。
 
@@ -132,6 +155,12 @@ Computer use 让 Agent 截图、点击和输入，适合没有命令行也没有
 | 搜索和命令 | <kbd>⌘K</kbd> | <kbd>Ctrl+K</kbd> |
 | 显示或隐藏侧栏 | <kbd>⌘B</kbd> | <kbd>Ctrl+B</kbd> |
 | 打开设置 | <kbd>⌘,</kbd> | <kbd>Ctrl+,</kbd> |
+| 打开或关闭 Changes | <kbd>⇧⌘D</kbd> | <kbd>Ctrl+Shift+D</kbd> |
+| 打开或关闭 Browser | <kbd>⇧⌘B</kbd> | <kbd>Ctrl+Shift+B</kbd> |
+| 打开或关闭 Files | <kbd>⇧⌘F</kbd> | <kbd>Ctrl+Shift+F</kbd> |
+| 打开或关闭 Terminal | <kbd>⌘J</kbd> | <kbd>Ctrl+J</kbd> |
+
+光标在终端里时，<kbd>Ctrl</kbd> 组合键归 shell 使用，例如 <kbd>Ctrl+K</kbd> 不会打开搜索。
 
 **Settings → Appearance** 里有 8 套主题，也可以跟随系统，或者给对话设置背景图。
 

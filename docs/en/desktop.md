@@ -64,9 +64,32 @@ If a folder contains `.core-ai` settings, the app asks whether you trust it. Tho
 
 Start with `ask`, then move to `workspace-auto` once you know how it behaves.
 
+## Side panel {#side-panel}
+
+Select the panel button at the top right to open **Changes**, **Browser**, **Files** or **Terminal** next to the conversation. Each one is a tab; select **+** to open another. Every session remembers its own tabs.
+
+### Review changes {#changes}
+
+**Changes** has two views:
+
+- **Uncommitted**: everything in the current folder that is not committed to git yet, including your own edits.
+- **This chat**: the files the agent edited in this session with its file tools, even after they are committed. Files changed by shell commands are not listed here; find them under Uncommitted.
+
+In a folder that is not a git repository, This chat is shown first. The panel only shows changes and cannot undo them.
+
+### Browse files {#files}
+
+**Files** lists the current folder. Find files by name, and preview code, Markdown and images. **Mention in chat** above the preview adds the file's path to your message. Files are read-only here.
+
+### Use the terminal {#terminal}
+
+**Terminal** opens your own shell in the current folder. Commands keep running when you switch tabs or sessions, or close the panel. They end when you close the terminal's tab or quit the app.
+
+The terminal is yours: the agent cannot see it. Copy output into the conversation when you want help with it.
+
 ## Use the browser {#browser}
 
-Select **Browser** at the top right to open the embedded browser. It is real Chromium with multiple tabs, and you can sign in to websites. The agent works on the page you see, and you can take over at any time.
+Select **Browser** in the side panel to open the embedded browser. It is real Chromium with multiple tabs, and you can sign in to websites. The agent works on the page you see, and you can take over at any time.
 
 ## View artifacts {#artifacts}
 
@@ -74,7 +97,7 @@ When the agent hands you a file as a result, the **Artifacts** panel opens on th
 
 ![Artifacts panel previewing a SUMMARY.md the agent created](../imgs/desktop/desktop-artifacts.png)
 
-Select **Artifacts** at the top right to open or close the panel at any time. If a file you want isn't there, tell the agent to "submit SUMMARY.md as an artifact".
+Earlier artifacts are listed on the side panel's start page. Select **+** to see it. If a file you want isn't there, tell the agent to "submit SUMMARY.md as an artifact".
 
 When you are signed in to Server, agents can also generate images and video. They are saved in `.core-ai/media/` in the workspace.
 
@@ -132,6 +155,12 @@ Local sessions that use a Server model appear in both, so don't add the two toge
 | Search and commands | <kbd>⌘K</kbd> | <kbd>Ctrl+K</kbd> |
 | Show or hide the sidebar | <kbd>⌘B</kbd> | <kbd>Ctrl+B</kbd> |
 | Open settings | <kbd>⌘,</kbd> | <kbd>Ctrl+,</kbd> |
+| Open or close Changes | <kbd>⇧⌘D</kbd> | <kbd>Ctrl+Shift+D</kbd> |
+| Open or close Browser | <kbd>⇧⌘B</kbd> | <kbd>Ctrl+Shift+B</kbd> |
+| Open or close Files | <kbd>⇧⌘F</kbd> | <kbd>Ctrl+Shift+F</kbd> |
+| Open or close Terminal | <kbd>⌘J</kbd> | <kbd>Ctrl+J</kbd> |
+
+While the cursor is in a terminal, <kbd>Ctrl</kbd> combinations go to the shell. <kbd>Ctrl+K</kbd>, for example, does not open search.
 
 **Settings → Appearance** has eight themes. You can also follow the system setting or add a background image to conversations.
 
