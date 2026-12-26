@@ -30,6 +30,8 @@ class WindowsUpgradeScriptTest {
     private static final String BINARY_NAME = "core-ai-cli.exe";
     private static final String SCRIPT_NAME = "core-ai-upgrade.ps1";
     private static final String NEW_CONTENT = "new-version";
+    private static final int STATUS_DLL_INIT_FAILED = 0xC0000142;
+    private static final int START_ATTEMPTS = 3;
 
     @TempDir
     Path tempDir;
@@ -51,7 +53,7 @@ class WindowsUpgradeScriptTest {
 
         int exitCode = runUpgradeScript(binary, newFile, cli.pid());
 
-        assertEquals(0, exitCode);
+        assertEquals(0, exitCode, "the upgrade script should exit cleanly");
         assertEquals(NEW_CONTENT, Files.readString(binary));
         assertFalse(Files.exists(newFile));
         assertFalse(Files.exists(scriptFile(binary)));
@@ -68,7 +70,7 @@ class WindowsUpgradeScriptTest {
 
         int exitCode = runUpgradeScript(binary, newFile, cli.pid());
 
-        assertEquals(0, exitCode);
+        assertEquals(0, exitCode, "the upgrade script should exit cleanly");
         assertEquals(NEW_CONTENT, Files.readString(binary));
         assertTrue(Files.exists(backupFile(binary)), "the locked binary should have been renamed aside");
         assertEquals(originalSize, Files.size(backupFile(binary)));
@@ -89,7 +91,7 @@ class WindowsUpgradeScriptTest {
 
         int exitCode = runUpgradeScript(binary, newFile, 0);
 
-        assertEquals(0, exitCode);
+        assertEquals(0, exitCode, "the upgrade script should exit cleanly");
         assertEquals(NEW_CONTENT, Files.readString(binary));
         assertEquals(backupSize, Files.size(backup), "the locked backup must be left alone");
         assertEquals(2, backupFiles(binary).size(), "the displaced binary should get a timestamped backup name");
@@ -109,7 +111,7 @@ class WindowsUpgradeScriptTest {
 
         int exitCode = runUpgradeScript(binary, newFile, 0);
 
-        assertEquals(0, exitCode);
+        assertEquals(0, exitCode, "the upgrade script should exit cleanly");
         assertEquals(originalSize, Files.size(binary));
     }
 
@@ -134,24 +136,36 @@ class WindowsUpgradeScriptTest {
     }
 
     private Process startFakeCli(Path binary, int seconds) throws Exception {
-        Process process = new ProcessBuilder(binary.toString(), "/c", "ping -n " + seconds + " 127.0.0.1")
+        return start(new ProcessBuilder(binary.toString(), "/c", "ping -n " + seconds + " 127.0.0.1")
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start();
-        started.add(process);
-        return process;
+                .redirectError(ProcessBuilder.Redirect.DISCARD));
     }
 
     private int runUpgradeScript(Path binary, Path newFile, long cliPid) throws Exception {
         Path script = scriptFile(binary);
         Files.writeString(script, UpgradeDownloader.buildWindowsUpgradeScript(newFile, binary, script, cliPid));
-        Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.toString())
+        Process process = start(new ProcessBuilder("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script.toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start();
-        started.add(process);
+                .redirectError(ProcessBuilder.Redirect.DISCARD));
         assertTrue(process.waitFor(90, TimeUnit.SECONDS), "upgrade script did not finish");
         return process.exitValue();
+    }
+
+    /**
+     * A hosted Windows runner occasionally fails to initialize the DLLs of a new process
+     * (STATUS_DLL_INIT_FAILED) while it is short of memory. Nothing of the process ran, so it is
+     * started again rather than read as the exit code of the script or of the stand-in binary.
+     */
+    private Process start(ProcessBuilder builder) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            Process process = builder.start();
+            started.add(process);
+            boolean dllInitFailed = process.waitFor(500, TimeUnit.MILLISECONDS)
+                    && process.exitValue() == STATUS_DLL_INIT_FAILED;
+            if (!dllInitFailed || attempt == START_ATTEMPTS) {
+                return process;
+            }
+        }
     }
 
     private void awaitBackupRemoval(Path binary) throws Exception {
