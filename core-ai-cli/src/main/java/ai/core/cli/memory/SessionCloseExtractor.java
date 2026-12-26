@@ -32,7 +32,7 @@ public class SessionCloseExtractor {
             + "2. Create a lock file listing those daily-logs so MemoryTriggerService can%n"
             + "   pick them up on the next restart for deep knowledge extraction.%n%n"
             + "All directories already exist.%n"
-            + MemoryExtractionSpecs.EXTRACTION_SPEC + "%n%n"
+            + "%6$s%n%n"
             + "## Today%n"
             + "Date: %1$s%n%n"
             + "## Existing files for today%n"
@@ -60,7 +60,7 @@ public class SessionCloseExtractor {
             + "%3$s%n"
             + "%4$s%n"
             + "Current datetime: %5$s%n"
-            + "Max turns: %d — after creating the lock file, stop (the session is closing).%n";
+            + "Max turns: %7$d — after creating the lock file, stop (the session is closing).%n";
 
     public static void onSessionClose(Agent mainAgent, Path workspace, boolean memoryEnabled,
                                        boolean dailyLogsEnabled,
@@ -101,14 +101,16 @@ public class SessionCloseExtractor {
     }
 
     @edu.umd.cs.findbugs.annotations.SuppressFBWarnings("VA_FORMAT_STRING_USES_NEWLINE")
-    private static String buildCloseExtractionPrompt(Path workspace, int cursor, int totalMessages) {
+    static String buildCloseExtractionPrompt(Path workspace, int cursor, int totalMessages) {
         String today = LocalDate.now(MemoryTriggerService.getTimezone()).format(DateTimeFormatter.ISO_LOCAL_DATE);
-        String cursorInfo = "Messages 0–" + (cursor - 1) + " have been extracted (cursor=" + cursor
-                    + ", total=" + totalMessages + ").";
+        String cursorInfo = cursor > 0
+                ? "Messages 0–" + (cursor - 1) + " have been extracted (cursor=" + cursor + ", total=" + totalMessages + ")."
+                : "No messages have been extracted yet (total=" + totalMessages + ").";
         String existingFiles = listExistingFiles(workspace, today);
         return CLOSE_AGENT_PROMPT.formatted(today, existingFiles,
                 workspace.toAbsolutePath(), cursorInfo,
-                ZonedDateTime.now(MemoryTriggerService.getTimezone()).format(DATETIME_FMT), MAX_TURNS - 2);
+                ZonedDateTime.now(MemoryTriggerService.getTimezone()).format(DATETIME_FMT),
+                MemoryExtractionSpecs.EXTRACTION_SPEC, MAX_TURNS - 2);
     }
 
     private static boolean isNonLockFile(Path p) {
