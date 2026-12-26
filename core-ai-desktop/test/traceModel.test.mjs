@@ -195,6 +195,16 @@ test('a refused call stays denied when the engine closes it with a failure', () 
   assert.equal(callOf(buildTrace(records, true), 'a').status, 'denied');
 });
 
+test('a call cut off by closing the app is not counted as a failure', () => {
+  const { records, add } = log();
+  add(1000, 'turn_start', user('go'));
+  add(2000, 'tool_start', { callId: 'a', toolName: 'run_bash_command' });
+  add(2001, 'tool_result', { callId: 'a', toolName: 'run_bash_command', status: 'failure',
+    result: 'The session was closed while this call was running, so its outcome is unknown: it may have run fully, partly or not at all.' });
+  const call = callOf(buildTrace(records, false), 'a');
+  assert.deepEqual([call.status, call.note], ['cancelled', 'outcome unknown']);
+});
+
 test('subagent calls nest under the call that spawned them and never end the main reply', () => {
   const { records, add } = log();
   add(1000, 'turn_start', user('go'));

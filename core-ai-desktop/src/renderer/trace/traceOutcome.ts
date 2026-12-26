@@ -53,6 +53,7 @@ function shellOutcome(head: string): TraceOutcome {
 
 function failureOutcome(head: string): TraceOutcome {
   if (/^(tool call cancelled|cancelled:|(tool call )?interrupted)/i.test(head)) return { status: 'cancelled', note: 'cancelled' };
+  if (head.startsWith('The session was closed while this call was running')) return { status: 'cancelled', note: 'outcome unknown' };
   if (head.startsWith('denied:')) return { status: 'denied', note: 'denied' };
   if (head.startsWith('Skipped:')) return { status: 'cancelled', note: 'skipped' };
   if (/^(tool )?.{0,80}timed out/i.test(head)) return { status: 'failed', note: 'timed out' };
