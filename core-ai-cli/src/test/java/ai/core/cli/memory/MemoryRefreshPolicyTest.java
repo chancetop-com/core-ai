@@ -159,7 +159,8 @@ class MemoryRefreshPolicyTest {
         var agentRef = new AtomicReference<Agent>();
 
         var provider = new SummaryStubLLMProvider(() -> {
-            if (inspectOnSummary.get()) {
+            // background extraction shares this provider and may call it after COMPLETED refreshed the memory
+            if (inspectOnSummary.get() && !service.isExtractionRunningOnCurrentThread()) {
                 var a = agentRef.get();
                 textDuringSummarization.set(a.getMessages().getFirst().content.getFirst().text);
                 appendixDuringSummarization.set(a.getSystemPromptAppendix());
