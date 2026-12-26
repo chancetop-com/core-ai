@@ -130,18 +130,19 @@ public class BackgroundTaskManager {
         terminalTasks.remove(taskId);
         var sink = sinkFactory.create(taskId);
         var outputRef = sink.getReference();
-        var notified = new AtomicBoolean(false);
         // Both registrations precede the executor submit: a waiter can never miss a completion, and
         // the worker always observes its running entry (a later order could leave a stale entry).
         var completion = completions.register(taskId, sessionId);
-        var running = new RunningTask(null, notified, outputRef, onNeverStarted, notify, completion);
-        runningTasks.put(taskId, running);
+        var running = new RunningTask(outputRef, onNeverStarted, notify, completion);
         activeTaskCount.incrementAndGet();
         persistence.recordRunning(taskId, sessionId, outputRef);
         if (taskRuns != null) taskRuns.taskLaunched(taskId, completion.ref().generation());
+        // From here on another thread can cancel the task, even before its future exists. The launch is on
+        // record by now, so the terminal state such a cancel publishes is never overwritten by it.
+        runningTasks.put(taskId, running);
         var otelContext = Context.current();
-        var future = submitTask(taskId, completion.ref().generation(), () -> {
-            running.started.set(true);
+        var future = submitTask(taskId, running, () -> {
+            if (!running.claimStart()) return;
             var scope = otelContext.makeCurrent();
             try {
                 var runResult = BackgroundTaskRunner.run(agentRunner, sink, taskId);
@@ -151,7 +152,7 @@ public class BackgroundTaskManager {
                 scope.close();
             }
         });
-        running.future = future;
+        running.attachFuture(future);
         if (token != null) {
             token.onCancel(() -> {
                 LOGGER.debug("token cancelled for background task, taskId={}", taskId);
@@ -161,14 +162,17 @@ public class BackgroundTaskManager {
         return new TaskHandle(outputRef, future);
     }
 
-    private Future<?> submitTask(String taskId, long generation, Runnable work) {
+    private Future<?> submitTask(String taskId, RunningTask running, Runnable work) {
         try {
             return executor.submit(work);
         } catch (RuntimeException e) {
-            if (taskRuns != null) {
-                taskRuns.taskSettled(taskId, generation, TaskRunOutcome.FAILED, false, "task_not_started");
+            // a cancel that came first has already settled the task
+            if (running.notified.compareAndSet(false, true)) {
+                if (taskRuns != null) {
+                    taskRuns.taskSettled(taskId, running.completion.ref().generation(), TaskRunOutcome.FAILED, false, "task_not_started");
+                }
+                endRunning(taskId, running);
             }
-            activeTaskCount.decrementAndGet();
             throw e;
         }
     }
@@ -309,8 +313,10 @@ public class BackgroundTaskManager {
 
     private boolean cancelRunning(String taskId, RunningTask running) {
         if (!running.notified.compareAndSet(false, true)) return false;
-        running.future.cancel(true);
-        runNeverStarted(taskId, running);
+        // The claim comes first: once this cancel holds it, the runnable returns without doing any work.
+        boolean neverStarts = running.claimStart();
+        running.cancelFuture();
+        if (neverStarts) runNeverStarted(taskId, running);
         recordTerminal(taskId, "cancelled", null, "cancelled by user", running.outputRef, running.completion);
         endRunning(taskId, running);
         publishTerminal(taskId, "cancelled", running.outputRef, null, "cancelled by user", running);
@@ -318,11 +324,11 @@ public class BackgroundTaskManager {
     }
 
     /**
-     * The cancelled future can no longer execute a runnable that had not begun, so the caller's
-     * cleanup would never run; hand it the release instead of leaving the armed state behind.
+     * A task cancelled before its runnable began never executes, so the caller's cleanup would never
+     * run; hand it the release instead of leaving the armed state behind.
      */
     private void runNeverStarted(String taskId, RunningTask running) {
-        if (running.started.get() || running.onNeverStarted == null) return;
+        if (running.onNeverStarted == null) return;
         try {
             running.onNeverStarted.run();
         } catch (RuntimeException e) {
@@ -400,22 +406,41 @@ public class BackgroundTaskManager {
     }
 
     private static final class RunningTask {
+        /** Null until the executor has returned it; the task can already run or be cancelled by then. */
         volatile Future<?> future;
-        final AtomicBoolean notified;
-        final AtomicBoolean started = new AtomicBoolean(false);
+        volatile boolean cancelled;
+        final AtomicBoolean notified = new AtomicBoolean(false);
+        final AtomicBoolean startClaimed = new AtomicBoolean(false);
         final String outputRef;
         final Runnable onNeverStarted;
         final boolean notify;
         final TaskCompletionRegistry.Entry completion;
 
-        private RunningTask(Future<?> future, AtomicBoolean notified, String outputRef, Runnable onNeverStarted,
-                            boolean notify, TaskCompletionRegistry.Entry completion) {
-            this.future = future;
-            this.notified = notified;
+        private RunningTask(String outputRef, Runnable onNeverStarted, boolean notify, TaskCompletionRegistry.Entry completion) {
             this.outputRef = outputRef;
             this.onNeverStarted = onNeverStarted;
             this.notify = notify;
             this.completion = completion;
+        }
+
+        /** Won by exactly one side: the runnable, which then does the work, or the cancel, which then knows it never will. */
+        boolean claimStart() {
+            return startClaimed.compareAndSet(false, true);
+        }
+
+        /**
+         * Pairs with {@link #cancelFuture}: each side writes its own field before it reads the other's, so
+         * at least one of them sees both and a cancel that came before the future is still carried out.
+         */
+        void attachFuture(Future<?> submitted) {
+            future = submitted;
+            if (cancelled) submitted.cancel(true);
+        }
+
+        void cancelFuture() {
+            cancelled = true;
+            var submitted = future;
+            if (submitted != null) submitted.cancel(true);
         }
     }
 }
