@@ -1,20 +1,25 @@
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Shield, ArrowRight, X } from 'lucide-react';
 import { useAuth } from '../../api/auth';
+import { buildCallbackUrl, sanitizeCallback } from './callback';
+import InvalidCallback from './InvalidCallback';
 
 export default function Authorize() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const callback = params.get('callback');
+  const rawCallback = params.get('callback');
+  const callback = sanitizeCallback(rawCallback);
 
-  if (!callback) {
+  if (!rawCallback) {
     return (
       <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--color-bg)' }}>
         <p style={{ color: 'var(--color-text-secondary)' }}>Missing callback parameter.</p>
       </div>
     );
   }
+
+  if (!callback) return <InvalidCallback />;
 
   if (!user) {
     // Not logged in — redirect to login preserving callback
@@ -28,11 +33,11 @@ export default function Authorize() {
       navigate('/login', { replace: true });
       return;
     }
-    window.location.href = `${callback}?api_key=${encodeURIComponent(apiKey)}`;
+    window.location.assign(buildCallbackUrl(callback, 'api_key', apiKey));
   };
 
   const handleDeny = () => {
-    window.location.href = `${callback}?error=denied`;
+    window.location.assign(buildCallbackUrl(callback, 'error', 'denied'));
   };
 
   return (
@@ -67,9 +72,13 @@ export default function Authorize() {
           </div>
 
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            This will grant the CLI running on your machine access to use your account.
-            Your API key will be sent back via a local callback.
+            This will grant the app running on your machine access to use your account.
+            Your API key will be sent to this local address:
           </p>
+          <code className="block px-3 py-2 rounded-lg text-sm break-all"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}>
+            {new URL(callback).host}
+          </code>
 
           <div className="flex gap-3 pt-2">
             <button onClick={handleDeny}
