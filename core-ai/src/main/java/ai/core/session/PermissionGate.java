@@ -24,16 +24,19 @@ public class PermissionGate {
     private final Logger logger = LoggerFactory.getLogger(PermissionGate.class);
     private final ConcurrentMap<String, CompletableFuture<ApprovalDecision>> pending = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CancellationToken> parentTokens = new ConcurrentHashMap<>();
+    private final Object settled = new Object();
 
-    public synchronized boolean prepare(String callId) {
+    public boolean prepare(String callId) {
         logger.debug("preparing approval future, callId={}", callId);
-        try {
-            while (pending.containsKey(callId)) wait();
-        } catch (InterruptedException e) {
-            logger.debug("cancelled before the approval was requested, callId={}", callId);
-            return false;
+        synchronized (settled) {
+            try {
+                while (pending.containsKey(callId)) settled.wait();
+            } catch (InterruptedException e) {
+                logger.debug("cancelled before the approval was requested, callId={}", callId);
+                return false;
+            }
+            pending.put(callId, new CompletableFuture<>());
         }
-        pending.put(callId, new CompletableFuture<>());
         return true;
     }
 
@@ -69,9 +72,11 @@ public class PermissionGate {
         }
     }
 
-    private synchronized void release(String callId) {
-        pending.remove(callId);
-        notifyAll();
+    private void release(String callId) {
+        synchronized (settled) {
+            pending.remove(callId);
+            settled.notifyAll();
+        }
     }
 
     public void respond(String callId, ApprovalDecision decision) {
