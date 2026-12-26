@@ -1,20 +1,24 @@
 package ai.core.session.permission;
 
 import ai.core.tool.tools.ShellCommandTool;
-import ai.core.utils.BashReadOnlyChecker;
-import ai.core.utils.PowershellReadOnlyChecker;
+import ai.core.tool.tools.WebFetchTool;
+import ai.core.utils.ReadOnlyCommandChecker;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+/**
+ * Rules have the form {@code tool} or {@code tool(argument)}. For {@code web_fetch} the argument is the method and the
+ * address, as in {@code web_fetch(POST https://example.com/a)}; a rule with only the address applies to every method.
+ */
 public class PermissionRule {
     private static final List<String> PRIMARY_KEYS = List.of("file_path", "path", "script_path", "directory", "command", "session_id");
 
     public static String buildPattern(String toolName, Map<String, Object> arguments) {
-        var primaryArg = extractPrimaryArg(arguments);
-        return primaryArg.map(s -> toolName + "(" + s + ")").orElse(toolName);
+        var candidates = ruleArguments(toolName, arguments);
+        return candidates.isEmpty() ? toolName : toolName + "(" + candidates.getFirst() + ")";
     }
 
     /**
@@ -28,7 +32,15 @@ public class PermissionRule {
         if (!ShellCommandTool.TOOL_NAME.equals(toolName)) return false;
         var command = (String) arguments.get("command");
         if (command == null || command.isBlank()) return false;
-        return BashReadOnlyChecker.isReadOnly(command) || PowershellReadOnlyChecker.isReadOnly(command);
+        return ReadOnlyCommandChecker.isReadOnly(command);
+    }
+
+    private static List<String> ruleArguments(String toolName, Map<String, Object> arguments) {
+        if (arguments != null && arguments.get("url") != null && WebFetchTool.TOOL_NAME.equals(toolName)) {
+            var url = arguments.get("url").toString();
+            return List.of(WebFetchTool.requestMethod(arguments) + " " + url, url);
+        }
+        return extractPrimaryArgSupport(arguments).map(List::of).orElse(List.of());
     }
 
     private static Optional<String> extractPrimaryArgSupport(Map<String, Object> arguments) {
@@ -62,8 +74,9 @@ public class PermissionRule {
         if (!patternTool.equals(toolName)) return false;
 
         String argPattern = pattern.substring(parenOpen + 1, pattern.length() - 1);
-        String primaryArg = extractPrimaryArgSupport(arguments).orElse("");
-        return globMatch(argPattern, primaryArg);
+        var candidates = ruleArguments(toolName, arguments);
+        if (candidates.isEmpty()) return globMatch(argPattern, "");
+        return candidates.stream().anyMatch(candidate -> globMatch(argPattern, candidate));
     }
 
     static boolean globMatch(String pattern, String text) {

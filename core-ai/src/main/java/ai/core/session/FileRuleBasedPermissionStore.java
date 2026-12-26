@@ -40,6 +40,10 @@ public class FileRuleBasedPermissionStore implements ToolPermissionStore {
         save();
     }
 
+    public void removeAllow(String pattern) {
+        if (allowPatterns.remove(pattern)) save();
+    }
+
     @Override
     public void deny(String pattern) {
         allowPatterns.remove(pattern);
@@ -49,14 +53,14 @@ public class FileRuleBasedPermissionStore implements ToolPermissionStore {
 
     @Override
     public Optional<Boolean> checkPermission(String toolName, Map<String, Object> arguments) {
+        boolean denied = denyPatterns.stream().anyMatch(p -> PermissionRule.matches(p, toolName, arguments));
+        if (denied) return Optional.of(Boolean.FALSE);
+
         // Auto-allow read-only operations
         if (PermissionRule.isReadOnly(toolName, arguments)) {
             LOGGER.debug("auto-allowing read-only operation: tool={}", toolName);
             return Optional.of(Boolean.TRUE);
         }
-
-        boolean denied = denyPatterns.stream().anyMatch(p -> PermissionRule.matches(p, toolName, arguments));
-        if (denied) return Optional.of(Boolean.FALSE);
 
         boolean allowed = allowPatterns.stream().anyMatch(p -> PermissionRule.matches(p, toolName, arguments));
         if (allowed) return Optional.of(Boolean.TRUE);

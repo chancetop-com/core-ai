@@ -1,6 +1,7 @@
 package ai.core.cli.appserver;
 
 import ai.core.session.ToolPermissionStore;
+import ai.core.tool.ToolCall;
 
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -12,12 +13,17 @@ import java.util.Set;
  * "Workspace auto" permission tier: file writes whose path resolves inside the workspace are approved
  * without prompting. Explicit allow/deny rules keep precedence, commands and out-of-workspace paths
  * still prompt. Containment goes through {@link CanonicalPath}, so {@code ..} and symlinks cannot
- * escape the workspace.
+ * escape the workspace. The workspace permission file is the exception: it holds the allow rules of the next engine
+ * start, so writing it, also as the saved result of another tool, always prompts, whatever the allow rules or a
+ * session-wide approval say.
+ * {@code hash_edit_file} is not approved here because it carries one path per edit.
  *
  * @author stephen
  */
 public class WorkspaceAutoPermissionStore implements ToolPermissionStore {
-    private static final Set<String> WRITE_TOOLS = Set.of("write_file", "edit_file", "hash_edit_file");
+    private static final Set<String> WRITE_TOOLS = Set.of("write_file", "edit_file");
+    private static final String SAVED_RESULT_ROOT = "/workspace/";
+    private static final String PERMISSION_FILE = ".core-ai/tool-permissions.json";
 
     private final ToolPermissionStore delegate;
     private final Path workspace;
@@ -40,28 +46,44 @@ public class WorkspaceAutoPermissionStore implements ToolPermissionStore {
     @Override
     public Optional<Boolean> checkPermission(String toolName, Map<String, Object> arguments) {
         var delegated = delegate.checkPermission(toolName, arguments);
-        if (delegated.isPresent()) {
+        if (alwaysAsks(toolName, arguments)) {
+            return delegated.filter(Boolean.FALSE::equals);
+        }
+        if (delegated.isPresent() || !WRITE_TOOLS.contains(toolName)) {
             return delegated;
         }
-        if (WRITE_TOOLS.contains(toolName) && withinWorkspace(arguments)) {
-            return Optional.of(Boolean.TRUE);
-        }
-        return Optional.empty();
+        var target = resolve(pathArgument(arguments));
+        return target != null && target.startsWith(workspace) ? Optional.of(Boolean.TRUE) : Optional.empty();
     }
 
-    private boolean withinWorkspace(Map<String, Object> arguments) {
-        var raw = pathArgument(arguments);
+    @Override
+    public boolean alwaysAsks(String toolName, Map<String, Object> arguments) {
+        return WRITE_TOOLS.contains(toolName) && isPermissionFile(resolve(pathArgument(arguments)))
+                || isPermissionFile(resolve(savedResultPath(arguments)));
+    }
+
+    private boolean isPermissionFile(Path target) {
+        return target != null && target.toString().equalsIgnoreCase(CanonicalPath.ofOrNormalized(workspace.resolve(PERMISSION_FILE)).toString());
+    }
+
+    private Path resolve(String raw) {
         if (raw == null) {
-            return false;
+            return null;
         }
         try {
-            var path = Path.of(raw);
-            var resolved = path.isAbsolute() ? path : workspace.resolve(path);
-            var canonical = CanonicalPath.of(resolved.normalize());
-            return canonical != null && canonical.startsWith(workspace);
+            return CanonicalPath.of(workspace.resolve(raw));
         } catch (InvalidPathException e) {
-            return false;
+            return null;
         }
+    }
+
+    private String savedResultPath(Map<String, Object> arguments) {
+        var value = arguments == null ? null : arguments.get(ToolCall.SAVE_TO_FILE_PARAM);
+        if (value == null) {
+            return null;
+        }
+        var path = value.toString();
+        return path.startsWith(SAVED_RESULT_ROOT) ? path.substring(SAVED_RESULT_ROOT.length()) : path;
     }
 
     private String pathArgument(Map<String, Object> arguments) {

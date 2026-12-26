@@ -22,7 +22,6 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -37,37 +36,7 @@ import java.util.function.Function;
  */
 public class ServerPermissionLifecycle extends AbstractLifecycle {
     private static final Set<String> DIFF_TOOLS = Set.of(EditFileTool.TOOL_NAME, WriteFileTool.TOOL_NAME);
-    private static final int LARGE_ARGUMENTS_SIZE = 200_000; // skip full JSON parse + diff for arguments >200KB
-
-    private static Map<String, Object> extractLightweightArgs(String arguments) {
-        var map = new HashMap<String, Object>();
-        extractStringField(arguments, "\"file_path\"", map);
-        extractStringField(arguments, "\"task_id\"", map);
-        return map;
-    }
-
-    private static void extractStringField(String json, String fieldName, Map<String, Object> target) {
-        int idx = json.indexOf(fieldName);
-        if (idx < 0) return;
-        int colonIdx = json.indexOf(':', idx + fieldName.length());
-        if (colonIdx < 0) return;
-        // skip whitespace after colon
-        int startQuote = -1;
-        for (int i = colonIdx + 1; i < json.length(); i++) {
-            char c = json.charAt(i);
-            if (c == '"') {
-                startQuote = i;
-                break;
-            }
-            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') break;
-        }
-        if (startQuote < 0) return;
-        int endQuote = json.indexOf('"', startQuote + 1);
-        if (endQuote < 0) return;
-        // Use the JSON key without wrapping quotes as the map key
-        String key = fieldName.startsWith("\"") ? fieldName.substring(1, fieldName.length() - 1) : fieldName;
-        target.put(key, json.substring(startQuote + 1, endQuote));
-    }
+    private static final int LARGE_ARGUMENTS_SIZE = 200_000; // skip the preview diff for arguments >200KB
 
     private final Logger logger = LoggerFactory.getLogger(ServerPermissionLifecycle.class);
     private final String sessionId;
@@ -114,12 +83,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         logger.debug("beforeTool: tool={}, callId={}", toolName, callId);
 
         boolean largeArgs = arguments != null && arguments.length() > LARGE_ARGUMENTS_SIZE;
-        Map<String, Object> argMap;
-        if (largeArgs && DIFF_TOOLS.contains(toolName)) {
-            argMap = extractLightweightArgs(arguments);
-        } else {
-            argMap = parseArguments(arguments);
-        }
+        var argMap = parseArguments(arguments);
         dispatchStartEvent(callId, toolName, arguments, argMap, executionContext, largeArgs);
 
         String pattern = PermissionRule.buildPattern(toolName, argMap);
@@ -177,13 +141,17 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
 
     private boolean shouldSkipApproval(String toolName, Map<String, Object> argMap) {
         if (autoApproveAll) return true;
-        if (sessionAllowedTools.contains(toolName)) return true;
+        if (sessionAllowedTools.contains(toolName) && !needsOwnApproval(toolName, argMap)) return true;
         if (permissionStore != null) {
             var result = permissionStore.checkPermission(toolName, argMap);
             if (result.isPresent() && result.get()) return true;
             if (result.isPresent()) throw new ToolCallDeniedException(toolName);
         }
         return false;
+    }
+
+    private boolean needsOwnApproval(String toolName, Map<String, Object> argMap) {
+        return permissionStore != null && permissionStore.alwaysAsks(toolName, argMap);
     }
 
     private void applyDecision(ApprovalDecision decision, String toolName, String pattern) {

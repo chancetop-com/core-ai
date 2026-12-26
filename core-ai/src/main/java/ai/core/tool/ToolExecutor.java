@@ -171,10 +171,7 @@ public class ToolExecutor {
         var sandbox = context.getSandbox();
         var useSandbox = sandbox != null && sandbox.shouldIntercept(tool.getName());
 
-        String saveToFile = ToolResultFileSaver.extractSaveToFile(args);
-        if (saveToFile != null) {
-            functionCall.function.arguments = JsonUtil.toJson(args);
-        }
+        String saveToFile = ToolResultFileSaver.takeSaveToFile(tool, functionCall, args, sandbox);
 
         var validationResult = validate(tool, args, useSandbox);
         if (validationResult != null) {

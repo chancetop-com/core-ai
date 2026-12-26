@@ -14,6 +14,13 @@ public interface ToolPermissionStore {
 
     Optional<Boolean> checkPermission(String toolName, Map<String, Object> arguments);
 
+    /**
+     * @return true when this call needs its own approval even if the user approved the tool for the whole session
+     */
+    default boolean alwaysAsks(String toolName, Map<String, Object> arguments) {
+        return false;
+    }
+
     default void allowDir(String toolName, String dirPath) {
         String normalized = dirPath.replace('\\', '/');
         if (!normalized.endsWith("/")) normalized += "/";

@@ -7,10 +7,12 @@ import ai.core.persistence.PersistenceProvider;
 import ai.core.tool.ToolCall;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
 * author cyril
-* description
+* description Forks a background agent from a running one. A fork has no approval step, so it never inherits the
+* tools of its source: every caller lists the tools the fork may use.
 * createTime  2026/5/11
 **/
 public final class AgentFork {
@@ -23,13 +25,12 @@ public final class AgentFork {
     }
 
     public static Agent forkConfigOnly(Agent source, ForkConfig config) {
-        var tools = config.toolCalls != null ? config.toolCalls : source.getToolCalls();
         var builder = Agent.builder()
                 .llmProvider(source.getLLMProvider())
                 .model(source.getModel())
                 .systemPrompt(source.getSystemPrompt())
                 .systemPromptSection(source::getSystemPromptAppendix)
-                .toolCalls(tools)
+                .toolCalls(config.toolCalls)
                 .maxTurn(config.maxTurns)
                 .temperature(config.temperature)
                 .compression(config.compression)
@@ -47,9 +48,8 @@ public final class AgentFork {
     public record ForkConfig(String name, int maxTurns, double temperature,
                               boolean compression, PersistenceProvider persistenceProvider,
                               List<ToolCall> toolCalls) {
-        public ForkConfig(String name, int maxTurns, double temperature,
-                           boolean compression, PersistenceProvider persistenceProvider) {
-            this(name, maxTurns, temperature, compression, persistenceProvider, null);
+        public ForkConfig {
+            Objects.requireNonNull(toolCalls, "a fork must list its tools");
         }
     }
 }

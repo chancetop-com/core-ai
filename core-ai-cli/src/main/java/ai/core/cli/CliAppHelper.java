@@ -342,7 +342,9 @@ public class CliAppHelper {
         permissionStore.allow(WriteTodoTaskTool.TOOL_NAME_LIST);
         permissionStore.allow(WriteTodoTaskTool.TOOL_NAME_GET);
         permissionStore.allow(TaskTool.TOOL_NAME);
-        permissionStore.allow(WebFetchTool.TOOL_NAME);
+        permissionStore.removeAllow(WebFetchTool.TOOL_NAME); // older versions persisted a rule for every method
+        permissionStore.allow(WebFetchTool.TOOL_NAME + "(GET *)");
+        permissionStore.allow(WebFetchTool.TOOL_NAME + "(HEAD *)");
         permissionStore.allow(WebSearchTool.TOOL_NAME);
         permissionStore.allow(AskUserTool.TOOL_NAME);
         permissionStore.allow(ReadFileTool.TOOL_NAME);

@@ -2,8 +2,6 @@ package ai.core.cli.memory;
 
 import ai.core.agent.Agent;
 import ai.core.cli.utils.AgentFork;
-import ai.core.tool.BuiltinTools;
-import ai.core.tool.tools.ShellCommandTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,7 +14,8 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Processes leftover daily-log lock files at startup using an isolated forked agent.
+ * Processes leftover daily-log lock files at startup using an isolated forked agent. The lock is removed here once
+ * the agent has finished; a run that fails or hits the turn limit keeps it for the next start.
  *
  * @author stephen
  */
@@ -58,8 +57,7 @@ final class MemoryLockFileProcessor {
             }
             String userPrompt = LockProcessingPrompt.format(lockFile, lockContent,
                     workspace, ZonedDateTime.now(MemoryTriggerService.getTimezone()), LOCK_PROCESSING_MAX_TURNS);
-            var tools = new ArrayList<>(BuiltinTools.FILE_OPERATIONS);
-            tools.add(ShellCommandTool.builder().build());
+            var tools = new ArrayList<>(MemoryFileTool.allMemory(workspace));
             tools.add(MemoryExtractionTool.builder().build());
             tools.add(SaveUserMemoryTool.builder().globalMemory(memoryProvider.getGlobalMemory()).build());
             tools.add(KnowledgeLogTool.addBuilder().workspace(workspace).build());
@@ -67,6 +65,7 @@ final class MemoryLockFileProcessor {
                     LOCK_TEMPERATURE, false, null, tools));
             agent.injectUserMessage(userPrompt);
             agent.continueWithInjectedMessage();
+            Files.deleteIfExists(lockFile);
         } catch (Exception e) {
             LOGGER.warn("Lock agent failed: {}", e.getMessage());
         }

@@ -25,7 +25,7 @@ public final class RunBudgetPrompt implements PromptInject {
               (syntax check, one command, one test, one sample file). Do not wait for a perfect implementation.
             - Do not re-read a file unless it changed since your last read (you edited it, or a command may have
               changed it). Do not paste large tool output into the conversation. Prefer grep with a limit,
-              read_file with offset/limit, and pass save_to_file=<path> to a tool that returns a large result.
+              read_file with offset/limit, and pass save_to_file=<path> when a tool has that parameter.
             - Do not start an install, build, download, or long command that cannot finish before the remaining
               budget. A package install that timed out may have partially completed: check whether it actually
               finished before retrying it.

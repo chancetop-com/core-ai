@@ -2,8 +2,6 @@ package ai.core.cli.memory;
 
 import ai.core.agent.Agent;
 import ai.core.cli.utils.AgentFork;
-import ai.core.tool.BuiltinTools;
-import ai.core.tool.ToolCall;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -81,7 +79,7 @@ public final class MemoryMaintenanceService {
         }
         boolean completed = false;
         try {
-            var tools = new ArrayList<ToolCall>(BuiltinTools.FILE_OPERATIONS);
+            var tools = new ArrayList<>(MemoryFileTool.knowledgeOnly(workspace));
             tools.add(KnowledgeLogTool.addBuilder().workspace(workspace).build());
             var curator = AgentFork.forkConfigOnly(source,
                     new AgentFork.ForkConfig("memory-curator", CURATOR_MAX_TURNS, CURATOR_TEMPERATURE,

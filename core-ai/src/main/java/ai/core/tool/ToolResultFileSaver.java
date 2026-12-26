@@ -1,5 +1,6 @@
 package ai.core.tool;
 
+import ai.core.llm.domain.FunctionCall;
 import ai.core.sandbox.Sandbox;
 import ai.core.utils.JsonUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -20,6 +21,21 @@ import java.util.Map;
  */
 final class ToolResultFileSaver {
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolResultFileSaver.class);
+
+    /**
+     * Removes {@code save_to_file} from the arguments and returns the file to write. The approval step does not look at
+     * it, so a tool that does not declare it must not reach the local disk.
+     */
+    static String takeSaveToFile(ToolCall tool, FunctionCall functionCall, Map<String, Object> args, Sandbox sandbox) {
+        var requested = extractSaveToFile(args);
+        if (requested == null) return null;
+        functionCall.function.arguments = JsonUtil.toJson(args);
+        return sandbox != null || isDeclaredBy(tool) ? requested : null;
+    }
+
+    static boolean isDeclaredBy(ToolCall tool) {
+        return "mcp".equals(tool.sourceType) || "api".equals(tool.sourceType) || "self-harness".equals(tool.sourceType);
+    }
 
     static String extractSaveToFile(Map<String, Object> args) {
         var value = args.remove(ToolCall.SAVE_TO_FILE_PARAM);

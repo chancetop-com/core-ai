@@ -59,7 +59,7 @@ If a folder contains `.core-ai` settings, the app asks whether you trust it. Tho
 | Option | Effect |
 | --- | --- |
 | `ask` | Every action that needs permission asks first |
-| `workspace-auto` | Files in the workspace can be edited directly. Running commands and writing files elsewhere still ask first |
+| `workspace-auto` | Files in the workspace can be edited directly. Running commands, writing files elsewhere and changing the permission rules in `.core-ai/tool-permissions.json` still ask first |
 | `full` | Everything runs directly. Use it only for tasks you fully trust |
 
 Start with `ask`, then move to `workspace-auto` once you know how it behaves.

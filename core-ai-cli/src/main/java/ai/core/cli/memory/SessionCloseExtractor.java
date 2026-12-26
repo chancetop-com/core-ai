@@ -84,11 +84,15 @@ public class SessionCloseExtractor {
         }
     }
 
+    static AgentFork.ForkConfig forkConfig(Path workspace) {
+        return new AgentFork.ForkConfig("session-close", MAX_TURNS, TEMPERATURE, false, null, MemoryFileTool.allMemory(workspace));
+    }
+
     private static void doCloseExtraction(Agent mainAgent, Path workspace) {
         var triggerService = MemoryTriggerService.getInstance(workspace);
         try {
             int totalMessages = mainAgent.getHistory().size();
-            var agent = AgentFork.fork(mainAgent, new AgentFork.ForkConfig("session-close", MAX_TURNS, TEMPERATURE, false, null));
+            var agent = AgentFork.fork(mainAgent, forkConfig(workspace));
             agent.injectUserMessage(buildCloseExtractionPrompt(workspace, triggerService.extractionCursor(mainAgent), totalMessages));
             agent.continueWithInjectedMessage();
         } catch (Exception e) {

@@ -407,7 +407,8 @@ public final class MemoryTriggerService {
             int cursor = readCursor(sourceAgent, state);
             int totalMessages = sourceAgent.getHistory().size();
             state.extractionTargetCount.set(totalMessages);
-            var agent = AgentFork.fork(sourceAgent, new AgentFork.ForkConfig("extraction", EXTRACTION_MAX_TURNS, (double) EXTRACTION_TEMPERATURE, false, null));
+            var agent = AgentFork.fork(sourceAgent, new AgentFork.ForkConfig("extraction", EXTRACTION_MAX_TURNS, (double) EXTRACTION_TEMPERATURE,
+                    false, null, extractionTools(sourceAgent)));
             agent.addLifecycle(observer);
             agent.injectUserMessage(buildExtractionPrompt(cursor, totalMessages, EXTRACTION_MAX_TURNS, explicitRequest));
             agent.continueWithInjectedMessage();
@@ -423,6 +424,12 @@ public final class MemoryTriggerService {
             }
         }
         return state.extractionCursor.get();
+    }
+
+    private List<ToolCall> extractionTools(Agent sourceAgent) {
+        var tools = new ArrayList<>(MemoryFileTool.allMemory(workspace));
+        tools.addAll(buildMemoryTools(sourceAgent));
+        return tools;
     }
 
     private String buildExtractionPrompt(int cursor, int totalMessages, int maxTurns, String explicitRequest) {

@@ -59,7 +59,7 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 | 选项 | 效果 |
 | --- | --- |
 | `ask` | 需要授权的动作都先问你 |
-| `workspace-auto` | 工作区里的文件可以直接改；运行命令、写工作区以外的文件，仍然先问你 |
+| `workspace-auto` | 工作区里的文件可以直接改；运行命令、写工作区以外的文件、改权限规则文件 `.core-ai/tool-permissions.json`，仍然先问你 |
 | `full` | 全部直接执行，只适合你完全信任的任务 |
 
 建议从 `ask` 开始，熟悉之后换成 `workspace-auto`。

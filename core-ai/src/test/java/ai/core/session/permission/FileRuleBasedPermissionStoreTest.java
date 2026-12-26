@@ -77,6 +77,33 @@ class FileRuleBasedPermissionStoreTest {
     }
 
     @Test
+    void confirmedBypassSamplesAreNotAutoAllowed() {
+        for (var command : List.of(
+                "echo ok\npython3 -c 'print(1)'",
+                "echo \"$(python3 -c 'print(1)')\"",
+                "echo '{}' | tee .core-ai/tool-permissions.json",
+                "git config core.hooksPath x")) {
+            assertTrue(store.checkPermission("run_bash_command", Map.of("command", command)).isEmpty(), command);
+        }
+    }
+
+    @Test
+    void harmlessCommandsStayAutoAllowed() {
+        for (var command : List.of("ls -la", "git status", "git diff", "grep -rn foo src", "cat a | head")) {
+            assertTrue(store.checkPermission("run_bash_command", Map.of("command", command)).orElse(Boolean.FALSE), command);
+        }
+    }
+
+    @Test
+    void denyWinsOverReadOnlyShortcut() {
+        store.deny("run_bash_command(git status)");
+        assertFalse(store.checkPermission("run_bash_command", Map.of("command", "git status")).orElse(Boolean.TRUE));
+
+        store.deny("run_bash_command");
+        assertFalse(store.checkPermission("run_bash_command", Map.of("command", "ls -la")).orElse(Boolean.TRUE));
+    }
+
+    @Test
     void allowRemovesPreviousDeny() {
         store.deny("read_file");
         assertFalse(store.checkPermission("read_file", Map.of()).orElse(Boolean.TRUE));

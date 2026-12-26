@@ -100,8 +100,8 @@ public class ShellUtil {
         return shells.stream().filter(v -> isCommandExists(os, v)).findFirst().orElseThrow();
     }
 
-    private static boolean isUnixShell(String shell) {
-        return UNIX_SHELLS.contains(shell);
+    static boolean isUnixShell(String shell) {
+        return shell != null && UNIX_SHELLS.contains(shell);
     }
 
     public static boolean isPowerShell(String shell) {

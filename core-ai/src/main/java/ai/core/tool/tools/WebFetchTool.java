@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -95,6 +96,10 @@ public class WebFetchTool extends ToolCall {
             case "em", "i" -> sb.append('*');
             default -> { }
         }
+    }
+
+    public static String requestMethod(Map<String, Object> arguments) {
+        return methodOrDefault(getStringValue(arguments, "method")).toUpperCase(Locale.ROOT);
     }
 
     private static String methodOrDefault(String method) {
