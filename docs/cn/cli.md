@@ -120,7 +120,7 @@ core-ai-cli --continue --fork                   # 从最近一次会话分出新
 
 会话保存在 `~/.core-ai/sessions/`，和桌面端共用。
 
-需要授权的动作会先问你。子 agent 也会询问：每个问题都写明是哪个子 agent，多个问题逐个出现。如果正在输入时弹出询问，回答后会恢复你已输入的文字。`--dangerously-skip-permissions` 会跳过所有询问，只在隔离环境里使用。
+需要授权的动作会先问你。子 agent 也会询问：每个问题都写明是哪个子 agent，多个问题逐个出现。如果正在输入时弹出询问，回答后会恢复你已输入的文字。拒绝子 agent 后，它会跳过这个动作，做完其余的事，并说明漏了什么；拒绝主 agent 则结束这一轮。`--dangerously-skip-permissions` 会跳过所有询问，只在隔离环境里使用。
 
 ## 会话里的命令 {#commands}
 

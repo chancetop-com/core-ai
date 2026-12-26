@@ -145,7 +145,7 @@ class ServerPermissionLifecycleTest {
 
         approvals.gate.respond("call-1", ApprovalDecision.DENY);
         assertFalse(deniedCall.get(5, TimeUnit.SECONDS));
-        assertTrue(denied.getCancellationToken().isCancelled());
+        assertFalse(denied.getCancellationToken().isCancelled(), "a refusal concerns the call, not the subagent");
         assertFalse(other.getCancellationToken().isCancelled());
 
         approvals.gate.respond("call-2", ApprovalDecision.APPROVE);

@@ -117,7 +117,7 @@ core-ai-cli --continue --fork                   # Branch off the latest session 
 
 Sessions are saved in `~/.core-ai/sessions/` and shared with the desktop app.
 
-Actions that need permission ask you first. Subagents ask too: each question names the subagent, and several are asked one after another. If one appears while you are typing, your text comes back once you have answered. `--dangerously-skip-permissions` skips every prompt, so use it only in an isolated environment.
+Actions that need permission ask you first. Subagents ask too: each question names the subagent, and several are asked one after another. If one appears while you are typing, your text comes back once you have answered. When you deny a subagent, it skips that action, finishes the rest and says what it left out; denying the main agent ends the turn. `--dangerously-skip-permissions` skips every prompt, so use it only in an isolated environment.
 
 ## Commands in a session {#commands}
 

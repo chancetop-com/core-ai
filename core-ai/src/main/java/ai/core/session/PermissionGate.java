@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -60,7 +61,11 @@ public class PermissionGate {
         } catch (TimeoutException e) {
             logger.warn("approval timeout, callId={}", callId);
             return null;
-        } catch (InterruptedException | java.util.concurrent.ExecutionException e) {
+        } catch (InterruptedException e) {
+            logger.debug("cancelled while waiting for approval, callId={}", callId);
+            Thread.currentThread().interrupt();
+            return ApprovalDecision.DENY;
+        } catch (ExecutionException e) {
             logger.error("failed to wait for approval, callId={}", callId, e);
             return ApprovalDecision.DENY;
         } finally {

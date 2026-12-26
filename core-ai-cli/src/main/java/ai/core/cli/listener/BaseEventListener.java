@@ -2,6 +2,7 @@ package ai.core.cli.listener;
 
 import ai.core.api.server.session.AgentEventListener;
 import ai.core.api.server.session.AgentSession;
+import ai.core.api.server.session.ApprovalDecision;
 import ai.core.api.server.session.BatchToolStartEvent;
 import ai.core.api.server.session.ErrorEvent;
 import ai.core.api.server.session.OnToolEvent;
@@ -201,7 +202,14 @@ public class BaseEventListener implements AgentEventListener {
     @Override
     public void onToolApprovalRequest(ToolApprovalRequestEvent event) {
         var decision = ui.askPermission(ApprovalQuestion.of(event));
-        session.approveToolCall(event.callId, decision);
+        if (decision != null) {
+            session.approveToolCall(event.callId, decision);
+            return;
+        }
+        // the asking agent was cancelled: close the request, then hand the interrupt back so its run ends
+        Thread.interrupted();
+        session.approveToolCall(event.callId, ApprovalDecision.DENY);
+        Thread.currentThread().interrupt();
     }
 
     @Override

@@ -188,7 +188,7 @@ public class TerminalUI {
     }
 
     public ApprovalDecision askPermission(ApprovalQuestion question) {
-        return dialogs.dialog(unexpected -> askPermission(question, unexpected || question.asker() != null), ApprovalDecision.DENY);
+        return dialogs.dialog(unexpected -> askPermission(question, unexpected || question.asker() != null), null);
     }
 
     private ApprovalDecision askPermission(ApprovalQuestion question, boolean unexpected) {
@@ -232,7 +232,7 @@ public class TerminalUI {
     }
 
     private int pickIndex(List<String> items, int limit) {
-        return dialogs.dialog(_ -> pick(items, limit, false), -1);
+        return dialogs.dialog(_ -> Math.max(-1, pick(items, limit, false)), -1);
     }
 
     private int pick(List<String> items, int limit, boolean unexpected) {

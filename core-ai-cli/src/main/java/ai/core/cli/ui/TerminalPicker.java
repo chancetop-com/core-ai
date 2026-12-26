@@ -19,6 +19,8 @@ import java.util.List;
  * @author stephen
  */
 final class TerminalPicker {
+    static final int CANCELLED = -2;
+
     private static final String PICK_UP = "up";
     private static final String PICK_DOWN = "down";
     private static final String PICK_ENTER = "enter";
@@ -76,7 +78,7 @@ final class TerminalPicker {
         } catch (RuntimeException | IOError e) {
             DebugLog.log("picker: error reading input: " + e.getMessage());
             clearPickerList(limit);
-            return -1;
+            return e.getCause() instanceof InterruptedIOException ? CANCELLED : -1;
         }
     }
 

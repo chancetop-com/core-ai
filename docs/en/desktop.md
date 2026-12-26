@@ -61,7 +61,7 @@ While you use one of these models, **Using ChatGPT plan** is shown below the mes
 
 1. Choose a folder as the workspace. If you skip this, the app uses a dated folder, `~/.core-ai/workspaces/<date>`.
 2. Select **New chat** (<kbd>⌘N</kbd> or <kbd>Ctrl+N</kbd>) and describe the task.
-3. When the agent needs your permission, an approval bar appears in the conversation and shows what it wants to do. You can allow it once, for this session or always, or deny it. Subagents ask as well, even after the reply has ended; the bar names the subagent, and several requests are shown one after another.
+3. When the agent needs your permission, an approval bar appears in the conversation and shows what it wants to do. You can allow it once, for this session or always, or deny it. Subagents ask as well, even after the reply has ended; the bar names the subagent, and several requests are shown one after another. When you deny a subagent, or nobody answers within 5 minutes, it skips that action, finishes the rest and says what it left out; denying the main agent ends the reply.
 
 Expand **Thinking** and **Tool use** at the top of a reply to see each tool call with its arguments, duration and result.
 

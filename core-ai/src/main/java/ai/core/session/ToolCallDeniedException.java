@@ -10,18 +10,35 @@ public class ToolCallDeniedException extends RuntimeException {
     private static final long serialVersionUID = 5765908037036453668L;
 
     public static ToolCallDeniedException unanswered(String toolName, long minutes) {
-        return new ToolCallDeniedException(toolName, "nobody answered the approval request within " + minutes + " minutes");
+        return new ToolCallDeniedException(Reason.UNANSWERED, toolName + ", nobody answered the approval request within " + minutes + " minutes");
     }
 
     public static ToolCallDeniedException savedRule(String toolName) {
-        return new ToolCallDeniedException(toolName, "a saved permission rule always denies it");
+        return new ToolCallDeniedException(Reason.REFUSED, toolName + ", a saved permission rule always denies it");
     }
+
+    public static ToolCallDeniedException cancelled(String toolName) {
+        return new ToolCallDeniedException(Reason.CANCELLED, toolName + ", its agent was cancelled");
+    }
+
+    private final Reason reason;
 
     public ToolCallDeniedException(String toolName) {
-        super("denied: " + toolName);
+        this(Reason.REFUSED, toolName);
     }
 
-    private ToolCallDeniedException(String toolName, String reason) {
-        super("denied: " + toolName + ", " + reason);
+    private ToolCallDeniedException(Reason reason, String detail) {
+        super("denied: " + detail);
+        this.reason = reason;
+    }
+
+    public Reason reason() {
+        return reason;
+    }
+
+    public enum Reason {
+        REFUSED,
+        UNANSWERED,
+        CANCELLED
     }
 }

@@ -88,7 +88,8 @@ public class ToolExecutor {
         tool.normalizeArguments(args);
         functionCall.function.arguments = JsonUtil.toJson(args);
 
-        lifecycles.forEach(lc -> lc.beforeTool(functionCall, context));
+        var refusal = ToolCallChecks.refusal(functionCall, lifecycles, context);
+        if (refusal != null) return refusal;
         var result = executeWithoutLifecycle(tool, functionCall, args, context);
         if (!result.isWaitingUserApproval()) {
             lifecycles.forEach(lc -> lc.afterTool(functionCall, context, result));

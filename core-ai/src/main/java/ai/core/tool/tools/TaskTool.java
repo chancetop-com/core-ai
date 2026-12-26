@@ -17,7 +17,6 @@ import ai.core.context.CompressionLifecycle;
 import ai.core.llm.domain.RoleType;
 import ai.core.llm.domain.Tool;
 import ai.core.session.BackgroundTaskManager;
-import ai.core.session.ToolCallDeniedException;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameters;
 import ai.core.tool.ToolCallResult;
@@ -266,12 +265,7 @@ public class TaskTool extends ToolCall {
     }
 
     private String runAndCollect(ThreadRun run, Agent agent) {
-        try {
-            return runAndRelease(run, agent) + "\n\n" + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext());
-        } catch (ToolCallDeniedException e) {
-            throw new AgentRuntimeException("SUBAGENT_TOOL_DENIED", e.getMessage() + ". The subagent stopped at this call; its finished steps are kept.\n\n"
-                    + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext()), e);
-        }
+        return runAndRelease(run, agent) + "\n\n" + TaskToolPrompt.threadFooter(run.thread(), run.noEarlierContext());
     }
 
     private String runAndRelease(ThreadRun run, Agent agent) {

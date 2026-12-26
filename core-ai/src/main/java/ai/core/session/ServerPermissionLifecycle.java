@@ -113,7 +113,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     }
 
     private ApprovalDecision requestApproval(ToolApprovalRequestEvent request, ExecutionContext executionContext) {
-        if (!permissionGate.prepare(request.callId)) return ApprovalDecision.DENY;
+        if (!permissionGate.prepare(request.callId)) throw ToolCallDeniedException.cancelled(request.toolName);
         logger.debug("dispatching approval request: tool={}, callId={}, taskId={}", request.toolName, request.callId, request.taskId);
         try {
             dispatcher.accept(request);
@@ -122,10 +122,26 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
             throw e;
         }
 
-        var decision = permissionGate.waitForApproval(request.callId, TimeUnit.MINUTES.toMillis(APPROVAL_TIMEOUT_MINUTES),
-                executionContext.getCancellationToken());
+        var decision = awaitDecision(request.callId, executionContext);
+        var interrupted = Thread.interrupted();
         dispatcher.accept(ToolApprovalResolvedEvent.of(request, decision == null ? ApprovalDecision.DENY : decision));
+        if (executionContext.isSubagent() && (interrupted || executionContext.isCancelled())) {
+            throw ToolCallDeniedException.cancelled(request.toolName);
+        }
         return decision;
+    }
+
+    private ApprovalDecision awaitDecision(String callId, ExecutionContext executionContext) {
+        long timeoutMs = TimeUnit.MINUTES.toMillis(APPROVAL_TIMEOUT_MINUTES);
+        var token = executionContext.getCancellationToken();
+        if (token == null || !executionContext.isSubagent()) return permissionGate.waitForApproval(callId, timeoutMs, token);
+        // a refusal cancels the token it is given, and a subagent outlives a refusal
+        var requestToken = token.createChild();
+        try {
+            return permissionGate.waitForApproval(callId, timeoutMs, requestToken);
+        } finally {
+            requestToken.disconnect();
+        }
     }
 
     private void dispatchStartEvent(String callId, String toolName, String arguments, Map<String, Object> argMap, ExecutionContext context, boolean skipDiff) {

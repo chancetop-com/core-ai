@@ -48,6 +48,7 @@ class SubagentApprovalTerminalTest {
     private static final String LAST_OPTION = "No, and always deny";
 
     private final Map<String, ApprovalDecision> decisions = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> interrupted = new ConcurrentHashMap<>();
     private final ByteArrayOutputStream screen = new ByteArrayOutputStream();
     private final PipedOutputStream keyboard = new PipedOutputStream();
     private ExternalTerminal terminal;
@@ -114,6 +115,8 @@ class SubagentApprovalTerminalTest {
 
         await(() -> decisions.size() == 2);
         assertEquals(Map.of("call-a", ApprovalDecision.APPROVE, "call-b", ApprovalDecision.DENY), decisions);
+        await(() -> interrupted.size() == 2);
+        assertEquals(Map.of("call-a", Boolean.FALSE, "call-b", Boolean.FALSE), interrupted, "a refusal must not look like a cancellation");
     }
 
     @Test
@@ -141,6 +144,8 @@ class SubagentApprovalTerminalTest {
         cancelled.interrupt();
         await(() -> decisions.containsKey("call-b"));
         assertEquals(ApprovalDecision.DENY, decisions.get("call-b"));
+        await(() -> interrupted.containsKey("call-b"));
+        assertTrue(interrupted.get("call-b"), "the cancelled run must learn that it was cancelled, not refused");
 
         type(DOWN + ENTER);
         await(() -> decisions.containsKey("call-a"));
@@ -157,6 +162,8 @@ class SubagentApprovalTerminalTest {
         cancelled.interrupt();
         await(() -> decisions.containsKey("call-a") && questions() == 2);
         assertEquals(ApprovalDecision.DENY, decisions.get("call-a"));
+        await(() -> interrupted.containsKey("call-a"));
+        assertTrue(interrupted.get("call-a"), "the cancelled run must learn that it was cancelled, not refused");
         Thread.sleep(300);
         type(DOWN + ENTER);
         await(() -> decisions.containsKey("call-b"));
@@ -172,6 +179,8 @@ class SubagentApprovalTerminalTest {
 
         assertEquals(ApprovalDecision.DENY, decisions.get("call-1"));
         assertEquals(0, questions());
+        await(() -> interrupted.containsKey("call-1"));
+        assertTrue(interrupted.get("call-1"));
     }
 
     @Test
@@ -208,7 +217,10 @@ class SubagentApprovalTerminalTest {
                 "run_bash_command(" + command + ")");
         event.taskName = taskName;
         event.taskId = taskName == null ? null : "sa-" + callId;
-        return Thread.ofVirtual().start(() -> listener.onToolApprovalRequest(event));
+        return Thread.ofVirtual().start(() -> {
+            listener.onToolApprovalRequest(event);
+            interrupted.put(callId, Thread.interrupted());
+        });
     }
 
     private int questions() {

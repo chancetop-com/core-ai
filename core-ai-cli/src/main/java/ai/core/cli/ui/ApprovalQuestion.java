@@ -67,6 +67,7 @@ public record ApprovalQuestion(String toolName, String arguments, String suggest
     }
 
     ApprovalDecision decision(int choice) {
+        if (choice == TerminalPicker.CANCELLED) return null;
         if (choice == 0) return ApprovalDecision.APPROVE;
         if (choice == 1) return FILE_WRITERS.contains(toolName) ? ApprovalDecision.APPROVE_SESSION : ApprovalDecision.APPROVE_ALWAYS;
         return choice == 3 ? ApprovalDecision.DENY_ALWAYS : ApprovalDecision.DENY;
@@ -78,7 +79,7 @@ public record ApprovalQuestion(String toolName, String arguments, String suggest
     }
 
     void printAnswer(PrintWriter writer, int choice) {
-        var answer = choice < 0 ? "No" : options().get(choice);
+        var answer = choice == TerminalPicker.CANCELLED ? "Cancelled" : choice < 0 ? "No" : options().get(choice);
         writer.println("\r\u001B[2K  " + AnsiTheme.MUTED + "\u23BF  " + answer + AnsiTheme.RESET);
         writer.flush();
     }
