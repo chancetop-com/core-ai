@@ -44,10 +44,19 @@ if [ "$dry_run" = "true" ]; then
   exit 0
 fi
 
-# Finishing an old release after a newer one would publish it as the latest version.
-newer=$(gh api "repos/$repo/actions/workflows/$workflow_id/runs?per_page=30" \
-  --jq "[.workflow_runs[] | select(.run_number > $run_number and .conclusion != \"skipped\")] | length")
-[ "$newer" -eq 0 ] || leave "a newer run of the same workflow exists"
+# Finishing an old release after a newer one would publish it as the latest version. Only a newer run
+# that really published counts: a newer run whose plan found nothing to do (every job skipped) or that
+# never got a runner published nothing, and blocking on it would strand this release for good.
+published_newer=""
+while read -r other_run_id; do
+  [ -n "$other_run_id" ] || continue
+  published=$(gh api --paginate "repos/$repo/actions/runs/$other_run_id/jobs?per_page=100" \
+    --jq '[.jobs[] | select(.name == "release" and .conclusion == "success")] | length' \
+    | awk '{ total += $1 } END { print total + 0 }')
+  if [ "$published" -gt 0 ]; then published_newer="$other_run_id"; break; fi
+done < <(gh api "repos/$repo/actions/workflows/$workflow_id/runs?per_page=30" \
+  --jq ".workflow_runs[] | select(.run_number > $run_number and .conclusion != \"skipped\") | .id")
+[ -z "$published_newer" ] || leave "a newer run ($published_newer) of the same workflow published a release"
 
 gh api --method POST "repos/$repo/actions/runs/$run_id/rerun-failed-jobs" --silent
 echo "decision=rerun run=$run_id attempt=$attempt"
