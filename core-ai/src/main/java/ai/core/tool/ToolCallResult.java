@@ -98,6 +98,8 @@ public final class ToolCallResult {
     /** Set when this result reports the status of a task that a manager already tracks (a poll relay from async_task_output),
      * never fresh async work — the executor must not register it as a new async task. */
     private boolean managedTask;
+    /** Set when the result text itself says how to follow the pending work up. */
+    private boolean ownFollowUp;
 
     private String llmModel;
     private Usage llmUsage;
@@ -204,6 +206,15 @@ public final class ToolCallResult {
     }
 
     /**
+     * Shows a pending result to the model as written. The generic text points it to async_task_output,
+     * which cannot wait for work that no task manager of this session tracks.
+     */
+    public ToolCallResult withOwnFollowUp() {
+        this.ownFollowUp = true;
+        return this;
+    }
+
+    /**
      * An independent copy for another reader (a wait result, a second waiter). Model usage and cost stay
      * with the original call: reading a finished task again must not account the same tokens twice.
      */
@@ -219,6 +230,7 @@ public final class ToolCallResult {
         copy.directReturn = directReturn;
         copy.runtimeException = runtimeException;
         copy.managedTask = managedTask;
+        copy.ownFollowUp = ownFollowUp;
         copy.type = type;
         copy.imageBase64 = imageBase64;
         copy.imageFormat = imageFormat;
@@ -353,6 +365,7 @@ public final class ToolCallResult {
     }
 
     private String formatPendingMessage() {
+        if (ownFollowUp && result != null) return result;
         var sb = new StringBuilder(160);
         sb.append("[ASYNC_TASK_STARTED] taskId=").append(taskId).append('\n');
         if (result != null) {

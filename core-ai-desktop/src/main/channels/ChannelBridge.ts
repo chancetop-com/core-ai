@@ -425,6 +425,8 @@ export class ChannelBridge {
         sessionId,
         turnId: message.id,
         requestId: `${CHANNEL_REQUEST_PREFIX}${message.id}`,
+        // The chat gets the reply of this turn only, so the agent must not put a result off to a later one.
+        replyOnly: true,
         parts,
       }) as SendAdmission | null;
       admission = typeof result?.admission === 'string' ? result.admission : undefined;

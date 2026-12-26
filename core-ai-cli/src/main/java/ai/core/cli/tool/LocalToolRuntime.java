@@ -207,7 +207,8 @@ public final class LocalToolRuntime {
             var description = GenerateVideoTool.buildDescription(managed ? videoModels : List.of());
             if (videoModel != null) description += "\n\nDefault video model for this session: " + videoModel;
             add(builtins, GenerateVideoTool.builder(videoProvider).description(description).build());
-            add(builtins, GetVideoStatusTool.builder().build());
+            // an SDK or shell caller has its own timeout and polls on its own
+            add(builtins, GetVideoStatusTool.builder().waitMs(0).build());
         }
         if (llmProvider != null) {
             add(builtins, CaptionImageTool.builder().build());

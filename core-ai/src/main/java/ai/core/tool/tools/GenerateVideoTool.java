@@ -2,7 +2,6 @@ package ai.core.tool.tools;
 
 import ai.core.agent.AttachedContent;
 import ai.core.agent.ExecutionContext;
-import ai.core.internal.http.PatchedHTTPClientBuilder;
 import ai.core.media.MediaProvider;
 import ai.core.media.MediaModelParameterHints;
 import ai.core.media.domain.MediaReference;
@@ -14,21 +13,16 @@ import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameters;
 import ai.core.tool.ToolCallResult;
 import ai.core.utils.ImageDownscaler;
-import core.framework.http.HTTPClient;
-import core.framework.http.HTTPMethod;
-import core.framework.http.HTTPRequest;
 import core.framework.util.Strings;
 
-import java.net.URI;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 /**
  * Submits an asynchronous video generation request. Returns a pending task ID.
- * The agent should poll via {@code async_task_output} (which calls this tool's
- * built-in {@code poll()} method) to check completion. The manual
- * {@code get_video_status} tool is also available for explicit status checks.
+ * A session with a {@link VideoCompletionNotice} follows the video itself and reports it in a later turn;
+ * elsewhere the agent calls {@code get_video_status}, which waits for the video. {@link #poll} is the
+ * single status read behind {@code async_task_output} and the SDK.
  * <p>
  * Videos typically take 1–10 minutes to generate.
  * <p>
@@ -42,8 +36,6 @@ public final class GenerateVideoTool extends ToolCall {
     public static final String TOOL_NAME = "generate_video";
     static final String PENDING_VIDEO_TASK_CONTEXT_KEY = "__pending_video_task_id";
     static final String VIDEO_SUBMIT_FAIL_COUNT_CONTEXT_KEY = "__video_submit_fail_count";
-    private static final int MAX_REFERENCE_IMAGE_BYTES = 10 * 1024 * 1024;
-    private static final int MAX_REFERENCE_IMAGE_REDIRECTS = 5;
     private static final int MAX_ERROR_MESSAGE_LENGTH = 500;
 
     private static final String TOOL_DESC = buildToolDescription();
@@ -52,16 +44,15 @@ public final class GenerateVideoTool extends ToolCall {
     private static String buildToolDescription() {
         return """
                 Generate a video from a text prompt. This is an asynchronous operation — the tool
-                returns a task ID immediately, and the agent must poll get_video_status with that
-                ID to check when the video is ready.
+                returns a video_id immediately, and the video takes 1-10 minutes. The result says how
+                you get the finished video: either you are notified automatically, or you call
+                get_video_status, which waits for it. Follow what the result says; never sleep or
+                check in a loop.
 
                 IMPORTANT — ONE VIDEO TASK AT A TIME:
-                This session can only have ONE video generation task in progress. After this tool
-                returns a video_id, you MUST call get_video_status with that ID and keep polling
-                until it reports "completed" or "failed" before submitting another generate_video
-                request. Submitting a new request while a previous task is still processing will
-                be REJECTED. Do not start a new task just because the previous one is taking a
-                while — video generation takes 1-10 minutes.
+                This session can only have ONE video generation task in progress. A new request
+                while the previous video is still processing will be REJECTED. Do not start a new
+                task just because the previous one is taking a while.
 
                 Parameters:
                 - prompt (required): A detailed text description of the video scene
@@ -155,6 +146,11 @@ public final class GenerateVideoTool extends ToolCall {
         }
     }
 
+    /** Lets the next video be submitted once this one has reached a terminal status. */
+    public static void releasePendingTask(ExecutionContext context, String videoId) {
+        context.getCustomVariables().remove(PENDING_VIDEO_TASK_CONTEXT_KEY, videoId);
+    }
+
     private final MediaProvider mediaProvider;
     private final ReferenceImageLoader referenceImageLoader;
 
@@ -182,8 +178,10 @@ public final class GenerateVideoTool extends ToolCall {
             if (pendingTaskId != null) {
                 return ToolCallResult.failed(
                         "There is already a video generation task in progress for this session: video_id=" + pendingTaskId + ". "
-                                + "You MUST call get_video_status with that video_id and wait until it reports 'completed' or 'failed' "
-                                + "before submitting a new generate_video request.")
+                                + (VideoCompletionNotice.isFollowed(context, pendingTaskId)
+                                ? "You will be notified automatically when it finishes; submit the new request after that."
+                                : "Call get_video_status with that video_id, which waits for it, and submit the new request once it reports "
+                                + "'completed' or 'failed'."))
                         .withDuration(System.currentTimeMillis() - startTime)
                         .withStats("video_id", pendingTaskId);
             }
@@ -203,19 +201,30 @@ public final class GenerateVideoTool extends ToolCall {
             context.getCustomVariables().put(PENDING_VIDEO_TASK_CONTEXT_KEY, videoId);
             resetFailCount(context);
 
-            var result = new StringBuilder(384)
+            var result = new StringBuilder(640)
                     .append("Video generation submitted.\nvideo_id: ").append(videoId)
-                    .append("\nVideos typically take 1–10 minutes.\n"
-                            + "Poll get_video_status with this video_id until it reports 'completed' or 'failed' — do not submit another video task before then.");
+                    .append("\nVideos typically take 1–10 minutes.\n")
+                    .append(nextStep(context, videoId));
             GenerateImageTool.appendNotes(result, response.notes());
 
             return ToolCallResult.pending(videoId, result.toString())
+                    .withOwnFollowUp()
                     .withDuration(System.currentTimeMillis() - startTime)
                     .withStats("video_id", videoId);
         } catch (Exception e) {
             return ToolCallResult.failed(failureMessage(e, context), e)
                     .withDuration(System.currentTimeMillis() - startTime);
         }
+    }
+
+    private String nextStep(ExecutionContext context, String videoId) {
+        if (VideoCompletionNotice.takeOver(context, videoId)) {
+            return "You will be notified automatically when the video is finished, and it is saved for you. Do not wait for it: do not call "
+                    + "get_video_status, do not sleep. Go on with other work if there is any; otherwise tell the user the video is being "
+                    + "generated and end your turn.";
+        }
+        return "Call get_video_status with this video_id now: it waits for the video, so do not sleep. "
+                + "Do not submit another video task before it reports 'completed' or 'failed'.";
     }
 
     private String failureMessage(Exception e, ExecutionContext context) {
@@ -343,59 +352,6 @@ public final class GenerateVideoTool extends ToolCall {
         LoadedImage load(String url);
 
         record LoadedImage(byte[] data, String contentType) {
-        }
-    }
-
-    static final class HTTPReferenceImageLoader implements ReferenceImageLoader {
-        private final HTTPClient client = new PatchedHTTPClientBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .timeout(Duration.ofSeconds(30))
-                .build();
-
-        /**
-         * Follows redirects manually: the shared HTTP client is built with followRedirects(false), while
-         * this platform's own artifact/file URLs answer with a 307 to a short-lived pre-signed object
-         * storage URL. Without this, re-editing an image the agent generated a turn earlier always fails.
-         */
-        @Override
-        public LoadedImage load(String url) {
-            var target = url;
-            for (var hop = 0; ; hop++) {
-                var response = client.execute(new HTTPRequest(HTTPMethod.GET, target));
-                if (response.statusCode < 300 || response.statusCode >= 400) {
-                    if (response.statusCode < 200 || response.statusCode >= 400) {
-                        throw new IllegalArgumentException("failed to download reference image: HTTP " + response.statusCode);
-                    }
-                    if (response.body.length > MAX_REFERENCE_IMAGE_BYTES) {
-                        throw new IllegalArgumentException("reference image too large: " + response.body.length + " bytes (max " + MAX_REFERENCE_IMAGE_BYTES + ")");
-                    }
-                    return new LoadedImage(response.body, header(response, "Content-Type"));
-                }
-                if (hop >= MAX_REFERENCE_IMAGE_REDIRECTS) {
-                    throw new IllegalArgumentException("too many redirects while downloading reference image: " + url);
-                }
-                target = redirectTarget(target, header(response, "Location"), response.statusCode);
-            }
-        }
-
-        private String redirectTarget(String from, String location, int statusCode) {
-            if (location == null || location.isBlank()) {
-                throw new IllegalArgumentException("reference image redirect is missing a Location header: HTTP " + statusCode);
-            }
-            try {
-                return URI.create(from).resolve(location).toString();
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("reference image redirect has an invalid Location: " + location, e);
-            }
-        }
-
-        // response headers preserve the origin's casing, so never match them case-sensitively
-        private String header(core.framework.http.HTTPResponse response, String name) {
-            if (response.headers == null) return null;
-            for (var entry : response.headers.entrySet()) {
-                if (name.equalsIgnoreCase(entry.getKey())) return entry.getValue();
-            }
-            return null;
         }
     }
 

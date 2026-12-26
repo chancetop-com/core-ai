@@ -375,7 +375,7 @@ public class EngineSessionRegistry {
         if (runner != null) {
             runner.bind(inProcess.permissions());
         } else {
-            DesktopSessionTools.install(bootstrap.workspace, agent, this);
+            DesktopSessionTools.install(bootstrap.workspace, inProcess, this);
             if (sdkBroker != null) sdkBroker.bindTo(agent, sessionId, bootstrap.props);
         }
         var engineSession = new EngineSession(sessionId, agent, inProcess, lock, recorder, approval);

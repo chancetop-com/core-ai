@@ -138,6 +138,7 @@ public class AgentSessionRunner {
         }
         recorder = createRecorder();
         var session = new InProcessAgentSession(sessionId, agent, autoApproveAll, permissionStore, false, recorder);
+        session.reportVideosInLaterTurns();
         var listener = new CliEventListener(ui, session, agent);
         session.onEvent(recorder);
         llmRecorder = LlmContextLogRecorder.attach(sessionsDir, sessionId, session, recorder, true);

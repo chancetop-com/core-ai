@@ -134,3 +134,10 @@ test('single-line text and numbers stay short', () => {
   assert.deepEqual([0, 420, 6100, 9960, 59_600, 151_000, 3_900_000].map(format.formatDuration), ['0ms', '420ms', '6.1s', '10s', '1m 0s', '2m 31s', '1h 5m']);
   assert.deepEqual([999, 1000, 9940, 184_200, 999_600, 3_400_000].map(format.compactCount), ['999', '1K', '9.9K', '184K', '1M', '3.4M']);
 });
+
+test('the status is not repeated when its note already opens with it', () => {
+  assert.equal(format.statusText('success', null), 'success');
+  assert.equal(format.statusText('failed', 'exit 2'), 'failed · exit 2');
+  assert.equal(format.statusText('background', 'background'), 'background');
+  assert.equal(format.statusText('background', 'background · completed'), 'background · completed');
+});

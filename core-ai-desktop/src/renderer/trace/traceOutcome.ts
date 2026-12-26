@@ -12,6 +12,13 @@ export interface TraceOutcome {
 
 const SHELL_TOOL = 'run_bash_command';
 
+/** Tools that read the state of a task another call launched. Their results name that task as well. */
+const STATUS_TOOLS = new Set(['get_video_status', 'async_task_output']);
+
+export function launchesTask(name: string): boolean {
+  return !STATUS_TOOLS.has(name);
+}
+
 /**
  * A result too long for the model is replaced by a `[Tool result truncated]` digest before it is
  * recorded. The output's first line then follows the first directory entry (`L1-87 (~2.0k tokens): `)
@@ -33,6 +40,9 @@ export function toolOutcome(name: string, status: string, result: string | undef
     case 'ok':
       return name === SHELL_TOOL ? shellOutcome(head) : { status: 'success', note: null };
     case 'pending':
+      // The check itself is done; it is the task it asked about that is not.
+      if (!launchesTask(name)) return { status: 'success', note: 'still running' };
+      return { status: 'background', note: 'background' };
     case 'async_launched':
       return { status: 'background', note: 'background' };
     case 'unknown':

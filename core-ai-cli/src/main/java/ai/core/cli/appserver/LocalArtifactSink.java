@@ -86,7 +86,8 @@ public class LocalArtifactSink implements GenerateImageTool.ImageOutputSink, Get
             payload.put("size", size);
             payload.put("tool", inferTool(name, contentType));
             payload.put("createdAt", Instant.now().toString());
-            var reason = emitter.emit("artifact", payload.toString(), null, context.getCurrentToolCallId());
+            // a video the session follows by itself is usually saved while no turn is running
+            var reason = emitter.emitOrDefer("artifact", payload.toString(), null, context.getCurrentToolCallId());
             if (reason != null) {
                 LOGGER.warn("artifact event rejected, path={}, reason={}", relativePath, reason);
             }

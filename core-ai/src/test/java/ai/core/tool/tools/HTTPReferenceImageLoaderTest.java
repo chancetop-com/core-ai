@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class HTTPReferenceImageLoaderTest {
     private HttpServer server;
-    private GenerateVideoTool.HTTPReferenceImageLoader loader;
+    private HTTPReferenceImageLoader loader;
 
     @BeforeEach
     void setUp() throws IOException {
@@ -54,7 +54,7 @@ class HTTPReferenceImageLoaderTest {
             exchange.close();
         });
         server.start();
-        loader = new GenerateVideoTool.HTTPReferenceImageLoader();
+        loader = new HTTPReferenceImageLoader();
     }
 
     @AfterEach

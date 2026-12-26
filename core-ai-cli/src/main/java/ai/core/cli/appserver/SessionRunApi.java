@@ -2,10 +2,12 @@ package ai.core.cli.appserver;
 
 import ai.core.agent.AttachedContent;
 import ai.core.session.InProcessAgentSession;
+import ai.core.tool.tools.VideoCompletionNotice;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -42,7 +44,9 @@ final class SessionRunApi {
         var tracked = opened || !attachToActive ? taskRuns.openRoot(requestId, turnId) : before;
         boolean wasRunning = session.running();
         List<AttachedContent> attachments = parsed.attachments().isEmpty() ? null : parsed.attachments();
-        var disposition = session.inProcess().sendTrackedMessage(parsed.text(), null, attachments, turnId);
+        // a sender that forwards only this turn's reply (a phone chat) would never see a turn that starts later
+        Map<String, Object> variables = Map.of(VideoCompletionNotice.REPLY_ONLY_CONTEXT_KEY, params.path("replyOnly").asBoolean(false));
+        var disposition = session.inProcess().sendTrackedMessage(parsed.text(), variables, attachments, turnId);
         if (disposition == InProcessAgentSession.SendDisposition.QUEUED) {
             taskRuns.requestQueued(requestId, turnId);
         } else if (disposition == InProcessAgentSession.SendDisposition.STEERED) {

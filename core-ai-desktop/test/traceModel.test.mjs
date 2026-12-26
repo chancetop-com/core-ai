@@ -99,6 +99,8 @@ test('outcomes come from the result text where the recorded status hides them', 
     ['skipped', 'web_fetch', 'failure', "Skipped: previous tool in group 'web' failed", 'cancelled', 'skipped'],
     ['plain', 'web_fetch', 'failure', 'ECONNRESET', 'failed', null],
     ['launched', 'task', 'async_launched', '<task-id>1</task-id>', 'background', 'background'],
+    ['submitted', 'generate_video', 'pending', 'Video generation submitted.', 'background', 'background'],
+    ['checked', 'get_video_status', 'pending', 'Video is still processing.', 'success', 'still running'],
     ['legacy', 'grep_file', 'unknown', 'x', 'unknown', null],
   ];
   cases.forEach(([callId, toolName, status, result], index) => {
@@ -237,6 +239,21 @@ test('a background subagent call in a later turn is kept there, marked, and does
   assert.equal(steps(model.turns[1]).length, 1);
   assert.equal(steps(model.turns[1])[0].text.length, 2);
   assert.equal(callOf(model, 'p').taskStatus, 'completed');
+});
+
+test('the end of a video is shown on the call that submitted it, not on the checks made meanwhile', () => {
+  const { records, add } = log();
+  add(1000, 'turn_start', user('make a video'));
+  add(2000, 'tool_start', { callId: 'submit', toolName: 'generate_video' });
+  add(2010, 'tool_result', { callId: 'submit', toolName: 'generate_video', status: 'pending', taskId: 'v1', durationMs: 5 });
+  add(3000, 'tool_start', { callId: 'check', toolName: 'get_video_status' });
+  add(3010, 'tool_result', { callId: 'check', toolName: 'get_video_status', status: 'pending', taskId: 'v1', durationMs: 5 });
+  add(4000, 'turn_complete', { duration_ms: 3000 });
+  add(9000, 'task_status', { taskId: 'v1', toolName: 'generate_video', status: 'completed' }, null);
+  const model = buildTrace(records, false);
+  assert.equal(callOf(model, 'submit').taskStatus, 'completed');
+  assert.equal(callOf(model, 'check').taskStatus, null);
+  assert.equal(callOf(model, 'check').note, 'still running');
 });
 
 test('a steer is a user row where it was sent, and one that was withdrawn leaves nothing behind', () => {

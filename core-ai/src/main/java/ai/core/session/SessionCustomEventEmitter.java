@@ -6,6 +6,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -13,7 +15,8 @@ import java.util.function.Consumer;
 /**
  * Session-scoped emitter: enforces the turn window and the per-turn payload budget, then dispatches the
  * event to the session's listeners. Events belong to a turn — the SSE layer drops late events once a turn
- * terminated, so an emission outside a running turn is rejected instead of silently lost.
+ * terminated, so an emission outside a running turn is rejected instead of silently lost, unless the caller
+ * asked to have it kept for the next turn.
  *
  * @author stephen
  */
@@ -26,6 +29,7 @@ public class SessionCustomEventEmitter implements CustomEventEmitter {
     private final Consumer<AgentEvent> dispatcher;
     private final BooleanSupplier turnActive;
     private final AtomicLong turnBytes = new AtomicLong();
+    private final Queue<DeferredEvent> deferred = new ConcurrentLinkedQueue<>();
 
     public SessionCustomEventEmitter(String sessionId, Consumer<AgentEvent> dispatcher, BooleanSupplier turnActive) {
         this.sessionId = sessionId;
@@ -36,6 +40,21 @@ public class SessionCustomEventEmitter implements CustomEventEmitter {
     /** Called when a turn starts, so the budget counts this turn's events only. */
     public void resetTurn() {
         turnBytes.set(0);
+    }
+
+    /** Called once a started turn is announced to the listeners. */
+    void sendDeferred() {
+        for (var event = deferred.poll(); event != null; event = deferred.poll()) {
+            var reason = emit(event.name(), event.data(), event.card(), event.callId());
+            if (reason != null) LOGGER.warn("deferred custom event rejected, name={}, reason={}, sessionId={}", event.name(), reason, sessionId);
+        }
+    }
+
+    @Override
+    public String emitOrDefer(String name, String data, String card, String callId) {
+        if (turnActive.getAsBoolean()) return emit(name, data, card, callId);
+        deferred.add(new DeferredEvent(name, data, card, callId));
+        return null;
     }
 
     @Override
@@ -56,5 +75,8 @@ public class SessionCustomEventEmitter implements CustomEventEmitter {
         LOGGER.debug("custom event dispatched, name={}, bytes={}, card={}, sessionId={}", name, bytes, card != null, sessionId);
         dispatcher.accept(CustomEvent.of(sessionId, name, data, card, callId));
         return null;
+    }
+
+    private record DeferredEvent(String name, String data, String card, String callId) {
     }
 }

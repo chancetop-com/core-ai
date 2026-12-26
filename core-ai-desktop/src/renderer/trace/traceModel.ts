@@ -5,7 +5,7 @@
 // surrounds them; everything else is read straight from the records.
 import { parseArguments, parseScheduledTaskPrompt, parseTaskNotifications, systemReminderText } from '../transcript/classify';
 import { recordBool, recordNumber, recordText, type TranscriptRecord, type TurnInput } from '../transcript/records';
-import { openCallOutcome, toolOutcome, type TraceStatus } from './traceOutcome';
+import { launchesTask, openCallOutcome, toolOutcome, type TraceStatus } from './traceOutcome';
 
 /** Epoch milliseconds; `end` is null while the activity is still going. */
 export interface TraceSpan {
@@ -379,7 +379,7 @@ function settleCall(call: TraceCall, draft: Draft, index: CallIndex): void {
   call.status = outcome.status;
   call.note = outcome.note;
   const taskId = call.result?.taskId ?? call.start?.taskId;
-  if (typeof taskId === 'string') call.taskStatus = index.tasks.get(taskId) ?? null;
+  if (typeof taskId === 'string' && launchesTask(call.name)) call.taskStatus = index.tasks.get(taskId) ?? null;
   const measured = call.result ? recordNumber(call.result, 'durationMs') : undefined;
   if (draft.turn.untimed) return;
   const startedAt = call.start ? timeOf(call.start) : null;

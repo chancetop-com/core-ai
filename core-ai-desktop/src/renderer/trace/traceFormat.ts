@@ -31,3 +31,9 @@ export function clockTime(ts: number): string {
   const pad = (value: number, size = 2): string => String(value).padStart(size, '0');
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
 }
+
+/** A note may already open with the status itself, e.g. `background · completed`. */
+export function statusText(status: string, note: string | null): string {
+  if (!note) return status;
+  return note.startsWith(status) ? note : `${status} · ${note}`;
+}

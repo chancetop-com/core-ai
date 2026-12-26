@@ -1,7 +1,7 @@
 // Inspector for one selected step: its timing and identity, then every payload in full.
 import { createEl, prettyJson } from '../chat/transcriptView';
 import { recordRef, recordText, type TranscriptRecord, type TurnInput } from '../transcript/records';
-import { clockTime, compactCount, formatDuration } from './traceFormat';
+import { clockTime, compactCount, formatDuration, statusText } from './traceFormat';
 import type { TraceCall, TraceNote, TraceStep, TraceTurn } from './traceModel';
 import type { TraceRow } from './traceRows';
 
@@ -96,7 +96,7 @@ function factsOf(row: TraceRow): Array<[string, string]> {
 }
 
 function callFacts(call: TraceCall, row: TraceRow): Array<[string, string]> {
-  const facts: Array<[string, string]> = [['Status', row.note ? `${call.status} · ${row.note}` : call.status]];
+  const facts: Array<[string, string]> = [['Status', statusText(call.status, row.note)]];
   if (call.span) facts.push(['Started', clockTime(call.span.start)]);
   if (call.durationMs !== null) facts.push(['Duration', formatDuration(call.durationMs)]);
   if (call.wait?.end) facts.push(['Approval wait', formatDuration(call.wait.end - call.wait.start)]);

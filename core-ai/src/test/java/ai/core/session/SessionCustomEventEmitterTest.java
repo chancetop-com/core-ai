@@ -73,6 +73,23 @@ class SessionCustomEventEmitterTest {
     }
 
     @Test
+    void keepsADeferredEventForTheNextTurn() {
+        var emitter = emitter();
+
+        assertNull(emitter.emitOrDefer("artifact", "{}", null, null));
+        assertTrue(dispatched.isEmpty(), "no turn is running yet");
+
+        turnActive.set(true);
+        emitter.sendDeferred();
+        emitter.sendDeferred();
+        assertEquals(1, dispatched.size(), "the event must be sent once");
+        assertEquals("artifact", ((CustomEvent) dispatched.getFirst()).name);
+
+        assertNull(emitter.emitOrDefer("artifact", "{}", null, null));
+        assertEquals(2, dispatched.size(), "a running turn takes the event at once");
+    }
+
+    @Test
     void rejectsAnOversizedPayload() {
         turnActive.set(true);
         var emitter = emitter();

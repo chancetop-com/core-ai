@@ -389,7 +389,7 @@ public final class GenerateImageTool extends ToolCall {
     }
 
     public static class Builder extends ToolCall.Builder<Builder, GenerateImageTool> {
-        private GenerateVideoTool.ReferenceImageLoader referenceImageLoader = new GenerateVideoTool.HTTPReferenceImageLoader();
+        private GenerateVideoTool.ReferenceImageLoader referenceImageLoader = new HTTPReferenceImageLoader();
         // tracks whether a custom description was set; the parent field is kept in sync via super
         private boolean customDescriptionSet;
 

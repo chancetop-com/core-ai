@@ -31,7 +31,7 @@ import ai.core.session.transcript.TranscriptUsage;
 import ai.core.tool.ToolCallAsyncTaskManager;
 import ai.core.tool.approval.ApprovalResumeInput;
 import ai.core.tool.approval.ToolApprovalPauseHandler;
-import ai.core.tool.tools.GetVideoStatusTool;
+import ai.core.tool.tools.VideoCompletionNotice;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,7 +41,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -105,8 +104,7 @@ public class InProcessAgentSession implements AgentSession {
     private final SessionCustomEventEmitter customEventEmitter;
     private final TranscriptRecorder recorder;
     private final TaskRunCoordinator taskRuns;
-    private final Set<String> watchingVideoJobs = ConcurrentHashMap.newKeySet();
-    private final Set<String> settledVideoJobs = ConcurrentHashMap.newKeySet();
+    private final VideoTaskWatcher videoTasks;
     private volatile boolean closed;
     private volatile ToolApprovalPauseHandler toolApprovalPauseHandler;
     // a close that lands on a turn the user just stopped must not report it as cut off by the runtime
@@ -134,6 +132,7 @@ public class InProcessAgentSession implements AgentSession {
         this.turnInput = new SessionTurnInput(agent);
         this.turnDriver = new TurnDriver(commandQueue, this::executeCommands);
         this.taskRuns = new TaskRunCoordinator(sessionId, "inc-" + UUID.randomUUID());
+        this.videoTasks = new VideoTaskWatcher(agent::getExecutionContext, taskRuns, turnActive::get, this::notifyTask);
         this.taskRuns.setPendingWorkProbe(this::hasDeferredWork);
         var context = agent.getExecutionContext();
         context.setWaitEventListener(this::dispatch);
@@ -175,6 +174,14 @@ public class InProcessAgentSession implements AgentSession {
 
     public TaskRunCoordinator taskRuns() {
         return taskRuns;
+    }
+
+    /**
+     * Lets the model end its turn while a video is generated: the finished video starts a turn of its own.
+     * Only for a host whose user reads turns that no message started.
+     */
+    public void reportVideosInLaterTurns() {
+        agent.getExecutionContext().getCustomVariables().put(VideoCompletionNotice.CONTEXT_KEY, videoTasks);
     }
 
     @Override
@@ -263,8 +270,7 @@ public class InProcessAgentSession implements AgentSession {
         turnStartedAtMs = System.currentTimeMillis();
         turnWaitingMs.set(0);
         var turnDeadline = SessionTurnWatchdog.schedule(turnToken, sessionId, turnActive::get);
-        customEventEmitter.resetTurn();
-        dispatch(StatusChangeEvent.of(sessionId, SessionStatus.RUNNING));
+        announceTurn();
 
         var before = turnUsageBefore();
         try {
@@ -293,6 +299,12 @@ public class InProcessAgentSession implements AgentSession {
         } finally {
             finishTurn(turnDeadline, threadUnbind, turnToken);
         }
+    }
+
+    private void announceTurn() {
+        customEventEmitter.resetTurn();
+        dispatch(StatusChangeEvent.of(sessionId, SessionStatus.RUNNING));
+        customEventEmitter.sendDeferred();
     }
 
     private void dispatchBatch(SessionCommandQueue.CommandBatch batch, SessionTurnUsage.Before before, String turnId) {
@@ -664,7 +676,7 @@ public class InProcessAgentSession implements AgentSession {
 
     public boolean hasPendingWork() {
         var taskManager = agent.getExecutionContext().getTaskManager();
-        return isTurnRunning() || turnInput.hasPending() || !commandQueue.isEmpty()
+        return isTurnRunning() || turnInput.hasPending() || !commandQueue.isEmpty() || videoTasks.hasOpenVideos()
                 || taskManager != null && taskManager.hasRunningTasks();
     }
 
@@ -674,7 +686,7 @@ public class InProcessAgentSession implements AgentSession {
      */
     public boolean hasDeferredWork() {
         var taskManager = agent.getExecutionContext().getTaskManager();
-        return turnInput.hasPending() || taskManager != null && taskManager.hasRunningTasks();
+        return turnInput.hasPending() || videoTasks.hasOpenVideos() || taskManager != null && taskManager.hasRunningTasks();
     }
 
     /** Messages accepted for the running turn but not yet injected before a model call. */
@@ -699,6 +711,7 @@ public class InProcessAgentSession implements AgentSession {
      */
     public void interruptForClose() {
         closed = true;
+        videoTasks.close();
         taskRuns.interrupt(stopRequested ? "user_cancelled" : "session_closed");
         turnDriver.stopAfterCurrent();
         // Cancel before interrupting: the interrupt alone leaves the agent loop running (it would try another
@@ -840,89 +853,17 @@ public class InProcessAgentSession implements AgentSession {
     private void observeToolResult(ToolResultEvent event) {
         if (event.toolName == null) return;
         if ("generate_video".equals(event.toolName) && "pending".equals(event.status)) {
-            startVideoWatcher(event.taskId);
+            videoTasks.submitted(event.taskId);
             return;
         }
         if ("get_video_status".equals(event.toolName)
                 && ("success".equals(event.status) || "failure".equals(event.status))) {
-            settleVideoFromPoll(event.taskId, "success".equals(event.status));
+            videoTasks.settledByModel(event.taskId, "success".equals(event.status));
             return;
         }
         if ("pending".equals(event.status) && UNTRACKED_PENDING_TOOLS.contains(event.toolName)) {
             taskRuns.markUntrackable("required_adapter_not_wired:" + event.toolName);
         }
-    }
-
-    private void startVideoWatcher(String videoId) {
-        if (videoId == null || closed) {
-            taskRuns.markUntrackable("video_status_unavailable");
-            return;
-        }
-        var context = agent.getExecutionContext();
-        var provider = context.getVideoMediaProvider();
-        if (provider == null) {
-            taskRuns.markUntrackable("video_provider_not_configured");
-            return;
-        }
-        if (!watchingVideoJobs.add(videoId)) return;
-        taskRuns.taskLaunched(videoId, 0L);
-        Thread.ofVirtual().name("video-watch-" + videoId).start(() -> watchVideo(videoId, context, provider));
-    }
-
-    private void watchVideo(String videoId, ai.core.agent.ExecutionContext context, ai.core.media.MediaProvider provider) {
-        int errors = 0;
-        for (int attempt = 0; attempt < 360 && !closed; attempt++) {
-            if (settledVideoJobs.contains(videoId)) return;
-            try {
-                var status = provider.getVideoStatus(videoId);
-                if ("completed".equals(status.status())) {
-                    var result = GetVideoStatusTool.builder().build()
-                            .execute("{\"video_id\":\"" + videoId + "\"}", context);
-                    if (settledVideoJobs.contains(videoId)) return;
-                    if (result.isCompleted()) {
-                        finishVideo(videoId, "completed", result.getResult(), null);
-                    } else {
-                        finishVideo(videoId, "failed", null, result.getResult());
-                    }
-                    return;
-                }
-                if ("failed".equals(status.status())) {
-                    finishVideo(videoId, "failed", null, status.error() != null ? status.error() : "video generation failed");
-                    return;
-                }
-                errors = 0;
-            } catch (RuntimeException e) {
-                errors++;
-                if (errors >= 12) {
-                    taskRuns.markNeedsAttention("video_status_unavailable");
-                    return;
-                }
-            }
-            try {
-                Thread.sleep(5_000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
-        if (!closed && !settledVideoJobs.contains(videoId)) {
-            taskRuns.markNeedsAttention("video_watch_timeout");
-        }
-    }
-
-    private void finishVideo(String videoId, String status, String result, String error) {
-        if (closed || !settledVideoJobs.add(videoId)) return;
-        watchingVideoJobs.remove(videoId);
-        logger.info("video task settled, videoId={}, status={}, error={}", videoId, status, error);
-        var xml = TaskNotificationText.buildNotificationXml(videoId, status, null, result, error, 0L);
-        notifyTask(videoId, status, "generate_video", xml);
-    }
-
-    private void settleVideoFromPoll(String videoId, boolean completed) {
-        if (videoId == null || !settledVideoJobs.add(videoId)) return;
-        watchingVideoJobs.remove(videoId);
-        taskRuns.taskSettled(videoId, 0L, completed ? TaskRunOutcome.RETURNED : TaskRunOutcome.FAILED, false,
-                completed ? "completed" : "video generation failed");
     }
 
     private void onLlmFirstToken(long ttftMs) {
