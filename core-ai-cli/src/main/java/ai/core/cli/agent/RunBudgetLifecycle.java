@@ -1,6 +1,7 @@
 package ai.core.cli.agent;
 
 import ai.core.agent.ExecutionContext;
+import ai.core.agent.LiveMessages;
 import ai.core.agent.budget.BudgetBinding;
 import ai.core.agent.budget.BudgetLevel;
 import ai.core.agent.budget.RunBudget;
@@ -11,8 +12,10 @@ import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Refreshes the dynamic budget header in messages[0] and applies the token-aware
@@ -53,9 +56,14 @@ public final class RunBudgetLifecycle extends AbstractLifecycle {
         return context.getSessionId() + ":" + System.identityHashCode(context);
     }
 
+    // the agent's live list and plain lists take the change where it is; anything else gets a new list
+    private static boolean canChangeInPlace(List<Message> messages) {
+        return messages instanceof ArrayList || messages instanceof CopyOnWriteArrayList;
+    }
+
     private static void replaceSystemMessage(CompletionRequest request, String text) {
         var message = Message.of(RoleType.SYSTEM, text);
-        if (request.messages instanceof ArrayList) {
+        if (canChangeInPlace(request.messages)) {
             request.messages.set(0, message);
         } else {
             var updated = new ArrayList<>(request.messages);
@@ -125,16 +133,15 @@ public final class RunBudgetLifecycle extends AbstractLifecycle {
             case URGENT -> 3L * 1024 * 1024;
             case FINAL, EXPIRED -> 1L * 1024 * 1024;
         };
-        var pruned = InlineImagePruner.prune(request.messages, maxImages, maxBytes);
-        if (pruned.prunedCount() > 0) {
-            if (request.messages instanceof ArrayList) {
-                request.messages.clear();
-                request.messages.addAll(pruned.messages());
-            } else {
-                request.messages = pruned.messages();
-            }
-        }
         state.lastImageLevel = level;
+        var messages = LiveMessages.snapshot(request.messages);
+        var pruned = InlineImagePruner.prune(messages, maxImages, maxBytes);
+        if (pruned.prunedCount() == 0) return;
+        if (!canChangeInPlace(request.messages)) {
+            request.messages = pruned.messages();
+            return;
+        }
+        LiveMessages.replaceFirst(request.messages, messages.size(), pruned.messages());
     }
 
     private static final class RefreshState {

@@ -372,6 +372,16 @@ public abstract class Node<T extends Node<T>> {
         }
     }
 
+    // One model turn lands as a whole: the marker of a stop request, added by another thread, must not end
+    // up between a tool call and its result, where providers reject the whole conversation.
+    void addTurnMessages(List<Message> messages) {
+        nodeMessages.addAll(messages);
+        for (var message : messages) {
+            nodeMessages.recordHistory(message);
+            announceMessage(message);
+        }
+    }
+
     void addMessages(List<Message> messages) {
         for (var message : messages) {
             nodeMessages.recordHistory(message);
@@ -444,9 +454,13 @@ public abstract class Node<T extends Node<T>> {
         this.terminations.addAll(terminations);
     }
 
-    @SuppressWarnings("unchecked")
     void addAssistantOrToolMessage(Message message) {
         nodeMessages.add(message);
+        announceMessage(message);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void announceMessage(Message message) {
         this.getMessageUpdatedEventListener().ifPresent(v -> v.eventHandler((T) this, message));
         if (this.parent != null) this.parent.addAssistantOrToolMessage(message);
     }
