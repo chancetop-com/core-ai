@@ -17,12 +17,11 @@ const openAi = await startFakeOpenAi();
 const completed = { type: 'response.completed', response: { status: 'completed', usage: { input_tokens: 9, output_tokens: 4, total_tokens: 13 } } };
 const say = (text) => [{ type: 'response.output_text.delta', output_index: 0, delta: text }, completed];
 
-const { run, text, click, shot, failures, close } = await launch({
+const { run, text, click, picker, shot, failures, close } = await launch({
   home, enginePath,
   settings: { workspaces: [workspace], lastWorkspace: workspace, theme: 'warm-paper', colorScheme: 'light', approvalPolicy: 'full' },
   env: { CORE_AI_CHATGPT_ISSUER: openAi.issuer, CORE_AI_CHATGPT_API: openAi.api, JAVA_OPTS: `-Duser.home=${home}` },
 });
-const options = () => run(`[...document.querySelectorAll('.model-select optgroup, .model-select > option')].map((node) => node.tagName === 'OPTGROUP' ? [node.label, ...[...node.children].map((option) => option.textContent)] : node.textContent)`);
 const notices = () => text('.transcript .notice.error');
 
 try {
@@ -44,7 +43,7 @@ try {
 
   // --- the models are in the composer
   await run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  await until(async () => (await options())?.includes('gpt-6.1-sol'), 'the plan models in the composer');
+  await until(async () => (await picker.list()).includes('  gpt-6.1-sol'), 'the plan models in the composer');
   assert.deepEqual((await text('.composer-plan-line'))[0], 'Using ChatGPT plan Manage usage');
   await shot('chatgpt-composer');
 
@@ -100,12 +99,12 @@ try {
 
   // --- signing out takes the models away
   await run(`window.coreai.chatGptSignOut('oaiapp_1')`);
-  await until(async () => !(await options())?.flat().includes('gpt-6.1-sol'), 'the models to disappear');
+  await until(async () => !(await picker.list()).includes('  gpt-6.1-sol'), 'the models to disappear');
   assert.equal(openAi.revoked.length, 1);
 
   // --- a sign-in that ends by itself says so, and its connection can be removed
   assert.equal((await run(`window.coreai.chatGptSignIn('oaiapp_1')`)).ok, true);
-  await until(async () => (await options())?.flat().includes('gpt-6.1-sol'), 'the models to come back');
+  await until(async () => (await picker.list()).includes('  gpt-6.1-sol'), 'the models to come back');
   const accountsFile = path.join(home, '.core-ai', 'chatgpt-plan.json');
   const accounts = JSON.parse(readFileSync(accountsFile, 'utf8'));
   accounts.accounts[0].refreshToken = 'used';

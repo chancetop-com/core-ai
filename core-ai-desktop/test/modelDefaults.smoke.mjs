@@ -26,7 +26,7 @@ const completed = { type: 'response.completed', response: { status: 'completed',
 const say = (text) => [{ type: 'response.output_text.delta', output_index: 0, delta: text }, completed];
 openAi.reply = (request) => say(request.tools?.length ? `Answer of ${request.model}` : 'A title');
 
-const { run, text, click, shot, failures, close } = await launch({
+const { run, text, click, picker, shot, failures, close } = await launch({
   home, enginePath,
   settings: { workspaces: [workspace], lastWorkspace: workspace, theme: 'dark', colorScheme: 'dark', approvalPolicy: 'full' },
   env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, CORE_AI_CHATGPT_ISSUER: openAi.issuer, CORE_AI_CHATGPT_API: openAi.api, JAVA_OPTS: `-Duser.home=${home}` },
@@ -41,11 +41,9 @@ const change = (selector, label) => run(`(() => {
   box.dispatchEvent(new Event('change'));
 })()`);
 const chosen = (selector) => run(`document.querySelector(${JSON.stringify(selector)})?.selectedOptions[0]?.textContent ?? null`);
-const levels = () => run("[...document.querySelectorAll('.thinking-select option')].map((option) => option.textContent.replace('Thinking: ', ''))");
+const { levels, model, level } = picker;
 const shows = (probe, expected, what, timeout = 20_000) => until(async () => JSON.stringify(await probe()) === JSON.stringify(expected), what, timeout)
   .catch(async () => assert.deepEqual(await probe(), expected, what));
-const model = () => chosen('.model-select');
-const thinking = () => chosen('.thinking-select');
 const input = "document.querySelector('.composer textarea')";
 const idle = () => until(() => run(`${input} && !document.querySelector('.composer-status.running')`), 'an idle composer', 60_000);
 const ask = async (message) => {
@@ -70,10 +68,10 @@ const openModels = async () => {
 // A script is faster than a person: the engine refuses for a moment after the answer is on screen.
 const switchTo = (label) => until(async () => {
   await run("document.getElementById('toast')?.replaceChildren()");
-  await change('.model-select', label);
+  await picker.pick(label);
   const answer = await until(async () => (await run("document.getElementById('toast')?.textContent")) || null, 'an answer to the switch');
   if (answer.includes('while a turn is running')) return sleep(200).then(() => null);
-  assert.ok(answer.includes(`Model: ${label} — this chat`), answer);
+  assert.ok(answer.includes(`Model: ${label}`), answer);
   return true;
 }, `the switch to ${label}`);
 const rows = () => text('.model-defaults .form-row-label');
@@ -116,7 +114,7 @@ try {
   assert.equal(settings().newChatAgent, 'antigravity');
   await shot('2-agent-for-new-chats');
 
-  // --- a new chat starts in the agent, without an offer to leave that would be refused
+  // --- a new chat starts in the agent
   await newChat();
   await shows(model, 'claude-opus-5-5-high', 'the agent in the new chat');
   assert.deepEqual(await levels(), []);
@@ -129,8 +127,8 @@ try {
   // --- another model for one chat, then for all new ones
   await newChat();
   await shows(model, 'claude-opus-5-5-high', 'the agent again');
-  await change('.model-select', 'gpt-6-luna');
-  await shows(levels, ['low', 'medium', 'high', 'default'], 'the levels of luna');
+  await picker.pick('gpt-6-luna');
+  await shows(levels, ['Low', 'Medium', 'High', 'Default'], 'the levels of luna');
   await until(async () => (await text('.toast-action')).includes('Use for new chats'), 'the offer');
   await shot('4-this-chat');
   await click('.toast-action', 'Use for new chats');
@@ -139,24 +137,47 @@ try {
   await shows(model, 'gpt-6-luna', 'luna in the next new chat');
 
   // --- each model keeps its own level, which applies without a restart
-  await shows(thinking, 'Thinking: default', 'no level yet');
-  await change('.thinking-select', 'Thinking: high');
-  await until(async () => (await text('#toast')).join().includes('Thinking: high'), 'the confirmation');
+  await shows(level, 'off', 'no level yet');
+  await picker.think('High');
+  await until(async () => (await text('#toast')).join().includes('Thinking: High'), 'the confirmation');
   await ask('first question');
   await says('Answer of gpt-6-luna');
   await idle();
   assert.equal(effortOf('first question'), 'high');
   await switchTo('gpt-6.1-sol');
-  await shows(levels, ['low', 'medium', 'high', 'xhigh', 'default'], 'the levels of sol');
-  assert.equal(await thinking(), 'Thinking: default');
+  await shows(levels, ['Low', 'Medium', 'High', 'Extra high', 'Default'], 'the levels of sol');
+  assert.equal(await level(), 'off');
   await ask('second question');
   await says('Answer of gpt-6.1-sol');
   await idle();
   assert.equal(effortOf('second question'), null);
   await switchTo('gpt-6-luna');
-  await shows(thinking, 'Thinking: high', 'the level luna had');
+  await shows(level, 'high', 'the level luna had');
   assert.deepEqual(store().thinkingLevels, { chatgpt: { 'gpt-6-luna': 'high' } });
   await shot('5-thinking');
+
+  // --- the chat goes on in Antigravity and comes back, and each knows what was said to the other
+  const prompts = () => readFileSync(path.join(home, 'log.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    .filter((entry) => entry.method === 'session/prompt').map((entry) => entry.params.prompt.map((block) => block.text));
+  await switchTo('claude-opus-5-5-high');
+  await until(async () => (await text('#toast')).join().includes('Antigravity gets what was said so far'), 'a word about what it gets');
+  await ask('third question');
+  await until(async () => (await text('.transcript')).join().includes('third question') && prompts().at(-1).at(-1) === 'third question', 'the question in Antigravity', 25_000);
+  await idle();
+  const [earlier] = prompts().at(-1);
+  assert.match(earlier, /User:\nfirst question\n\nAssistant:\nAnswer of gpt-6-luna\n\nUser:\nsecond question\n\nAssistant:\nAnswer of gpt-6.1-sol\n/);
+  await ask('fourth question');
+  await says('You said: fourth question');
+  await idle();
+  assert.deepEqual(prompts().at(-1), ['fourth question'], 'it is told once');
+  await shot('5b-in-antigravity');
+  await switchTo('gpt-6-luna');
+  await ask('fifth question');
+  await until(() => effortOf('fifth question') === 'high', 'the question in ChatGPT', 25_000);
+  await idle();
+  const seen = JSON.stringify(openAi.responses.filter((request) => request.tools?.length).at(-1).input);
+  for (const words of ['first question', 'Answer of gpt-6.1-sol', 'third question', 'fourth question', 'You said: fourth question', 'fifth question']) assert.ok(seen.includes(words), words);
+  await shot('5c-back');
 
   // --- a level that changes while another chat of the project works does not cut it off
   let release;
@@ -169,8 +190,8 @@ try {
   await ask('slow question');
   await until(() => release, 'the running turn', 60_000);
   await newChat();
-  await shows(thinking, 'Thinking: high', 'the level in a new chat');
-  await change('.thinking-select', 'Thinking: low');
+  await shows(level, 'high', 'the level in a new chat');
+  await picker.think('Low');
   await until(() => store().thinkingLevels.chatgpt['gpt-6-luna'] === 'low', 'the new level');
   await sleep(500);
   release();
@@ -181,14 +202,14 @@ try {
   await run(`(() => { const box = document.querySelector('.workspace-select'); box.value = 'default'; box.dispatchEvent(new Event('change')); })()`);
   await until(async () => (await chosen('.workspace-select')) === 'default' && (await text('.hero-title')).length, 'the window without a project');
   await shows(model, 'gpt-6-luna', 'the model for new chats');
-  assert.equal(await thinking(), 'Thinking: low', 'the saved level, not a made-up one');
-  await change('.model-select', 'gemini-4-neon-high');
+  assert.equal(await level(), 'low', 'the saved level, not a made-up one');
+  await picker.pick('gemini-4-neon-high');
   await shows(model, 'gemini-4-neon-high', 'the agent before the first message');
   assert.deepEqual(await levels(), []);
   await shot('6-no-project');
-  await change('.model-select', 'gpt-6.1-sol');
+  await picker.pick('gpt-6.1-sol');
   await shows(model, 'gpt-6.1-sol', 'another model before the first message');
-  await change('.thinking-select', 'Thinking: xhigh');
+  await picker.think('Extra high');
   await ask('Good morning');
   for (let look = 0; look < 10; look += 1) {
     assert.equal(await model(), 'gpt-6.1-sol', 'the model stays while the engine starts');
@@ -213,7 +234,7 @@ try {
   await shows(() => chosen('.model-default-select'), 'gpt-6-luna', 'the same default');
   await newChat();
   await shows(model, 'gpt-6-luna', 'the new chat');
-  await change('.model-select', 'claude-opus-5-5-high');
+  await picker.pick('claude-opus-5-5-high');
   await shows(model, 'claude-opus-5-5-high', 'the agent for this chat');
   await openModels();
   await click('.antigravity .btn', 'Disconnect');

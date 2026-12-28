@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { Antigravity, parseModels } = require('../dist/test/antigravity.js');
 const { signInPage, startAgySignIn } = require('../dist/test/agySignIn.js');
-const { modelGroups } = require('../dist/test/modelMenu.js');
+const { choiceKey, modelSources } = require('../dist/test/modelMenu.js');
 const { effectiveDefaultConnection, fallbackConnection, setDefaultConnection } = require('../dist/test/providerStore.js');
 
 const windows = process.platform === 'win32';
@@ -155,13 +155,16 @@ test('hands the code to agy', { skip: windows }, async () => {
   }
 });
 
-test('a chat that has begun cannot move to or from Antigravity', () => {
-  const connection = (connectionId) => ({ connectionId, kind: 'direct', label: connectionId, status: 'ready', models: [{ model: `${connectionId}-m`, connectionId, source: 'direct' }] });
-  const connections = [connection('local'), connection('other'), connection('antigravity')];
-  const labels = (active, chatStarted) => modelGroups(connections, active, `${active}-m`, { ids: new Set(['antigravity']), chatStarted }).map((group) => [group.label, group.disabled === true]);
-  assert.deepEqual(labels('local', false), [['local', false], ['other', false], ['antigravity', false]]);
-  assert.deepEqual(labels('local', true), [['local', false], ['other', false], ['antigravity — new chats only', true]]);
-  assert.deepEqual(labels('antigravity', true), [['antigravity', false], ['local — new chats only', true], ['other — new chats only', true]]);
+test('a model that Antigravity offers once per thinking level is one line of the picker', () => {
+  const connection = (connectionId, ...models) => ({ connectionId, kind: 'direct', label: connectionId, status: 'ready', defaultModel: models[0], models: models.map((model) => ({ model, connectionId, source: 'direct' })) });
+  const connections = [connection('local', 'qwen-low', 'qwen-high'), connection('antigravity', 'g-4-high', 'g-4-xhigh', 'g-4-low', 'c-5-low', 'c-5-medium', 'c-5-high', 'solo-high', 'plain')];
+  const agents = new Set(['antigravity']);
+  const lines = (sources) => sources.map((source) => source.entries.map((entry) => [entry.label, entry.choice.model, entry.variants.map((variant) => variant.level).join()]));
+  const [local, agy] = lines(modelSources(connections, 'antigravity', 'c-5-high', agents));
+  assert.deepEqual(agy, [['g-4', 'g-4-high', 'low,high,xhigh'], ['c-5', 'c-5-high', 'low,medium,high'], ['solo-high', 'solo-high', ''], ['plain', 'plain', '']]);
+  assert.deepEqual(local, [['qwen-low', 'qwen-low', ''], ['qwen-high', 'qwen-high', '']], 'only an agent sells its levels as models');
+  const elsewhere = modelSources(connections, 'local', 'qwen-low', agents, [choiceKey('antigravity', 'g-4-high')])[1];
+  assert.deepEqual(elsewhere.entries.slice(0, 2).map((entry) => entry.choice.model), ['g-4-high', 'c-5-medium'], 'the level used last, or the middle one');
 });
 
 test('is the default connection only when there is no model', () => {

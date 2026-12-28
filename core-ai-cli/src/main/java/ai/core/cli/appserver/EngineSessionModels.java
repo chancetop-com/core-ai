@@ -140,12 +140,6 @@ class EngineSessionModels {
         return AntigravityChats.isAntigravity(providers.getProviderById(SessionModelStore.normalizeConnectionId(connectionId)));
     }
 
-    RpcException agentFixed(String connectionId) {
-        return RpcException.business("AGENT_FIXED", isAntigravity(connectionId)
-                ? "This chat runs on another model. Start a new chat to use Antigravity."
-                : "This chat runs in Antigravity. Start a new chat to use another model.");
-    }
-
     /** Remembers the pick for a chat that is still to be built. */
     void pin(String sessionId, String connectionId, String model) {
         var id = SessionModelStore.normalizeConnectionId(connectionId);

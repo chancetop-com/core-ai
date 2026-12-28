@@ -38,11 +38,11 @@ Pick one, or combine them:
 - **Your ChatGPT plan**: see below.
 - **Antigravity**: the Antigravity CLI on your machine does the work in the chat, see below.
 
-You can switch models at any time below the message box. With more than one source, the menu lists all of them, grouped by source. What you pick there applies to that chat only.
+The button below the message box shows the model and how much it thinks. Open it to switch at any time, also in the middle of a chat. The models you used recently come first, the rest are listed by source below them, and you can type to search all of them. What you pick there applies to that chat only.
 
 Choose what new chats start with in **Settings → Models & Gateway → Default model**. When you switch models in a new chat, you can also select **Use for new chats** in the message that appears. Chats from your phone and the CLI use this model too.
 
-**Thinking**, next to the model, sets how much it thinks. Each model lists the levels it supports and remembers your last choice, which applies to every chat that uses it. **default** leaves it to the model.
+**Thinking**, at the bottom of that menu, sets how much the model thinks. Each model lists the levels it supports and remembers your last choice, which applies to every chat that uses it. **Default** leaves it to the model.
 
 ### Use your ChatGPT plan {#chatgpt-plan}
 
@@ -66,18 +66,18 @@ With a Google plan and the Antigravity CLI (`agy`) installed, you can use it for
 
 1. Install `agy` as [Google describes](https://antigravity.google/docs/getting-started?tab=cli).
 2. Open **Settings → Models & Gateway** and select **Connect** on the **Use Antigravity** card. If `agy` is not signed in yet, a browser opens for you to sign in to Google. Paste the code from the last page back into the app.
-3. Start a new chat and pick a model from the **Antigravity** group below the message box.
+3. Open **Antigravity** in the model menu below the message box and pick a model.
 
 This differs from the other sources. Google allows other apps to be a window for Antigravity, but not to use it as a source of model answers. So `agy` does the work in these chats, with its own tools, settings and history, and the app shows what happens and asks for your approval.
 
-- Once a chat has begun, it can't switch between Antigravity and other models. Start a new chat instead.
+- You can move a chat to Antigravity, or from it to another model, at any point. Each side sees what was said before, but not the tool calls of the other. When you move to Antigravity, it gets those messages together with your next one; of a very long chat, only the most recent part.
 - Core AI's skills, memory, MCP servers, subagents, undo, compaction and forks aren't available in these chats.
 - The usage counts towards your Google plan. **Plans** at the top of the **Usage** page shows what is left. When it is used up, the chat stops and tells you when it resets.
 - You approve commands and file changes in the app as usual. Your approval policy and saved rules apply.
 - If a project brings its own Antigravity hooks, MCP servers, plugins or agents, you are asked before Antigravity starts, because they run commands on your machine directly. After **Always allow**, you are asked again only when those files change.
 - The app doesn't read or store your Google sign-in. **Disconnect** only removes Antigravity from the app. To sign out of Antigravity itself, run `agy logout` in a terminal.
 - You can make it the default for new chats. Chats from your phone and the CLI can't use it, so you then also choose a model under **Everything else uses**.
-- How much it thinks is part of the model name, so there is no separate **Thinking**.
+- A model that comes with several thinking levels is listed once. Pick the level under **Thinking**.
 
 <span class="legacy-anchor" id="what-the-window-offers"></span>
 

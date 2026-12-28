@@ -696,6 +696,11 @@ select {
   background-position: right 9px center;
   background-size: 12px;
 }
+/* Windows and Linux draw the list on the background of the select itself. Where that is transparent, the list turned
+   white and kept the light text of a dark theme. */
+select option, select optgroup { background-color: var(--bg-panel); color: var(--text); }
+select optgroup { color: var(--muted); }
+select option:disabled { color: var(--faint); }
 select:hover, .btn:hover { background-color: var(--bg-elev); }
 .btn:disabled, select:disabled { opacity: 0.45; cursor: default; }
 .btn.primary { background: var(--cta); border-color: transparent; color: var(--cta-text); }
@@ -2510,8 +2515,6 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer-controls .composer-select:focus { outline: none; color: var(--text); }
 .composer-controls .workspace-select { max-width: 120px; }
 .composer-controls .policy-select { max-width: 118px; }
-.composer-controls .model-select { max-width: 164px; }
-.composer-controls .thinking-select { max-width: 144px; }
 .composer-controls .composer-icon-btn { display: none; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; flex: 0 0 auto; }
 .composer-controls .composer-icon-btn .ic { width: 14px; height: 14px; }
 .composer-controls .composer-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -2523,10 +2526,10 @@ select.rich-card-input[multiple] { padding: 3px; }
   .composer-controls .control-pair select { display: none; }
   .composer-controls .control-pair .composer-icon-btn { display: inline-flex; }
   .composer-controls .composer-status { display: none; }
-  .composer-controls .thinking-select { max-width: 88px; }
+  .composer-controls .model-pill-name { max-width: 110px; }
 }
 @container (max-width: 380px) {
-  .composer-controls .composer-thinking { display: none; }
+  .composer-controls .model-pill-level { display: none; }
   .composer-controls .composer-mic-btn { display: none; }
 }
 
@@ -2685,6 +2688,75 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer-menu-item:hover { background: var(--bg-elev); }
 .composer-menu-item.active { color: var(--accent); }
 
+/* ---------- model picker ---------- */
+.model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 7px 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: 500 12px/18px var(--font-sans);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.model-pill:hover:not(:disabled), .model-pill[aria-expanded="true"] { background: var(--selected); }
+.model-pill:disabled { opacity: 0.5; cursor: default; }
+.model-pill-name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-pill-level { color: var(--accent); white-space: nowrap; }
+.model-pill .ic { width: 12px; height: 12px; flex: 0 0 auto; color: var(--faint); transition: transform 140ms var(--ease-out); }
+.model-pill[aria-expanded="true"] .ic { transform: rotate(180deg); }
+
+.model-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: 316px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 5px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-float);
+  color: var(--text);
+  font: 400 13px/18px var(--font-sans);
+  outline: none;
+  user-select: none;
+  animation: model-menu-in 140ms var(--ease-out);
+}
+.model-flyout { display: block; width: 268px; max-height: min(460px, calc(100vh - 16px)); overflow-y: auto; animation-duration: 90ms; }
+.model-menu-body { min-height: 0; overflow-y: auto; }
+.model-menu-foot { flex: 0 0 auto; }
+@keyframes model-menu-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .model-menu { animation: none; } }
+
+.model-search { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin: -5px -5px 5px; padding: 0 13px; height: 38px; border-bottom: 1px solid var(--border); }
+.model-search[hidden] { display: none; }
+.model-search .ic { width: 14px; height: 14px; flex: 0 0 auto; color: var(--faint); }
+.model-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; }
+.model-search input::placeholder { color: var(--faint); }
+
+.model-row { display: flex; align-items: center; gap: 7px; min-height: 30px; box-sizing: border-box; padding: 4px 8px; border-radius: 9px; cursor: pointer; }
+.model-row.active, .model-row.open { background: var(--selected); }
+.model-row[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.model-row-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-row-note { flex: 0 0 auto; color: var(--muted); }
+.model-row-badge { flex: 0 0 auto; padding: 0 7px; border-radius: 999px; background: var(--selected); color: var(--muted); font-size: 11px; line-height: 17px; }
+.model-row-detail { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--faint); font-size: 12px; }
+.model-row-end { flex: 0 0 14px; display: inline-flex; justify-content: flex-end; }
+.model-row-end .ic { width: 14px; height: 14px; color: var(--faint); }
+.model-row-end .ic.check { color: var(--accent); stroke-width: 2.4; }
+.model-menu-heading { padding: 9px 8px 3px; color: var(--faint); font-size: 11.5px; font-weight: 500; }
+.model-menu-heading:first-child { padding-top: 4px; }
+.model-menu-hint { padding: 5px 8px 7px; color: var(--faint); font-size: 12px; line-height: 17px; }
+.model-menu-line { height: 1px; margin: 5px 8px; background: var(--border); }
+
 .composer-provider-guide { display: inline-flex; align-items: center; gap: 6px; }
 
 /* ---------- composer attachments ---------- */
@@ -2715,15 +2787,6 @@ select.rich-card-input[multiple] { padding: 3px; }
 .composer-mic-btn.recording { color: #fff; background: var(--red); animation: voice-pulse 1.2s ease-out infinite; }
 .composer-mic-btn.recording:hover { background: var(--red); color: #fff; }
 .composer-mic-btn.busy { color: var(--accent); }
-
-.composer-thinking {
-  display: inline-flex;
-  align-items: center;
-  flex: 0 0 auto;
-  border-radius: 8px;
-  transition: background 120ms ease;
-}
-.composer-thinking:hover { background: var(--hover); }
 
 @keyframes voice-pulse {
   0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }

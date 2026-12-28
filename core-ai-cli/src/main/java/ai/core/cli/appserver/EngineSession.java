@@ -86,6 +86,16 @@ public class EngineSession {
         if (runsOwnAgent()) throw notInAntigravity(action);
     }
 
+    /** The other agent reads the chat from disk, and whatever still runs would end with this one. */
+    void prepareAgentChange() {
+        if (session.hasPendingWork()) {
+            throw RpcException.business("SESSION_BUSY", "This chat still has work running. Switch the model when it has finished.");
+        }
+        if (!save()) {
+            throw RpcException.business("SAVE_FAILED", "The chat could not be saved, so it stays with its model. Check the free disk space and try again.");
+        }
+    }
+
     void touch() {
         lastActivityMillis = System.currentTimeMillis();
     }

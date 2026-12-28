@@ -8,6 +8,7 @@ import ai.core.agent.TurnRunner;
 import ai.core.cli.upgrade.VersionUtil;
 import ai.core.session.ServerPermissionLifecycle;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +24,8 @@ import java.util.concurrent.TimeoutException;
 /**
  * Runs the turns of one chat in the user's own Antigravity CLI over the Agent Client Protocol
  * (https://antigravity.google/docs/ide/extensions/acp/). The process starts with the first message and ends with the
- * session; a later one resumes the same conversation.
+ * session; a later one resumes the same conversation. A chat that another model has begun, or went on with in between,
+ * gets a new conversation that starts with what was said so far.
  *
  * @author xander
  */
@@ -36,15 +38,12 @@ public final class AntigravityAgent implements TurnRunner, AcpConnection.Client,
     /** Would sign the user out of Antigravity everywhere; agy also obeys a command in the middle of a message. */
     private static final String LOGOUT = "/logout";
 
-    static ObjectNode prompt(String conversation, String query, List<AttachedContent> attachments) {
+    static ObjectNode prompt(String conversation, String earlier, String query, List<AttachedContent> attachments) {
         var params = AcpConnection.object();
         params.put("sessionId", conversation);
         var blocks = params.putArray("prompt");
-        if (query != null && !query.isBlank()) {
-            var text = blocks.addObject();
-            text.put("type", "text");
-            text.put("text", query.replaceAll("(?<=\\s)/logout(?!\\S)", "/\u200blogout"));
-        }
+        addText(blocks, earlier);
+        addText(blocks, query);
         if (attachments == null) return params;
         for (var attachment : attachments) {
             if (!attachment.isBase64()) continue;
@@ -62,6 +61,13 @@ public final class AntigravityAgent implements TurnRunner, AcpConnection.Client,
             }
         }
         return params;
+    }
+
+    private static void addText(ArrayNode blocks, String content) {
+        if (content == null || content.isBlank()) return;
+        var text = blocks.addObject();
+        text.put("type", "text");
+        text.put("text", content.replaceAll("(?<=\\s)/logout(?!\\S)", "/\u200blogout"));
     }
 
     private static AcpConnection launch(Path workspace, AcpConnection.Client client) throws IOException {
@@ -116,7 +122,9 @@ public final class AntigravityAgent implements TurnRunner, AcpConnection.Client,
             open(context);
             useModel(agent.getModel(), token);
             turn = current;
-            answer = awaitPrompt(connection.request("session/prompt", prompt(conversation, query, context.getAttachedContents())), token);
+            var prompt = prompt(conversation, takeOver(agent), query, context.getAttachedContents());
+            answer = awaitPrompt(connection.request("session/prompt", prompt), token);
+            if (answer != null) sessions.set(sessionId, conversation);
         } catch (AcpException e) {
             disconnect();
             throw AgyFailures.of(e);
@@ -132,6 +140,17 @@ public final class AntigravityAgent implements TurnRunner, AcpConnection.Client,
         }
         if (result.quotaNotice() != null && !token.isCancelled()) throw AgyFailures.quota(result.quotaNotice());
         return result.reply();
+    }
+
+    /**
+     * @return what agy has to be told because it was said to another model. The conversation is saved once agy has
+     * that; one that begins here is saved right away, so that a crash cannot lose it.
+     */
+    private String takeOver(Agent agent) {
+        if (sessions.conversation(sessionId) != null) return null;
+        var earlier = EarlierChat.before(agent.getMessages());
+        if (earlier == null) sessions.set(sessionId, conversation);
+        return earlier;
     }
 
     private void open(ExecutionContext context) throws InterruptedException {
@@ -159,7 +178,6 @@ public final class AntigravityAgent implements TurnRunner, AcpConnection.Client,
         params.putArray("mcpServers");
         var opened = openSession(saved == null ? "session/new" : "session/resume", params, token);
         conversation = saved != null ? saved : opened.path("sessionId").asText();
-        if (saved == null) sessions.set(sessionId, conversation);
         model = opened.path("models").path("currentModelId").asText(null);
     }
 

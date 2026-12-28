@@ -191,7 +191,7 @@ try {
     // --- work keeps a conversation, and its project, in sight
     await clickRow('.archived-group .session-sub-item', 'alpha talk 14');
     await settles(heading, 'alpha talk 14', 'the archived conversation');
-    await until(async () => (await run("document.querySelector('.model-select')?.selectedOptions[0]?.textContent ?? ''")).includes('mock'), 'the model');
+    await until(async () => (await run("document.querySelector('.model-pill')?.dataset.model ?? ''")).includes('mock'), 'the model');
     await say('please wait');
     await settles(async () => (await rowsOf('alpha'))[0], 'alpha talk 14', 'a conversation that works again leaves the archive');
     await sessionMenu('alpha talk 14', 'Archive');

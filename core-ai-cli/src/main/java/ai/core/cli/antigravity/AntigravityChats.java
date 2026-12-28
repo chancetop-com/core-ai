@@ -2,10 +2,14 @@ package ai.core.cli.antigravity;
 
 import ai.core.agent.Agent;
 import ai.core.agent.ExecutionContext;
+import ai.core.api.server.session.AgentEventListener;
+import ai.core.api.server.session.SessionStatus;
+import ai.core.api.server.session.StatusChangeEvent;
 import ai.core.cli.config.LlmProviderStore;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviders;
 import ai.core.persistence.PersistenceProvider;
+import ai.core.session.InProcessAgentSession;
 
 import java.nio.file.Path;
 import java.util.Map;
@@ -44,6 +48,22 @@ public final class AntigravityChats {
 
     public AntigravityAgent open(String sessionId) {
         return new AntigravityAgent(sessionId, workspace, sessions);
+    }
+
+    /** @param runner null for a chat that runs on another model */
+    public void attach(String sessionId, InProcessAgentSession session, AntigravityAgent runner) {
+        if (runner == null) session.onEvent(otherModel(sessionId));
+        else runner.bind(session.permissions());
+    }
+
+    /** As soon as a turn begins on another model, agy no longer knows the whole chat. */
+    AgentEventListener otherModel(String sessionId) {
+        return new AgentEventListener() {
+            @Override
+            public void onStatusChange(StatusChangeEvent event) {
+                if (event.status == SessionStatus.RUNNING) sessions.remove(sessionId);
+            }
+        };
     }
 
     /** Holds the conversation and reports its usage. It gets none of core-ai's prompts, tools or memory: agy has its own. */

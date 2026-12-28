@@ -5,8 +5,12 @@
 const STANDARD_LEVELS = ['none', 'low', 'high', 'max'];
 
 /** The engine's `off` sends no level at all, so the model thinks as much as it does by default. */
+const LABELS: Record<string, string> = {
+  off: 'Default', none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max',
+};
+
 export function thinkingLabel(level: string): string {
-  return level === 'off' ? 'default' : level;
+  return LABELS[level] ?? level;
 }
 
 /** Null when the model leaves no choice. `offered` is undefined when nothing is known about it. */

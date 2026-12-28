@@ -38,11 +38,11 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 - **用 ChatGPT 套餐**：见下面的说明。
 - **用 Antigravity**：对话交给本机的 Antigravity CLI 完成，见下面的说明。
 
-对话框下方可以随时切换模型。配了多个来源时，菜单按来源分组，全部列在一起。这里的选择只影响当前对话。
+对话框下方的按钮显示当前的模型和思考强度，点开可以随时切换，对话进行到一半也可以。最近用过的几个模型排在最前面，其余的按来源收在下面，也可以直接输入名字搜索。这里的选择只影响当前对话。
 
 新对话默认用哪个模型，在 **Settings → Models & Gateway → Default model** 里选；在新对话里换模型时，也可以直接点提示里的 **Use for new chats**。从手机发起的对话和 CLI 也用这个模型。
 
-模型旁边的 **Thinking** 控制它思考多少。每个模型只列自己支持的档位，并记住你上次的选择，对用到它的所有对话生效。**default** 表示由模型自己决定。
+菜单底部的 **Thinking** 控制模型思考多少。每个模型只列自己支持的档位，并记住你上次的选择，对用到它的所有对话生效。**Default** 表示由模型自己决定。
 
 ### 使用 ChatGPT 套餐 {#chatgpt-plan}
 
@@ -66,18 +66,18 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 1. 按 [Google 的说明](https://antigravity.google/docs/getting-started?tab=cli)安装 `agy`。
 2. 打开 **Settings → Models & Gateway**，在 **Use Antigravity** 卡片上点 **Connect**。`agy` 还没登录时，会打开浏览器让你登录 Google，把页面最后显示的代码粘贴回来即可。
-3. 新建对话，在对话框下方选 **Antigravity** 分组里的模型。
+3. 在对话框下方的模型菜单里打开 **Antigravity**，选一个模型。
 
 这和其他来源不同：Google 允许别的应用做 Antigravity 的界面，但不允许把它当成模型接口。所以这种对话由 `agy` 自己完成，用的是它的工具、设置和历史，桌面端负责显示过程和审批。
 
-- 对话开始以后不能在 Antigravity 和其他模型之间切换，需要新建对话。
+- 对话中途可以换到 Antigravity，也可以从它换到其他模型。双方都看得到之前说过的话，但看不到对方的工具调用过程。换到 Antigravity 时，这些话会随你的下一条消息一起发给它，很长的对话只发最近的部分。
 - Skills、记忆、MCP、子代理、撤销、压缩和分支这些 core-ai 的功能，在这种对话里不可用。
 - 用量计入你的 Google 套餐，剩余额度见 **Usage** 页面顶部的 **Plans**。额度用完时，对话会停下来，并显示恢复时间。
 - `agy` 要运行命令或改文件时，照样在桌面端里审批。审批方式和已保存的规则同样有效。
 - 项目自带 Antigravity 的 hooks、MCP 服务、插件或 agent 时，启动前会先问你，因为它们会直接在本机运行命令。选 **Always allow** 后，这些文件有变化才会再问。
 - 桌面端不读取也不保存 Google 的登录凭据。点 **Disconnect** 只是从桌面端移除；要退出 Antigravity 本身，在终端运行 `agy logout`。
 - 可以把它设为新对话的默认。手机发起的对话和 CLI 不能用它，所以这时还要在 **Everything else uses** 里选一个模型。
-- 它的思考强度包含在模型名里，没有单独的 **Thinking**。
+- 同一个模型有多个思考强度时，菜单里只列一次，在 **Thinking** 里选强度。
 
 <span class="legacy-anchor" id="界面要点"></span>
 

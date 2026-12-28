@@ -9,6 +9,9 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 ## Unreleased
 
+- **Switch to any model in the middle of a chat, Antigravity included.** Models used to be greyed out as "new chats only" once a chat had begun. Now the chat goes on with whichever you pick, and the new model knows what was said so far.
+- **A new model menu.** One button below the message box shows the model and how much it thinks. The models you used recently come first, the rest are listed by source, and you can type to search all of them. Antigravity's models are listed once, with their level under Thinking.
+- **Menus are readable in dark themes on Windows.** Lists such as the one for projects showed light text on white.
 - **Links in a chat open next to it.** Selecting a link opens the page in a new tab of the side panel's browser, so you can read it beside the conversation. ⌘-click (Ctrl+click on Windows and Linux) opens it in your default browser instead. To always use that one, change Settings → General → Open chat links in.
 - **An empty default project no longer takes up room in the sidebar.** Today's default project is listed while you are in it and once it has a conversation. You can always pick it from the project menu below the message box.
 - **Conversations from your code editor show up as they happened.** Undone messages stay gone, and stopped or failed replies, tool calls, times and token use are shown like in any other session. This needs the new CLI in the editor.

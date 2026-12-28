@@ -47,10 +47,10 @@ public final class AntigravitySessions {
     }
 
     void set(String sessionId, String conversation) {
-        conversations.put(sessionId, conversation);
-        save();
+        if (!conversation.equals(conversations.put(sessionId, conversation))) save();
     }
 
+    /** Also when the chat changes without agy: it would go on from what it remembers. */
     public void remove(String sessionId) {
         if (conversations.remove(sessionId) != null) save();
     }

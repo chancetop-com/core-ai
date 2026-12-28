@@ -28,13 +28,11 @@ mkdirSync(path.join(home, '.core-ai'));
 const storeFile = path.join(home, '.core-ai', 'llm-providers.json');
 writeFileSync(storeFile, JSON.stringify({ version: 2, default: null, profiles: [{ id: 'local', protocol: 'openai-compatible', label: 'Local', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', models: ['local-model'], defaultModel: 'local-model' }] }));
 
-const { run, text, click, shot, failures, close } = await launch({
+const { run, text, click, picker, shot, failures, close } = await launch({
   home, enginePath,
   settings: { workspaces: [workspace], lastWorkspace: workspace, theme: 'warm-paper', colorScheme: 'light', approvalPolicy: 'ask' },
   env: { PATH: `${bin}${path.delimiter}${process.env.PATH}`, JAVA_OPTS: `-Duser.home=${home}`, CORE_AI_ANTIGRAVITY_NO_BROWSER: '1' },
 });
-const options = () => run(`[...document.querySelectorAll('.model-select optgroup')].map((node) => [node.label, node.disabled, ...[...node.children].map((option) => option.textContent)])`);
-const pick = (model) => run(`(() => { const box = document.querySelector('.model-select'); box.value = [...box.options].find((option) => option.textContent === ${JSON.stringify(model)}).value; box.dispatchEvent(new Event('change')); })()`);
 const input = `document.querySelector('.composer textarea')`;
 const idle = () => until(() => run(`${input} && !document.querySelector('.composer-status.running')`), 'an idle composer', 60_000);
 const ask = async (message) => {
@@ -82,11 +80,12 @@ try {
 
   // --- its models are in the menu
   await run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  await until(async () => (await options())?.some(([label]) => label === 'Antigravity'), 'its models in the composer');
-  assert.deepEqual(await options(), [['Local', false, 'local-model'], ['Antigravity', false, 'gemini-4-neon-high', 'claude-opus-5-5-high']]);
-  await pick('claude-opus-5-5-high');
+  await until(async () => (await picker.list()).includes('Antigravity'), 'its models in the composer');
+  const everything = ['Local', '  local-model', 'Antigravity', '  gemini-4-neon-high', '  claude-opus-5-5-high'];
+  assert.deepEqual(await picker.list(), everything);
+  await picker.pick('claude-opus-5-5-high');
   await until(async () => (await text('.composer-plan-line'))[0] === 'Runs in Antigravity, with its own tools and memory', 'the line under the composer');
-  assert.deepEqual(await text('.composer-thinking'), []);
+  assert.deepEqual(await picker.levels(), []);
 
   if (enginePath) {
     await ask('Say hi');
@@ -95,7 +94,7 @@ try {
     assert.equal(sent('session/set_model')[0].params.modelId, 'claude-opus-5-5-high');
     assert.equal(sent('session/new')[0].params.cwd, workspace);
     assert.deepEqual(log().find((entry) => entry.started).coreAiEnv, [], 'agy gets none of core-ai\'s settings');
-    assert.deepEqual((await options()).map(([label, disabled]) => [label, disabled]), [['Antigravity', false], ['Local — new chats only', true]]);
+    assert.deepEqual(await picker.list(), everything, 'a chat that has begun can still go to every model');
     await shot('antigravity-chat');
 
     await ask('Please edit the notes');
@@ -112,6 +111,11 @@ try {
 
     await ask('Something slow');
     await says('Working on it');
+    await picker.open();
+    assert.deepEqual(await text('.model-menu-hint'), ['You can switch models when this reply is finished.']);
+    await assert.rejects(picker.row('.model-menu', 'local-model'), /off: local-model/);
+    await shot('antigravity-running');
+    await picker.close();
     await click('.composer-send-btn');
     await idle();
     assert.equal(sent('session/cancel').length, 1);
@@ -150,7 +154,13 @@ try {
     assert.ok(readFileSync(path.join(home, '.core-ai', 'antigravity-projects.json'), 'utf8').includes(workspace));
     assert.equal(sent('session/resume').length, resumed + 1, 'a chat read back from disk goes on in the same conversation');
     for (const method of ['session/undo', 'session/compact', 'session/fork']) assert.match(JSON.stringify(await engine(method, { sessionId })), /not available in a chat that runs in Antigravity/, method);
-    assert.match(JSON.stringify(await engine('model/set', { sessionId, connectionId: 'local', model: 'local-model' })), /Start a new chat/);
+    for (const [connectionId, model] of [['local', 'local-model'], ['antigravity', 'claude-opus-5-5-high']]) {
+      assert.equal((await engine('model/set', { sessionId, connectionId, model })).ok, true);
+      assert.equal((await engine('model/get', { sessionId })).result.connectionId, connectionId);
+    }
+    await ask('Only looked around');
+    await says('You said: Only looked around');
+    assert.equal(sent('session/new').length, 1, 'looking at another model does not cost Antigravity its memory of the chat');
     assert.match(JSON.stringify(await engine('model/set', { connectionId: 'antigravity', model: 'gemini-4-neon-high' })), /only be picked for a chat/);
     const fresh = (await engine('session/create', { connectionId: 'antigravity', model: 'gemini-4-neon-high' })).result.sessionId;
     assert.equal((await engine('model/get', { sessionId: fresh })).result.connectionId, 'antigravity');
@@ -163,7 +173,7 @@ try {
 
   // --- disconnecting takes the models away and leaves the sign-in alone
   await run(`window.coreai.antigravityDisconnect()`);
-  await until(async () => !(await options())?.some(([label]) => label.startsWith('Antigravity')), 'the models to disappear');
+  await until(async () => !(await picker.list()).includes('Antigravity'), 'the models to disappear');
   assert.equal(log().some((entry) => entry.command?.includes('logout')), false);
   assert.deepEqual(failures, [], 'no uncaught errors');
   console.log(`antigravity smoke passed${enginePath ? ' with a real engine' : ''}`);

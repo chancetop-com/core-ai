@@ -24,19 +24,12 @@ const app = await launch({
     'thinking/get': { level: 'off' },
   },
 });
-const { run, send, shot, click, resize, failures } = app;
+const { run, shot, click, resize, failures } = app;
 
 try {
   // --- the thinking menu
-  const levels = () => run("[...document.querySelectorAll('.thinking-select option')].map((option) => option.textContent)");
-  await until(async () => (await levels()).length === 3, 'the thinking levels of the model');
-  assert.deepEqual(await levels(), ['Thinking: low', 'Thinking: high', 'Thinking: default']);
-  assert.ok(await run("(() => { const node = document.querySelector('.thinking-select'); return node.offsetWidth < parseFloat(getComputedStyle(node).maxWidth); })()"), 'the label fits');
-  const point = await run("(() => { const box = document.querySelector('.thinking-select').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()");
-  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point });
-  await until(() => run("document.querySelector('.thinking-select').matches(':hover')"), 'the pointer over the menu');
-  assert.match(await run("getComputedStyle(document.querySelector('.thinking-select')).backgroundImage"), /svg/, 'the arrow stays under the pointer');
-  await shot('thinking-hover');
+  await until(async () => (await app.picker.levels()).length === 3, 'the thinking levels of the model');
+  assert.deepEqual(await app.picker.levels(), ['Low', 'High', 'Default']);
 
   // --- the dialog
   await resize(1280, 640);

@@ -5,8 +5,8 @@ import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 
 /**
- * A turn done by a {@link TurnRunner}. The conversation is kept for titles, listings and exports only; no model is
- * called with it, so it holds what was said and none of the tool calls.
+ * A turn done by a {@link TurnRunner}. No model is called with the conversation here. It is kept for titles, listings
+ * and exports, and for the model that may go on with the chat, so it holds what was said and none of the tool calls.
  *
  * @author xander
  */

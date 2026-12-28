@@ -308,3 +308,30 @@ test('the model menu lists every connection, the one in use first', () => {
   assert.deepEqual(brief(modelGroups([server, plan], 'server', 'retired'))[0], [null, ['retired']]);
   assert.deepEqual(brief(modelGroups([server, { ...plan, status: 'missing' }], 'server', 'deepseek-flash')).length, 2);
 });
+
+test('the first page of the picker keeps a few models in place, and the search finds the rest', () => {
+  const { choiceKey, findEntry, modelSources, quickModels, rememberPick, searchModels, QUICK_MODELS } = menuModule;
+  const plan = { connectionId: 'chatgpt', kind: 'direct', label: 'ChatGPT plan', status: 'ready', defaultModel: 'sol', models: ['sol', 'luna', 'terra', 'astra', 'nova', 'vega'].map((model) => ({ model, connectionId: 'chatgpt' })) };
+  const server = { connectionId: 'server', kind: 'server', label: 'core-ai server', status: 'ready', defaultModel: 'flash', models: [{ model: 'flash', connectionId: 'server', upstreamProvider: 'deepseek' }, { model: 'sol', connectionId: 'server', upstreamProvider: 'azure' }] };
+  const down = { connectionId: 'other', kind: 'direct', label: 'Other', status: 'degraded', error: 'timed out', models: [] };
+  const sources = modelSources([plan, server, down, { ...plan, connectionId: 'gone', status: 'missing' }], 'server', 'flash', new Set());
+  assert.deepEqual(sources.map((source) => [source.connectionId, source.entries.length, source.problem]), [['chatgpt', 6, null], ['server', 2, null], ['other', 0, 'timed out']]);
+  const key = (model, connection = 'chatgpt') => choiceKey(connection, model);
+  const names = (entries) => entries.map((entry) => entry.key.replace('\n', '/'));
+  const quick = (active, recent) => quickModels(sources, active, key('sol'), recent);
+  assert.deepEqual(names(quick(key('flash', 'server'), [])), ['chatgpt/sol', 'server/flash'], 'what the connections start with');
+  assert.deepEqual(names(quick(key('luna'), [])), ['chatgpt/luna', 'chatgpt/sol', 'server/flash'], 'the one in use is always there');
+
+  let recent = rememberPick(quick(key('flash', 'server'), []), sources, key('sol'));
+  assert.deepEqual(recent, [key('sol'), key('flash', 'server')]);
+  recent = rememberPick(quick(key('sol'), recent), sources, key('flash', 'server'));
+  assert.deepEqual(recent, [key('sol'), key('flash', 'server')], 'a listed model stays where it is');
+  for (const model of ['luna', 'terra', 'astra', 'nova', 'vega']) recent = rememberPick(quick(recent[0], recent), sources, key(model));
+  assert.equal(recent.length, QUICK_MODELS);
+  assert.deepEqual(names(quick(key('vega'), recent)), ['chatgpt/vega', 'chatgpt/nova', 'chatgpt/astra', 'chatgpt/terra', 'chatgpt/luna']);
+  assert.deepEqual(names(quick(key('sol'), [key('retired'), key('sol')])), ['chatgpt/sol', 'server/flash'], 'a model that is gone takes no place');
+
+  assert.deepEqual(names(searchModels(sources, ' SOL  server ')), ['server/sol']);
+  assert.deepEqual(names(searchModels(sources, 'deepseek')), ['server/flash']);
+  assert.equal(findEntry(sources, key('retired')), null);
+});

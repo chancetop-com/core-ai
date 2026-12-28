@@ -130,9 +130,52 @@ async function connect(userData) {
     node.click();
   })()`);
   const tabs = () => text('.dock-tab');
+  // The model picker the way a person uses it: open it, look, choose. `line` is the label of a row.
+  const picker = {
+    model: () => run("document.querySelector('.model-pill')?.dataset.model ?? null"),
+    level: () => run("document.querySelector('.model-pill')?.dataset.level ?? null"),
+    shown: () => run("document.querySelector('.model-pill')?.innerText.replace(/\\s+/g, ' ').trim() ?? null"),
+    async open() {
+      await until(() => run("Boolean(document.querySelector('.model-pill:not(:disabled)'))"), 'the model picker');
+      if (!await run("Boolean(document.querySelector('.model-menu'))")) await run("document.querySelector('.model-pill').click()");
+    },
+    close: () => run("document.querySelector('.model-menu') && document.querySelector('.model-pill').click()"),
+    row: (pane, line) => run(`(() => {
+      const row = [...document.querySelectorAll(${JSON.stringify(pane)} + ' .model-row')].find((node) => node.querySelector('.model-row-label').textContent === ${JSON.stringify(line)});
+      if (!row) throw new Error('not offered: ' + ${JSON.stringify(line)} + ' in ' + [...document.querySelectorAll(${JSON.stringify(pane)} + ' .model-row-label')].map((node) => node.textContent));
+      if (row.getAttribute('aria-disabled') === 'true') throw new Error('off: ' + ${JSON.stringify(line)});
+      row.click();
+    })()`),
+    /** The levels of the model in use, by the name they are shown under; none when it leaves no choice. */
+    async levels() {
+      await picker.open();
+      const offered = await run("[...document.querySelectorAll('.model-menu .model-row-label')].some((node) => node.textContent === 'Thinking')");
+      if (offered) await picker.row('.model-menu', 'Thinking');
+      const found = offered ? await run("[...document.querySelectorAll('.model-flyout .model-row-label')].map((node) => node.textContent)") : [];
+      await picker.close();
+      return found;
+    },
+    async pick(line) {
+      await picker.open();
+      await picker.row('.model-menu:not(.model-flyout)', line);
+    },
+    async think(level) {
+      await picker.open();
+      await picker.row('.model-menu:not(.model-flyout)', 'Thinking');
+      await picker.row('.model-flyout', level);
+    },
+    /** What the open page lists: headings as they are, models indented. For an account with only a few models. */
+    async list() {
+      if (!await run("Boolean(document.querySelector('.model-pill:not(:disabled)'))")) return [];
+      await picker.open();
+      const found = await run("[...document.querySelectorAll('.model-menu-body > .model-menu-heading, .model-menu-body > .model-row')].map((node) => (node.matches('.model-row') ? '  ' + node.querySelector('.model-row-label').textContent : node.textContent))");
+      await picker.close();
+      return found;
+    },
+  };
   await send('Runtime.enable');
   const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   await resize(1440, 860);
   await until(() => run("Boolean(document.querySelector('#content .chat textarea'))"), 'the chat window');
-  return { send, run, key, type, shot, text, click, tabs, resize, failures };
+  return { send, run, key, type, shot, text, click, tabs, picker, resize, failures };
 }

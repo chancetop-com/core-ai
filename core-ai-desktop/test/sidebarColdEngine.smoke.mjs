@@ -85,7 +85,7 @@ try {
   assert.ok(!(await projects()).includes('default'), 'today’s default is empty and not open');
   await run("(() => { const box = document.querySelector('.workspace-select'); box.value = 'default'; box.dispatchEvent(new Event('change')); })()");
   await settles(async () => (await projects()).at(-1), 'default', 'today’s default while the user is in it');
-  await until(async () => (await run("document.querySelector('.model-select')?.selectedOptions[0]?.textContent ?? ''")).includes('mock'), 'the model');
+  await until(async () => (await run("document.querySelector('.model-pill')?.dataset.model ?? ''")).includes('mock'), 'the model');
   await say('please wait');
   await settles(() => rowsOf('default'), ['please wait'], 'its first conversation');
   await clickRow('.session-sub-item', 'late one');

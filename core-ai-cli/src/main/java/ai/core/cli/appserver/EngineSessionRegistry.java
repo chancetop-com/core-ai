@@ -282,7 +282,9 @@ public class EngineSessionRegistry {
 
     public ObjectNode undo(ObjectNode params) {
         bootstrap.requireTrusted("undoing a turn");
-        return requireSession(params).undo();
+        var undone = requireSession(params).undo();
+        antigravity.sessions().remove(Params.requiredText(params, "sessionId"));
+        return undone;
     }
 
     public EngineSession find(String sessionId) {
@@ -312,13 +314,15 @@ public class EngineSessionRegistry {
         return models.applyModel(targets, model, connectionId, sessionId);
     }
 
-    /** Antigravity keeps a chat's history itself, so a chat can only move to or from it before its first message. */
+    /** Antigravity and core-ai's own agent are built differently, so the chat is closed and read back with the other one. */
     private List<String> changeAgent(List<EngineSession> targets, String model, String connectionId, String sessionId) {
-        if (targets.isEmpty() || targets.getFirst().started()) throw models.agentFixed(connectionId);
+        for (var session : targets) session.prepareAgentChange();
         models.applyModel(List.of(), model, connectionId, sessionId);
-        sessions.remove(sessionId);
-        targets.getFirst().close();
-        sessions.put(sessionId, open(sessionId, false));
+        for (var session : targets) {
+            sessions.remove(sessionId);
+            session.close();
+            sessions.put(sessionId, open(sessionId, session.started()));
+        }
         return List.of(sessionId);
     }
 
@@ -372,9 +376,8 @@ public class EngineSessionRegistry {
         var approval = PendingApproval.attach(inProcess);
         inProcess.onEvent(new EventBridge(sessionId, notification));
         inProcess.onEvent(recorder);
-        if (runner != null) {
-            runner.bind(inProcess.permissions());
-        } else {
+        antigravity.attach(sessionId, inProcess, runner);
+        if (runner == null) {
             DesktopSessionTools.install(bootstrap.workspace, inProcess, this);
             if (sdkBroker != null) sdkBroker.bindTo(agent, sessionId, bootstrap.props);
         }

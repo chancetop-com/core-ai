@@ -130,10 +130,11 @@ import {
 import { reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { TracePane } from './trace/tracePane';
-import { choiceKey, modelGroups, type AgentConnections } from './modelMenu';
+import { choiceKey, modelSources, type ModelChoice } from './modelMenu';
+import { ModelPicker, recentModels } from './modelPicker';
 import { chatGptPlanCard, planUsageLine, type ChatGptPlanBridge } from './chatgpt/chatGptPlanView';
 import { CHATGPT_PLAN_PROTOCOL, CHATGPT_USAGE_URL } from '../shared/chatGptPlan';
-import { fillModelSelect, modelDefaultsSection, showUnlisted } from './modelDefaults';
+import { modelDefaultsSection } from './modelDefaults';
 import { savedThinkingLevel, thinkingLabel, thinkingLevels } from './thinkingMenu';
 import { antigravityCard, antigravityLine, type AntigravityBridge } from './antigravity/antigravityView';
 import { ANTIGRAVITY_PROTOCOL } from '../shared/antigravity';
@@ -1034,7 +1035,6 @@ let composerInput: HTMLTextAreaElement | null = null;
 let composerCollapse: ComposerCollapseController | null = null;
 let composerControlsEl: HTMLElement | null = null;
 let composerAttachEl: HTMLElement | null = null;
-let composerThinkingEl: HTMLElement | null = null;
 let composerMicEl: HTMLButtonElement | null = null;
 let voiceRecorder: VoiceRecorder | null = null;
 let voiceStatus: 'idle' | 'recording' | 'transcribing' = 'idle';
@@ -2372,9 +2372,8 @@ function usesAntigravity(connectionId: string | null | undefined): boolean {
   return connectionProtocol(connectionId) === ANTIGRAVITY_PROTOCOL;
 }
 
-function agentConnections(): AgentConnections {
-  const ids = (state.providers?.profiles ?? []).filter((profile) => profile.protocol === ANTIGRAVITY_PROTOCOL).map((profile) => profile.id.toLowerCase());
-  return { ids: new Set(ids), chatStarted: Boolean(state.sessionId && activeSessionView()?.transcript.querySelector('.msg.user')) };
+function agentConnections(): Set<string> {
+  return new Set((state.providers?.profiles ?? []).filter((profile) => profile.protocol === ANTIGRAVITY_PROTOCOL).map((profile) => profile.id.toLowerCase()));
 }
 
 function connectionDisplayName(connectionId: string | null | undefined): string {
@@ -4074,6 +4073,79 @@ async function toggleChatNotify(): Promise<void> {
   }
 }
 
+const modelPicker = new ModelPicker();
+
+async function pickModel(picked: ModelChoice): Promise<void> {
+  const { connectionId, model } = picked;
+  const legacyProvider = legacyProviderForConnection(connectionId);
+  if (!state.sessionId) {
+    state.pendingBinding = { connectionId, model };
+    state.currentConnectionId = connectionId;
+    state.currentModel = model;
+    state.currentProvider = legacyProvider ?? null;
+    const level = await savedThinking(connectionId, model, null);
+    // Another chat was opened, or another model picked, in the meantime.
+    if (state.pendingBinding?.model !== model || state.pendingBinding.connectionId !== connectionId) return;
+    state.thinkingLevel = level;
+    const start = newChatConnection();
+    const isDefault = start.connectionId?.toLowerCase() === connectionId.toLowerCase() && start.defaultModel === model;
+    toast(`Model: ${picked.label} — this chat`, '', isDefault ? undefined : {
+      label: 'Use for new chats',
+      run: () => void chooseNewChatModel(connectionId, model),
+    });
+    renderComposerControls();
+    return;
+  }
+  const target = state.sessionId;
+  const takesOver = usesAntigravity(connectionId) && !usesAntigravity(state.currentConnectionId)
+    && Boolean(activeSessionView()?.transcript.querySelector('.msg.user'));
+  const applied = await call('model/set', { sessionId: target, connectionId, provider: legacyProvider, model, scope: 'session' });
+  if (state.sessionId !== target) return;
+  if (!applied) {
+    renderComposerControls();
+    return;
+  }
+  state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? connectionId;
+  state.currentModel = String(applied.model ?? model);
+  state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
+  const level = await savedThinking(state.currentConnectionId, state.currentModel, target);
+  if (state.sessionId !== target) return;
+  state.thinkingLevel = level;
+  toast(applied.warn ? String(applied.warn) : `Model: ${picked.label} — this chat${takesOver ? '. Antigravity gets what was said so far with your next message.' : ''}`);
+  renderComposerControls();
+}
+
+async function pickThinking(level: string, activeConnectionId: string | null, model: string | null): Promise<void> {
+  const connectionId = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
+  if (!state.workspace) {
+    state.pendingThinking = connectionId && model ? { connectionId, model, level } : null;
+    renderComposerControls();
+    return;
+  }
+  const { sessionId, workspace } = state;
+  const applied = await call('thinking/set', {
+    level,
+    model,
+    sessionId: sessionId ?? undefined,
+    connectionId: connectionId ?? undefined,
+    provider: legacyProviderForConnection(connectionId),
+  });
+  if (!applied) return;
+  toast(`${model} · Thinking: ${thinkingLabel(String(applied.level))}`);
+  // The engine saved it; a window without one shows it from here.
+  if (state.providers && connectionId && model) {
+    const levels = (state.providers.thinkingLevels ??= {});
+    levels[connectionId.toLowerCase()] = { ...levels[connectionId.toLowerCase()], [model]: String(applied.level) };
+  }
+  // Another chat or model may be on screen by now.
+  if (state.sessionId !== sessionId || state.workspace !== workspace || state.currentModel !== model) {
+    void refreshModelState();
+    return;
+  }
+  state.thinkingLevel = String(applied.level);
+  renderComposerControls();
+}
+
 function renderComposerControls(): void {
   closeComposerMenu();
   if (!composerControlsEl) return;
@@ -4213,79 +4285,9 @@ function renderComposerControls(): void {
     const scoped = scopedModelsForConnection(state.connections, activeConnectionId, activeModel);
     const activeEntry = scoped.models.find((entry) => entry.model === activeModel);
     activeModelEfforts = activeEntry?.reasoningEfforts;
-
-    const modelPair = el('span', 'control-pair');
-    const modelSelect = el('select', 'model-select composer-select') as HTMLSelectElement;
-    const groups = modelGroups(state.connections, activeConnectionId, activeModel, agentConnections());
-    const choices = fillModelSelect(modelSelect, groups);
-
-    if (scoped.models.length === 0 && scoped.connection?.status === 'degraded') {
-      const degradedOpt = el('option', undefined, 'Models unavailable');
-      degradedOpt.value = '';
-      degradedOpt.disabled = true;
-      modelSelect.append(degradedOpt);
-    }
-    const activeKey = activeConnectionId && activeModel ? choiceKey(scoped.connection?.connectionId ?? activeConnectionId, activeModel) : '';
-    if (choices.has(activeKey)) modelSelect.value = activeKey;
-    else if (choices.size > 0 || modelSelect.options.length === 0) showUnlisted(modelSelect, activeModel ?? (choices.size > 0 ? 'Select a model' : 'Default model'));
-    modelSelect.disabled = running || choices.size === 0;
-    modelSelect.title = running
-      ? 'Cannot switch model while a turn is running'
-      : scoped.connection?.status === 'degraded'
-        ? `Server model list unavailable${scoped.connection.error ? `: ${scoped.connection.error}` : ''}`
-        : scoped.connection
-          ? `Models available on ${connectionDisplayName(scoped.connection.connectionId)}`
-          : 'Models for the selected connection';
-    modelSelect.onchange = async () => {
-      const picked = choices.get(modelSelect.value);
-      if (!picked) return;
-      const { connectionId: pickedConnectionId, model: pickedModel } = picked;
-      const legacyProvider = legacyProviderForConnection(pickedConnectionId);
-      if (!state.sessionId) {
-        state.pendingBinding = { connectionId: pickedConnectionId, model: pickedModel };
-        state.currentConnectionId = pickedConnectionId;
-        state.currentModel = pickedModel;
-        state.currentProvider = legacyProvider ?? null;
-        const level = await savedThinking(pickedConnectionId, pickedModel, null);
-        // Another chat was opened, or another model picked, in the meantime.
-        if (state.pendingBinding?.model !== pickedModel || state.pendingBinding.connectionId !== pickedConnectionId) return;
-        state.thinkingLevel = level;
-        const start = newChatConnection();
-        const isDefault = start.connectionId?.toLowerCase() === pickedConnectionId.toLowerCase() && start.defaultModel === pickedModel;
-        toast(`Model: ${picked.label} — this chat`, '', isDefault ? undefined : {
-          label: 'Use for new chats',
-          run: () => void chooseNewChatModel(pickedConnectionId, pickedModel),
-        });
-        renderComposerControls();
-        return;
-      }
-      const target = state.sessionId;
-      const applied = await call('model/set', {
-        sessionId: target,
-        connectionId: pickedConnectionId,
-        provider: legacyProvider,
-        model: pickedModel,
-        scope: 'session',
-      });
-      if (state.sessionId !== target) return;
-      if (!applied) {
-        renderComposerControls();
-        return;
-      }
-      state.currentConnectionId = normalizeConnectionId(applied.connectionId ?? applied.provider) ?? pickedConnectionId;
-      state.currentModel = String(applied.model ?? pickedModel);
-      state.currentProvider = legacyProviderForConnection(state.currentConnectionId) ?? null;
-      const level = await savedThinking(state.currentConnectionId, state.currentModel, target);
-      if (state.sessionId !== target) return;
-      state.thinkingLevel = level;
-      toast(applied.warn ? String(applied.warn) : `Model: ${picked.label} — this chat`);
-      renderComposerControls();
-    };
-    modelPair.append(iconMenuButton('cpu', modelSelect, 'Model'), modelSelect);
-    right.append(modelPair);
   }
 
-  // Antigravity's models come in variants per thinking level, so there is nothing to set beside them.
+  // Antigravity's levels are models of their own, which the picker knows about.
   // Without an engine the levels of a server's models are not known.
   const thinkingShown = Boolean(activeModel) && !zeroProviders && !usesAntigravity(activeConnectionId)
     && (Boolean(state.workspace) || normalizeConnectionId(activeConnectionId) !== 'server');
@@ -4295,49 +4297,22 @@ function renderComposerControls(): void {
       ? pending.level
       : savedThinkingLevel(state.providers, activeConnectionId, activeModel);
   }
-  const levels = thinkingShown ? thinkingLevels(activeModelEfforts, state.thinkingLevel) : null;
-  if (composerThinkingEl && levels) {
-    const thinkingSelect = el('select', 'thinking-select composer-select') as HTMLSelectElement;
-    for (const level of levels) {
-      const option = el('option', undefined, `Thinking: ${thinkingLabel(level)}`);
-      option.value = level;
-      thinkingSelect.append(option);
-    }
-    thinkingSelect.value = state.thinkingLevel;
-    thinkingSelect.setAttribute('aria-label', 'Thinking');
-    thinkingSelect.title = `How much ${activeModel} thinks, in every chat that uses it`;
-    thinkingSelect.onchange = async () => {
-      const connectionId = normalizeConnectionId(activeConnectionId ?? state.currentConnectionId ?? state.currentProvider);
-      if (!state.workspace) {
-        state.thinkingLevel = thinkingSelect.value;
-        state.pendingThinking = connectionId && activeModel ? { connectionId, model: activeModel, level: thinkingSelect.value } : null;
-        return;
-      }
-      const applied = await call('thinking/set', {
-        level: thinkingSelect.value,
-        model: activeModel,
-        sessionId: state.sessionId ?? undefined,
-        connectionId: connectionId ?? undefined,
-        provider: legacyProviderForConnection(connectionId),
-      });
-      if (applied) {
-        toast(`${activeModel} · Thinking: ${thinkingLabel(String(applied.level))}`);
-        // The engine saved it; a window without one shows it from here.
-        if (state.providers && connectionId && activeModel) {
-          const levels = (state.providers.thinkingLevels ??= {});
-          levels[connectionId.toLowerCase()] = { ...levels[connectionId.toLowerCase()], [activeModel]: String(applied.level) };
-        }
-      }
-      if (!thinkingSelect.isConnected) {
-        // Another chat or model may be on screen by now, or this one was drawn anew with the level from before.
-        void refreshModelState();
-        return;
-      }
-      if (applied) state.thinkingLevel = String(applied.level);
-      thinkingSelect.value = state.thinkingLevel;
-    };
-    composerThinkingEl.replaceChildren(thinkingSelect);
-    right.append(composerThinkingEl);
+  if (zeroProviders) modelPicker.close();
+  else {
+    const start = effectiveDefault.connectionId && effectiveDefault.defaultModel ? choiceKey(effectiveDefault.connectionId, effectiveDefault.defaultModel) : null;
+    right.append(modelPicker.button({
+      sources: modelSources(state.connections, activeConnectionId, activeModel, agentConnections(), recentModels()),
+      connectionId: activeConnectionId,
+      model: activeModel,
+      placeholder: state.connections.some((connection) => connection.models.length > 0) ? 'Select a model' : 'Default model',
+      startKey: start,
+      locked: running ? 'You can switch models when this reply is finished.' : null,
+      levels: thinkingShown ? thinkingLevels(activeModelEfforts, state.thinkingLevel) : null,
+      level: state.thinkingLevel,
+      levelOf: (choice) => (usesAntigravity(choice.connectionId) ? null : savedThinkingLevel(state.providers, choice.connectionId, choice.model)),
+      pickModel: (choice) => void pickModel(choice),
+      pickLevel: (level) => void pickThinking(level, activeConnectionId, activeModel),
+    }));
   }
 
   statusChip = el('span', `composer-status ${running ? 'running' : ''}`, running ? 'Running…' : '');
@@ -4853,8 +4828,7 @@ function updateChatHeader(): void {
         };
         badge.append(openBtn, closeBtn);
         chatBadgesEl.append(badge);
-      } else if (meta.isOverride && !meta.stale && usesAntigravity(state.currentConnectionId) === usesAntigravity(newChatConnection().connectionId)) {
-        // Not between Antigravity and the other models: a chat cannot move there, so there is no way back to offer.
+      } else if (meta.isOverride && !meta.stale) {
         const defaultId = meta.defaultConnectionId ?? state.defaultConnectionId ?? newChatConnection().connectionId;
         const badge = el('span', 'header-badge override');
         badge.append(el('span', 'header-badge-text',
@@ -5161,7 +5135,6 @@ function buildComposer(): HTMLElement {
   composerAttachBtn.title = 'Attach images or files — pasted screenshots attach automatically';
   composerAttachBtn.onclick = () => void chooseAttachments();
 
-  composerThinkingEl = el('span', 'composer-thinking');
   composerMicEl = el('button', 'composer-mic-btn') as HTMLButtonElement;
   composerMicEl.type = 'button';
   composerMicEl.append(icon('mic'));
@@ -12427,7 +12400,7 @@ async function renderProvidersSection(): Promise<HTMLElement> {
   section.append(el('h2', undefined, 'Default model'));
   section.append(modelDefaultsSection({
     connections: state.connections,
-    agentIds: agentConnections().ids,
+    agentIds: agentConnections(),
     newChat,
     background: providers.effectiveDefaultConnection ?? newChat,
     setNewChat: async (connectionId, model) => {

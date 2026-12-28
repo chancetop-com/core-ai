@@ -30,7 +30,6 @@ export function fillModelSelect(select: HTMLSelectElement, groups: ModelGroup[])
     if (group.label !== null) {
       const heading = createEl('optgroup');
       heading.label = group.label;
-      heading.disabled = group.disabled === true;
       select.append(heading);
       parent = heading;
     }
@@ -73,7 +72,7 @@ export function modelDefaultsSection(host: ModelDefaultsHost): HTMLElement {
   root.append(row(
     'New chats start with',
     agent
-      ? `Runs in ${host.newChat.label}. You can pick another model below the message box until the chat has begun.`
+      ? `Runs in ${host.newChat.label}. You can pick another model for a chat below its message box.`
       : `${host.newChat.label ? `From ${host.newChat.label}. ` : ''}You can pick another model for a chat below its message box. Chats from your phone and the CLI start with this one too.`,
     picker('New chats start with', host.connections, host.newChat, host.setNewChat),
   ));

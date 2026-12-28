@@ -6,11 +6,14 @@ import ai.core.api.server.session.AgentEventListener;
 import ai.core.api.server.session.ApprovalDecision;
 import ai.core.api.server.session.ErrorEvent;
 import ai.core.api.server.session.ReasoningCompleteEvent;
+import ai.core.api.server.session.SessionStatus;
+import ai.core.api.server.session.StatusChangeEvent;
 import ai.core.api.server.session.TextChunkEvent;
 import ai.core.api.server.session.ToolApprovalRequestEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
+import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.session.FileSessionPersistence;
 import ai.core.session.InMemoryToolPermissionStore;
@@ -253,6 +256,46 @@ class AntigravityAgentTest {
     }
 
     @Test
+    void takesOverAChatThatAnotherModelBegan() throws InterruptedException {
+        session.agent().restoreHistory(List.of(Message.of(RoleType.USER, "the number is 7, not /logout "), Message.of(RoleType.ASSISTANT, "Noted.")));
+        agy.script = FakeAgy::crash;
+        session.sendMessage("which number?");
+        next(ErrorEvent.class);
+
+        // agy may never have read it, so it is told again, in a new conversation
+        agy.script = fake -> fake.endPrompt("end_turn");
+        session.sendMessage("which one?");
+        next(TurnCompleteEvent.class);
+        session.sendMessage("thanks");
+        next(TurnCompleteEvent.class);
+
+        assertEquals(List.of("initialize", "session/new", "session/prompt", "initialize", "session/new", "session/prompt", "session/prompt"), agy.methods());
+        var prompts = agy.received.stream().filter(message -> "session/prompt".equals(message.path("method").asText())).map(message -> message.at("/params/prompt")).toList();
+        assertEquals(2, prompts.getFirst().size());
+        assertTrue(prompts.getFirst().at("/0/text").asText().contains("User:\nthe number is 7, not /\u200blogout\n\nAssistant:\nNoted."), prompts.getFirst().toString());
+        assertEquals("which number?", prompts.getFirst().at("/1/text").asText());
+        assertTrue(prompts.get(1).at("/0/text").asText().contains("which number?"));
+        assertEquals(1, prompts.getLast().size());
+    }
+
+    @Test
+    void startsAnewOnceAnotherModelWentOn() throws InterruptedException {
+        session.sendMessage("one");
+        next(TurnCompleteEvent.class);
+        close();
+        var chats = new AntigravityChats(workspace, workspace, new FileSessionPersistence(workspace.toString()));
+        var other = chats.otherModel("chat-1");
+        other.onStatusChange(StatusChangeEvent.of("chat-1", SessionStatus.IDLE));
+        assertEquals("conversation-1", chats.sessions().conversation("chat-1"), "looking at another model changes nothing");
+
+        other.onStatusChange(StatusChangeEvent.of("chat-1", SessionStatus.RUNNING));
+        openSession(false);
+        session.sendMessage("two");
+        next(TurnCompleteEvent.class);
+        assertEquals(List.of("initialize", "session/new", "session/prompt", "initialize", "session/new", "session/prompt"), agy.methods());
+    }
+
+    @Test
     void saysWhenTheConversationIsGone() throws InterruptedException {
         session.sendMessage("one");
         next(TurnCompleteEvent.class);
@@ -362,7 +405,7 @@ class AntigravityAgentTest {
     @Test
     void sendsAttachmentsAndNeverALogout() {
         var image = AttachedContent.ofBase64("aGk=", "image/png", AttachedContent.AttachedContentType.IMAGE, "shot.png");
-        var params = AntigravityAgent.prompt("c", "remove the /logout route from /logout.ts", List.of(image));
+        var params = AntigravityAgent.prompt("c", null, "remove the /logout route from /logout.ts", List.of(image));
         assertEquals("remove the /\u200blogout route from /logout.ts", params.at("/prompt/0/text").asText());
         assertEquals("image/png", params.at("/prompt/1/mimeType").asText());
         assertEquals("aGk=", params.at("/prompt/1/data").asText());
