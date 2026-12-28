@@ -84,9 +84,23 @@ To run commands, the agent uses the first one available of `pwsh`, `powershell` 
 | `server is required` | You are not signed in. Run `core-ai-cli --login <address>` |
 | Exit code 3 | Your sign-in expired. Sign in again |
 | Exit code 4 | Your account can't use this resource. Ask your administrator |
-| A self-signed certificate is rejected | Only for a test service you trust, add `--insecure` when you sign in |
+| `certificate of ... is not trusted` | The service has a self-signed certificate, see below |
 
 To call Server resources in CI without signing in, set `CORE_AI_SERVER` and `CORE_AI_API_KEY`. They work only for commands such as `mcp`, `agent` and `skill`, and do not give `--prompt` a model.
+
+### Connect to a Server with a self-signed certificate {#self-signed}
+
+A Server you start yourself with Docker has a self-signed certificate, which the CLI rejects by default. Do this only for a Server of your own:
+
+- **Accept it when you sign in**: run `core-ai-cli --login https://localhost:8443`. When the certificate is not trusted, the CLI asks. Answer `y` and it remembers this Server. Add `--insecure` to skip the question. If you signed in earlier and keep getting certificate errors, sign in once more.
+- **Put it in the configuration**: if you don't sign in, or your model gateway has a self-signed certificate too, list the host names in `~/.core-ai/agent.properties` or set the environment variable `TLS_INSECURE_HOSTS`. The Server uses the same variable.
+
+```properties
+# Host names only, without https:// and port; separate them with commas, * matches any characters
+tls.insecure.hosts=localhost,192.168.1.*
+```
+
+The certificates of all other hosts are still checked. The `.core-ai/agent.properties` of a project can't set this, so that opening somebody else's project never turns the check off.
 
 ## Arguments and encoding {#arguments}
 

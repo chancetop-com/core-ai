@@ -71,10 +71,14 @@ public final class AuthManager {
 
     /** {@code insecure} skips TLS verification (self-signed local server) and is stored with the credential. */
     public static AuthConfig login(TerminalUI ui, String serverUrl, boolean insecure) {
-        var apiKey = AuthService.loginOrBrowser(ui, serverUrl, insecure);
+        var trust = ServerCertificate.check(ui, serverUrl, insecure);
+        if (trust == ServerCertificate.Trust.REFUSED) return null;
+        var skipVerification = trust == ServerCertificate.Trust.ACCEPTED;
+
+        var apiKey = AuthService.loginOrBrowser(ui, serverUrl, skipVerification);
         if (apiKey == null) return null;
 
-        var config = enrich(serverUrl, apiKey, ui, insecure);
+        var config = enrich(serverUrl, apiKey, ui, skipVerification);
         if (config != null) {
             RuntimeAuthConfig.instance().update(serverUrl + RuntimeAuthConfig.LLM_PROXY_PATH, apiKey);
         }
@@ -208,10 +212,10 @@ public final class AuthManager {
                     .header("Authorization", "Bearer " + apiKey)
                     .GET()
                     .build();
-            var builder = HttpClient.newBuilder()
-                    .version(HttpClient.Version.HTTP_1_1);
-            if (insecure) builder.sslContext(TlsTrust.trustAllContext());
-            var httpClient = builder.build();
+            var httpClient = HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .sslContext(TlsTrust.context(insecure))
+                    .build();
             var response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {

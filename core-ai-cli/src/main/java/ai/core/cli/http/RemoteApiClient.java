@@ -265,10 +265,8 @@ public class RemoteApiClient {
 
     private HttpClient createHttpClient(Duration timeout) {
         var builder = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1);
-        if (insecure) {
-            builder.sslContext(TlsTrust.trustAllContext());
-        }
+                .version(HttpClient.Version.HTTP_1_1)
+                .sslContext(TlsTrust.context(insecure));
         if (timeout != null) builder.connectTimeout(timeout);
         return builder.build();
     }

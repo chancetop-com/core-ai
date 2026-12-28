@@ -85,7 +85,9 @@ public class AuthCommandHandler {
             var url = args.substring(0, tokenIdx).trim();
             var token = args.substring(tokenIdx + 9).trim();
             if (url.endsWith("/")) url = url.substring(0, url.length() - 1);
-            var config = AuthManager.loginWithToken(url, token, insecure);
+            var trust = ServerCertificate.check(ui, url, insecure);
+            if (trust == ServerCertificate.Trust.REFUSED) return;
+            var config = AuthManager.loginWithToken(url, token, trust == ServerCertificate.Trust.ACCEPTED);
             if (config != null) {
                 ui.printStreamingChunk(AnsiTheme.SUCCESS + "  Logged in with token @ " + url + AnsiTheme.RESET + "\n");
                 ui.printStreamingChunk(AnsiTheme.MUTED + "  Remote agents are discovered at startup. "

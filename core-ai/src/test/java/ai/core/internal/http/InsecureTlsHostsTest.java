@@ -10,8 +10,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.net.ssl.SSLHandshakeException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -96,6 +101,31 @@ class InsecureTlsHostsTest {
         var request = new HTTPRequest(HTTPMethod.GET, url("127.0.0.1"));
 
         assertThatThrownBy(() -> client.execute(request)).isInstanceOf(HTTPClientException.class);
+    }
+
+    @Test
+    void keepHostsOfTheEnvironmentWhateverIsConfigured() {
+        InsecureTlsHosts.environment("127.0.0.*");
+        InsecureTlsHosts.configure("other-host");
+        InsecureTlsHosts.configure(null);
+
+        assertThat(get("127.0.0.1")).isEqualTo(200);
+    }
+
+    @Test
+    void jdkClientFollowsTheSameList() throws Exception {
+        try (var client = HttpClient.newBuilder().sslContext(InsecureTlsHosts.sslContext()).build()) {
+            for (var host : List.of("127.0.0.1", "localhost")) {
+                var request = HttpRequest.newBuilder(URI.create("https://" + host + ":" + server.getAddress().getPort())).build();
+                assertThatThrownBy(() -> client.send(request, HttpResponse.BodyHandlers.discarding()))
+                        .isInstanceOf(SSLHandshakeException.class)
+                        .hasMessageContaining("certificate of " + host + " is not trusted");
+
+                // the name on the certificate does not match either
+                InsecureTlsHosts.configure(host);
+                assertThat(client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+            }
+        }
     }
 
     @Test

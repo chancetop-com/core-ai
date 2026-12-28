@@ -1,3 +1,4 @@
+import ai.core.bootstrap.PropertiesFileSource;
 import ai.core.cli.CliApp;
 import ai.core.cli.CliAppOptions;
 import ai.core.cli.DebugLog;
@@ -19,6 +20,7 @@ import ai.core.cli.speech.SpeechCommand;
 import ai.core.cli.tool.ToolCommand;
 import ai.core.cli.upgrade.UpgradeChecker;
 import ai.core.cli.upgrade.UpgradeDownloader;
+import ai.core.cli.utils.PathUtils;
 import ai.core.internal.http.InsecureTlsHosts;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
@@ -27,6 +29,8 @@ import picocli.CommandLine.Option;
 
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -42,7 +46,7 @@ import java.util.concurrent.Callable;
 public class Main implements Callable<Integer> {
     public static void main(String[] args) {
         initSlf4j();
-        InsecureTlsHosts.source(AuthConfig::insecureHosts);
+        initTls();
         System.exit(new CommandLine(new Main()).execute(args));
     }
 
@@ -52,6 +56,19 @@ public class Main implements Callable<Integer> {
         System.setErr(new PrintStream(OutputStream.nullOutputStream(), false, stderr.charset()));
         LoggerFactory.getILoggerFactory();
         System.setErr(stderr);
+    }
+
+    /** For every command, also those that start no agent and so never read the config file. */
+    private static void initTls() {
+        InsecureTlsHosts.source(AuthConfig::insecureHosts);
+        InsecureTlsHosts.environment(System.getenv(InsecureTlsHosts.ENVIRONMENT));
+        if (!Files.isReadable(PathUtils.DEFAULT_CONFIG)) return;
+        try {
+            var config = PropertiesFileSource.fromFile(PathUtils.DEFAULT_CONFIG);
+            InsecureTlsHosts.configure(config.property(InsecureTlsHosts.PROPERTY).orElse(null));
+        } catch (UncheckedIOException | IllegalArgumentException e) {
+            LoggerFactory.getLogger(Main.class).warn("failed to read {}: {}", PathUtils.DEFAULT_CONFIG, e.getMessage());
+        }
     }
 
     private static Instant parseDeadline(String value) {

@@ -133,6 +133,8 @@ Server 启动时会自动创建和升级数据表。
 
 打开 `https://localhost:8443`，浏览器会提示证书不受信任，这是本机的自签名证书。用上面的邮箱和密码登录，然后在 **Gateway** 添加服务商和模型。
 
+CLI 连接这个 Server 时也会提示证书，见[连接自签名证书的 Server](cli-troubleshooting.md#self-signed)。
+
 现在可以[创建第一个 Agent](#first-agent) 了。
 
 ### 打开沙箱 {#sandbox}

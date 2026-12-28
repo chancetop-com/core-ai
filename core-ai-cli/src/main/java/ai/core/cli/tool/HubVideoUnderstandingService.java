@@ -6,6 +6,7 @@ import ai.core.api.server.hubmedia.HubMediaUnderstandVideoResponse;
 import ai.core.cli.hub.HubCredentialResolver;
 import ai.core.cli.hub.agent.LocalAttachmentUploader;
 import ai.core.cli.http.RemoteApiClient;
+import ai.core.cli.http.TlsTrust;
 import ai.core.tool.tools.UnderstandVideoTool;
 import ai.core.utils.JsonUtil;
 
@@ -36,6 +37,7 @@ public class HubVideoUnderstandingService implements UnderstandVideoTool.VideoUn
     private final HttpClient downloadClient = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(15))
+            .sslContext(TlsTrust.context(false))
             .build();
 
     public HubVideoUnderstandingService(HubCredentialResolver.HubCredentials credentials) {

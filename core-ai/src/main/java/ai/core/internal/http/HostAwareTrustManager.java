@@ -29,9 +29,10 @@ final class HostAwareTrustManager extends X509ExtendedTrustManager {
         return session == null ? null : session.getPeerHost();
     }
 
+    /** What to do comes first: terminals cut long errors off. */
     private static CertificateException untrusted(@Nullable String host, CertificateException cause) {
-        return new CertificateException("certificate of " + host + " is not trusted: " + cause.getMessage()
-                + "; if this host is known to be self-signed, add it to " + InsecureTlsHosts.PROPERTY, cause);
+        return new CertificateException("certificate of " + host + " is not trusted, add it to " + InsecureTlsHosts.PROPERTY
+                + " if it is known to be self-signed: " + cause.getMessage(), cause);
     }
 
     private final X509ExtendedTrustManager delegate;

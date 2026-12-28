@@ -107,9 +107,9 @@ Every HTTPS connection verifies the server certificate. A self-signed endpoint n
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `tls.insecure.hosts` | String | — | Comma-separated host names (no scheme or port) whose certificate is accepted without verification. `*` matches any characters, e.g. `llm.internal,*.corp`. Only read from the global `agent.properties`; a workspace file cannot set it. |
+| `tls.insecure.hosts` | String | — | Comma-separated host names (no scheme or port) whose certificate is accepted without verification. `*` matches any characters, e.g. `llm.internal,*.corp`. Only read from the global `agent.properties`; a workspace file cannot set it. The environment variable `TLS_INSECURE_HOSTS` adds to it. Applies to every command: sign-in, `mcp`/`agent`/`skill` commands, models, media and traces. |
 
-A server you signed in to with `--insecure` is covered already and does not need an entry.
+A server you signed in to with `--insecure`, or whose certificate you accepted when `--login` asked, is covered already and does not need an entry.
 
 ### Base (Shared) Properties
 

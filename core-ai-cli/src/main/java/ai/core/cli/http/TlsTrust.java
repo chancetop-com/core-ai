@@ -1,5 +1,7 @@
 package ai.core.cli.http;
 
+import ai.core.internal.http.InsecureTlsHosts;
+
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
@@ -7,6 +9,7 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 
 /**
@@ -20,7 +23,23 @@ import java.security.cert.X509Certificate;
  * @author stephen
  */
 public final class TlsTrust {
-    public static SSLContext trustAllContext() {
+    /**
+     * For every client that talks to a core-ai-server. Without the opt-in the certificate is verified, unless the
+     * host is listed in {@code tls.insecure.hosts} or was signed in to with the opt-in.
+     */
+    public static SSLContext context(boolean insecure) {
+        return insecure ? trustAllContext() : InsecureTlsHosts.sslContext();
+    }
+
+    /** Whether a request failed because the server's certificate is self-signed or from an unknown authority. */
+    public static boolean isUntrustedCertificate(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof CertificateException) return true;
+        }
+        return false;
+    }
+
+    private static SSLContext trustAllContext() {
         try {
             var context = SSLContext.getInstance("TLS");
             context.init(null, new TrustManager[]{new TrustAllManager()}, new SecureRandom());

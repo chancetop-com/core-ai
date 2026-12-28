@@ -442,7 +442,7 @@ public class HttpTraceUploader implements TraceUploader {
     }
 
     private static final class Clients {
-        private static final HttpClient SECURE = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
-        private static final HttpClient INSECURE = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).sslContext(TlsTrust.trustAllContext()).build();
+        private static final HttpClient SECURE = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).sslContext(TlsTrust.context(false)).build();
+        private static final HttpClient INSECURE = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).sslContext(TlsTrust.context(true)).build();
     }
 }

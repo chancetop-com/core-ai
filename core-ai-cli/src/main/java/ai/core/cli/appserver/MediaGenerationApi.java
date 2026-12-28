@@ -1,5 +1,6 @@
 package ai.core.cli.appserver;
 
+import ai.core.cli.http.TlsTrust;
 import ai.core.media.MediaProvider;
 import ai.core.media.domain.ImageGenerationRequest;
 import ai.core.media.domain.ImageData;
@@ -324,6 +325,7 @@ public class MediaGenerationApi {
         private static final java.net.http.HttpClient CLIENT = java.net.http.HttpClient.newBuilder()
                 .connectTimeout(java.time.Duration.ofSeconds(10))
                 .followRedirects(java.net.http.HttpClient.Redirect.NORMAL)
+                .sslContext(TlsTrust.context(false))
                 .build();
 
         static Downloaded download(String url, long maxBytes) {

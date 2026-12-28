@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.security.cert.CertificateException;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -48,6 +49,10 @@ final class LLMRetrySupport {
     static boolean retryable(RuntimeException error) {
         if (error instanceof LLMStreamException || error instanceof CancellationException) return false;
         if (error instanceof IncompleteStreamException) return true;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            // the server keeps its certificate however often it is asked
+            if (cause instanceof CertificateException) return false;
+        }
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             if (cause instanceof HTTPClientException httpError) {
                 if ("INVALID_URL".equals(httpError.errorCode())) return false;

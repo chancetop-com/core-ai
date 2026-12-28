@@ -85,9 +85,23 @@ Agent 运行命令时，依次使用 `pwsh`、`powershell` 和 `cmd` 中第一�
 | `server is required` | 还没有登录。运行 `core-ai-cli --login <地址>` |
 | 退出码 3 | 登录失效，重新登录 |
 | 退出码 4 | 账号没有这个资源的权限，联系管理员 |
-| 自签名证书被拒绝 | 只对你信任的测试服务，登录时加 `--insecure` |
+| `certificate of ... is not trusted` | 服务用的是自签名证书，见下面的说明 |
 
 在 CI 里调用 Server 上的资源时，可以不登录，改用环境变量 `CORE_AI_SERVER` 和 `CORE_AI_API_KEY`。它们只对 `mcp`、`agent`、`skill` 这类命令有效，不能为 `--prompt` 提供模型。
+
+### 连接自签名证书的 Server {#self-signed}
+
+自己用 Docker 启动的 Server 用的是自签名证书，CLI 默认不接受。只对你自己的 Server 这样做：
+
+- **登录时接受**：运行 `core-ai-cli --login https://localhost:8443`，CLI 发现证书不受信任时会问你，回答 `y` 后记住这个 Server。加 `--insecure` 可以跳过询问。以前登录过但一直报证书错误，重新登录一次即可。
+- **写进配置**：不登录，或者模型网关也用自签名证书时，在 `~/.core-ai/agent.properties` 里列出主机名，或者设置环境变量 `TLS_INSECURE_HOSTS`。Server 用的是同一个环境变量。
+
+```properties
+# 只写主机名，不带 https:// 和端口；多个用逗号分隔，* 匹配任意字符
+tls.insecure.hosts=localhost,192.168.1.*
+```
+
+其他主机的证书照常校验。项目目录里的 `.core-ai/agent.properties` 不能设置这一项，避免打开别人的项目时证书校验被关掉。
 
 ## 参数和编码 {#arguments}
 

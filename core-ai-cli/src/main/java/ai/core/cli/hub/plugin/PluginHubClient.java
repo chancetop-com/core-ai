@@ -124,8 +124,8 @@ public class PluginHubClient {
         try {
             var clientBuilder = HttpClient.newBuilder()
                     .followRedirects(HttpClient.Redirect.NORMAL)
-                    .connectTimeout(Duration.ofSeconds(30));
-            if (insecure && sameOrigin) clientBuilder.sslContext(TlsTrust.trustAllContext());
+                    .connectTimeout(Duration.ofSeconds(30))
+                    .sslContext(TlsTrust.context(insecure && sameOrigin));
             var response = clientBuilder.build().send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() != 200) {
                 throw new RemoteApiException(response.statusCode(),

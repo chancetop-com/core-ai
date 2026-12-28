@@ -133,6 +133,8 @@ Server creates and upgrades its database tables when it starts.
 
 Open `https://localhost:8443`. The browser warns about the certificate because it is self-signed on your machine. Sign in with the email and password above, then add a provider and model in **Gateway**.
 
+The CLI asks about the certificate as well when it connects to this Server, see [Connect to a Server with a self-signed certificate](cli-troubleshooting.md#self-signed).
+
 Now you can [create your first agent](#first-agent).
 
 ### Turn on the sandbox {#sandbox}

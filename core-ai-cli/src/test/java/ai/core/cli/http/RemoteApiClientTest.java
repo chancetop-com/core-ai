@@ -5,25 +5,24 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import javax.net.ssl.SSLContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RemoteApiClientTest {
-    private static final String[] URLS = {"https://localhost:8443", "https://127.0.0.1:8443", "https://[::1]:8443", "https://example.com"};
     private static final AtomicReference<String> ACCEPT_ENCODING = new AtomicReference<>();
     private static HttpServer server;
     private static String baseUrl;
@@ -108,18 +107,13 @@ class RemoteApiClientTest {
     }
 
     @Test
-    void defaultKeepsCertificateVerificationForAnyHost() throws Exception {
-        for (var url : URLS) {
-            var client = new RemoteApiClient(url, "key");
-            assertSame(SSLContext.getDefault(), client.httpClient().sslContext(), url);
-        }
-    }
-
-    @Test
-    void insecureFlagDisablesVerificationForAnyHost() throws Exception {
-        for (var url : URLS) {
-            var client = new RemoteApiClient(url, "key", null, Map.of(), true);
-            assertNotEquals(SSLContext.getDefault(), client.httpClient().sslContext(), url);
+    void onlyTheInsecureFlagAcceptsASelfSignedCertificate(@TempDir Path dir) throws Exception {
+        try (var server = new SelfSignedServer(dir, "ok".getBytes(StandardCharsets.UTF_8))) {
+            for (var url : List.of(server.url, server.url.replace("127.0.0.1", "localhost"))) {
+                var error = assertThrows(IllegalStateException.class, () -> new RemoteApiClient(url, "key").getRequired("/"), url);
+                assertTrue(TlsTrust.isUntrustedCertificate(error), error.toString());
+                assertEquals("ok", new RemoteApiClient(url, "key", null, Map.of(), true).getRequired("/"), url);
+            }
         }
     }
 }

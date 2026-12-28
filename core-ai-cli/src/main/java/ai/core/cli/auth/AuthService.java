@@ -269,12 +269,10 @@ public final class AuthService {
     }
 
     private static HttpClient client(boolean insecure) {
-        var builder = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1);
-        if (insecure) {
-            builder.sslContext(TlsTrust.trustAllContext());
-        }
-        return builder.build();
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .sslContext(TlsTrust.context(insecure))
+                .build();
     }
 
     private static void closeQuietly(AutoCloseable closeable) {

@@ -12,6 +12,7 @@ import core.framework.http.HTTPClientException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import javax.net.ssl.SSLHandshakeException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -19,6 +20,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.CertificateException;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -226,6 +228,8 @@ class LiteLLMProviderRetryTest {
         assertFalse(LLMRetrySupport.retryable(new HTTPClientException("uri is invalid, uri=::bad", "INVALID_URL")));
         assertFalse(LLMRetrySupport.retryable(new LLMStreamException("invalid request")));
         assertFalse(LLMRetrySupport.retryable(new CancellationException()));
+        assertFalse(LLMRetrySupport.retryable(new HTTPClientException("sse request failed, uri=https://localhost/chat/completions",
+                "HTTP_REQUEST_FAILED", new SSLHandshakeException("certificate_unknown").initCause(new CertificateException("not trusted")))));
     }
 
     @Test
