@@ -92,7 +92,7 @@ export default function VideoPlayer({ job, autoPlay = false, className = '' }: V
   if (!started) {
     return (
       <div className={`relative flex items-center justify-center ${className}`} onClick={e => e.stopPropagation()}>
-        <button type="button" onClick={() => setStarted(true)}
+        <button type="button" data-video-poster onClick={() => setStarted(true)}
           className="group relative block overflow-hidden rounded-lg cursor-pointer"
           style={{ background: '#0f172a' }}
           title={pending ? '点击播放；首次播放会把视频归档到平台存储' : '点击播放'}>
@@ -163,7 +163,7 @@ export default function VideoPlayer({ job, autoPlay = false, className = '' }: V
         </div>
       )}
       {state === 'ready' && muted && (
-        <button onClick={() => { setMuted(false); videoRef.current?.play().catch(() => undefined); }}
+        <button type="button" onClick={() => { setMuted(false); videoRef.current?.play().catch(() => undefined); }}
           className="absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs cursor-pointer"
           style={{ background: 'rgba(15,23,42,0.85)', color: '#e2e8f0', border: '1px solid #475569' }}>
           <Volume2 size={13} /> 开启声音

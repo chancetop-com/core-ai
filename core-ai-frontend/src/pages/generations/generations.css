@@ -297,7 +297,7 @@
   overflow: auto;
   overscroll-behavior: contain;
 }
-.gen-image, .gen-video, .gen-video > button, .gen-canvas video, .gen-image img, .gen-video > button > img {
+.gen-image, .gen-video, .gen-video > button[data-video-poster], .gen-canvas video, .gen-image img, .gen-video > button[data-video-poster] > img {
   width: 100%;
   height: 100%;
   max-width: 100%;
@@ -306,7 +306,7 @@
 }
 .gen-image { position: relative; }
 .gen-image img { position: absolute; inset: 0; }
-.gen-video > button > div:first-child { width: 100%; max-width: 100%; }
+.gen-video > button[data-video-poster] > div:first-child { width: 100%; max-width: 100%; }
 .gen-tile img[data-ready="false"], .gen-image img[data-ready="false"] { opacity: 0; }
 .gen-image-message {
   position: absolute;
