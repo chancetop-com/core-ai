@@ -11,10 +11,16 @@
       // During a rollout the scripts of this page may be asked from a replica of another release, which does not
       // have them. Nothing would show up then, so load the page again, but not forever.
       addEventListener('error', ({ target }) => {
-        const reloads = Number(sessionStorage.getItem('reloads-for-scripts'))
-        if (!target.src?.includes('/assets/js/') || reloads === 10) return
-        sessionStorage.setItem('reloads-for-scripts', reloads + 1)
-        setTimeout(() => location.reload(), 1000)
+        // only the scripts of this page, not a picture in a chat or a script of a browser extension
+        if (target.type !== 'module' || !target.src.includes('/assets/js/')) return
+        try {
+          const reloads = Number(sessionStorage.getItem('reloads-for-scripts'))
+          if (reloads === 10) return
+          sessionStorage.setItem('reloads-for-scripts', reloads + 1)
+          setTimeout(() => location.reload(), 1000)
+        } catch {
+          // a browser that stores nothing cannot count, and would never stop
+        }
       }, true)
     </script>
   </head>

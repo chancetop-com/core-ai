@@ -18,13 +18,15 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * Uploads the built frontend assets to the public object storage container, in the background of the running server.
+ * Uploads the built frontend assets to the public object storage container at startup.
  * <p>
  * Asset file names carry content hashes, so an existing blob is never re-uploaded.
  * The redirect is only enabled after every missing file is uploaded and the public URL
- * probe succeeds; until then the assets are served from the local image. A failed attempt is
- * repeated after growing pauses: the settings come from the database, which can run out of
- * connections for a while when a rolling restart keeps old and new replicas alive together.
+ * probe succeeds; until then the assets are served from the local image. The first attempt is
+ * made before the server takes visitors, because pages have to be loaded again while replicas
+ * disagree about where the assets are. A failed one is repeated in the background after growing
+ * pauses: the settings come from the database, which can run out of connections for a while when
+ * a rolling restart keeps old and new replicas alive together.
  *
  * @author stephen
  */
@@ -50,7 +52,8 @@ public class WebAssetsUploader {
     private volatile boolean stopped;
 
     public void start(Path webDir, StaticFileController controller) {
-        worker = Thread.ofVirtual().name("web-assets-uploader").start(() -> uploadUntilSettled(webDir, controller));
+        if (upload(webDir, controller)) return;
+        worker = Thread.ofVirtual().name("web-assets-uploader").start(() -> retryUntilSettled(webDir, controller));
     }
 
     public void stop() {
@@ -58,9 +61,9 @@ public class WebAssetsUploader {
         if (worker != null) worker.interrupt();
     }
 
-    private void uploadUntilSettled(Path webDir, StaticFileController controller) {
+    private void retryUntilSettled(Path webDir, StaticFileController controller) {
         var pause = firstPause;
-        while (!stopped && !upload(webDir, controller)) {
+        do {
             LOGGER.info("next attempt to upload web assets in {}", pause);
             try {
                 Thread.sleep(pause);
@@ -69,7 +72,12 @@ public class WebAssetsUploader {
                 return;
             }
             pause = nextPause(pause);
-        }
+        } while (!stopped && !upload(webDir, controller));
+    }
+
+    /** Without its scripts a page stays blank, and unlike styles and pictures they are rarely there from an earlier release. */
+    private Path fileToProbe(List<Path> files) {
+        return files.stream().filter(file -> file.toString().endsWith(".js")).findFirst().orElse(files.getFirst());
     }
 
     /**
@@ -91,7 +99,7 @@ public class WebAssetsUploader {
                 return true;
             }
             uploadMissing(storage, container, webDir, files);
-            if (!probePublicUrl(redirectBase + "/" + relativePath(webDir, files.get(0)))) {
+            if (!probePublicUrl(redirectBase + "/" + relativePath(webDir, fileToProbe(files)))) {
                 LOGGER.error("web assets redirect disabled, public url probe failed, container={}", container);
                 return false;
             }

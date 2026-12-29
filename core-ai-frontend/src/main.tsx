@@ -7,7 +7,11 @@ import { followNewYearTheme } from './components/new-year/useNewYearTheme';
 followNewYearTheme();
 
 // All scripts of the page are there, see index.html
-sessionStorage.removeItem('reloads-for-scripts');
+try {
+  sessionStorage.removeItem('reloads-for-scripts');
+} catch {
+  // a browser that stores nothing has not counted anything either
+}
 
 // When server redeploys, old chunk hashes become 404.
 // Vite fires preloadError for dynamic import failures — auto-reload to get new chunks.

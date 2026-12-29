@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -14,14 +15,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -158,21 +158,36 @@ class WebAssetsUploaderTest {
     }
 
     @Test
-    void doesNotKeepTheServerWaiting() throws Exception {
+    void redirectsBeforeTheServerTakesVisitors() throws Exception {
         createAsset("app.js");
         mockProbe(200);
-        var settingsRead = new CountDownLatch(1);
-        when(resolver.resolve()).thenAnswer(invocation -> {
-            settingsRead.await(10, TimeUnit.SECONDS);
-            return storage;
-        });
 
         uploader.start(tempDir, controller);
 
-        assertNull(controller.webAssetsRedirectBase);
-        settingsRead.countDown();
-        assertTrue(uploader.worker.join(Duration.ofSeconds(10)));
         assertEquals(REDIRECT_BASE, controller.webAssetsRedirectBase);
+        assertNull(uploader.worker);
+    }
+
+    @Test
+    void repeatsAFailedAttemptWithoutKeepingTheServerWaiting() {
+        when(resolver.resolve()).thenThrow(new RuntimeException("database down"));
+        uploader.firstPause = Duration.ofHours(1);
+
+        uploader.start(tempDir, controller);
+
+        assertTrue(uploader.worker.isAlive());
+        uploader.stop();
+    }
+
+    @Test
+    void probesAScript() throws Exception {
+        createAsset("Chat.css");
+        createAsset("js/index.js");
+        mockProbe(200);
+
+        uploader.start(tempDir, controller);
+
+        verify(uploader.httpClient).send(argThat(request -> URI.create(REDIRECT_BASE + "/assets/js/index.js").equals(request.uri())), any());
     }
 
     @Test
@@ -198,7 +213,7 @@ class WebAssetsUploaderTest {
     private void startAndFinish() throws InterruptedException {
         uploader.firstPause = Duration.ofMillis(1);
         uploader.start(tempDir, controller);
-        assertTrue(uploader.worker.join(Duration.ofSeconds(10)));
+        if (uploader.worker != null) assertTrue(uploader.worker.join(Duration.ofSeconds(10)));
     }
 
     private void createAsset(String name) throws IOException {

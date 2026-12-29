@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const inlineScript = /<script>([\s\S]*?)<\/script>/.exec(readFileSync('index.html', 'utf8'))![1];
 
@@ -17,14 +17,19 @@ function loadPage() {
   };
 }
 
-function script(src: string) {
-  return Object.assign(document.createElement('script'), { src });
+function script(src: string, type = 'module') {
+  return Object.assign(document.createElement('script'), { src, type });
 }
 
 describe('index.html', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('loads the page again when its scripts are missing', () => {
@@ -51,6 +56,17 @@ describe('index.html', () => {
     page.failToLoad(window);
     page.failToLoad(script('/src/main.tsx'));
     page.failToLoad(Object.assign(document.createElement('img'), { src: '/assets/wall-abc123.webp' }));
+    page.failToLoad(Object.assign(document.createElement('img'), { src: 'https://example.com/assets/js/spinner.gif' }));
+    page.failToLoad(script('chrome-extension://abc/assets/js/content.js', ''));
+
+    expect(page.reload).not.toHaveBeenCalled();
+  });
+
+  it('does not reload when the browser stores nothing, because it could not stop', () => {
+    vi.stubGlobal('sessionStorage', { getItem: () => { throw new Error('denied'); } });
+    const page = loadPage();
+
+    page.failToLoad(script('/assets/js/index-abc123.js'));
 
     expect(page.reload).not.toHaveBeenCalled();
   });
