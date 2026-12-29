@@ -7,6 +7,11 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## 0.1.140 (2026-12-29)
+
+- **Web search keeps working when its first source is busy.** The agent used to get a "rate limit" notice instead of results and often gave up. Now the search goes on with Bing.
+- **When a reply is cut off, the message no longer guesses that the server is restarting.** If your connection was too slow to keep up, it says so and asks you to send the message again. This part, and far fewer cut-off replies on slow connections, also needs the server to be updated.
+
 ## 0.1.139 (2026-12-28)
 
 - **Switch to any model in the middle of a chat, Antigravity included.** Models used to be greyed out as "new chats only" once a chat had begun. Now the chat goes on with whichever you pick, and the new model knows what was said so far.
