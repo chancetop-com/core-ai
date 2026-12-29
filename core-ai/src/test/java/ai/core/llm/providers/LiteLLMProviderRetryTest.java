@@ -190,6 +190,7 @@ class LiteLLMProviderRetryTest {
 
         assertTrue(error.getMessage().contains("closed the connection mid-event"), error.getMessage());
         assertFalse(error.getMessage().contains("JsonEOFException"), error.getMessage());
+        assertFalse(error.getMessage().contains("restarting"), "the client cannot know why the connection closed: " + error.getMessage());
     }
 
     @Test

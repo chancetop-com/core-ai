@@ -4,6 +4,7 @@ import core.framework.internal.web.request.RequestImpl;
 import io.undertow.server.HttpServerExchange;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
@@ -23,13 +24,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PatchedChannelImplTest {
     private HttpServerExchange exchange;
     private StreamSinkChannel sink;
+    private XnioIoThread ioThread;
     private PatchedChannelImpl<Object> channel;
 
     @BeforeEach
     void setUp() {
         exchange = Mockito.mock(HttpServerExchange.class);
         sink = Mockito.mock(StreamSinkChannel.class);
-        var ioThread = Mockito.mock(XnioIoThread.class);
+        ioThread = Mockito.mock(XnioIoThread.class);
         var request = Mockito.mock(RequestImpl.class);
         Mockito.when(request.path()).thenReturn("/api/sessions/events");
         Mockito.when(request.clientIP()).thenReturn("127.0.0.1");
@@ -180,6 +182,45 @@ class PatchedChannelImplTest {
 
         assertFalse(channel.sendBytes("data: late\n\n".getBytes(StandardCharsets.UTF_8)));
         Mockito.verify(sink, Mockito.never()).write(ArgumentMatchers.any(ByteBuffer.class));
+    }
+
+    @Test
+    void writeListenerContinuesAfterAWrittenBufferIsFlushedLate() throws Exception {
+        stubAcceptedWrites();
+        Mockito.when(sink.flush()).thenReturn(Boolean.FALSE, Boolean.TRUE);
+
+        channel.writeListener.handleEvent(sink);
+        Mockito.verify(sink, Mockito.never()).suspendWrites();
+        channel.writeListener.handleEvent(sink);
+
+        Mockito.verify(sink).suspendWrites();
+        Mockito.verify(sink).resumeWrites();
+    }
+
+    @Test
+    void closeKeepsWaitingWhileTheClientIsStillReading() throws Exception {
+        Mockito.when(sink.write(ArgumentMatchers.any(ByteBuffer.class))).thenReturn(0);
+        Mockito.when(sink.flush()).thenReturn(Boolean.TRUE);
+        channel.close();
+
+        Mockito.when(sink.write(ArgumentMatchers.any(ByteBuffer.class))).thenAnswer(invocation -> {
+            var buffer = invocation.getArgument(0, ByteBuffer.class);
+            if (buffer.position() > 0) return 0;
+            buffer.get();
+            return 1;
+        });
+        channel.writeListener.handleEvent(sink);
+        stallCheck(1).run();
+        Mockito.verify(exchange, Mockito.never()).endExchange();
+
+        stallCheck(2).run();
+        Mockito.verify(exchange).endExchange();
+    }
+
+    private Runnable stallCheck(int times) {
+        var check = ArgumentCaptor.forClass(Runnable.class);
+        Mockito.verify(ioThread, Mockito.times(times)).executeAfter(check.capture(), ArgumentMatchers.anyLong(), ArgumentMatchers.any());
+        return check.getValue();
     }
 
     private void stubAcceptedWrites() throws Exception {

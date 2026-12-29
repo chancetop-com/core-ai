@@ -26,6 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
@@ -35,8 +36,8 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
 
     // a writer stuck holding the lock must never stall app shutdown: k8s sigkills the pod once the grace period expires
     static final long SHUTDOWN_LOCK_TIMEOUT_IN_MILLIS = 500;
-    // close keeps the exchange open until queued bytes are flushed, but a client that stopped reading must not pin it forever
-    static final long CLOSE_DRAIN_TIMEOUT_SECONDS = 60;
+    // close keeps the exchange open while the client is still taking queued bytes, but one that stopped reading must not pin it forever
+    static final long CLOSE_STALL_TIMEOUT_SECONDS = 60;
 
     // extracted so the framing logic (id:/event:/data: line construction) is unit-testable
     // without standing up the Undertow exchange/sink this class otherwise requires
@@ -78,9 +79,14 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
     long lastSentTime = startTime;
     long eventCount;
     long eventSize;
+    // only touched by the io thread
+    private long writtenBytes;
 
     // set by close() (under lock) so no new event is accepted; volatile for sendBytes on caller threads
     private volatile boolean closing;
+    private final AtomicBoolean overflowed = new AtomicBoolean();
+    @Nullable
+    private volatile String overflowData;
 
     @Nullable
     String traceId;
@@ -113,9 +119,7 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
         try {
             if (overCapacity()) {
                 // the client is not consuming: drop the backlog and close instead of buffering for it
-                LOGGER.warn("sse channel queue over capacity, closing, channel={}, queued={}, queuedBytes={}",
-                        id, queuedEvents.get(), queuedBytes.get());
-                shutdown();
+                closeOverCapacity();
                 return false;
             }
             queue.add(event);
@@ -151,6 +155,11 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
     }
 
     @Override
+    public void setOverflowData(String data) {
+        overflowData = data;
+    }
+
+    @Override
     public boolean isOpen() {
         return !exchange.isResponseComplete();
     }
@@ -158,6 +167,21 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
     @Override
     public void close() {
         LOGGER.debug("close sse connection, channel={}", id);
+        endAfterDrain();
+    }
+
+    private void closeOverCapacity() {
+        if (!overflowed.compareAndSet(false, true)) return;
+        LOGGER.warn("sse channel queue over capacity, closing, channel={}, queued={}, queuedBytes={}",
+                id, queuedEvents.get(), queuedBytes.get());
+        queue.clear();
+        var data = overflowData;
+        if (data != null) queue.add(Strings.bytes(frame(null, null, data)));
+        // the writer may be halfway through an event: ending the exchange here would tear it, so let it finish
+        endAfterDrain();
+    }
+
+    private void endAfterDrain() {
         // stop accepting events before the io thread runs, so nothing is queued behind the close
         closing = true;
         sink.getIoThread().execute(() -> {
@@ -172,12 +196,21 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
                 if (!exchange.isResponseComplete()) {
                     // the socket buffer is full: the writable event finishes the drain, but a client
                     // that stopped reading must not keep the exchange (and its action log) alive
-                    sink.getIoThread().executeAfter(this::forceEndExchange, CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    endWhenStalled();
                 }
             } finally {
                 lock.unlock();
             }
         });
+    }
+
+    private void endWhenStalled() {
+        long written = writtenBytes;
+        sink.getIoThread().executeAfter(() -> {
+            if (exchange.isResponseComplete()) return;
+            if (writtenBytes == written) forceEndExchange();
+            else endWhenStalled();
+        }, CLOSE_STALL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     }
 
     public void shutdown() {
@@ -324,12 +357,14 @@ class PatchedChannelImpl<T> implements java.nio.channels.Channel, RawSseChannel<
 
         private boolean writeBuffer(StreamSinkChannel channel) throws IOException {
             int written = channel.write(buffer);
+            writtenBytes += written;
             boolean flushed = channel.flush();
 
             // write() returns 0 once the socket buffer is full, while xnio flush() reports true for a buffer
             // that was not drained: retrying here would pin this io thread at 100% cpu while holding the lock,
-            // so hand the channel back to the io thread and wait for the writable event instead
-            if (written == 0 || !flushed) {
+            // so hand the channel back to the io thread and wait for the writable event instead. A buffer that was
+            // written but not flushed comes back here empty, and must not be mistaken for a full socket
+            if (written == 0 && buffer.hasRemaining() || !flushed) {
                 channel.resumeWrites();
                 return false;
             }

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -79,6 +80,7 @@ class CliProxyChannelListenerTest {
         listener.onConnect(request, channel, null);
 
         verify(gatewayProvider).completionStream(any(CompletionRequest.class), any(StreamingCallback.class), eq(GatewayTrafficPlane.EXTERNAL));
+        verify(channel).setOverflowData(contains("received it too slowly"));
         verify(channel).sendRawData("[DONE]");
         verify(channel).close();
     }

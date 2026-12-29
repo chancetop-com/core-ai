@@ -1,6 +1,7 @@
 package ai.core.server.runtime;
 
 import ai.core.server.domain.SystemSettings;
+import ai.core.sse.SseQueueLimits;
 
 /**
  * Resolved runtime governance limits. Every value is optional in the settings document; an unset
@@ -17,8 +18,8 @@ public class RuntimeLimits {
     public static final int DEFAULT_MAX_CONCURRENT_TURNS_PER_USER = 3;
     public static final int DEFAULT_MAX_QUEUED_MESSAGES_PER_SESSION = 100;
     public static final int DEFAULT_TURN_TIMEOUT_SECONDS = 3600;
-    public static final int DEFAULT_SSE_MAX_QUEUE_DEPTH = 1000;
-    public static final long DEFAULT_SSE_MAX_QUEUE_BYTES = 8L * 1024 * 1024;
+    public static final int DEFAULT_SSE_MAX_QUEUE_DEPTH = SseQueueLimits.DEFAULT_MAX_QUEUE_DEPTH;
+    public static final long DEFAULT_SSE_MAX_QUEUE_BYTES = SseQueueLimits.DEFAULT_MAX_QUEUE_BYTES;
     public static final int DEFAULT_RUN_QUEUE_CAPACITY = 100;
     public static final int DEFAULT_CONCURRENT_RUNS_PER_POD = 50;
     public static final int MAX_CONCURRENT_RUNS_PER_POD = 500;

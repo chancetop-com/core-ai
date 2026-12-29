@@ -49,4 +49,14 @@ public interface RawSseChannel<T> extends Channel<T> {
     default boolean sendRawEvent(String id, String event, String data) {
         return sendRawEvent(event, data);
     }
+
+    /**
+     * Sets the last event for a client that reads too slowly: once its backlog exceeds
+     * {@link SseQueueLimits} the backlog is dropped, this event is sent and the channel closes.
+     * Without it the stream just ends, which a client cannot tell from a lost connection.
+     *
+     * @param data raw SSE data (not including SSE framing prefix/suffix)
+     */
+    default void setOverflowData(String data) {
+    }
 }

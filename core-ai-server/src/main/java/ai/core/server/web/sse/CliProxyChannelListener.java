@@ -22,7 +22,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
@@ -40,6 +39,8 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
     public static final String PATH = "/api/cli/v1/chat/completions";
     public static final String LEGACY_PATH = "/api/litellm/v1/chat/completions";
     private static final int MAX_DECOMPRESSED_BYTES = 20 * 1024 * 1024;
+    private static final String OVERFLOW_MESSAGE = "the reply was cut off because this client received it too slowly, "
+            + "check the network connection and send the message again";
 
     static byte[] decodeBody(byte[] body, String contentEncoding) {
         if (contentEncoding == null || !"gzip".equalsIgnoreCase(contentEncoding.trim())) {
@@ -84,6 +85,7 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
         if (model == null || model.isBlank()) throw new BadRequestException("model is required");
 
         var rawChannel = (RawSseChannel<Object>) channel;
+        rawChannel.setOverflowData(errorEvent(OVERFLOW_MESSAGE, "client_too_slow"));
 
         try {
             var callback = new StreamingCallback() {
@@ -109,17 +111,18 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
             // already committed as 200, so surface the real error to the client as an OpenAI-style error
             // event instead of closing the stream silently — the client otherwise reports a misleading
             // "LLM stream returned no data" and the actual failure never reaches its trace.
-            var errorBody = new LinkedHashMap<String, Object>();
-            errorBody.put("error", Map.of(
-                    "message", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
-                    "type", "invalid_request_error"));
-            rawChannel.sendRawData(JsonUtil.toJson(errorBody));
+            rawChannel.sendRawData(errorEvent(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
+                    "invalid_request_error"));
             throw e;
         }
         var userId = AuthContext.userId(webContext);
         LOGGER.info(userId);
         rawChannel.sendRawData("[DONE]");
         channel.close();
+    }
+
+    private String errorEvent(String message, String type) {
+        return JsonUtil.toJson(Map.of("error", Map.of("message", message, "type", type)));
     }
 
     private CompletionRequest parseRequest(byte[] body) {

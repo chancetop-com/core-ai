@@ -109,7 +109,7 @@ final class LLMRetrySupport {
     }
 
     static RuntimeException incompleteStream(String uri, boolean serverProxy, String phase, Throwable cause) {
-        var message = endpointLabel(uri, serverProxy) + " closed the connection " + phase + " (it may be restarting)";
+        var message = endpointLabel(uri, serverProxy) + " closed the connection " + phase;
         return new IncompleteStreamException(message, cause);
     }
 

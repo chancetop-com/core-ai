@@ -9,7 +9,9 @@ package ai.core.sse;
  * @author stephen
  */
 public final class SseQueueLimits {
-    public static final int DEFAULT_MAX_QUEUE_DEPTH = 1000;
+    // a streamed model reply is one event of about 300 bytes per token, so the byte bound has to be the one
+    // that matters: 1000 events were only 300KB, which cut off clients on an ordinary slow network
+    public static final int DEFAULT_MAX_QUEUE_DEPTH = 20_000;
     public static final long DEFAULT_MAX_QUEUE_BYTES = 8L * 1024 * 1024;
 
     private static volatile int maxQueueDepth = DEFAULT_MAX_QUEUE_DEPTH;
