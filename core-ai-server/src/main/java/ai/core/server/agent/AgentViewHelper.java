@@ -11,7 +11,9 @@ import ai.core.llm.domain.ReasoningEffort;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentKnowledgeConfig;
+import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentSandboxConfig;
+import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DatasetPermission;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
@@ -49,6 +51,72 @@ final class AgentViewHelper {
         return view;
     }
 
+    @SuppressFBWarnings("CFS_CONFUSING_FUNCTION_SEMANTICS")
+    static AgentDefinitionView buildPublishedView(AgentDefinition entity, AgentDefinitionStore store, UserStore userStore, SkillService skillService) {
+        var view = new AgentDefinitionView();
+        view.id = entity.id;
+        view.name = catalogName(entity);
+        view.description = entity.publishedName != null ? entity.publishedDescription : entity.description;
+        view.displayName = catalogDisplayName(entity);
+        view.publishedName = entity.publishedName;
+        view.publishedDescription = entity.publishedDescription;
+        view.publishedDisplayName = entity.publishedDisplayName;
+        view.status = entity.status != null ? entity.status.name() : null;
+        view.type = entity.type != null ? entity.type.name() : DefinitionType.AGENT.name();
+        view.systemDefault = entity.systemDefault;
+        view.definitionRevision = entity.definitionRevision == null ? 0 : entity.definitionRevision;
+        view.publishedDefinitionRevision = entity.qualityReceipt != null ? entity.qualityReceipt.definitionRevision : null;
+        view.createdBy = userName(userStore, entity.userId);
+        view.updatedBy = userName(userStore, lastModifiedBy(entity));
+        view.publishedAt = entity.publishedAt;
+        view.createdAt = entity.createdAt;
+        view.updatedAt = entity.updatedAt;
+        if (entity.publishedConfig != null) {
+            applyPublishedConfiguration(view, entity.publishedConfig);
+            applyPublishedReferences(view, entity.publishedConfig, store, skillService);
+        }
+        return view;
+    }
+
+    private static void applyPublishedConfiguration(AgentDefinitionView view, AgentPublishedConfig published) {
+        view.model = published.model;
+        view.multiModalModel = published.multiModalModel;
+        view.preferCaptionPath = published.preferCaptionPath;
+        view.temperature = published.temperature;
+        view.thinkingEffort = normalizeThinkingEffort(published.thinkingEffort);
+        view.maxTurns = published.maxTurns;
+        view.timeoutSeconds = published.timeoutSeconds;
+        view.inputTemplate = published.inputTemplate;
+        view.variables = published.variables;
+        view.enableMemory = published.enableMemory;
+        view.responseSchema = published.responseSchema;
+        view.responseSchemaStrict = published.responseSchemaStrict;
+    }
+
+    private static void applyPublishedReferences(AgentDefinitionView view, AgentPublishedConfig published,
+                                                 AgentDefinitionStore store, SkillService skillService) {
+        view.subAgentIds = IdLists.cleanOrNull(published.subAgentIds);
+        view.subAgentDispatchIds = IdLists.cleanSubsetOrNull(published.subAgentDispatchIds, view.subAgentIds);
+        view.skillIds = IdLists.cleanOrNull(published.skillIds);
+        var skillNameMap = skillNames(view.skillIds, skillService);
+        view.subAgents = view.subAgentIds != null ? view.subAgentIds.stream()
+                .map(id -> {
+                    var v = new IdName();
+                    v.id = id;
+                    v.name = publishedAgentName(store, id);
+                    return v;
+                })
+                .toList() : null;
+        view.skills = view.skillIds != null ? view.skillIds.stream()
+                .map(id -> {
+                    var v = new IdName();
+                    v.id = id;
+                    v.name = skillNameMap.getOrDefault(id, id);
+                    return v;
+                })
+                .toList() : null;
+    }
+
     // one lookup for the whole reference set: reading each skill separately loads its content/resources payload
     private static Map<String, String> skillNames(List<String> skillIds, SkillService skillService) {
         var ids = IdLists.clean(skillIds);
@@ -72,6 +140,14 @@ final class AgentViewHelper {
     private static String agentName(AgentDefinitionStore store, String agentId) {
         try {
             return store.get(agentId).map(a -> a.name).orElse(agentId);
+        } catch (Exception e) {
+            return agentId;
+        }
+    }
+
+    private static String publishedAgentName(AgentDefinitionStore store, String agentId) {
+        try {
+            return store.get(agentId).map(AgentViewHelper::catalogName).orElse(agentId);
         } catch (Exception e) {
             return agentId;
         }
@@ -167,17 +243,17 @@ final class AgentViewHelper {
     }
 
     static String catalogName(AgentDefinition entity) {
-        return entity.status == ai.core.server.domain.AgentStatus.PUBLISHED && entity.publishedName != null
+        return entity.status == AgentStatus.PUBLISHED && entity.publishedName != null
             ? entity.publishedName : entity.name;
     }
 
     static String catalogDescription(AgentDefinition entity) {
-        return entity.status == ai.core.server.domain.AgentStatus.PUBLISHED && entity.publishedDescription != null
+        return entity.status == AgentStatus.PUBLISHED && entity.publishedDescription != null
             ? entity.publishedDescription : entity.description;
     }
 
     static String catalogDisplayName(AgentDefinition entity) {
-        return entity.status == ai.core.server.domain.AgentStatus.PUBLISHED && entity.publishedName != null
+        return entity.status == AgentStatus.PUBLISHED && entity.publishedName != null
             ? entity.publishedDisplayName : entity.displayName;
     }
 

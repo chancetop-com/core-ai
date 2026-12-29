@@ -53,6 +53,8 @@ public class AgentDefinitionService {
     @Inject
     AgentPublishService agentPublishService;
     @Inject
+    AgentNameResolutionService agentNameResolutionService;
+    @Inject
     ai.core.server.quality.PublishQualityGate qualityGate;
 
     private volatile AgentHealthService agentHealthService;
@@ -216,14 +218,6 @@ public class AgentDefinitionService {
         return query;
     }
 
-    private AgentDefinitionQuery directQuery(String userId, String name) {
-        var query = new AgentDefinitionQuery();
-        query.scope = AgentDefinitionQuery.Scope.DIRECT;
-        query.userId = userId;
-        query.name = name;
-        return query;
-    }
-
     private List<String> splitIds(String ids) {
         if (ids == null || ids.isBlank()) return List.of();
         var values = new ArrayList<String>();
@@ -262,11 +256,21 @@ public class AgentDefinitionService {
     }
 
     public AgentDefinitionView getByName(String name, String userId) {
-        var entity = agentDefinitionStore.findOne(directQuery(userId, name))
-                .orElseThrow(() -> new RuntimeException("agent not found, name=" + name));
-        var view = toView(entity);
-        view.health = AgentHealthViewAttachment.health(entity, userId, agentHealthService);
-        return view;
+        var entity = agentNameResolutionService.resolveForView(name, userId);
+        if (canViewDraftByName(entity, userId)) {
+            var view = toView(entity);
+            view.health = AgentHealthViewAttachment.health(entity, userId, agentHealthService);
+            return view;
+        }
+        return AgentViewHelper.buildPublishedView(entity, agentDefinitionStore, userStore, skillService);
+    }
+
+    private boolean canViewDraftByName(AgentDefinition entity, String userId) {
+        if (AgentDependencyAccessPolicy.isOwnedEditable(entity, userId)) return true;
+        return entity.status != AgentStatus.PUBLISHED
+            && userId != null
+            && Boolean.TRUE.equals(entity.systemDefault)
+            && userId.equals(entity.userId);
     }
 
     public AgentDefinition getEntity(String id) {

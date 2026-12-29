@@ -137,8 +137,91 @@ class AgentNameResolutionServiceTest {
         assertThrows(NotFoundException.class, () -> service.resolve("stale-draft", "other"));
     }
 
+    @Test
+    void resolveForViewFindsOtherUsersPublishedAgentAndLlmCallAcrossOwners() {
+        var agent = published("agent-1", "stephen", "influencer-agent-marketing-studio");
+        var llmCall = published("llm-1", "stephen", "classifier-llm");
+        llmCall.type = DefinitionType.LLM_CALL;
+        stubForView("influencer-agent-marketing-studio", "api-manager", agent);
+        stubForView("classifier-llm", "api-manager", llmCall);
+
+        assertEquals("agent-1", service.resolveForView("  INFLUENCER-AGENT-MARKETING-STUDIO  ", "api-manager").id);
+        assertEquals("llm-1", service.resolveForView("classifier-llm", "api-manager").id);
+        verify(store).findNameConflicts("influencer-agent-marketing-studio", null, false, "api-manager");
+    }
+
+    @Test
+    void resolveForViewAllowsOwnerEvenWhenWhitelistDoesNotIncludeAgent() {
+        var ownDraft = published("own-1", "api-sub", "my-draft");
+        ownDraft.status = AgentStatus.DRAFT;
+        stubForView("my-draft", "api-sub", ownDraft);
+        when(permissionService.checkResource("api-sub", PermissionService.RESOURCE_TYPE_AGENT, "own-1"))
+            .thenReturn(Boolean.FALSE);
+
+        assertEquals("own-1", service.resolveForView("my-draft", "api-sub").id);
+    }
+
+    @Test
+    void resolveForViewMatchesPublishedNameForNonOwnerAndRejectsRenamedDraftName() {
+        var agent = published("agent-1", "stephen", "new-draft-name");
+        agent.publishedName = "old-published-name";
+        stubForView("old-published-name", "api-manager", agent);
+        stubForView("new-draft-name", "api-manager", agent);
+        stubForView("new-draft-name", "stephen", agent);
+
+        assertEquals("agent-1", service.resolveForView("old-published-name", "api-manager").id);
+        assertThrows(NotFoundException.class, () -> service.resolveForView("new-draft-name", "api-manager"));
+        assertEquals("agent-1", service.resolveForView("new-draft-name", "stephen").id);
+    }
+
+    @Test
+    void resolveForViewExcludesForeignDraftSystemDefaultDraftForeignForkAndUnpermittedAgent() {
+        var foreignDraft = published("draft-1", "stephen", "secret-draft");
+        foreignDraft.status = AgentStatus.DRAFT;
+        var systemDraft = published("sys-draft", "admin", "sys-draft");
+        systemDraft.status = AgentStatus.DRAFT;
+        systemDraft.systemDefault = Boolean.TRUE;
+        var foreignFork = published("assistant:alice", "alice", "alice's assistant");
+        foreignFork.forkedFrom = "default-assistant";
+        var restricted = published("restricted-1", "stephen", "restricted-agent");
+        stubForView("secret-draft", "api-manager", foreignDraft);
+        stubForView("sys-draft", "api-manager", systemDraft);
+        stubForView("sys-draft", "admin", systemDraft);
+        stubForView("alice's assistant", "api-manager", foreignFork);
+        stubForView("restricted-agent", "api-sub", restricted);
+        when(permissionService.checkResource("api-sub", PermissionService.RESOURCE_TYPE_AGENT, "restricted-1"))
+            .thenReturn(Boolean.FALSE);
+
+        assertThrows(NotFoundException.class, () -> service.resolveForView("secret-draft", "api-manager"));
+        assertThrows(NotFoundException.class, () -> service.resolveForView("sys-draft", "api-manager"));
+        assertEquals("sys-draft", service.resolveForView("sys-draft", "admin").id);
+        assertThrows(NotFoundException.class, () -> service.resolveForView("alice's assistant", "api-manager"));
+        var denied = assertThrows(NotFoundException.class, () -> service.resolveForView("restricted-agent", "api-sub"));
+        assertEquals("AGENT_NOT_FOUND", denied.errorCode());
+    }
+
+    @Test
+    void resolveForViewRejectsBlankDisplayNameAndAmbiguousMatches() {
+        var byDisplay = published("agent-1", "stephen", "canonical-name");
+        byDisplay.displayName = "营销助手";
+        byDisplay.publishedDisplayName = "营销助手";
+        stubForView("营销助手", "api-manager", byDisplay);
+        stubForView("dup", "api-manager", published("b-id", "u1", "dup"), published("a-id", "u2", "dup"));
+
+        var blank = assertThrows(BadRequestException.class, () -> service.resolveForView("   ", "api-manager"));
+        assertEquals("INVALID_AGENT_NAME", blank.errorCode());
+        assertThrows(NotFoundException.class, () -> service.resolveForView("营销助手", "api-manager"));
+        var conflict = assertThrows(ConflictException.class, () -> service.resolveForView("dup", "api-manager"));
+        assertEquals("AMBIGUOUS_AGENT_NAME", conflict.errorCode());
+        assertEquals("ambiguous agent name: dup, candidates=[a-id, b-id]", conflict.getMessage());
+    }
+
     private void stub(String key, AgentDefinition... definitions) {
         when(store.findByCanonicalNameKey(key, DefinitionType.AGENT)).thenReturn(List.of(definitions));
+    }
+
+    private void stubForView(String key, String callerUserId, AgentDefinition... definitions) {
+        when(store.findNameConflicts(key, null, false, callerUserId)).thenReturn(List.of(definitions));
     }
 
     private AgentDefinition published(String id, String userId, String name) {

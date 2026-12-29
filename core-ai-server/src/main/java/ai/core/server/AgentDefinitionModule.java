@@ -26,12 +26,12 @@ public class AgentDefinitionModule extends Module {
         bind(PersonalAssistantService.class);
         // the publish write path is a dependency of AgentDefinitionService and of PersonalAssistantService
         bind(AgentPublishService.class);
+        bind(AgentNameResolutionService.class);
         bind(AgentDefinitionService.class);
         bind(AgentQualityHistoryService.class);
         bind(AgentPortService.class);
         // shared by every agent execution surface (A2AModule's ServerA2AService, AgentHubModule)
         bind(AgentCallAccessPolicy.class);
-        bind(AgentNameResolutionService.class);
         // LLMCallExecutor must be bound before ToolRegistryModule, which injects it
         // for resolving llm-call:{id} tool refs at agent runtime.
         bind(LLMCallExecutor.class);

@@ -1,11 +1,17 @@
 package ai.core.server.agent;
 
+import ai.core.api.server.agent.AgentDefinitionView;
+import ai.core.api.server.agent.AgentHealthView;
 import ai.core.api.server.agent.CreateAgentRequest;
 import ai.core.api.server.agent.ListAgentsRequest;
 import ai.core.api.server.agent.UpdateAgentRequest;
+import ai.core.server.agenthealth.AgentHealthService;
+import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.AgentDatasetConfig;
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.AgentKnowledgeConfig;
 import ai.core.server.domain.AgentPublishedConfig;
+import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.ToolRef;
@@ -17,6 +23,7 @@ import ai.core.server.user.UserStore;
 import ai.core.skill.SkillMetadata;
 import core.framework.web.exception.BadRequestException;
 import core.framework.web.exception.ForbiddenException;
+import core.framework.web.exception.NotFoundException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -1012,6 +1019,143 @@ class AgentDefinitionServiceTest {
         return agent;
     }
 
+    @Test
+    void getByNameReturnsPublishedViewWithoutDraftOrSensitiveFieldsForNonOwner() {
+        var store = agentStore();
+        var entity = publishedMarketingStudio();
+        var subAgent = definition("sub-1", "stephen-id", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        subAgent.name = "sub-draft-name";
+        subAgent.publishedName = "sub-published-name";
+        when(store.get("sub-1")).thenReturn(Optional.of(subAgent));
+        when(store.findNameConflicts("influencer-agent-marketing-studio", null, false, "api-manager"))
+            .thenReturn(List.of(entity));
+
+        var service = service(store);
+        var owner = new User();
+        owner.id = "stephen-id";
+        owner.name = "Stephen";
+        when(userStore.get("stephen-id")).thenReturn(Optional.of(owner));
+        when(service.skillService.batchResolve(Set.of("skill-1"))).thenReturn(Map.of("skill-1", "SEO Skill"));
+        var healthService = mock(AgentHealthService.class);
+        when(healthService.snapshot(any(AgentDefinition.class), any())).thenReturn(new AgentHealthView());
+        service.setHealthService(healthService);
+
+        var view = service.getByName("influencer-agent-marketing-studio", "api-manager");
+
+        assertPublishedCardMetadata(view);
+        assertSensitiveFieldsRedacted(view);
+        verify(healthService, never()).snapshot(any(AgentDefinition.class), any());
+    }
+
+    private AgentDefinition publishedMarketingStudio() {
+        var entity = definition("agent-1", "stephen-id", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        entity.name = "renamed-draft-studio";
+        entity.description = "unpublished draft description";
+        entity.displayName = "Draft Display";
+        entity.systemPrompt = "secret draft prompt";
+        entity.systemPromptId = "prompt-1";
+        entity.tools = List.of(ToolRef.of("secret-tool", ToolSourceType.MCP));
+        entity.sandboxConfig = new AgentSandboxConfig();
+        entity.sandboxConfig.enabled = Boolean.TRUE;
+        entity.sandboxConfig.environmentVariables = Map.of("API_TOKEN", "super-secret");
+        entity.datasetConfig = List.of(new AgentDatasetConfig());
+        entity.knowledgeConfig = List.of(new AgentKnowledgeConfig());
+        entity.publishedName = "influencer-agent-marketing-studio";
+        entity.publishedDescription = "published marketing studio";
+        entity.publishedDisplayName = "Marketing Studio";
+        var published = config("secret published prompt");
+        published.model = "gpt-5";
+        published.inputTemplate = "Analyze {{brand}}";
+        published.variables = Map.of("brand", "acme");
+        published.responseSchema = "{\"type\":\"object\"}";
+        published.responseSchemaStrict = Boolean.TRUE;
+        published.skillIds = List.of("skill-1");
+        published.subAgentIds = List.of("sub-1");
+        published.tools = List.of(ToolRef.of("published-tool", ToolSourceType.MCP));
+        published.sandboxConfig = entity.sandboxConfig;
+        entity.publishedConfig = published;
+        return entity;
+    }
+
+    private void assertPublishedCardMetadata(AgentDefinitionView view) {
+        assertEquals("agent-1", view.id);
+        assertEquals("influencer-agent-marketing-studio", view.name);
+        assertEquals("published marketing studio", view.description);
+        assertEquals("Marketing Studio", view.displayName);
+        assertEquals("influencer-agent-marketing-studio", view.publishedName);
+        assertEquals("published marketing studio", view.publishedDescription);
+        assertEquals("Marketing Studio", view.publishedDisplayName);
+        assertEquals("Stephen", view.createdBy);
+        assertEquals("gpt-5", view.model);
+        assertEquals("Analyze {{brand}}", view.inputTemplate);
+        assertEquals(Map.of("brand", "acme"), view.variables);
+        assertEquals("{\"type\":\"object\"}", view.responseSchema);
+        assertEquals(Boolean.TRUE, view.responseSchemaStrict);
+        assertEquals(List.of("skill-1"), view.skillIds);
+        assertEquals("SEO Skill", view.skills.get(0).name);
+        assertEquals("sub-published-name", view.subAgents.get(0).name);
+    }
+
+    private void assertSensitiveFieldsRedacted(AgentDefinitionView view) {
+        assertNull(view.systemPrompt);
+        assertNull(view.systemPromptId);
+        assertNull(view.tools);
+        assertNull(view.sandboxConfig);
+        assertNull(view.datasetConfig);
+        assertNull(view.knowledgeConfig);
+        assertNull(view.health);
+        assertNull(view.unpublishedFields);
+        assertNull(view.quality);
+    }
+
+    @Test
+    void getByNameDoesNotLeakDraftDescriptionWhenPublishedWithBlankDescription() {
+        var store = agentStore();
+        var entity = definition("agent-1", "stephen-id", DefinitionType.AGENT, AgentStatus.PUBLISHED);
+        entity.name = "studio";
+        entity.description = "newly added draft description";
+        entity.publishedName = "studio";
+        entity.publishedDescription = null;
+        when(store.findNameConflicts("studio", null, false, "api-manager")).thenReturn(List.of(entity));
+
+        var view = service(store).getByName("studio", "api-manager");
+
+        assertEquals("studio", view.name);
+        assertNull(view.description);
+        assertNull(view.systemPrompt);
+        assertNull(view.tools);
+        assertNull(view.sandboxConfig);
+    }
+
+    @Test
+    void getByNameReturnsFullDraftViewAndHealthForOwner() {
+        var store = agentStore();
+        var entity = definition("agent-1", "owner", DefinitionType.AGENT, AgentStatus.DRAFT);
+        entity.name = "my-agent";
+        entity.systemPrompt = "owner prompt";
+        when(store.findNameConflicts("my-agent", null, false, "owner")).thenReturn(List.of(entity));
+        var service = service(store);
+        var health = new AgentHealthView();
+        var healthService = mock(AgentHealthService.class);
+        when(healthService.snapshot(entity, "owner")).thenReturn(health);
+        service.setHealthService(healthService);
+
+        var view = service.getByName("my-agent", "owner");
+
+        assertEquals("my-agent", view.name);
+        assertEquals("owner prompt", view.systemPrompt);
+        assertSame(health, view.health);
+    }
+
+    @Test
+    void getByNameThrowsNotFoundForMissingOrHiddenAgent() {
+        var store = agentStore();
+        when(store.findNameConflicts("missing", null, false, "api-manager")).thenReturn(List.of());
+
+        var error = assertThrows(NotFoundException.class, () -> service(store).getByName("missing", "api-manager"));
+        assertEquals("AGENT_NOT_FOUND", error.errorCode());
+    }
+
     private AgentDefinitionStore agentStore() {
         var store = mock(AgentDefinitionStore.class);
         when(store.replaceIfRevision(any(), anyInt())).thenReturn(Boolean.TRUE);
@@ -1032,6 +1176,13 @@ class AgentDefinitionServiceTest {
         publishService.agentDefinitionStore = service.agentDefinitionStore;
         publishService.qualityGate = gate;
         service.agentPublishService = publishService;
+        var permissionService = mock(PermissionService.class);
+        when(permissionService.checkResource(any(), eq(PermissionService.RESOURCE_TYPE_AGENT), any()))
+            .thenReturn(Boolean.TRUE);
+        var nameResolutionService = new AgentNameResolutionService();
+        nameResolutionService.agentDefinitionStore = service.agentDefinitionStore;
+        nameResolutionService.permissionService = permissionService;
+        service.agentNameResolutionService = nameResolutionService;
         return service;
     }
 

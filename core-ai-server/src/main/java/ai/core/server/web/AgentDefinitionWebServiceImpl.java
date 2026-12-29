@@ -105,6 +105,8 @@ public class AgentDefinitionWebServiceImpl implements AgentDefinitionWebService 
     @PermissionsRequired(PermissionCodes.AGENT_VIEW)
     public AgentDefinitionView getByName(String name) {
         var userId = AuthContext.userId(webContext);
+        ActionLogContext.put("user_id", userId);
+        ActionLogContext.put("requested_agent_name", name != null ? name.trim() : null);
         return agentDefinitionService.getByName(name, userId);
     }
 
