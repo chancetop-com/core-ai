@@ -4,17 +4,17 @@ import CoreMark from '../CoreMark.vue';
 
 defineProps<{ copy: LandingCopy['stage']['desktop'] }>();
 const rows = [['food', '6', '150.65'], ['books', '3', '54.49'], ['transport', '3', '9.00']];
-const nav = ['New chat', 'Skills', 'Memory', 'Hub', 'Plugins', 'More'];
 </script>
 
 <template>
   <div class="sc-desktop">
     <aside class="sc-side">
       <div class="sc-side-brand"><CoreMark /><span class="sc-seg"><b>Local</b><i>Cloud</i></span></div>
-      <span v-for="item in nav" :key="item" class="sc-side-item">{{ item }}</span>
+      <span class="sc-side-item">New chat</span>
       <span class="sc-side-title">Projects</span>
       <span class="sc-side-item">{{ copy.project }}</span>
       <span v-for="(item, index) in copy.sessions" :key="item" class="sc-side-item is-nested" :class="{ 'is-active': index === 0 }">{{ item }}</span>
+      <span class="sc-side-item is-bottom">Library</span>
     </aside>
     <section class="sc-chat">
       <header class="sc-chat-head">{{ copy.title }}</header>
@@ -33,11 +33,11 @@ const nav = ['New chat', 'Skills', 'Memory', 'Hub', 'Plugins', 'More'];
       </div>
       <footer class="sc-composer">
         <span class="sc-composer-input">{{ copy.input }}</span>
-        <span class="sc-composer-bar"><i>deepseek-v4-flash</i><i>workspace-auto</i><b><svg viewBox="0 0 16 16"><path d="M8 12.5V4M4.5 7.2 8 3.7l3.5 3.5" /></svg></b></span>
+        <span class="sc-composer-bar"><i>Workspace auto</i><i class="is-end">deepseek-v4-flash</i><b><svg viewBox="0 0 16 16"><path d="M8 12.5V4M4.5 7.2 8 3.7l3.5 3.5" /></svg></b></span>
       </footer>
     </section>
     <aside class="sc-dock">
-      <header class="sc-dock-tabs"><i>Browser</i><b>Artifacts</b></header>
+      <header class="sc-dock-tabs"><i>Browser</i><i>Changes</i><b>Artifacts</b></header>
       <div class="sc-doc">
         <span class="sc-doc-name">SUMMARY.md</span>
         <strong>{{ copy.heading }}</strong>

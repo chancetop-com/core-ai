@@ -8,6 +8,7 @@ export const en: LandingCopy = {
     download: 'Download desktop',
     downloadMac: 'Download for Mac',
     downloadWindows: 'Download for Windows',
+    film: 'Watch the film (0:54)',
     source: 'View source on GitHub',
     note: 'Preview builds for Apple silicon Macs and Windows x64. Terminal only?',
     noteLink: 'Install the CLI'
@@ -56,6 +57,13 @@ export const en: LandingCopy = {
       output: 'food 150.65, books 54.49, transport 9.00, total 214.14'
     }
   },
+  film: {
+    cut: 'en',
+    title: 'One message. The whole job.',
+    lead: 'Local SEO for a bakery: find the problems, fix the site, add photos and a video, and check again every Monday.',
+    play: 'Play the film',
+    note: 'The interface is recorded from the real app. The bakery and the conversation were written for the demo. Generating images requires signing in to Server.'
+  },
   core: {
     title: 'The same core, all the way out',
     lead: 'The CLI is built on the framework, the desktop app bundles the CLI engine, and Server uses the same framework to serve a whole team. Start at any layer.',
@@ -79,6 +87,7 @@ export const en: LandingCopy = {
     points: [
       ['Draft first, then publish', 'Changes stay in the draft until you publish them to everyone else.'],
       ['Open it by permission', 'Each account sees only the agents and tools it has been granted.'],
+      ['Approve before it acts', 'MCP and API tools can require approval, so they run only after someone agrees.'],
       ['Run it in a sandbox', 'Commands and file work can run in a Docker or Kubernetes sandbox.']
     ],
     link: 'Read the Server guide',
@@ -106,11 +115,15 @@ export const en: LandingCopy = {
     browser: { title: 'A browser built in', text: 'Real Chromium tabs inside the window, with sign-in. The agent works on the page you are looking at.', page: 'Order #1042', field: 'Shipping city', value: 'Shanghai', button: 'Save changes' },
     schedule: { title: 'Scheduled tasks', text: 'Turn on background running and tasks still run after you close the window.', rows: [['Check for updates', 'Daily 02:00'], ['Sort this week’s bills', 'Mon 09:00'], ['Archive old logs', '1st monthly']] },
     computer: { title: 'Works in native apps', text: 'With Computer use enabled, agents can take screenshots, click and type. Until then, the model never gets the ability.', steps: ['Screenshot', 'Click', 'Type'] },
+    changes: { title: 'See what changed', text: 'Changes, files and a terminal sit next to the conversation. Red is removed, green is new.', file: 'config.yaml', rows: [['-', 'timeout: 30'], ['+', 'timeout: 60'], ['+', 'retries: 3']] },
+    trajectory: { title: 'Follow every step', text: 'Trajectory lists each input, reply and tool call in order, so you can find the slow step or the failed one.', rows: [['read_file', '24ms', 8], ['run_bash_command', '3.1s', 64], ['edit_file', '12ms', 5]] },
+    resume: { title: 'Carries on after a restart', text: 'Sessions still working when you quit, update or reboot continue by themselves the next time you open the app.', before: 'Run the tests and fix what fails', mark: 'Continued after restart', after: 'First I’ll check how far the last test run got.' },
     chat: { title: 'Hand off work from chat', text: 'Connect QQ, WeChat, Telegram, DingTalk or Discord. The agent picks up messages and replies when it is done.', ask: 'Why did last night’s build fail?', answer: 'A unit test timed out. I reran it and it passed. The log is in Artifacts.' }
   },
   models: {
     title: 'Bring your own model',
     lead: 'Add a provider and key with /model in the CLI or in desktop settings. They stay on your machine. Signed in to Server, you can also use the models in your team’s gateway.',
+    plans: 'Already have a plan? The desktop app can sign in to your ChatGPT plan or run chats in the Antigravity CLI on your machine. You can switch models in the middle of a chat.',
     any: 'Any OpenAI-compatible service'
   },
   start: {
@@ -131,7 +144,7 @@ export const en: LandingCopy = {
     items: [
       ['Do I need to install all four parts?', 'No. The desktop app bundles its engine and CLI packages include their runtime, so each works alone. Add Server or the Java framework when you need them.'],
       ['Do I need Java?', 'Not for the desktop app or the CLI packages. Building from source or developing with the framework needs JDK 25.'],
-      ['Which systems are supported?', 'The CLI ships for macOS, Linux and Windows. The desktop app is in preview for Apple silicon Macs and Windows x64. Preview packages are not fully signed yet, so you need to approve them on first launch.'],
+      ['Which systems are supported?', 'The CLI ships for macOS, Linux and Windows. The desktop app is in preview for Apple silicon Macs and Windows x64. The Mac app is notarized by Apple. The Windows installer isn’t signed yet, so you need to approve it on first launch.'],
       ['Where is my data stored?', 'Local sessions, sign-in state and model settings live in ~/.core-ai on your machine. Conversations are sent to the model service you choose. When you use Server, it keeps its own sessions and traces.'],
       ['What do I need to host Server?', 'Docker, PostgreSQL 16 and a working model. The repository has a Compose file to start from.'],
       ['What is the license?', 'The source is public under MITNC-1.0: MIT terms, with no grant to Anthropic and its affiliates. The LICENSE file in the repository is authoritative.']

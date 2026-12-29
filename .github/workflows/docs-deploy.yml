@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'docs/**'
+      - 'assets/**'
       - 'core-ai/src/main/java/**'
       - 'core-ai-api/src/main/java/**'
       - '.github/workflows/docs-deploy.yml'

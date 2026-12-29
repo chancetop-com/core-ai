@@ -9,7 +9,9 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 在窗口里运行本地 Agent：它能读写文件、运行命令、操作网页，生成的文件可以直接在旁边预览。安装包自带 CLI 引擎，不需要另外安装。
 
-![桌面端：左侧是项目和会话，右侧是对话](../imgs/desktop/desktop-chat-cn.png)
+想先看看效果：[观看 54 秒演示](/cn/#film)。
+
+![桌面端：左侧是项目，中间是对话，右侧是 Changes 面板](../imgs/desktop/desktop-chat-cn.png)
 
 <span class="legacy-anchor" id="下载与首次运行"></span>
 
@@ -22,11 +24,10 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 | macOS（Apple 芯片） | `core-ai-desktop-mac-arm64.dmg` |
 | Windows x64 | `core-ai-desktop-win-x64.exe` |
 
-::: warning 第一次打开需要手动放行
-当前是预览版，安装包还没有正式签名。
+macOS 版已经签名并通过 Apple 公证，第一次打开时只需要确认一下。
 
-- **macOS**：打开一次，看到拦截提示后，到"系统设置 → 隐私与安全性"，点"仍要打开"。
-- **Windows**：出现 SmartScreen 提示时，点"更多信息"，再点"仍要运行"。
+::: warning Windows 第一次打开需要手动放行
+Windows 安装包还没有签名。出现 SmartScreen 提示时，点"更多信息"，再点"仍要运行"。
 :::
 
 ## 配置模型 {#configure-model}
@@ -34,7 +35,7 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 选一种，也可以都配：
 
 - **用自己的密钥**：打开 **Settings → Models & Gateway**，添加服务商、密钥和模型。密钥保存在本机的 `~/.core-ai/llm-providers.json`。
-- **用团队的模型**：在 **Hub** 登录 Server，直接选它提供的模型。
+- **用团队的模型**：点左下角的账号按钮登录 Server，直接选它提供的模型。
 - **用 ChatGPT 套餐**：见下面的说明。
 - **用 Antigravity**：对话交给本机的 Antigravity CLI 完成，见下面的说明。
 
@@ -99,11 +100,11 @@ description: 安装 Core AI 桌面端，配置模型，使用浏览器、定时�
 
 | 选项 | 效果 |
 | --- | --- |
-| `ask` | 需要授权的动作都先问你 |
-| `workspace-auto` | 工作区里的文件可以直接改；运行命令、写工作区以外的文件、改权限规则文件 `.core-ai/tool-permissions.json`，仍然先问你 |
-| `full` | 全部直接执行，只适合你完全信任的任务 |
+| **Ask** | 需要授权的动作都先问你 |
+| **Workspace auto** | 工作区里的文件可以直接改；运行命令、写工作区以外的文件、改权限规则文件 `.core-ai/tool-permissions.json`，仍然先问你 |
+| **Full access** | 全部直接执行，只适合你完全信任的任务 |
 
-建议从 `ask` 开始，熟悉之后换成 `workspace-auto`。
+建议从 **Ask** 开始，熟悉之后换成 **Workspace auto**。
 
 ## 右侧面板 {#side-panel}
 
@@ -156,7 +157,7 @@ Agent 把文件作为结果交给你时，右侧会自动打开 **Artifacts** �
 
 ## 定时执行任务 {#scheduled-tasks}
 
-直接在对话里说清楚时间和内容，例如"每个工作日 9 点整理昨天的构建结果"。已有的任务在 **More → Scheduled tasks** 里查看。
+直接在对话里说清楚时间和内容，例如"每个工作日 9 点整理昨天的构建结果"。已有的任务在 **Library → Scheduled tasks** 里查看。
 
 默认情况下，打开应用时任务才会执行。要让它在关闭窗口后继续，到 **Settings → General** 打开 **Run in background to execute scheduled tasks**。
 
@@ -183,6 +184,8 @@ Computer use 让 Agent 截图、点击和输入，适合没有命令行也没有
 用 Server 模型的本地会话在两边都会出现，不要把两个数相加。费用是按模型单价估算的，不是账单。用 ChatGPT 套餐或 Antigravity 的请求只记 token，不计费用。
 
 ## 扩展能力 {#extend}
+
+Skills、Hub、Plugins 和 Memory 都在侧边栏底部的 **Library** 里。
 
 | 入口 | 用途 |
 | --- | --- |

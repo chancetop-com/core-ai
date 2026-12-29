@@ -20,7 +20,13 @@
 
 </div>
 
-![桌面端：Agent 按分类汇总 CSV 文件，并把结果写入 SUMMARY.md](./docs/imgs/desktop/desktop-chat-cn.png)
+<div align="center">
+
+<a href="https://chancetop-com.github.io/core-ai/cn/#film"><img src="./assets/film/cover-cn.jpg" alt="观看 Core AI 桌面端演示：说一句话，改好面包店的网站，做好配图，再定好每周复查" width="840"></a>
+
+**[观看演示](https://chancetop-com.github.io/core-ai/cn/#film)**（54 秒）：说一句话，整件事做完。
+
+</div>
 
 ## 选择入口
 
@@ -37,15 +43,19 @@
 
 **在自己的电脑上（桌面端和 CLI）**
 
-- **模型由你选**：可以用 OpenAI、DeepSeek、Azure OpenAI、OpenRouter、LiteLLM，或任何兼容 OpenAI 接口的服务；也可以登录 Server，使用团队的模型。
+- **模型由你选**：可以用 OpenAI、DeepSeek、Azure OpenAI、OpenRouter、LiteLLM，或任何兼容 OpenAI 接口的服务；也可以登录 Server，使用团队的模型。桌面端还支持 [ChatGPT 套餐](https://chancetop-com.github.io/core-ai/cn/desktop#chatgpt-plan)和 [Antigravity](https://chancetop-com.github.io/core-ai/cn/desktop#antigravity)，聊到一半也能换模型。
 - **你决定它能自己做多少**：需要权限的操作会先问你，桌面端可以在三档权限之间切换。
+- **看得到它做了什么**：桌面端在对话旁边显示文件改动，轨迹页列出每一步和耗时。
+- **重启后接着干**：退出、更新或电脑重启时还没做完的桌面会话，会自己继续。
 - **窗口和终端接着用**：两边读同一份会话，`core-ai-cli --continue` 可以从桌面端停下的地方继续。
-- **不只是文件和命令**：桌面端自带浏览器和定时任务，开启后还能操作本机应用。
+- **不只是文件和命令**：桌面端自带浏览器、终端和定时任务；开启后能操作本机应用，登录 Server 后能生成图片和视频。
 - **可以扩展**：支持 MCP 服务、技能、子 Agent 和 Hook。
 
 **和团队一起（Server）**
 
 - **先草稿，后发布**：改动在发布之后，其他人才会用到。
+- **发布前先评测**：用固定的数据集给 Agent 打分，和基线对比。
+- **调用前先审批**：MCP 和 API 工具可以等人同意后再执行。
 - **从多个入口启动**：网页对话、Slack、Telegram、定时、Webhook 和 REST API。
 - **在画布上编排工作流**：把 Agent、HTTP、代码、分支和人工审批连成流程。
 - **每次运行都可追踪**：能看到每一步的耗时、工具调用和 token 用量。
@@ -61,8 +71,8 @@
 ### 桌面端
 
 1. 在 [Releases](https://github.com/chancetop-com/core-ai/releases?q=desktop&expanded=true) 下载最新的 `desktop-v*` 版本：Mac 选 `.dmg`，Windows 选 `.exe`。
-2. 打开应用。预览包还没有正式签名，第一次打开需要[手动放行](https://chancetop-com.github.io/core-ai/cn/desktop#install)。
-3. 在 **Settings → Models & Gateway** 里添加模型密钥，或在 **Hub** 里登录 Server。
+2. 安装并打开。macOS 版已经过 Apple 公证；Windows 安装包还没有签名，第一次打开需要[手动放行](https://chancetop-com.github.io/core-ai/cn/desktop#install)。
+3. 在 **Settings → Models & Gateway** 里添加模型密钥或连接 ChatGPT 套餐，也可以点左下角的账号按钮登录 Server。
 4. 点 **New chat**，说明要做的事。
 
 ### CLI

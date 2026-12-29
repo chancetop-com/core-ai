@@ -20,8 +20,8 @@ Core AI 有四种用法，彼此独立。选一种开始，以后可以随时加
 ## 桌面端 {#desktop}
 
 1. 在 [Releases](https://github.com/chancetop-com/core-ai/releases?q=desktop&expanded=true) 下载最新的 `desktop-v*` 版本：Mac 选 `.dmg`，Windows 选 `.exe`。
-2. 安装并打开。预览版还没有正式签名，第一次打开需要[手动放行](desktop.md#install)。
-3. 打开 **Settings → Models & Gateway** 添加模型密钥，或者在 **Hub** 登录 Server。
+2. 安装并打开。macOS 版已经过 Apple 公证；Windows 安装包还没有签名，第一次打开需要[手动放行](desktop.md#install)。
+3. 打开 **Settings → Models & Gateway** 添加模型密钥或连接 ChatGPT 套餐，也可以点左下角的账号按钮登录 Server。
 4. 点 **New chat**，输入第一条消息。
 
 想先试试效果，可以让它"列出这个文件夹里的文件，并说明每个文件的用途"。

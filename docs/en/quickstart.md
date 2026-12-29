@@ -19,8 +19,8 @@ The desktop app and the CLI both need a model. Use your own model key, or sign i
 ## Desktop {#desktop}
 
 1. Download the latest `desktop-v*` build from [Releases](https://github.com/chancetop-com/core-ai/releases?q=desktop&expanded=true): the `.dmg` for Mac or the `.exe` for Windows.
-2. Install and open it. Preview builds are not fully signed yet, so you need to [approve the app](desktop.md#install) the first time.
-3. Add a model key in **Settings → Models & Gateway**, or sign in to Server from **Hub**.
+2. Install and open it. The Mac app is notarized by Apple. The Windows installer isn't signed yet, so you need to [approve it](desktop.md#install) the first time.
+3. Add a model key or connect your ChatGPT plan in **Settings → Models & Gateway**, or sign in to Server with the account button at the bottom left.
 4. Select **New chat** and send your first message.
 
 To try it out, ask it to "list the files in this folder and explain what each one is for".

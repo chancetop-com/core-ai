@@ -9,7 +9,9 @@ description: Install the Core AI desktop app, set up a model, and use the browse
 
 Run local agents in a window. They can read and write files, run commands and work with web pages, and you can preview the files they create right next to the conversation. The installer includes the CLI engine, so there is nothing else to install.
 
-![Desktop app with projects and sessions on the left and the conversation on the right](../imgs/desktop/desktop-chat.png)
+See it work first: [watch the 54-second film](/en/#film).
+
+![Desktop app with projects on the left, the conversation in the middle and the Changes panel on the right](../imgs/desktop/desktop-chat.png)
 
 <span class="legacy-anchor" id="download-and-first-run"></span>
 
@@ -22,11 +24,10 @@ Download the latest `desktop-v*` build from [Releases](https://github.com/chance
 | macOS (Apple silicon) | `core-ai-desktop-mac-arm64.dmg` |
 | Windows x64 | `core-ai-desktop-win-x64.exe` |
 
-::: warning Approve the app the first time
-These are preview builds, and the installers are not fully signed yet.
+The Mac app is signed and notarized by Apple. The first time you open it, macOS only asks you to confirm.
 
-- **macOS**: open the app once. When it is blocked, go to System Settings → Privacy & Security and select Open Anyway.
-- **Windows**: when SmartScreen appears, select More info, then Run anyway.
+::: warning Approve the app on Windows
+The Windows installer isn't signed yet. When SmartScreen appears, select More info, then Run anyway.
 :::
 
 ## Set up a model {#configure-model}
@@ -34,7 +35,7 @@ These are preview builds, and the installers are not fully signed yet.
 Pick one, or combine them:
 
 - **Your own key**: open **Settings → Models & Gateway** and add a provider, key and model. Keys are stored on your machine in `~/.core-ai/llm-providers.json`.
-- **Your team's models**: sign in to Server from **Hub** and choose from the models it provides.
+- **Your team's models**: sign in to Server with the account button at the bottom left and choose from the models it provides.
 - **Your ChatGPT plan**: see below.
 - **Antigravity**: the Antigravity CLI on your machine does the work in the chat, see below.
 
@@ -99,11 +100,11 @@ If a folder contains `.core-ai` settings, the app asks whether you trust it. Tho
 
 | Option | Effect |
 | --- | --- |
-| `ask` | Every action that needs permission asks first |
-| `workspace-auto` | Files in the workspace can be edited directly. Running commands, writing files elsewhere and changing the permission rules in `.core-ai/tool-permissions.json` still ask first |
-| `full` | Everything runs directly. Use it only for tasks you fully trust |
+| **Ask** | Every action that needs permission asks first |
+| **Workspace auto** | Files in the workspace can be edited directly. Running commands, writing files elsewhere and changing the permission rules in `.core-ai/tool-permissions.json` still ask first |
+| **Full access** | Everything runs directly. Use it only for tasks you fully trust |
 
-Start with `ask`, then move to `workspace-auto` once you know how it behaves.
+Start with **Ask**, then move to **Workspace auto** once you know how it behaves.
 
 ## Side panel {#side-panel}
 
@@ -156,7 +157,7 @@ Only local sessions have a trajectory for now.
 
 ## Schedule tasks {#scheduled-tasks}
 
-Say when and what in the conversation, for example "every weekday at 9, summarize yesterday's build results". Find existing tasks under **More → Scheduled tasks**.
+Say when and what in the conversation, for example "every weekday at 9, summarize yesterday's build results". Find existing tasks under **Library → Scheduled tasks**.
 
 By default, tasks run while the app is open. To keep them running after you close the window, turn on **Run in background to execute scheduled tasks** in **Settings → General**.
 
@@ -183,6 +184,8 @@ Open **Library → Usage** to see the tokens, requests, success rate and estimat
 Local sessions that use a Server model appear in both, so don't add the two together. Cost is estimated from model prices and is not a bill. Requests on a ChatGPT plan or in Antigravity are counted in tokens only.
 
 ## Add capabilities {#extend}
+
+Skills, Hub, Plugins and Memory are under **Library** at the bottom of the sidebar.
 
 | Where | What for |
 | --- | --- |

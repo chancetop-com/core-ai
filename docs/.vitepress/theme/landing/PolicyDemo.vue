@@ -7,9 +7,9 @@ defineProps<{ copy: LandingCopy['features']['policy'] }>();
 // Mirrors WorkspaceAutoPermissionStore: only file writes inside the workspace skip the prompt
 const calls = ['edit_file SUMMARY.md', 'write_file ~/Desktop/report.md', 'run_bash_command git push'];
 const policies = [
-  { id: 'ask', auto: [false, false, false] },
-  { id: 'workspace-auto', auto: [true, false, false] },
-  { id: 'full', auto: [true, true, true] }
+  { id: 'Ask', auto: [false, false, false] },
+  { id: 'Workspace auto', auto: [true, false, false] },
+  { id: 'Full access', auto: [true, true, true] }
 ];
 const selected = ref(1);
 </script>

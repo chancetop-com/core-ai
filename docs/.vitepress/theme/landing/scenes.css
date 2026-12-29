@@ -16,6 +16,7 @@
 .sc-side-item { overflow: hidden; padding: 4px 9px; border-radius: 7px; color: #aba096; text-overflow: ellipsis; white-space: nowrap; }
 .sc-side-item.is-nested { padding-left: 22px; }
 .sc-side-item.is-active { background: #2d2621; color: #efe9e3; }
+.sc-side-item.is-bottom { margin-top: auto; }
 .sc-side-title { padding: 14px 9px 3px; color: #7e7369; font-size: 11px; }
 
 /* Desktop */
@@ -36,7 +37,8 @@
 .sc-composer-input { display: block; padding: 11px 15px 6px; color: #7e7369; }
 .sc-composer-bar { display: flex; align-items: center; gap: 14px; padding: 5px 9px 9px 15px; color: #aba096; font-size: 12px; }
 .sc-composer-bar svg { width: 16px; margin: 5px; fill: none; stroke: #161311; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.sc-composer-bar b { width: 26px; height: 26px; margin-left: auto; border-radius: 8px; background: #d8a27e; }
+.sc-composer-bar b { width: 26px; height: 26px; border-radius: 8px; background: #d8a27e; }
+.sc-composer-bar .is-end { margin-left: auto; }
 .sc-dock { border-left: 1px solid var(--lp-line); }
 .sc-dock-tabs { display: flex; gap: 4px; padding: 7px 12px; border-bottom: 1px solid var(--lp-line); font-size: 12px; }
 .sc-dock-tabs i, .sc-dock-tabs b { padding: 2px 10px; border-radius: 6px; color: #7e7369; font-weight: 400; }

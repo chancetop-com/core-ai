@@ -20,7 +20,13 @@ and build them into your own apps with the Java framework.
 
 </div>
 
-![Desktop app: an agent totals a CSV file by category and writes the result to SUMMARY.md](./docs/imgs/desktop/desktop-chat.png)
+<div align="center">
+
+<a href="https://chancetop-com.github.io/core-ai/en/#film"><img src="./assets/film/cover-en.jpg" alt="Watch the Core AI Desktop film: one message fixes a bakery's website, makes its photos and schedules a weekly check" width="840"></a>
+
+**[Watch the film](https://chancetop-com.github.io/core-ai/en/#film)** (54 seconds): one message, the whole job.
+
+</div>
 
 ## Choose a starting point
 
@@ -37,15 +43,19 @@ Each part works on its own, so start with one and add the others when you need t
 
 **On your computer (Desktop and CLI)**
 
-- **Bring your own model.** Use OpenAI, DeepSeek, Azure OpenAI, OpenRouter, LiteLLM or any OpenAI-compatible service, or sign in to Server and use your team's models.
+- **Bring your own model.** Use OpenAI, DeepSeek, Azure OpenAI, OpenRouter, LiteLLM or any OpenAI-compatible service, or sign in to Server and use your team's models. The desktop app also works with your [ChatGPT plan](https://chancetop-com.github.io/core-ai/en/desktop#chatgpt-plan) and with [Antigravity](https://chancetop-com.github.io/core-ai/en/desktop#antigravity), and lets you switch models in the middle of a chat.
 - **Decide how much the agent does alone.** Actions that need permission ask you first, and the desktop app lets you switch between three permission levels.
+- **See what it did.** The desktop app shows file changes next to the conversation, and Trajectory lists every step with its duration.
+- **Carry on after a restart.** Desktop sessions that were still working when you quit, updated or rebooted continue by themselves.
 - **Move between window and terminal.** Both read the same sessions, so `core-ai-cli --continue` picks up where the desktop app stopped.
-- **Work beyond files and commands.** The desktop app has an embedded browser and scheduled tasks. It can also control native apps once you turn that on.
+- **Work beyond files and commands.** The desktop app has an embedded browser, a terminal and scheduled tasks. It can control native apps once you turn that on, and generate images and videos when you are signed in to Server.
 - **Extend it** with MCP servers, skills, sub-agents and hooks.
 
 **With your team (Server)**
 
 - **Draft, test, publish.** Edits to an agent reach other people only after you publish them.
+- **Evaluate before you publish.** Score an agent on a fixed dataset and compare the result with a baseline.
+- **Approve before it acts.** MCP and API tools can wait until someone agrees.
 - **Start agents from anywhere**: web chat, Slack, Telegram, a schedule, a webhook or the REST API.
 - **Build workflows on a canvas** that connects agents, HTTP calls, code, branches and human approval.
 - **Trace every run**, with the duration, tool calls and token usage of each step.
@@ -61,8 +71,8 @@ Each part works on its own, so start with one and add the others when you need t
 ### Desktop
 
 1. Download the latest `desktop-v*` build from [Releases](https://github.com/chancetop-com/core-ai/releases?q=desktop&expanded=true): the `.dmg` for Mac or the `.exe` for Windows.
-2. Open it. Preview builds are not fully signed yet, so you need to [approve the app](https://chancetop-com.github.io/core-ai/en/desktop#install) the first time.
-3. Add a model key in **Settings → Models & Gateway**, or sign in to Server from **Hub**.
+2. Install and open it. The Mac app is notarized by Apple. The Windows installer isn't signed yet, so you need to [approve it](https://chancetop-com.github.io/core-ai/en/desktop#install) the first time.
+3. Add a model key or connect your ChatGPT plan in **Settings → Models & Gateway**, or sign in to Server with the account button at the bottom left.
 4. Select **New chat** and describe a task.
 
 ### CLI

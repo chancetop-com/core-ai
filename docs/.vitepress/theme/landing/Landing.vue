@@ -7,6 +7,7 @@ import { links } from './links';
 import { detectPlatform, type Platform } from './platform';
 import CoreMark from './CoreMark.vue';
 import CoreRings from './CoreRings.vue';
+import FilmPlayer from './FilmPlayer.vue';
 import InstallPanel from './InstallPanel.vue';
 import LpIcon from './LpIcon.vue';
 import PolicyDemo from './PolicyDemo.vue';
@@ -31,10 +32,17 @@ const footerHref = (target: string) => (target in links ? links[target as keyof 
       <p class="lp-lead">{{ t.hero.lead }}</p>
       <div class="lp-actions">
         <a class="lp-btn is-primary" :href="links.desktop"><LpIcon name="download" />{{ downloadLabel }}</a>
+        <a class="lp-btn" href="#film"><LpIcon name="play" />{{ t.hero.film }}</a>
         <a class="lp-btn" :href="links.repo"><LpIcon name="github" />{{ t.hero.source }}</a>
       </div>
       <p class="lp-hero-note">{{ t.hero.note }} <a href="#install">{{ t.hero.noteLink }}</a></p>
       <ProductStage :copy="t.stage" :prefix="t.prefix" />
+    </section>
+
+    <section id="film" class="lp-section lp-wrap">
+      <header class="lp-head is-center"><h2>{{ t.film.title }}</h2><p>{{ t.film.lead }}</p></header>
+      <FilmPlayer :copy="t.film" />
+      <p class="lp-film-note">{{ t.film.note }}</p>
     </section>
 
     <section class="lp-section lp-wrap">
@@ -79,6 +87,24 @@ const footerHref = (target: string) => (target in links ? links[target as keyof 
         </article>
         <article class="lp-cell">
           <div class="lp-cell-art" aria-hidden="true">
+            <div class="lp-diff"><span>{{ t.features.changes.file }}</span><code v-for="row in t.features.changes.rows" :key="row[1]" :class="{ 'is-new': row[0] === '+' }"><i>{{ row[0] }}</i>{{ row[1] }}</code></div>
+          </div>
+          <h3>{{ t.features.changes.title }}</h3><p>{{ t.features.changes.text }}</p>
+        </article>
+        <article class="lp-cell">
+          <div class="lp-cell-art" aria-hidden="true">
+            <ul class="lp-track"><li v-for="row in t.features.trajectory.rows" :key="row[0]"><code>{{ row[0] }}</code><span>{{ row[1] }}</span><i :style="{ width: `${row[2]}%` }"></i></li></ul>
+          </div>
+          <h3>{{ t.features.trajectory.title }}</h3><p>{{ t.features.trajectory.text }}</p>
+        </article>
+        <article class="lp-cell">
+          <div class="lp-cell-art" aria-hidden="true">
+            <div class="lp-chat"><p class="is-user">{{ t.features.resume.before }}</p><span class="lp-chat-mark">{{ t.features.resume.mark }}</span><p>{{ t.features.resume.after }}</p></div>
+          </div>
+          <h3>{{ t.features.resume.title }}</h3><p>{{ t.features.resume.text }}</p>
+        </article>
+        <article class="lp-cell">
+          <div class="lp-cell-art" aria-hidden="true">
             <ul class="lp-jobs"><li v-for="row in t.features.schedule.rows" :key="row[0]"><i></i>{{ row[0] }}<span>{{ row[1] }}</span></li></ul>
           </div>
           <h3>{{ t.features.schedule.title }}</h3><p>{{ t.features.schedule.text }}</p>
@@ -101,6 +127,7 @@ const footerHref = (target: string) => (target in links ? links[target as keyof 
     <section class="lp-section lp-wrap lp-models">
       <header class="lp-head is-center"><h2>{{ t.models.title }}</h2><p>{{ t.models.lead }}</p></header>
       <ul><li v-for="provider in providers" :key="provider">{{ provider }}</li><li class="is-any">{{ t.models.any }}</li></ul>
+      <p class="lp-models-plans">{{ t.models.plans }} <a class="lp-link" :href="doc('/desktop#chatgpt-plan')">{{ t.stage.tabs[0].link }}</a></p>
     </section>
 
     <section id="install" class="lp-section lp-wrap">
