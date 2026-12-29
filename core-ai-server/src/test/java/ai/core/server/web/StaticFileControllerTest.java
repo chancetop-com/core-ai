@@ -50,6 +50,18 @@ class StaticFileControllerTest {
     }
 
     @Test
+    void servesPicturesAsPictures() throws IOException {
+        Files.createDirectories(webDir.resolve("assets"));
+        Files.write(webDir.resolve("assets/wall-abc123.webp"), new byte[]{1});
+        var controller = new StaticFileController(webDir);
+
+        var response = controller.serve(request("/assets/wall-abc123.webp"));
+
+        assertEquals(HTTPStatus.OK, response.status());
+        assertEquals(ContentType.parse("image/webp"), response.contentType().orElseThrow());
+    }
+
+    @Test
     void returnsNotFoundForMissingStaticAsset() throws IOException {
         Files.writeString(webDir.resolve("index.html"), "<html></html>");
         var controller = new StaticFileController(webDir);

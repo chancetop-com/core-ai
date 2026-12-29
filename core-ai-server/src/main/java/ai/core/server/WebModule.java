@@ -15,16 +15,7 @@ import java.nio.file.Path;
  */
 public class WebModule extends Module {
 
-    private static final String[] ROOT_FILES = {
-        "/favicon.svg",
-        "/favicon-christmas.svg",
-        "/favicon.ico",
-        "/icons.svg",
-        "/logo-lockup.svg",
-        "/logo-lockup-dark.svg",
-        "/logo-lockup-christmas.svg",
-        "/logo-lockup-dark-christmas.svg"
-    };
+    private static final String[] ROOT_FILES = {"/favicon.svg", "/favicon.ico", "/icons.svg", "/logo-lockup.svg", "/logo-lockup-dark.svg"};
 
     @Override
     protected void initialize() {

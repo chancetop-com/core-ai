@@ -16,6 +16,7 @@ import java.nio.file.Path;
 public class StaticFileController {
     private static final ContentType TEXT_CSS = ContentType.parse("text/css");
     private static final ContentType IMAGE_SVG = ContentType.parse("image/svg+xml");
+    private static final ContentType IMAGE_WEBP = ContentType.parse("image/webp");
     private static final ContentType APPLICATION_JS = ContentType.parse("application/javascript");
     private static final String CACHE_CONTROL = "Cache-Control";
     private static final String NO_CACHE = "no-cache, no-store, must-revalidate";
@@ -129,6 +130,7 @@ public class StaticFileController {
         if (path.endsWith(".css")) return TEXT_CSS;
         if (path.endsWith(".svg")) return IMAGE_SVG;
         if (path.endsWith(".png")) return ContentType.IMAGE_PNG;
+        if (path.endsWith(".webp")) return IMAGE_WEBP;
         return ContentType.APPLICATION_OCTET_STREAM;
     }
 

@@ -3,10 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 import { UserPlus } from 'lucide-react';
 import { authApi } from '../../api/client';
 import { useTheme } from '../../hooks/useTheme';
-import { useChristmasTheme } from '../../hooks/useChristmasTheme';
-import ChristmasLightsBar from '../../components/christmas/ChristmasLightsBar';
-import ChristmasSnowfall from '../../components/christmas/ChristmasSnowfall';
-import { ChristmasAuthControls, ChristmasLoginBackdrop, ChristmasLogo, ChristmasSnowCap } from '../../components/christmas/ChristmasDecorations';
+import NewYearAuthBackdrop from '../../components/new-year/NewYearAuthBackdrop';
+import NewYearAuthControls from '../../components/new-year/NewYearAuthControls';
+import { useNewYearTheme } from '../../components/new-year/useNewYearTheme';
 
 export default function Register() {
   const [name, setName] = useState('');
@@ -16,7 +15,7 @@ export default function Register() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { dark, toggle } = useTheme();
-  const { enabled: christmas } = useChristmasTheme();
+  const { on: newYear } = useNewYearTheme();
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -49,24 +48,25 @@ export default function Register() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center relative overflow-hidden px-4 py-10" style={{ background: 'var(--color-bg)' }}>
-      <ChristmasLightsBar className="fixed top-0 left-0 right-0 z-30" />
-      <ChristmasLoginBackdrop dark={dark} />
-      <ChristmasSnowfall density="rich" />
-      <ChristmasAuthControls dark={dark} onToggleDark={toggle} />
+    <div className={`min-h-screen flex items-center justify-center relative overflow-hidden px-4 py-10 ${newYear ? 'new-year-auth' : ''}`} style={{ background: 'var(--color-bg)' }}>
+      <NewYearAuthBackdrop />
+      <NewYearAuthControls dark={dark} onToggleDark={toggle} />
       <div className="w-full max-w-sm relative z-10">
-        <div className="text-center mb-8">
-          <ChristmasLogo dark={dark} className="h-14 mx-auto mb-3" enableEasterEgg />
+        <div className={newYear ? 'new-year-auth-head' : 'text-center mb-8'}>
+          <img
+            src={dark || newYear ? '/logo-lockup-dark.svg' : '/logo-lockup.svg'}
+            alt="core-ai"
+            className="h-14 mx-auto mb-3"
+          />
           <h1 className="text-xl font-semibold">Create Account</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            {christmas ? 'Happy Holidays! Sign up to get started' : 'Sign up to get started'}
+            {newYear ? 'Happy New Year! Sign up to get started' : 'Sign up to get started'}
           </p>
         </div>
 
         <form onSubmit={handleSubmit}
-          className={`rounded-xl border p-6 space-y-4 ${christmas ? 'christmas-login-card' : ''}`}
+          className={`rounded-xl border p-6 space-y-4 ${newYear ? 'new-year-auth-card' : ''}`}
           style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
-          <ChristmasSnowCap />
 
           {error && (
             <div className="px-3 py-2 rounded-lg text-sm" style={{ background: '#ef444420', color: 'var(--color-error)' }}>
@@ -122,7 +122,7 @@ export default function Register() {
           </div>
         </form>
 
-        <p className="text-xs text-center mt-4" style={{ color: 'var(--color-text-secondary)' }}>
+        <p className={`text-xs text-center mt-4 ${newYear ? 'new-year-auth-note' : ''}`} style={{ color: 'var(--color-text-secondary)' }}>
           After registration, your account requires admin approval to activate.
         </p>
       </div>

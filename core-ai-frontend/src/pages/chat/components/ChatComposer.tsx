@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
-  Gift,
   Loader2,
   Maximize2,
   Mic,
@@ -24,7 +23,8 @@ import ImageCanvasEditor from '../../../components/ImageCanvasEditor';
 import type { NotifyToggleProps } from './NotifyToggle';
 import { applyMention, attachmentBadgeLabel, findMentionTrigger, imageOrdinals, mentionCandidates, pastedImageFileName } from './attachmentMentions';
 import type { MentionableAttachment, MentionTrigger } from './attachmentMentions';
-import { hasChristmasKeyword, triggerChristmasBurst, useChristmasTheme } from '../../../hooks/useChristmasTheme';
+import { isNewYearGreeting, wishHappyNewYear } from '../../../components/new-year/newYearSeason';
+import { useNewYearTheme } from '../../../components/new-year/useNewYearTheme';
 import type { ChatStatus } from '../types';
 
 export interface ComposerAttachment {
@@ -529,8 +529,7 @@ const ChatComposer = memo(forwardRef<ChatComposerHandle, ChatComposerProps>(func
     }
   }, [onToast, uploadFile]);
 
-  const { enabled: christmas } = useChristmasTheme();
-  const festiveInput = christmas && hasChristmasKeyword(input);
+  const { on: newYear } = useNewYearTheme();
 
   const handleSend = useCallback(async () => {
     const text = input.trim();
@@ -538,9 +537,7 @@ const ChatComposer = memo(forwardRef<ChatComposerHandle, ChatComposerProps>(func
     const hasAttachments = readyAttachments.length > 0;
     if ((!text && !hasAttachments) || !selectedAgentId) return;
 
-    if (christmas && hasChristmasKeyword(text)) {
-      triggerChristmasBurst('Merry Christmas! Wishing you a magical holiday!');
-    }
+    if (newYear && isNewYearGreeting(text)) wishHappyNewYear();
 
     setInput('');
     setIsInputExpanded(false);
@@ -557,7 +554,7 @@ const ChatComposer = memo(forwardRef<ChatComposerHandle, ChatComposerProps>(func
       container: attachment.container,
       blob_name: attachment.blobName,
     })));
-  }, [christmas, input, onSend, pendingAttachments, selectedAgentId]);
+  }, [newYear, input, onSend, pendingAttachments, selectedAgentId]);
 
   const updateMention = useCallback((element: HTMLTextAreaElement) => {
     const trigger = findMentionTrigger(element.value, element.selectionStart ?? element.value.length);
@@ -779,10 +776,9 @@ const ChatComposer = memo(forwardRef<ChatComposerHandle, ChatComposerProps>(func
           <button
             onClick={() => void handleSend()}
             disabled={(!input.trim() && pendingAttachments.every(attachment => attachment.uploading)) || !selectedAgentId}
-            className={`p-3 rounded-xl cursor-pointer transition-colors disabled:opacity-40 ${festiveInput ? 'christmas-send-glow' : ''}`}
-            style={{ background: 'var(--color-primary)', color: 'white' }}
-            title={festiveInput ? 'Send holiday cheer!' : undefined}>
-            {festiveInput ? <Gift size={18} /> : <Send size={18} />}
+            className="p-3 rounded-xl cursor-pointer transition-colors disabled:opacity-40"
+            style={{ background: 'var(--color-primary)', color: 'white' }}>
+            <Send size={18} />
           </button>
 
           {status === 'running' && (

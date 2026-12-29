@@ -212,7 +212,7 @@ public class ServerApp extends App {
         load(new A2AModule());
         loadNotificationModules();
         loadGatewayAlertModules();
-        load(new ForYouModule());
+        loadPersonalModules();
         loadAgentRunnerModules();
         loadEvaluationAndGovernance();
         // Agent Hub needs ServerA2AService (A2AModule) and AgentRunService (AgentRunnerModule): core-ng
@@ -229,6 +229,11 @@ public class ServerApp extends App {
         load(new WorkflowModule());
         // ProjectModule loads last: it injects AgentRunner and ToolRegistryService; bind() resolves eagerly.
         load(new ProjectModule());
+    }
+
+    private void loadPersonalModules() {
+        load(new ForYouModule());
+        load(new YearReviewModule());
     }
 
     private void loadAgentRunnerModules() {

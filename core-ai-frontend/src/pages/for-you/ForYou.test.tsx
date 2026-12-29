@@ -12,10 +12,8 @@ vi.mock('../../api/capabilities', () => ({
   useCapabilities: () => ({ datasetReports: false }),
 }));
 
-vi.mock('../../hooks/useChristmasTheme', () => ({
-  useChristmasTheme: () => ({ enabled: false, setEnabled: vi.fn() }),
-  triggerChristmasBurst: vi.fn(),
-}));
+const newYear = vi.hoisted(() => ({ on: false, offered: false }));
+vi.mock('../../components/new-year/useNewYearTheme', () => ({ useNewYearTheme: () => newYear }));
 
 const EMPTY_DASHBOARD: ForYouDashboard = {
   report_count: 0,
@@ -429,5 +427,40 @@ describe('ForYou Token & Cost', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('$0.25')).toBeTruthy();
     expect(spy).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('ForYou at the turn of the year', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 29));
+    vi.spyOn(api.forYou, 'dashboard').mockResolvedValue(EMPTY_DASHBOARD);
+    vi.spyOn(api.forYou, 'tokenUsage').mockResolvedValue(makeUsage([]));
+  });
+
+  afterEach(() => {
+    Object.assign(newYear, { on: false, offered: false });
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('greets with the wall and leads to the review of the year', async () => {
+    Object.assign(newYear, { on: true, offered: true });
+    renderForYou();
+
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('辞旧迎新Almost 2027, Xander');
+    expect(screen.getByRole('link', { name: 'Open my 2026' }).getAttribute('href')).toBe('/year-in-review/2026');
+  });
+
+  it('still leads to the review when the theme is off, and no longer when the season is over', async () => {
+    newYear.offered = true;
+    const { unmount } = renderForYou();
+    expect((await screen.findByRole('link', { name: /Your 2026 in review/ })).getAttribute('href')).toBe('/year-in-review/2026');
+    unmount();
+
+    newYear.offered = false;
+    renderForYou();
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('For You, Xander');
+    expect(screen.queryByRole('link', { name: /in review/ })).toBeNull();
   });
 });

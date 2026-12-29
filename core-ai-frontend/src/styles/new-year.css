@@ -1,0 +1,395 @@
+/* A quiet Chinese New Year: paper and ink carry the app and cinnabar is its only accent. The red wall, the plum branch
+   and gold are kept for the few places that celebrate. */
+
+/* For the year in review as well, whatever theme is on. Where no Song typeface is installed, YaHei Light looks better at
+   these sizes than the generic SimSun. */
+:root {
+  --ny-song: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "Source Han Serif SC VF", "Noto Serif CJK SC", "Microsoft YaHei Light", serif;
+  --ny-cream: #fbf1dc;
+}
+
+html.new-year {
+  --color-bg: #f8f7f4;
+  --color-bg-secondary: #fffefc;
+  --color-bg-tertiary: #f1eee9;
+  --color-text: #201b18;
+  --color-text-secondary: #675c54;
+  --color-text-muted: #8f857b;
+  --color-border: #e6e1d9;
+  --color-primary: #a8281f;
+  --color-primary-bg: rgba(168, 40, 31, 0.08);
+  --color-primary-hover: #8c1f18;
+
+  --ny-gold: #a87a2c;
+  --ny-wall: #761712;
+}
+
+html.new-year.dark {
+  --color-bg: #131110;
+  --color-bg-secondary: #1b1816;
+  --color-bg-tertiary: #292422;
+  --color-text: #eee7dd;
+  --color-text-secondary: #b3a89c;
+  --color-text-muted: #877c72;
+  --color-border: #332d29;
+  --color-primary: #d4584a;
+  --color-primary-bg: rgba(212, 88, 74, 0.13);
+  --color-primary-hover: #be4a3c;
+
+  --ny-gold: #e0b970;
+  --ny-wall: #260c09;
+}
+
+html.new-year ::-webkit-scrollbar-thumb {
+  background: #d5cdc2;
+}
+
+html.new-year ::-webkit-scrollbar-thumb:hover {
+  background: #b8ada0;
+}
+
+html.new-year.dark ::-webkit-scrollbar-thumb {
+  background: #3d3632;
+}
+
+html.new-year.dark ::-webkit-scrollbar-thumb:hover {
+  background: #5a5049;
+}
+
+/* The wall by day, and by lantern light in dark mode */
+.new-year-wall {
+  background: var(--ny-wall) var(--ny-day) 100% var(--ny-picture-top, 50%) / cover no-repeat;
+}
+
+.dark .new-year-wall {
+  background-image: var(--ny-night);
+}
+
+.new-year-banner {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 248px;
+  margin-bottom: 24px;
+  padding: 32px 42% 34px 42px;
+  border-radius: 14px;
+  color: var(--ny-cream);
+  --ny-picture-top: 24%;
+}
+
+.new-year-banner h1 span {
+  display: block;
+}
+
+.new-year-banner h1 span:first-child {
+  font: 400 42px/1.2 var(--ny-song);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.new-year-banner h1 span:last-child {
+  margin-top: 10px;
+  font-size: 16px;
+  font-weight: 500;
+  text-wrap: balance;
+}
+
+.new-year-banner p {
+  margin-top: 2px;
+  text-wrap: pretty;
+  font-size: 14px;
+  line-height: 1.6;
+  color: rgba(251, 241, 220, 0.78);
+}
+
+.new-year-banner a {
+  margin-top: 20px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #7a1813;
+  background: #fbf3e4;
+  transition: background-color 160ms ease;
+}
+
+.new-year-banner a:hover {
+  background: #ffffff;
+}
+
+.dark .new-year-banner a {
+  background: #eadbc0;
+}
+
+.dark .new-year-banner a:hover {
+  background: #f7ecd6;
+}
+
+.new-year-card a {
+  transition: background-color 160ms ease;
+}
+
+.new-year-card a:hover {
+  background: var(--color-bg-tertiary);
+}
+
+/* Sign-in: the card stands to the left of the branch and everything around it is written on the wall. */
+.new-year-auth {
+  justify-content: flex-start;
+  padding-left: 14vw;
+  background: var(--ny-wall) !important;
+}
+
+.new-year-auth-backdrop {
+  position: absolute;
+  inset: 0;
+}
+
+.new-year-auth-backdrop span {
+  position: absolute;
+  /* from the upper to the lower edge of the card, which has the logo above it */
+  top: calc(50% - 93px);
+  left: calc(14vw + 384px + 6.5vw);
+  writing-mode: vertical-rl;
+  font: 300 52px/1 var(--ny-song);
+  letter-spacing: 0.51em;
+  color: #f1d9a9;
+}
+
+.new-year-auth-head {
+  margin-bottom: 26px;
+  color: var(--ny-cream);
+}
+
+.new-year-auth-head img {
+  height: 46px;
+  margin: 0 0 12px -4px;
+}
+
+.new-year-auth-head p,
+.new-year-auth-note {
+  color: rgba(251, 241, 220, 0.82) !important;
+}
+
+/* Paper of the same kind as the slips; quiet until there is something to send */
+.new-year-auth-card {
+  --color-bg-secondary: #fcf8f0;
+  --color-bg-tertiary: #ffffff;
+  --color-border: #e8dfd0;
+  border-color: transparent !important;
+  box-shadow: 26px 40px 64px -30px rgba(24, 2, 0, 0.7);
+}
+
+.dark .new-year-auth-card {
+  --color-bg-secondary: #1c1210;
+  --color-bg-tertiary: #281b18;
+  --color-border: #3f2d28;
+  border-color: rgba(236, 206, 150, 0.16) !important;
+}
+
+.new-year-auth-card button[type="submit"]:disabled {
+  color: #a39685;
+  background: #efe7d9 !important;
+  opacity: 1;
+}
+
+.dark .new-year-auth-card button[type="submit"]:disabled {
+  color: #85766c;
+  background: #2f211d !important;
+}
+
+html.new-year .new-year-auth-controls button {
+  color: rgba(251, 241, 220, 0.86) !important;
+  background: rgba(40, 6, 4, 0.28) !important;
+  border-color: rgba(251, 241, 220, 0.24) !important;
+}
+
+html.new-year .new-year-auth-controls button:hover {
+  background: rgba(40, 6, 4, 0.5) !important;
+}
+
+html.new-year :is(.new-year-wall, .new-year-auth-controls) :is(a, button):focus-visible {
+  outline: 2px solid #f1d9a9;
+  outline-offset: 2px;
+}
+
+/* Where there is no room for the branch beside the words it reaches in below them. The upper edge of the picture fades
+   into the plain wall. */
+@media (max-width: 1199px), (max-aspect-ratio: 7/5) {
+  .new-year-auth-backdrop span {
+    display: none;
+  }
+
+  .new-year-auth-backdrop {
+    --ny-picture-height: max(56.25vw, 420px);
+  }
+
+  :is(.new-year-auth-backdrop, .dark .new-year-auth-backdrop) {
+    background: var(--ny-wall);
+  }
+
+  .new-year-auth-backdrop::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(var(--ny-picture-height) - 56px);
+    background: var(--ny-day) 100% 0 / auto var(--ny-picture-height) no-repeat;
+    mask-image: linear-gradient(transparent, #000 32%);
+  }
+
+  .dark .new-year-auth-backdrop::after {
+    background-image: var(--ny-night);
+  }
+
+  /* There is a note below the card here, so only the bare part of the wall is shown */
+  .new-year-auth:has(.new-year-auth-note) .new-year-auth-backdrop::after {
+    inset: 0;
+    height: auto;
+    background-position: 0 0;
+    background-size: cover;
+    mask-image: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  .new-year-auth {
+    justify-content: center;
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 767px) {
+  .new-year-banner {
+    position: relative;
+    justify-content: flex-start;
+    min-height: 0;
+    padding: 26px 24px 156px;
+  }
+
+  :is(.new-year-banner, .dark .new-year-banner) {
+    background: var(--ny-wall);
+  }
+
+  /* five characters in one line, whatever is left beside the menu */
+  .new-year-banner h1 span:first-child {
+    font-size: min(42px, calc((100vw - 156px) / 5.5));
+  }
+
+  .new-year-banner::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 168px;
+    border-radius: inherit;
+    background: var(--ny-day) 100% 0 / auto 218px no-repeat;
+    /* the upper and the left edge of the picture fade into the plain wall */
+    mask-image: linear-gradient(transparent 4%, #000 26%), linear-gradient(90deg, transparent calc(100% - 386px), #000 calc(100% - 230px));
+    mask-composite: intersect;
+    pointer-events: none;
+  }
+
+  .dark .new-year-banner::after {
+    background-image: var(--ny-night);
+  }
+}
+
+/* A slip of paper on a cord, waiting above the window */
+.new-year-greeting {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  right: clamp(24px, 6vw, 96px);
+  padding-top: 64px;
+  filter: drop-shadow(5px 10px 13px rgba(40, 8, 4, 0.22));
+  visibility: hidden;
+  transform: translateY(-110%);
+  transform-origin: 50% 0;
+  transition: transform 700ms cubic-bezier(0.5, 0, 0.75, 0.2), visibility 0s 700ms;
+  pointer-events: none;
+}
+
+.new-year-greeting[data-shown="true"] {
+  visibility: visible;
+  transform: none;
+  transition: transform 900ms cubic-bezier(0.2, 0.9, 0.3, 1.12);
+}
+
+.new-year-greeting::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: calc(100% - 78px);
+  left: 50%;
+  z-index: 1;
+  width: 1px;
+  background: #c9a263;
+}
+
+.new-year-greeting > div {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 36px 19px 17px;
+  border-radius: 2px;
+  background: linear-gradient(105deg, #fcf7ec, #f5ecdb);
+  box-shadow: inset 0 0 0 6px #f9f3e6, inset 0 0 0 7px rgba(201, 162, 99, 0.7);
+}
+
+/* the hole the cord goes through */
+.new-year-greeting > div::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 50%;
+  background: #6d2a1c;
+}
+
+.new-year-greeting > div > span {
+  font: 700 30px/1 var(--ny-song);
+  letter-spacing: 0.16em;
+  color: #a3221b;
+  writing-mode: vertical-rl;
+}
+
+.new-year-greeting[data-shown="true"] > div {
+  transform-origin: 50% -64px;
+  animation: new-year-swing 3.4s cubic-bezier(0.36, 0, 0.5, 1) 200ms both;
+}
+
+@keyframes new-year-swing {
+  0% {
+    transform: rotate(2.1deg);
+  }
+  28% {
+    transform: rotate(-1.3deg);
+  }
+  52% {
+    transform: rotate(0.7deg);
+  }
+  76% {
+    transform: rotate(-0.3deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-year-greeting,
+  .new-year-greeting[data-shown="true"],
+  .new-year-banner a,
+  .new-year-card a {
+    transition: none;
+  }
+
+  .new-year-greeting[data-shown="true"] > div {
+    animation: none;
+  }
+}

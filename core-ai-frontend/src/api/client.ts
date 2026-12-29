@@ -40,7 +40,7 @@ async function apiError(res: Response): Promise<ApiRequestError> {
   return new ApiRequestError(`${res.status} ${res.statusText}`, res.status);
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+export async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${url}`, {
     headers: getAuthHeaders(),
     ...options,

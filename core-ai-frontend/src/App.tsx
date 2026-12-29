@@ -74,6 +74,7 @@ const ForYou = lazy(() => import('./pages/for-you/ForYou'));
 const PendingApprovalsPage = lazy(() => import('./pages/approvals/PendingApprovalsPage'));
 const ApprovalPage = lazy(() => import('./pages/approvals/ApprovalPage'));
 const ArtifactList = lazy(() => import('./pages/artifacts/ArtifactList'));
+const YearReview = lazy(() => import('./pages/year-review/YearReview'));
 const SharedArtifact = lazy(() => import('./pages/shared/SharedArtifact'));
 const SharedSession = lazy(() => import('./pages/shared/SharedSession'));
 const NotificationsPage = lazy(() => import('./pages/notifications/Notifications'));
@@ -231,6 +232,7 @@ function AuthenticatedApp() {
                     <Route path="/authorize" element={user ? <Authorize /> : <Navigate to="/login" replace />} />
                   </>
                 )}
+                {(user || !authRequired) && <Route path="/year-in-review/:year" element={<YearReview />} />}
                 {!user && authRequired ? (
                   <Route path="*" element={<RedirectToLogin />} />
                 ) : (

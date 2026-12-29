@@ -15,7 +15,7 @@ public final class SpaRoutes {
         "/system-prompts", "/dashboard", "/traces", "/generations", "/observability", "/calls", "/skills", "/plugins",
         "/prompts", "/scheduler", "/tasks", "/api-tools", "/mcp",
         "/triggers", "/datasets", "/reports", "/reports/:id", "/datasets/reports", "/datasets/reports/:id",
-        "/for-you", "/for-you/artifacts", "/workflows", "/workflows/explore", "/report-issue",
+        "/for-you", "/for-you/artifacts", "/year-in-review/:year", "/workflows", "/workflows/explore", "/report-issue",
         "/projects", "/notifications",
         "/experiments", "/experiments/playground", "/experiments/replay", "/experiments/replay/:id",
         "/experiments/memory", "/experiments/memory/runs/:id", "/experiments/memory/configs/:id",

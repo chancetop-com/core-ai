@@ -33,7 +33,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class OTLPIngestService {
     private static final Logger LOGGER = LoggerFactory.getLogger(OTLPIngestService.class);
-    private static final Set<String> SYSTEM_OPERATIONS = Set.of("memory-consolidator", "memory-compressor", "memory-extractor");
+    private static final Set<String> SYSTEM_OPERATIONS = Set.of("memory-consolidator", "memory-compressor", "memory-extractor", "year-in-review");
 
     @Inject
     TraceStore traceStore;

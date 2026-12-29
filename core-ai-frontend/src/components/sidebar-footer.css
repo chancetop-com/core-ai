@@ -94,7 +94,7 @@
   box-shadow: 0 6px 22px rgb(0 0 0 / 12%);
 }
 
-.sidebar-account-actions button {
+.sidebar-account-actions :is(a, button) {
   width: 100%;
   color: var(--color-text);
 }

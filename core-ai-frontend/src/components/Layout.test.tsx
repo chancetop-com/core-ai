@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../api/auth';
 import { useTheme } from '../hooks/useTheme';
 import Layout from './Layout';
@@ -154,5 +154,45 @@ describe('Layout account menu', () => {
     await user.click(screen.getByRole('button', { name: 'Account: Test User' }));
     await user.click(screen.getByRole('button', { name: 'Sign Out' }));
     expect(logout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Layout at the turn of the year', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const saved = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { saved.set(key, value); } });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('leads to the review of the year and lets the theme be turned off and on again', async () => {
+    vi.setSystemTime(new Date(2026, 11, 30, 9));
+    renderLayout();
+
+    const card = screen.getByRole('link', { name: 'My 2026 in review' });
+    expect(card.getAttribute('href')).toBe('/year-in-review/2026');
+    expect(card.textContent).toContain('2 days to 2027');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Use normal theme' }));
+    expect(screen.queryByRole('link', { name: 'My 2026 in review' })).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /Test User/ }));
+    expect(screen.getByRole('link', { name: 'My 2026 in Review' }).getAttribute('href')).toBe('/year-in-review/2026');
+    await userEvent.click(screen.getByRole('button', { name: 'New Year Mode: Off' }));
+    expect(screen.getByRole('link', { name: 'My 2026 in review' })).toBeTruthy();
+  });
+
+  it('shows nothing of the theme once the season is over', async () => {
+    vi.setSystemTime(new Date(2027, 1, 21));
+    renderLayout();
+    await userEvent.click(screen.getByRole('button', { name: /Test User/ }));
+
+    expect(screen.getByRole('button', { name: 'Sign Out' })).toBeTruthy();
+    expect(screen.queryByRole('link', { name: /2026 in review/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New Year/ })).toBeNull();
   });
 });

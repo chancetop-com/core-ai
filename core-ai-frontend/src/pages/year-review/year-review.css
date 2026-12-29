@@ -1,0 +1,588 @@
+/* Gold on ink, as old sutras were written, ending on a red palace wall. The page looks the same in light and dark mode
+   and with any theme. */
+.year-review {
+  --ink: #0f0d0c;
+  --silk: #f3ebdd;
+  --quiet: #a59a8b;
+  --hairline: rgba(224, 185, 112, 0.3);
+  --book: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --text: var(--ny-song);
+  position: relative;
+  min-height: 100vh;
+  overflow: hidden;
+  color: var(--silk);
+  background: var(--ink);
+  font-family: var(--text);
+}
+
+.year-review[data-language="en"] {
+  --text: var(--book);
+}
+
+html:has(.year-review) {
+  background: #0f0d0c;
+}
+
+.year-review header {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 26px clamp(20px, 3.4vw, 48px);
+}
+
+.year-review h1 {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #cdbfa9;
+}
+
+.year-review header div {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  font: 13px/1 system-ui, sans-serif;
+}
+
+.year-review header :is(a, button) {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  padding: 0 9px;
+  color: var(--quiet);
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.year-review header :is(a, button):hover,
+.year-review header button[aria-pressed="true"] {
+  color: var(--silk);
+}
+
+.year-review :is(a, button, [role="slider"]):focus-visible {
+  outline: 1px solid #e0b970;
+  outline-offset: 3px;
+}
+
+/* First screen: the ring, and what was said about it */
+.year-review-opening {
+  display: grid;
+  /* the words have a column of their own, so that the ring keeps its place whatever they are and whatever the language */
+  grid-template-columns: minmax(0, 1fr) minmax(min(30vw, 378px), auto);
+  align-items: center;
+  gap: clamp(28px, 5vw, 84px);
+  max-width: 1600px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 76px clamp(32px, 7vw, 112px) 40px clamp(20px, 3.4vw, 48px);
+}
+
+/* The words in the middle grow and shrink with the ring */
+.year-ring {
+  container-type: inline-size;
+  position: relative;
+  justify-self: center;
+  width: min(100%, 86vh, 960px);
+  margin: 0;
+}
+
+.year-ring svg {
+  display: block;
+  width: 100%;
+  border-radius: 50%;
+  fill: none;
+  stroke-linecap: round;
+  touch-action: pan-y;
+  mask-image: conic-gradient(#000 calc(var(--drawn) - 24deg), transparent var(--drawn));
+  animation: year-ring-draw 2.6s cubic-bezier(0.45, 0.05, 0.3, 1) 200ms both;
+}
+
+@property --drawn {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 384deg;
+}
+
+@keyframes year-ring-draw {
+  from {
+    --drawn: 0deg;
+  }
+  to {
+    --drawn: 384deg;
+  }
+}
+
+.year-ring-inner {
+  stroke: #e6c88c;
+  stroke-opacity: 0.2;
+}
+
+.year-ring-dots {
+  stroke: #ecd3a0;
+  stroke-opacity: 0.5;
+  stroke-width: 1.9;
+}
+
+.year-ring-dots-unknown {
+  stroke-opacity: 0.2;
+}
+
+.year-ring-rays {
+  stroke-width: 1.8;
+  transition: opacity 200ms ease;
+}
+
+.year-ring-rays[data-dimmed="true"] {
+  opacity: 0.45;
+}
+
+.year-ring-pointed {
+  stroke: #fff3d2;
+  stroke-width: 3;
+}
+
+.year-ring text {
+  fill: #e9cd97;
+  fill-opacity: 0.62;
+  font-size: 13px;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.year-ring figcaption {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  pointer-events: none;
+  animation: year-review-appear 1.2s ease 1.3s both;
+}
+
+.year-ring strong {
+  position: relative;
+  justify-self: center;
+  font-size: clamp(34px, 12cqw, 112px);
+  font-weight: 300;
+  line-height: 1;
+  color: #f9ebc9;
+}
+
+/* the unit hangs beside the number, so that the number itself stays in the middle */
+.year-ring small {
+  position: absolute;
+  bottom: 0.38em;
+  left: calc(100% + 0.35em);
+  font-size: 0.2em;
+  font-weight: 400;
+  color: #cdbfa9;
+}
+
+.year-ring figcaption span {
+  min-height: 1.6em;
+  margin-top: 1.7cqw;
+  font-size: clamp(12px, 2cqw, 17px);
+  letter-spacing: 0.08em;
+  color: var(--quiet);
+}
+
+/* As large as the longest clause allows, while all columns together leave most of the width to the ring */
+.year-review-sentence {
+  --height: min(74vh, 780px);
+  justify-self: center;
+  height: var(--height);
+  font-size: clamp(14px, min(calc(var(--height) / var(--longest) / 1.17), calc(38vw / var(--columns) / 2.1)), 36px);
+  font-weight: 300;
+  line-height: 2.1;
+  letter-spacing: 0.16em;
+  writing-mode: vertical-rl;
+  animation: year-review-appear 1.6s ease 2s both;
+}
+
+.year-review-sentence p {
+  animation: year-review-appear 700ms ease both;
+}
+
+.year-review-sentence[data-waiting="true"] {
+  font-size: 17px;
+  color: var(--quiet);
+}
+
+.year-review-sentence span,
+.new-year-slip-wish span {
+  display: block;
+}
+
+.year-review-sentence i,
+.new-year-slip-wish i {
+  display: none;
+}
+
+.year-review[data-language="en"] .year-review-sentence {
+  height: auto;
+  max-width: min(30vw, 378px);
+  font-size: clamp(22px, 2.05vw, 30px);
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-wrap: pretty;
+  writing-mode: horizontal-tb;
+}
+
+.year-review[data-language="en"] .year-review-sentence[data-waiting="true"] {
+  font-size: 18px;
+}
+
+@keyframes year-review-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The year in a few lines, ruled like a page of an old book and read from the right */
+.year-review-lines {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  direction: rtl;
+  width: min(100% - 40px, var(--lines) * 135px);
+  margin: 24px auto 150px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--hairline);
+}
+
+.year-review-lines li {
+  display: flex;
+  align-items: center;
+  direction: ltr;
+  height: calc(clamp(13, var(--longest), 20) * 1.17em + 76px);
+  padding: 34px 0;
+  border-left: 1px solid var(--hairline);
+  font-size: 21px;
+  font-weight: 300;
+  line-height: 1.7;
+  letter-spacing: 0.16em;
+  writing-mode: vertical-rl;
+}
+
+.year-review-lines li:last-child {
+  border-left: 0;
+}
+
+.year-review[data-language="en"] .year-review-lines {
+  grid: auto / 1fr 1fr;
+  column-gap: 64px;
+  direction: ltr;
+  width: min(100% - 40px, 1080px);
+  border: 0;
+}
+
+.year-review[data-language="en"] .year-review-lines li {
+  height: auto;
+  padding: 19px 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  writing-mode: horizontal-tb;
+}
+
+/* Last screen: the wall. The cord comes down out of the dark. */
+.year-review-wall {
+  position: relative;
+  display: grid;
+  grid-template: 1fr auto / minmax(0, 1fr);
+  min-height: 1000px;
+  padding: 0 clamp(20px, 3.4vw, 48px) 26px;
+  background:
+    linear-gradient(var(--ink), rgba(15, 13, 12, 0.6) 90px, rgba(15, 13, 12, 0.1) 220px, rgba(15, 13, 12, 0.08) 70%, rgba(15, 13, 12, 0.42)),
+    #761712 var(--ny-day) 100% 55% / cover no-repeat;
+}
+
+/* keeps the branch clear of the slip in narrower windows */
+@media (max-width: 1289px) {
+  .year-review-wall {
+    background-position: 0 0, calc(100% + 982px - 76vw) 55%;
+  }
+}
+
+.year-review-wall > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-self: start;
+  margin-left: 22%;
+  padding: 24px 0 56px;
+}
+
+.year-review-wall footer {
+  max-width: 940px;
+  font: 13px/1.7 system-ui, sans-serif;
+  color: rgba(243, 230, 207, 0.66);
+}
+
+.year-review-link {
+  margin-top: 40px;
+  padding: 8px 2px;
+  border-bottom: 1px solid rgba(243, 230, 207, 0.42);
+  font: 500 15px/1.4 system-ui, sans-serif;
+  color: #f3e6cf;
+  cursor: pointer;
+  transition: border-color 160ms ease;
+}
+
+.year-review-link:hover {
+  border-color: #f3e6cf;
+}
+
+.new-year-slip {
+  --column: 42px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  transform-origin: 50% 0;
+}
+
+.new-year-slip[data-reached="true"] {
+  animation: new-year-swing 3.4s cubic-bezier(0.36, 0, 0.5, 1) 1;
+}
+
+.new-year-slip-cord {
+  z-index: 1;
+  width: 1.5px;
+  height: 226px;
+  margin-bottom: -33px;
+  background: linear-gradient(rgba(217, 183, 119, 0), #d9b777 62%);
+}
+
+/* The space below the wish belongs to the seal */
+.new-year-slip-paper {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  width: calc(172px + var(--columns) * var(--column));
+  max-width: 100%;
+  min-height: 540px;
+  padding: 84px 38px 106px;
+  border-radius: 3px;
+  color: #2a1b16;
+  background: linear-gradient(105deg, #fcf7ec, #f5ecdb);
+  /* the light comes from the upper left, as it does in the picture */
+  box-shadow: 30px 46px 60px -28px rgba(30, 0, 0, 0.7), 3px 4px 8px rgba(30, 0, 0, 0.24);
+}
+
+.new-year-slip-paper::before {
+  content: "";
+  position: absolute;
+  inset: 11px;
+  border: 1px solid rgba(201, 162, 99, 0.8);
+  border-radius: 1px;
+}
+
+.new-year-slip-hole {
+  position: absolute;
+  top: 27px;
+  left: 50%;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #5f100c;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.55), 0 0 0 3px #f9f2e4, 0 0 0 4px #c9a263;
+}
+
+.new-year-slip h2 {
+  grid-area: 1 / 2;
+  font: 700 66px/1.05 var(--ny-song);
+  letter-spacing: 0.12em;
+  color: #a3221b;
+  writing-mode: vertical-rl;
+}
+
+.new-year-slip-wish {
+  grid-area: 1 / 1;
+  justify-self: end;
+  height: 350px;
+  margin-right: 20px;
+  padding-top: 5px;
+  font-family: var(--ny-song);
+  font-size: 18px;
+  line-height: var(--column);
+  letter-spacing: 0.12em;
+  writing-mode: vertical-rl;
+  animation: year-review-appear 900ms ease both;
+}
+
+.new-year-slip[data-language="en"] .new-year-slip-wish {
+  justify-self: start;
+  height: auto;
+  margin-right: 22px;
+  font-family: var(--book);
+  font-size: 19px;
+  line-height: 1.55;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  writing-mode: horizontal-tb;
+}
+
+.new-year-slip-meaning {
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(201, 162, 99, 0.55);
+  font-size: 15px;
+  line-height: 1.45;
+  color: #a3221b;
+}
+
+.new-year-slip-seal {
+  position: absolute;
+  bottom: 36px;
+  left: 36px;
+}
+
+.year-review-message {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 18px;
+}
+
+@media (max-width: 719px), (max-width: 1023px) and (orientation: portrait) {
+  .year-review-opening {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+    min-height: 0;
+    padding: 84px 20px 72px;
+  }
+
+  .year-ring {
+    width: min(118%, 640px);
+    margin-inline: -9%;
+  }
+
+  /* larger names of the months need the room */
+  .year-ring-inner {
+    display: none;
+  }
+
+  .year-ring text {
+    font-size: 21px;
+    transform: scale(0.95);
+    transform-origin: 50% 50%;
+    transform-box: view-box;
+  }
+
+  .year-ring strong {
+    font-size: 15cqw;
+  }
+
+  .year-ring figcaption span {
+    font-size: 14px;
+  }
+
+  .year-review-sentence {
+    --height: 440px;
+    height: calc(var(--longest) * 1.2em);
+    font-size: clamp(16px, min(calc(var(--height) / var(--longest) / 1.17), calc(88vw / var(--columns) / 2.1)), 26px);
+  }
+
+  .year-review[data-language="en"] .year-review-sentence {
+    max-width: 480px;
+    font-size: 25px;
+  }
+
+  .year-review-lines {
+    margin: 0 auto 96px;
+  }
+
+  .year-review-lines li {
+    overflow: hidden;
+    font-size: 17px;
+    line-height: 1.3;
+    letter-spacing: 0.12em;
+  }
+
+  .year-review[data-language="en"] .year-review-lines {
+    display: block;
+  }
+
+  .year-review[data-language="en"] .year-review-lines li {
+    padding: 16px 0;
+    font-size: 19px;
+  }
+
+  /* the bare part of the wall behind the slip, and the branch reaching in below everything */
+  .year-review-wall {
+    padding-bottom: 290px;
+    background-position: 0 0, 20% 55%;
+  }
+
+  .year-review-wall::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: min(100%, 400px);
+    height: 330px;
+    background: linear-gradient(rgba(15, 13, 12, 0.16), rgba(15, 13, 12, 0.42)), var(--ny-day) 100% 0 / auto 420px no-repeat;
+    mask-image: linear-gradient(transparent 8%, #000 34%), linear-gradient(90deg, transparent, #000 36%);
+    mask-composite: intersect;
+  }
+
+  .year-review-wall > div {
+    justify-self: center;
+    margin-left: 0;
+  }
+
+  .new-year-slip {
+    --column: 34px;
+  }
+
+  .new-year-slip-paper {
+    width: calc(136px + var(--columns) * var(--column));
+    padding-inline: 28px;
+  }
+
+  .new-year-slip h2 {
+    font-size: 58px;
+  }
+
+  .new-year-slip-wish,
+  .new-year-slip[data-language="en"] .new-year-slip-wish {
+    margin-right: 14px;
+    font-size: 17px;
+  }
+
+  .new-year-slip-seal {
+    left: 28px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .year-ring svg,
+  .year-ring figcaption,
+  .year-review-sentence,
+  .year-review-sentence p,
+  .new-year-slip-wish,
+  .new-year-slip[data-reached="true"] {
+    animation: none;
+  }
+}

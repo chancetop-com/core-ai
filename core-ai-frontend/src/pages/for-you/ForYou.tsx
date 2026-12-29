@@ -27,8 +27,9 @@ import { api } from '../../api/client';
 import type { ForYouDashboard, ForYouFile, ForYouMediaBucket, ForYouReport, ForYouTodo, ForYouTokenUsage } from '../../api/client';
 import { useAuth } from '../../api/auth';
 import { useCapabilities } from '../../api/capabilities';
-import { useChristmasTheme } from '../../hooks/useChristmasTheme';
-import { ChristmasGreetingBanner, ChristmasUsageGift } from '../../components/christmas/ChristmasForYouWidgets';
+import NewYearBanner from '../../components/new-year/NewYearBanner';
+import { useNewYearTheme } from '../../components/new-year/useNewYearTheme';
+import YearReviewEntry from '../year-review/YearReviewEntry';
 import PinnedReportsSection from '../reports/PinnedReportsSection';
 import type { ArtifactSpec } from '../chat/components/artifactTypes';
 import MediaUsageStrip, {
@@ -45,7 +46,8 @@ const ArtifactDrawer = lazy(() => import('../chat/components/ArtifactDrawer'));
 export default function ForYou() {
   const { user } = useAuth();
   const caps = useCapabilities();
-  const { enabled: christmas } = useChristmasTheme();
+  const { on: newYear } = useNewYearTheme();
+  const displayName = user ? (user.name || user.userId) : undefined;
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState<ForYouDashboard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -204,17 +206,18 @@ export default function ForYou() {
       <div className="flex-1 min-w-0 overflow-auto">
         <div className="p-6 max-w-5xl mx-auto">
           {/* Header */}
-      {christmas ? (
-        <ChristmasGreetingBanner displayName={user ? (user.name || user.userId) : undefined} />
-      ) : (
-        <div className="mb-8">
-          <h1 className="text-2xl font-semibold">
-            For You{user ? `, ${user.name || user.userId}` : ''}
-          </h1>
-          <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Your work, files, and tasks — all in one place
-          </p>
-        </div>
+      {newYear ? <NewYearBanner name={displayName} /> : (
+        <>
+          <div className="mb-8">
+            <h1 className="text-2xl font-semibold">
+              For You{displayName ? `, ${displayName}` : ''}
+            </h1>
+            <p className="text-sm mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              Your work, files, and tasks — all in one place
+            </p>
+          </div>
+          <YearReviewEntry />
+        </>
       )}
 
       {caps.datasetReports && <PinnedReportsSection />}
@@ -673,8 +676,6 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenError, onRetry, toke
       </div>
 
       <MediaUsageStrip media={media} />
-
-      <ChristmasUsageGift tokenUsage={tokenUsage} />
 
       {/* Chart */}
       {chartData.length > 0 && (

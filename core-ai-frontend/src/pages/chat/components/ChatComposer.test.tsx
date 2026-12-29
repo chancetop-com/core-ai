@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRef } from 'react';
 import ChatComposer from './ChatComposer';
 import type { ChatComposerHandle } from './ChatComposer';
+import { NEW_YEAR_GREETING_EVENT } from '../../../components/new-year/newYearSeason';
 
 function renderComposer(onSend = vi.fn(), status: 'idle' | 'running' = 'idle') {
   const ref = createRef<ChatComposerHandle>();
@@ -186,6 +187,26 @@ describe('ChatComposer', () => {
     fireEvent.keyDown(textarea(), { key: 'Enter' });
 
     expect(onSend).toHaveBeenCalledWith('hello', []);
+  });
+
+  it('answers a New Year greeting during the season, and nothing else', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2027, 0, 2));
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    const answered = vi.fn();
+    window.addEventListener(NEW_YEAR_GREETING_EVENT, answered);
+    const { onSend } = renderComposer();
+
+    typeInto('排一下新年计划');
+    fireEvent.keyDown(textarea(), { key: 'Enter' });
+    expect(answered).not.toHaveBeenCalled();
+    typeInto('大家新年快乐！');
+    fireEvent.keyDown(textarea(), { key: 'Enter' });
+
+    expect(answered).toHaveBeenCalledTimes(1);
+    expect(onSend).toHaveBeenCalledTimes(2);
+    window.removeEventListener(NEW_YEAR_GREETING_EVENT, answered);
+    vi.useRealTimers();
   });
 
   it('keeps the composer usable while a turn is running', async () => {
