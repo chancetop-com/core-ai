@@ -95,11 +95,31 @@ describe('ApiUsagePanel', () => {
     mockCapabilities.asyncKafka.enabled = true;
     mockCapabilities.asyncKafka.resultTopic = 'coreai.async.results';
 
-    render(<ApiUsagePanel agentId="llm-call-1" agentType="LLM_CALL" />);
+    render(<ApiUsagePanel agentId="llm-call-1" agentName="profile-scorer" agentType="LLM_CALL" />);
 
     expect(screen.getByRole('tab', { name: /Call/i })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Async/i })).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Kafka/i })).toBeTruthy();
     expect(screen.queryByRole('tab', { name: /Fork/i })).toBeNull();
+    expect(document.body.textContent).toContain('GET /api/agents/name/profile-scorer');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Async/i }));
+    expect(document.body.textContent).toContain('target_name is only supported for AGENT targets');
+    expect(document.body.textContent).toContain('GET /api/agents/name/profile-scorer');
+  });
+
+  it('documents canonical name lookup and by-name parameters for AGENT', () => {
+    render(<CollapsibleApiUsage agentId="agent-123" agentName="influencer-agent-marketing-studio" agentType="AGENT" />);
+
+    fireEvent.click(screen.getByRole('button', { name: /API Usage/i }));
+    expect(document.body.textContent).toContain('"target_name": "influencer-agent-marketing-studio"');
+    expect(document.body.textContent).toContain('GET /api/agents/name/influencer-agent-marketing-studio');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Session/i }));
+    expect(document.body.textContent).toContain('"agent_name": "influencer-agent-marketing-studio"');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open wide API reference' }));
+    const dialog = screen.getByRole('dialog', { name: 'API Usage Reference' });
+    expect(dialog.textContent).toContain('name: influencer-agent-marketing-studio');
   });
 });

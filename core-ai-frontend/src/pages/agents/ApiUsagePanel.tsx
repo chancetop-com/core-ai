@@ -40,7 +40,7 @@ interface ParamDoc {
   description: string;
 }
 
-export function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; agentType?: string }) {
+export function CollapsibleApiUsage({ agentId, agentName, agentType }: { agentId: string; agentName?: string; agentType?: string }) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [revealKey, setRevealKey] = useState(false);
@@ -131,6 +131,7 @@ export function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; a
           <div className="border-t p-3.5" style={{ borderColor: 'var(--color-border)' }}>
             <ApiUsagePanel
               agentId={agentId}
+              agentName={agentName}
               agentType={agentType}
               activeTab={tab}
               onTabChange={setTab}
@@ -172,7 +173,7 @@ export function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; a
                     API Reference
                   </div>
                   <div className="text-[11px] font-mono truncate" style={{ color: 'var(--color-text-secondary)' }}>
-                    agent_id: {agentId}
+                    agent_id: {agentId}{agentName ? ` · name: ${agentName}` : ''}
                   </div>
                 </div>
               </div>
@@ -203,6 +204,7 @@ export function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; a
             <div className="p-5 overflow-y-auto flex-1">
               <ApiUsagePanel
                 agentId={agentId}
+                agentName={agentName}
                 agentType={agentType}
                 activeTab={tab}
                 onTabChange={setTab}
@@ -221,6 +223,7 @@ export function CollapsibleApiUsage({ agentId, agentType }: { agentId: string; a
 
 interface ApiUsagePanelProps {
   agentId: string;
+  agentName?: string;
   agentType?: string;
   activeTab?: ApiTabKey;
   onTabChange?: (tab: ApiTabKey) => void;
@@ -232,6 +235,7 @@ interface ApiUsagePanelProps {
 
 export function ApiUsagePanel({
   agentId,
+  agentName,
   agentType,
   activeTab: controlledTab,
   onTabChange,
@@ -291,6 +295,7 @@ export function ApiUsagePanel({
     activeTab,
     forkPreset,
     agentId,
+    agentName,
     targetType,
     rawKey,
     baseUrl,
@@ -540,6 +545,7 @@ function buildTabContent(opts: {
   activeTab: ApiTabKey;
   forkPreset: ForkPreset;
   agentId: string;
+  agentName?: string;
   targetType: 'AGENT' | 'LLM_CALL';
   rawKey: string;
   baseUrl: string;
@@ -547,7 +553,10 @@ function buildTabContent(opts: {
   requestTopic: string;
   kafkaInboundEnabled: boolean;
 }): TabContent {
-  const { activeTab, forkPreset, agentId, targetType, rawKey, baseUrl, resultTopic, requestTopic, kafkaInboundEnabled } = opts;
+  const { activeTab, forkPreset, agentId, agentName, targetType, rawKey, baseUrl, resultTopic, requestTopic, kafkaInboundEnabled } = opts;
+  const trimmedName = agentName?.trim();
+  const canonicalName = trimmedName || '<AGENT_NAME>';
+  const lookupEndpoint = `/api/agents/name/${trimmedName ? encodeURIComponent(trimmedName) : '<AGENT_NAME>'}`;
 
   if (activeTab === 'call') {
     return {
@@ -564,6 +573,7 @@ function buildTabContent(opts: {
   -d '{"input": "Hello, what can you do?"}'`,
         },
       ],
+      tip: `This endpoint requires agent_id. To look up published metadata or resolve agent_id by canonical name across environments, call GET ${lookupEndpoint} first.`,
       params: [
         { name: 'input', type: 'string', description: 'Prompt text sent to this published LLM call.' },
       ],
@@ -578,6 +588,7 @@ function buildTabContent(opts: {
   }
 
   if (activeTab === 'trigger') {
+    const isAgent = targetType === 'AGENT';
     return {
       summary: 'Submit a durable async run with idempotent request_id, then poll for the final output.',
       steps: [
@@ -608,8 +619,14 @@ function buildTabContent(opts: {
   -H 'Authorization: Bearer ${rawKey}'`,
         },
       ],
+      tip: isAgent
+        ? `Prefer addressing by canonical name across environments: replace target_id with "target_name": "${canonicalName}", or fetch published metadata/id via GET ${lookupEndpoint}.`
+        : `target_name is only supported for AGENT targets. For LLM_CALL, pass target_id — resolve it from canonical name via GET ${lookupEndpoint} if needed.`,
       params: [
         { name: 'request_id', type: 'string', description: 'Client idempotency key; retrying with the same ID returns the existing run.' },
+        isAgent
+          ? { name: 'target_id / target_name', type: 'string', description: 'Specify either target_id or target_name (canonical published name, recommended across environments; AGENT only).' }
+          : { name: 'target_id', type: 'string', description: 'Published LLM call ID (target_name is not supported for LLM_CALL; resolve id via GET /api/agents/name/:name).' },
         { name: 'notify_mode', type: 'POLL_ONLY | KAFKA', description: 'Use POLL_ONLY for HTTP polling or KAFKA for event-driven delivery.' },
       ],
     };
@@ -652,9 +669,9 @@ function buildTabContent(opts: {
   -d '{"message": "Hello!"}'`,
         },
       ],
-      tip: 'Prefer a single HTTP stream per turn? Send POST /api/sessions/messages/stream?agent-session-id=$SESSION_ID directly.',
+      tip: `You can pass "agent_name": "${canonicalName}" instead of "agent_id" on POST /api/sessions, or look up metadata/id via GET ${lookupEndpoint}. For a single HTTP stream per turn, send POST /api/sessions/messages/stream?agent-session-id=$SESSION_ID directly.`,
       params: [
-        { name: 'agent_id', type: 'string', description: 'Published agent ID bound to this session.' },
+        { name: 'agent_id / agent_name', type: 'string', description: 'Published agent ID or canonical name (specify one, not both) bound to this session.' },
         { name: 'agent-session-id', type: 'query param', description: 'Session identifier passed on SSE subscribe/stream endpoints.' },
       ],
     };
@@ -892,6 +909,9 @@ curl "${baseUrl}/api/sessions/$FORK_ID/history" \\
   return {
     summary: `Trigger asynchronously and consume completion events from Kafka topic ${resultTopic}.`,
     steps: kafkaSteps,
+    tip: targetType === 'AGENT'
+      ? `You can replace target_id with "target_name": "${canonicalName}" in both HTTP and Kafka submissions, or look up metadata/id via GET ${lookupEndpoint}.`
+      : `LLM_CALL requires target_id (target_name is AGENT-only). Resolve target_id by canonical name via GET ${lookupEndpoint} if needed.`,
     params: [
       { name: 'correlation_id', type: 'string', description: 'Your business entity ID echoed back in result events for correlation.' },
       { name: 'x-coreai-target-id', location: 'header', type: 'kafka header', description: `Filter topic messages for this target (${agentId}) before JSON deserialization.` },

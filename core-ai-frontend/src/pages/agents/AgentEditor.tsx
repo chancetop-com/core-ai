@@ -2712,7 +2712,11 @@ The system prompt should define how this agent behaves, its capabilities, and it
 
           {/* API Usage - collapsible */}
           {agent.status === 'PUBLISHED' && (
-            <CollapsibleApiUsage agentId={agent.id} agentType={agent.type} />
+            <CollapsibleApiUsage
+              agentId={agent.id}
+              agentName={agent.published_name || agent.name}
+              agentType={agent.type}
+            />
           )}
 
           {/* Recent Runs - inline expandable */}
