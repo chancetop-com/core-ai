@@ -32,7 +32,7 @@ public class TelegramOutboundAdapter implements ChannelOutboundAdapter {
         return s.substring(0, maxLen) + "...";
     }
 
-    private final HTTPClient httpClient = new PatchedHTTPClientBuilder()
+    HTTPClient httpClient = new PatchedHTTPClientBuilder()
             .timeout(HTTP_TIMEOUT)
             .build();
 
@@ -111,7 +111,7 @@ public class TelegramOutboundAdapter implements ChannelOutboundAdapter {
                 LOGGER.warn("telegram API error: {}", description != null ? description : "unknown");
             }
         } catch (Exception e) {
-            LOGGER.warn("failed to send telegram message, chatId={}", body.get("chat_id"), e);
+            LOGGER.warn("failed to send telegram message, chatId={}, error={}", body.get("chat_id"), e.toString().replace(token, "******"));
         }
     }
 }

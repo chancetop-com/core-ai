@@ -16,11 +16,13 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -53,6 +55,22 @@ class GatewayProviderServiceTest {
         assertNull(captor.getValue().apiKey);
         assertTrue(service.secretProtector.isProtected(captor.getValue().apiKeyEncrypted));
         assertEquals("sk-test-123456", service.secretProtector.unprotect(captor.getValue().apiKeyEncrypted));
+    }
+
+    @Test
+    void rejectsApiKeyWithInvisibleCharacterWithoutRepeatingIt() {
+        var service = serviceWithUser(admin("admin-1"));
+        var request = new GatewayProviderRequest();
+        request.name = "Azure";
+        request.type = "azure";
+        request.baseUrl = "https://example.openai.azure.com";
+        request.apiKey = "sk-test\u200B-123456";
+
+        var error = assertThrows(BadRequestException.class, () -> service.create(request, "admin-1"));
+
+        assertTrue(error.getMessage().startsWith("apiKey contains a character"), error.getMessage());
+        assertFalse(error.getMessage().contains("sk-test"), error.getMessage());
+        verify(providerStore, never()).insert(any());
     }
 
     @Test

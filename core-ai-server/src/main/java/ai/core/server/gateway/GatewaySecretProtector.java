@@ -18,6 +18,12 @@ public class GatewaySecretProtector {
     private static final int TAG_BITS = 128;
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    public static void requireHeaderSafe(String key, String field) {
+        if (key == null) return;
+        if (key.trim().chars().allMatch(ch -> ch == '\t' || ch >= ' ' && ch <= '~')) return;
+        throw new BadRequestException(field + " contains a character that cannot be sent in an HTTP header, copy the key again");
+    }
+
     private final SecretKeySpec key;
     private final SecretKeySpec legacyKey;
 

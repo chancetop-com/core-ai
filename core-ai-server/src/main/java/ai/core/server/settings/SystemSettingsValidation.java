@@ -1,6 +1,7 @@
 package ai.core.server.settings;
 
 import ai.core.api.server.settings.SystemSettingsRequest;
+import ai.core.server.gateway.GatewaySecretProtector;
 import core.framework.web.exception.BadRequestException;
 
 import java.util.Base64;
@@ -20,6 +21,7 @@ final class SystemSettingsValidation {
                 throw new BadRequestException("azure blob account key must be valid base64", "INVALID_BASE64", e);
             }
         }
+        GatewaySecretProtector.requireHeaderSafe(request.azureSpeechKey, "azure speech key");
         if (request.githubAppPrivateKey != null && !request.githubAppPrivateKey.isBlank()
                 && !request.githubAppPrivateKey.contains("BEGIN")) {
             throw new BadRequestException("github app private key must be a PEM key");

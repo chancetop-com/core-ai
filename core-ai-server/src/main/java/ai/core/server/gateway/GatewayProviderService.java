@@ -293,6 +293,7 @@ public class GatewayProviderService {
         if (request.name != null && request.name.isBlank()) throw new BadRequestException("name is required");
         if (request.baseUrl != null && request.baseUrl.isBlank()) throw new BadRequestException("baseUrl is required");
         if (request.baseUrl != null && !request.baseUrl.isBlank()) GatewayNetworkGuard.validateHttpUrlSyntax(request.baseUrl.trim());
+        GatewaySecretProtector.requireHeaderSafe(request.apiKey, "apiKey");
         if (request.type != null) normalizeType(request.type);
         if (request.mediaProtocol != null) normalizeMediaProtocol(request.mediaProtocol);
         if (request.decisionProtocol != null) normalizeDecisionProtocol(request.decisionProtocol);

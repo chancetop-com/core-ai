@@ -532,6 +532,18 @@ class SystemSettingsServiceTest {
     }
 
     @Test
+    void rejectsSpeechKeyWithInvisibleCharacterWithoutRepeatingIt() {
+        var request = new SystemSettingsRequest();
+        request.azureSpeechKey = "speech\u200B-key";
+
+        var error = assertThrows(BadRequestException.class, () -> service.update(request, "admin"));
+
+        assertTrue(error.getMessage().startsWith("azure speech key contains a character"), error.getMessage());
+        assertFalse(error.getMessage().contains("speech\u200B"), error.getMessage());
+        verify(settings, never()).insert(any());
+    }
+
+    @Test
     void storageUpdateThatResendsCredentialsIsAllowed() {
         var newKey = Base64.getEncoder().encodeToString("new-key".getBytes(StandardCharsets.UTF_8));
         var existing = usableStorageSettings();

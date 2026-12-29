@@ -48,8 +48,7 @@ public class ServerApp extends App {
     protected void initialize() {
         // must run before any other startup hook, see StartupDependencyCheck
         onStartup(this::verifyStartupDependencies);
-        load(new SystemModule("sys.properties"));
-        loadProperties("agent.properties");
+        loadSystemModules();
         verifyStoreMode();
         load(new PostgresModule());
         // quality policy/run storage must exist before AgentDefinitionModule binds the publish gate
@@ -133,6 +132,12 @@ public class ServerApp extends App {
         if (startupWatchdog != null) {
             startupWatchdog.interrupt();
         }
+    }
+
+    private void loadSystemModules() {
+        load(new SystemModule("sys.properties"));
+        load(new LogMaskModule());
+        loadProperties("agent.properties");
     }
 
     private void loadPlatformInfrastructure() {
