@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api, type ForYouDashboard, type ForYouTokenUsage, type HourlyTokenUsage } from '../../api/client';
+import { api, type ForYouDashboard, type ForYouMediaUsage, type ForYouTokenUsage, type HourlyTokenUsage } from '../../api/client';
 import ForYou from './ForYou';
 
 vi.mock('../../api/auth', () => ({
@@ -55,7 +55,11 @@ function makeHours(date: string, active: Record<number, { input: number; output:
   });
 }
 
-function makeUsage(daily: ReturnType<typeof makeDay>[], hourly: HourlyTokenUsage[] = []): ForYouTokenUsage {
+function makeUsage(
+  daily: ReturnType<typeof makeDay>[],
+  hourly: HourlyTokenUsage[] = [],
+  media?: ForYouMediaUsage,
+): ForYouTokenUsage {
   const input = daily.reduce((sum, d) => sum + d.input_tokens, 0);
   const output = daily.reduce((sum, d) => sum + d.output_tokens, 0);
   const cost = Math.round(daily.reduce((sum, d) => sum + d.cost_usd, 0) * 10000) / 10000;
@@ -67,6 +71,26 @@ function makeUsage(daily: ReturnType<typeof makeDay>[], hourly: HourlyTokenUsage
     total_cost_usd: cost,
     daily,
     hourly,
+    media,
+  };
+}
+
+function emptyMedia(): ForYouMediaUsage {
+  return {
+    available: true,
+    image_jobs: 0,
+    image_count: 0,
+    image_cost_usd: 0,
+    image_unpriced_jobs: 0,
+    video_jobs: 0,
+    video_seconds: 0,
+    video_unknown_duration_jobs: 0,
+    video_cost_usd: 0,
+    video_unpriced_jobs: 0,
+    total_cost_usd: 0,
+    daily: [],
+    hourly: [],
+    models: [],
   };
 }
 
@@ -114,7 +138,8 @@ describe('ForYou Token & Cost', () => {
 
     expect(await screen.findByText('$0.00')).toBeTruthy();
     expect(screen.queryByText('< $0.01')).toBeNull();
-    expect(screen.queryByText('No token usage data for this period.')).toBeNull();
+    expect(screen.queryByText('No usage data for this period.')).toBeNull();
+    expect(screen.queryByText('Images & Videos')).toBeNull();
     expect(screen.getAllByText('0').length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText('2026-12-19 – 2026-12-25 · UTC')).toBeTruthy();
     await waitFor(() => {
@@ -198,5 +223,211 @@ describe('ForYou Token & Cost', () => {
     const dateInputs = Array.from(container.querySelectorAll('input[type="date"]')) as HTMLInputElement[];
     expect(dateInputs.map(input => input.value)).toEqual(['2026-12-19', '2026-12-25']);
     expect(tokenUsageSpy).toHaveBeenLastCalledWith(undefined, '2026-12-19', '2026-12-25');
+  });
+
+  it('hides the media strip when a user has zero image and video jobs', async () => {
+    const textOnly = makeUsage(
+      [makeDay('2026-12-24', 100_000, 2_000, 0.12), makeDay('2026-12-25', 50_000, 1_000, 0.06)],
+      [],
+      emptyMedia(),
+    );
+    vi.spyOn(api.forYou, 'tokenUsage').mockResolvedValue(textOnly);
+
+    renderForYou();
+
+    expect(await screen.findByText('$0.18')).toBeTruthy();
+    expect(screen.queryByText('Images & Videos')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
+  });
+
+  it('renders progressive media summary, expandable model table, and media tooltip details', async () => {
+    const media: ForYouMediaUsage = {
+      available: true,
+      image_jobs: 2,
+      image_count: 3,
+      image_cost_usd: 0.12,
+      image_unpriced_jobs: 0,
+      video_jobs: 2,
+      video_seconds: 5,
+      video_unknown_duration_jobs: 1,
+      video_cost_usd: 0.16,
+      video_unpriced_jobs: 1,
+      total_cost_usd: 0.28,
+      daily: [
+        {
+          bucket: '2026-12-24',
+          image_jobs: 2,
+          image_count: 3,
+          image_cost_usd: 0.12,
+          image_unpriced_jobs: 0,
+          video_jobs: 1,
+          video_seconds: 5,
+          video_unknown_duration_jobs: 0,
+          video_cost_usd: 0.16,
+          video_unpriced_jobs: 0,
+          total_cost_usd: 0.28,
+        },
+        {
+          bucket: '2026-12-25',
+          image_jobs: 0,
+          image_count: 0,
+          image_cost_usd: 0,
+          image_unpriced_jobs: 0,
+          video_jobs: 1,
+          video_seconds: 0,
+          video_unknown_duration_jobs: 1,
+          video_cost_usd: 0,
+          video_unpriced_jobs: 1,
+          total_cost_usd: 0,
+        },
+      ],
+      hourly: [],
+      models: [
+        {
+          model: 'seedance-2',
+          media_type: 'video',
+          job_count: 2,
+          image_count: 0,
+          video_seconds: 5,
+          unknown_duration_jobs: 1,
+          cost_usd: 0.16,
+          unpriced_jobs: 1,
+        },
+        {
+          model: 'gpt-image-1',
+          media_type: 'image',
+          job_count: 2,
+          image_count: 3,
+          video_seconds: 0,
+          unknown_duration_jobs: 0,
+          cost_usd: 0.12,
+          unpriced_jobs: 0,
+        },
+      ],
+    };
+    const mixed = makeUsage(
+      [makeDay('2026-12-24', 250_000, 1_000, 0.30), makeDay('2026-12-25', 100_000, 500, 0.05)],
+      [],
+      media,
+    );
+    vi.spyOn(api.forYou, 'tokenUsage').mockResolvedValue(mixed);
+
+    renderForYou();
+
+    expect(await screen.findByText('Images & Videos')).toBeTruthy();
+    expect(screen.getByText('3 images (2 jobs)')).toBeTruthy();
+    expect(screen.getByText('2 videos · 5s+ est.')).toBeTruthy();
+    expect(screen.getByText('· $0.16 · 1 unpriced job')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.getByText('seedance-2')).toBeTruthy();
+    expect(screen.getByText('gpt-image-1')).toBeTruthy();
+
+    fireEvent.focus(screen.getByRole('application'));
+    const tooltip = within(screen.getByRole('status'));
+    expect(await tooltip.findByText('2026-12-24 UTC')).toBeTruthy();
+    expect(tooltip.getByText('3 images (2 jobs) · $0.12')).toBeTruthy();
+    expect(tooltip.getByText('1 video · 5s est. · $0.16')).toBeTruthy();
+  });
+
+  it('shows Unpriced and renders media jobs chart for pure-media zero-token users', async () => {
+    const pureMedia: ForYouMediaUsage = {
+      available: true,
+      image_jobs: 0,
+      image_count: 0,
+      image_cost_usd: 0,
+      image_unpriced_jobs: 0,
+      video_jobs: 1,
+      video_seconds: 0,
+      video_unknown_duration_jobs: 1,
+      video_cost_usd: 0,
+      video_unpriced_jobs: 1,
+      total_cost_usd: 0,
+      daily: [
+        {
+          bucket: '2026-12-24',
+          image_jobs: 0,
+          image_count: 0,
+          image_cost_usd: 0,
+          image_unpriced_jobs: 0,
+          video_jobs: 1,
+          video_seconds: 0,
+          video_unknown_duration_jobs: 1,
+          video_cost_usd: 0,
+          video_unpriced_jobs: 1,
+          total_cost_usd: 0,
+        },
+      ],
+      hourly: Array.from({ length: 24 }, (_, hour) => ({
+        bucket: `2026-12-24T${String(hour).padStart(2, '0')}:00:00Z`,
+        image_jobs: 0,
+        image_count: 0,
+        image_cost_usd: 0,
+        image_unpriced_jobs: 0,
+        video_jobs: hour === 9 ? 1 : 0,
+        video_seconds: 0,
+        video_unknown_duration_jobs: hour === 9 ? 1 : 0,
+        video_cost_usd: 0,
+        video_unpriced_jobs: hour === 9 ? 1 : 0,
+        total_cost_usd: 0,
+      })),
+      models: [
+        {
+          model: 'seedance-2',
+          media_type: 'video',
+          job_count: 1,
+          image_count: 0,
+          video_seconds: 0,
+          unknown_duration_jobs: 1,
+          cost_usd: 0,
+          unpriced_jobs: 1,
+        },
+      ],
+    };
+    const usage = makeUsage([makeDay('2026-12-24', 0, 0, 0)], [], pureMedia);
+    vi.spyOn(api.forYou, 'tokenUsage').mockResolvedValue(usage);
+
+    renderForYou();
+
+    expect(await screen.findByText('1 video')).toBeTruthy();
+    expect(screen.getByText('· Unpriced')).toBeTruthy();
+    expect(screen.getByText('Video jobs')).toBeTruthy();
+    expect(screen.getByText('2026-12-24 · Images & Videos Hourly (UTC)')).toBeTruthy();
+    expect(screen.queryByText('Image jobs')).toBeNull();
+    expect(screen.queryByText('0s')).toBeNull();
+  });
+
+  it('shows unavailable notice when media query degrades while keeping token usage visible', async () => {
+    const degraded = makeUsage(
+      [makeDay('2026-12-24', 100_000, 1_000, 0.12), makeDay('2026-12-25', 0, 0, 0)],
+      [],
+      { ...emptyMedia(), available: false },
+    );
+    vi.spyOn(api.forYou, 'tokenUsage').mockResolvedValue(degraded);
+
+    renderForYou();
+
+    expect(await screen.findByText('$0.12')).toBeTruthy();
+    expect(screen.getByText('Image & video generation usage is temporarily unavailable.')).toBeTruthy();
+  });
+
+  it('clears stale usage and shows retry alert when switching range fails', async () => {
+    const sevenDays = makeUsage([makeDay('2026-12-24', 200_000, 1_000, 0.25), makeDay('2026-12-25', 0, 0, 0)]);
+    const spy = vi.spyOn(api.forYou, 'tokenUsage')
+      .mockResolvedValueOnce(sevenDays)
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce(sevenDays);
+
+    renderForYou();
+    expect(await screen.findByText('$0.25')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Yest' }));
+
+    expect(await screen.findByText('network error')).toBeTruthy();
+    expect(screen.queryByText('$0.25')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('$0.25')).toBeTruthy();
+    expect(spy).toHaveBeenCalledTimes(3);
   });
 });

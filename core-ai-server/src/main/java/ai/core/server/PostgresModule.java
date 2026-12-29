@@ -137,10 +137,7 @@ public class PostgresModule extends Module {
         db().view(ai.core.server.sandbox.snapshot.PgSandboxEpochRow.class);
         db().view(ai.core.server.sandbox.snapshot.PgSandboxSnapshotMigrationLockRow.class);
         db().view(ai.core.server.sandbox.snapshot.PgSandboxSnapshotMigrationMarkerRow.class);
-        db().view(ai.core.server.gateway.PgMediaJobRow.class);
-        db().view(ai.core.server.gateway.PgMediaJobCountRow.class);
-        db().view(ai.core.server.gateway.PgMediaJobMigrationLockRow.class);
-        db().view(ai.core.server.gateway.PgMediaJobMigrationMarkerRow.class);
+        registerMediaJobViews();
         db().view(ai.core.server.hub.PgHubCallRow.class);
         db().view(ai.core.server.hub.PgHubCallCountRow.class);
         db().view(ai.core.server.hub.PgHubCallMigrationLockRow.class);
@@ -165,6 +162,15 @@ public class PostgresModule extends Module {
         registerWorkflowViews();
         registerReplayViews();
         load(new TraceDbModule());
+    }
+
+    private void registerMediaJobViews() {
+        db().view(ai.core.server.gateway.PgMediaJobRow.class);
+        db().view(ai.core.server.gateway.PgMediaJobCountRow.class);
+        db().view(ai.core.server.gateway.PgMediaUsageBucketRow.class);
+        db().view(ai.core.server.gateway.PgMediaModelUsageRow.class);
+        db().view(ai.core.server.gateway.PgMediaJobMigrationLockRow.class);
+        db().view(ai.core.server.gateway.PgMediaJobMigrationMarkerRow.class);
     }
 
     private void registerEvaluationViews() {

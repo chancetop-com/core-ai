@@ -5,6 +5,9 @@ import ai.core.api.server.foryou.ForYouDailyUsageView;
 import ai.core.api.server.foryou.ForYouDashboardView;
 import ai.core.api.server.foryou.ForYouFileView;
 import ai.core.api.server.foryou.ForYouHourlyUsageView;
+import ai.core.api.server.foryou.ForYouMediaBucketView;
+import ai.core.api.server.foryou.ForYouMediaModelUsageView;
+import ai.core.api.server.foryou.ForYouMediaUsageView;
 import ai.core.api.server.foryou.ForYouModelUsageView;
 import ai.core.api.server.foryou.ForYouReportRequest;
 import ai.core.api.server.foryou.ForYouReportView;
@@ -29,6 +32,9 @@ import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.server.web.foryou.ForYouService.DailyUsageItem;
 import ai.core.server.web.foryou.ForYouService.HourlyUsageItem;
+import ai.core.server.web.foryou.ForYouService.MediaBucketItem;
+import ai.core.server.web.foryou.ForYouService.MediaModelUsageItem;
+import ai.core.server.web.foryou.ForYouService.MediaUsageData;
 import ai.core.server.web.foryou.ForYouService.ModelUsageItem;
 import ai.core.server.web.foryou.ForYouService.TokenUsageData;
 import ai.core.server.web.foryou.ForYouService.UpdateTodoRequest;
@@ -258,6 +264,55 @@ public class ForYouWebServiceImpl implements ForYouWebService {
         view.daily = data.daily.stream().map(this::toDailyUsageView).toList();
         view.hourly = data.hourly != null ? data.hourly.stream().map(this::toHourlyUsageView).toList() : List.of();
         view.models = data.models.stream().map(this::toModelUsageView).toList();
+        view.media = data.media != null ? toMediaUsageView(data.media) : null;
+        return view;
+    }
+
+    private ForYouMediaUsageView toMediaUsageView(MediaUsageData media) {
+        var view = new ForYouMediaUsageView();
+        view.available = media.available;
+        view.imageJobs = media.imageJobs;
+        view.imageCount = media.imageCount;
+        view.imageCostUsd = media.imageCostUsd;
+        view.imageUnpricedJobs = media.imageUnpricedJobs;
+        view.videoJobs = media.videoJobs;
+        view.videoSeconds = media.videoSeconds;
+        view.videoUnknownDurationJobs = media.videoUnknownDurationJobs;
+        view.videoCostUsd = media.videoCostUsd;
+        view.videoUnpricedJobs = media.videoUnpricedJobs;
+        view.totalCostUsd = media.totalCostUsd;
+        view.daily = media.daily != null ? media.daily.stream().map(this::toMediaBucketView).toList() : List.of();
+        view.hourly = media.hourly != null ? media.hourly.stream().map(this::toMediaBucketView).toList() : List.of();
+        view.models = media.models != null ? media.models.stream().map(this::toMediaModelUsageView).toList() : List.of();
+        return view;
+    }
+
+    private ForYouMediaBucketView toMediaBucketView(MediaBucketItem item) {
+        var view = new ForYouMediaBucketView();
+        view.bucket = item.bucket;
+        view.imageJobs = item.imageJobs;
+        view.imageCount = item.imageCount;
+        view.imageCostUsd = item.imageCostUsd;
+        view.imageUnpricedJobs = item.imageUnpricedJobs;
+        view.videoJobs = item.videoJobs;
+        view.videoSeconds = item.videoSeconds;
+        view.videoUnknownDurationJobs = item.videoUnknownDurationJobs;
+        view.videoCostUsd = item.videoCostUsd;
+        view.videoUnpricedJobs = item.videoUnpricedJobs;
+        view.totalCostUsd = item.totalCostUsd;
+        return view;
+    }
+
+    private ForYouMediaModelUsageView toMediaModelUsageView(MediaModelUsageItem item) {
+        var view = new ForYouMediaModelUsageView();
+        view.model = item.model;
+        view.mediaType = item.mediaType;
+        view.jobCount = item.jobCount;
+        view.imageCount = item.imageCount;
+        view.videoSeconds = item.videoSeconds;
+        view.unknownDurationJobs = item.unknownDurationJobs;
+        view.costUsd = item.costUsd;
+        view.unpricedJobs = item.unpricedJobs;
         return view;
     }
 

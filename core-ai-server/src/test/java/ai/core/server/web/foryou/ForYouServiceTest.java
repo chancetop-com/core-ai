@@ -1,5 +1,9 @@
 package ai.core.server.web.foryou;
 
+import ai.core.api.server.foryou.ForYouTokenUsageView;
+import ai.core.server.gateway.MediaJobStore;
+import ai.core.server.gateway.MediaJobStore.MediaModelUsage;
+import ai.core.server.gateway.MediaJobStore.MediaUsageBucket;
 import ai.core.server.trace.AnalyticsStatsStore;
 import ai.core.server.trace.TraceDailyStatsStore;
 import ai.core.server.trace.TraceDailyUsageRow;
@@ -7,6 +11,7 @@ import ai.core.server.trace.TraceStatsRow;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.trace.TraceTrendRow;
 import ai.core.server.trace.domain.Trace;
+import core.framework.internal.json.JSONClassValidator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +23,9 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -93,6 +100,7 @@ class ForYouServiceTest {
         service.traceStore = mock(TraceStore.class);
         service.dailyStatsStore = mock(TraceDailyStatsStore.class);
         service.analyticsStatsStore = mock(AnalyticsStatsStore.class);
+        service.mediaJobStore = mock(MediaJobStore.class);
     }
 
     @Test
@@ -283,5 +291,117 @@ class ForYouServiceTest {
         verify(service.traceStore, never()).list(any());
         verify(service.dailyStatsStore, never()).dailyUsage(any(), any(), any());
         verify(service.analyticsStatsStore, never()).modelUsage(any(), any(), any());
+        verify(service.mediaJobStore, never()).usageTrend(any(), any(), any(), any(Boolean.class));
+        assertTrue(data.media.available);
+        assertTrue(data.media.daily.isEmpty());
+    }
+
+    @Test
+    void mediaUsageIsEmptyAndSkipsModelQueryWhenUserHasNoMediaJobs() {
+        service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
+        when(service.dailyStatsStore.dailyUsage(any(), any(), any())).thenReturn(List.of());
+        when(service.analyticsStatsStore.modelUsage(any(), any(), any())).thenReturn(List.of());
+        when(service.traceStore.list(any())).thenReturn(List.of());
+        when(service.mediaJobStore.usageTrend(eq("u1"), any(), any(), eq(false))).thenReturn(List.of());
+
+        var data = service.tokenUsage("u1", "7d", null, null);
+
+        assertTrue(data.media.available);
+        assertEquals(0, data.media.imageJobs);
+        assertEquals(0, data.media.videoJobs);
+        assertTrue(data.media.daily.isEmpty());
+        assertTrue(data.media.hourly.isEmpty());
+        assertTrue(data.media.models.isEmpty());
+        verify(service.mediaJobStore, never()).modelUsage(any(), any(), any());
+    }
+
+    @Test
+    void multiDayMediaUsageZeroFillsDaysAndKeepsExistingTokenTotalsIntact() {
+        service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
+        var from = LocalDate.of(2026, 12, 19);
+        var dec24 = LocalDate.of(2026, 12, 24);
+        var dec25 = LocalDate.of(2026, 12, 25);
+        when(service.dailyStatsStore.dailyUsage("u1", utc(from), utc(dec24)))
+            .thenReturn(List.of(day(dec24, 1000, 200, 0.30)));
+        when(service.analyticsStatsStore.modelUsage("u1", utc(from), utc(dec24))).thenReturn(List.of());
+        when(service.traceStore.list(any())).thenReturn(List.of());
+        when(service.mediaJobStore.usageTrend("u1", utc(from), utc(dec25.plusDays(1)), false))
+            .thenReturn(List.of(
+                new MediaUsageBucket(utc(dec24), 2, 3, 0.12, 0, 1, 5.0, 0, 0.16, 0),
+                new MediaUsageBucket(utc(dec25), 0, 0, 0.0, 0, 1, 0.0, 1, 0.0, 1)
+            ));
+        when(service.mediaJobStore.modelUsage("u1", utc(from), utc(dec25.plusDays(1))))
+            .thenReturn(List.of(
+                new MediaModelUsage("video", "seedance-2", 2, 0, 5.0, 1, 0.16, 1),
+                new MediaModelUsage("image", "gpt-image-1", 2, 3, 0.0, 0, 0.12, 0)
+            ));
+
+        var data = service.tokenUsage("u1", "7d", null, null);
+
+        assertEquals(0.30, data.totalCostUsd, 0.00001);
+        assertTrue(data.media.available);
+        assertEquals(2, data.media.imageJobs);
+        assertEquals(3, data.media.imageCount);
+        assertEquals(0.12, data.media.imageCostUsd, 0.00001);
+        assertEquals(0, data.media.imageUnpricedJobs);
+        assertEquals(2, data.media.videoJobs);
+        assertEquals(5.0, data.media.videoSeconds, 0.00001);
+        assertEquals(1, data.media.videoUnknownDurationJobs);
+        assertEquals(0.16, data.media.videoCostUsd, 0.00001);
+        assertEquals(1, data.media.videoUnpricedJobs);
+        assertEquals(0.28, data.media.totalCostUsd, 0.00001);
+        assertEquals(7, data.media.daily.size());
+        assertEquals("2026-12-19", data.media.daily.get(0).bucket);
+        assertEquals(0, data.media.daily.get(0).imageJobs);
+        assertEquals(3, data.media.daily.get(5).imageCount);
+        assertEquals(1, data.media.daily.get(6).videoUnpricedJobs);
+        assertTrue(data.media.hourly.isEmpty());
+        assertEquals(2, data.media.models.size());
+        assertEquals("seedance-2", data.media.models.get(0).model);
+    }
+
+    @Test
+    void archivedSingleDayStillProvides24HourMediaBreakdownWhenTraceHourlyIsMissing() {
+        service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
+        var oldDay = LocalDate.of(2026, 10, 1);
+        when(service.dailyStatsStore.dailyUsage("u1", utc(oldDay), utc(oldDay)))
+            .thenReturn(List.of(day(oldDay, 5000, 500, 0.40)));
+        when(service.analyticsStatsStore.modelUsage("u1", utc(oldDay), utc(oldDay))).thenReturn(List.of());
+        when(service.traceStore.userHourlyTrend("u1", utc(oldDay), utc(oldDay.plusDays(1)))).thenReturn(List.of());
+        when(service.mediaJobStore.usageTrend("u1", utc(oldDay), utc(oldDay.plusDays(1)), true))
+            .thenReturn(List.of(new MediaUsageBucket(utc(oldDay).plusHours(11), 1, 2, 0.08, 0, 0, 0.0, 0, 0.0, 0)));
+        when(service.mediaJobStore.modelUsage("u1", utc(oldDay), utc(oldDay.plusDays(1))))
+            .thenReturn(List.of(new MediaModelUsage("image", "gpt-image-1", 1, 2, 0.0, 0, 0.08, 0)));
+
+        var data = service.tokenUsage("u1", null, oldDay.toString(), oldDay.toString());
+
+        assertTrue(data.hourly.isEmpty());
+        assertEquals(24, data.media.hourly.size());
+        assertEquals("2026-10-01T11:00:00Z", data.media.hourly.get(11).bucket);
+        assertEquals(2, data.media.hourly.get(11).imageCount);
+        assertEquals(1, data.media.daily.size());
+        assertEquals("2026-10-01", data.media.daily.get(0).bucket);
+        assertEquals(2, data.media.daily.get(0).imageCount);
+    }
+
+    @Test
+    void mediaStoreFailureDegradesGracefullyWithoutBreakingTokenUsage() {
+        service.clock = Clock.fixed(Instant.parse("2026-12-25T10:07:00Z"), ZoneOffset.UTC);
+        var today = LocalDate.of(2026, 12, 25);
+        when(service.traceStore.list(any())).thenReturn(List.of(trace(today, "m", 1000, 200, 0.05)));
+        when(service.mediaJobStore.usageTrend(any(), any(), any(), eq(true))).thenThrow(new RuntimeException("db down"));
+
+        var data = service.tokenUsage("u1", "today", null, null);
+
+        assertEquals(1200, data.totalTokens);
+        assertEquals(0.05, data.totalCostUsd, 0.00001);
+        assertFalse(data.media.available);
+        assertTrue(data.media.daily.isEmpty());
+        assertTrue(data.media.models.isEmpty());
+    }
+
+    @Test
+    void tokenUsageViewPassesCoreNgJsonValidation() {
+        assertDoesNotThrow(() -> new JSONClassValidator(ForYouTokenUsageView.class).validate());
     }
 }

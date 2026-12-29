@@ -197,6 +197,16 @@ public class PgMediaJobStore implements MediaJobStore {
             .stream().map(PgMediaJobStore::toJob).toList();
     }
 
+    @Override
+    public List<MediaUsageBucket> usageTrend(String userId, ZonedDateTime from, ZonedDateTime to, boolean hourly) {
+        return PgMediaJobUsageQuery.usageTrend(database, userId, from, to, hourly);
+    }
+
+    @Override
+    public List<MediaModelUsage> modelUsage(String userId, ZonedDateTime from, ZonedDateTime to) {
+        return PgMediaJobUsageQuery.modelUsage(database, userId, from, to);
+    }
+
     private void addMediaCondition(List<String> where, List<Object> params, String mediaType) {
         if ("video".equals(mediaType)) {
             where.add("(media_type IS NULL OR media_type = ?)");

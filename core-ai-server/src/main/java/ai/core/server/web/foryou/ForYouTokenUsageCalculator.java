@@ -1,11 +1,13 @@
 package ai.core.server.web.foryou;
 
+import ai.core.server.gateway.MediaJobStore;
 import ai.core.server.trace.AnalyticsStatsStore;
 import ai.core.server.trace.TraceDailyStatsStore;
 import ai.core.server.trace.TraceQuery;
 import ai.core.server.trace.TraceStore;
 import ai.core.server.web.foryou.ForYouService.DailyUsageItem;
 import ai.core.server.web.foryou.ForYouService.HourlyUsageItem;
+import ai.core.server.web.foryou.ForYouService.MediaUsageData;
 import ai.core.server.web.foryou.ForYouService.ModelUsageItem;
 import ai.core.server.web.foryou.ForYouService.TokenUsageData;
 
@@ -32,12 +34,14 @@ final class ForYouTokenUsageCalculator {
     private final TraceStore traceStore;
     private final TraceDailyStatsStore dailyStatsStore;
     private final AnalyticsStatsStore analyticsStatsStore;
+    private final ForYouMediaUsageCalculator mediaCalculator;
 
     ForYouTokenUsageCalculator(TraceStore traceStore, TraceDailyStatsStore dailyStatsStore,
-                               AnalyticsStatsStore analyticsStatsStore) {
+                               AnalyticsStatsStore analyticsStatsStore, MediaJobStore mediaJobStore) {
         this.traceStore = traceStore;
         this.dailyStatsStore = dailyStatsStore;
         this.analyticsStatsStore = analyticsStatsStore;
+        this.mediaCalculator = new ForYouMediaUsageCalculator(mediaJobStore);
     }
 
     TokenUsageData compute(String userId, String range, String fromDate, String toDate, LocalDate today) {
@@ -70,6 +74,7 @@ final class ForYouTokenUsageCalculator {
         var data = buildResult(dailyMap);
         data.hourly = resolveHourly(userId, dateRange, today, todayHourlyMap, data);
         data.models = rankModels(models);
+        data.media = mediaCalculator.compute(userId, dateRange.from, dateRange.to);
         return data;
     }
 
@@ -78,6 +83,7 @@ final class ForYouTokenUsageCalculator {
         data.daily = List.of();
         data.hourly = List.of();
         data.models = List.of();
+        data.media = MediaUsageData.empty();
         return data;
     }
 

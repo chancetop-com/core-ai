@@ -3930,6 +3930,60 @@ export interface ForYouTokenUsage {
   total_cost_usd: number;
   daily: DailyTokenUsage[];
   hourly?: HourlyTokenUsage[];
+  models?: ForYouModelUsage[];
+  media?: ForYouMediaUsage;
+}
+
+export interface ForYouModelUsage {
+  model: string;
+  call_count: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cached_tokens: number;
+  cost_usd: number;
+}
+
+export interface ForYouMediaUsage {
+  available: boolean;
+  image_jobs: number;
+  image_count: number;
+  image_cost_usd: number;
+  image_unpriced_jobs: number;
+  video_jobs: number;
+  video_seconds: number;
+  video_unknown_duration_jobs: number;
+  video_cost_usd: number;
+  video_unpriced_jobs: number;
+  total_cost_usd: number;
+  daily: ForYouMediaBucket[];
+  hourly?: ForYouMediaBucket[];
+  models: ForYouMediaModelUsage[];
+}
+
+export interface ForYouMediaBucket {
+  bucket: string;
+  image_jobs: number;
+  image_count: number;
+  image_cost_usd: number;
+  image_unpriced_jobs: number;
+  video_jobs: number;
+  video_seconds: number;
+  video_unknown_duration_jobs: number;
+  video_cost_usd: number;
+  video_unpriced_jobs: number;
+  total_cost_usd: number;
+}
+
+export interface ForYouMediaModelUsage {
+  model: string;
+  media_type: string;
+  job_count: number;
+  image_count: number;
+  video_seconds: number;
+  unknown_duration_jobs: number;
+  cost_usd: number;
+  unpriced_jobs: number;
 }
 
 export interface DailyTokenUsage {

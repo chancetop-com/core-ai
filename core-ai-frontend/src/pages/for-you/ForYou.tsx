@@ -24,13 +24,19 @@ import {
   Calendar,
 } from 'lucide-react';
 import { api } from '../../api/client';
-import type { ForYouDashboard, ForYouFile, ForYouReport, ForYouTodo, ForYouTokenUsage } from '../../api/client';
+import type { ForYouDashboard, ForYouFile, ForYouMediaBucket, ForYouReport, ForYouTodo, ForYouTokenUsage } from '../../api/client';
 import { useAuth } from '../../api/auth';
 import { useCapabilities } from '../../api/capabilities';
 import { useChristmasTheme } from '../../hooks/useChristmasTheme';
 import { ChristmasGreetingBanner, ChristmasUsageGift } from '../../components/christmas/ChristmasForYouWidgets';
 import PinnedReportsSection from '../reports/PinnedReportsSection';
 import type { ArtifactSpec } from '../chat/components/artifactTypes';
+import MediaUsageStrip, {
+  formatImageUsage,
+  formatMediaCost,
+  formatVideoUsage,
+  hasMediaActivity,
+} from './MediaUsageStrip';
 
 type RangeMode = 'yesterday' | '7d' | '30d' | 'custom';
 
@@ -45,11 +51,15 @@ export default function ForYou() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeArtifact, setActiveArtifact] = useState<ArtifactSpec | null>(null);
-  const [tokenUsage, setTokenUsage] = useState<ForYouTokenUsage | null>(null);
-  const [tokenLoaded, setTokenLoaded] = useState(false);
   const [tokenRange, setTokenRange] = useState<RangeMode>('7d');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
+  const [usageRevision, setUsageRevision] = useState(0);
+  const [usageState, setUsageState] = useState<{
+    key: string;
+    data: ForYouTokenUsage | null;
+    error: string | null;
+  }>({ key: '', data: null, error: null });
 
   const [newTodoTitle, setNewTodoTitle] = useState('');
   const [addingTodo, setAddingTodo] = useState(false);
@@ -77,8 +87,12 @@ export default function ForYou() {
 
   useEffect(() => { loadDashboard(); }, []);
 
+  const usageRequestKey = tokenRange === 'custom'
+    ? (customFrom && customTo && customFrom <= customTo ? `custom:${customFrom}:${customTo}:${usageRevision}` : '')
+    : `${tokenRange}:${usageRevision}`;
+
   useEffect(() => {
-    if (tokenRange === 'custom' && (!customFrom || !customTo || customFrom > customTo)) {
+    if (!usageRequestKey) {
       return;
     }
     let cancelled = false;
@@ -87,14 +101,23 @@ export default function ForYou() {
       : api.forYou.tokenUsage(tokenRange);
     req
       .then(data => {
-        if (!cancelled) setTokenUsage(data);
+        if (!cancelled) setUsageState({ key: usageRequestKey, data, error: null });
       })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setTokenLoaded(true);
+      .catch(err => {
+        if (!cancelled) {
+          setUsageState({
+            key: usageRequestKey,
+            data: null,
+            error: err instanceof Error ? err.message : 'Failed to load usage data',
+          });
+        }
       });
     return () => { cancelled = true; };
-  }, [customFrom, customTo, tokenRange]);
+  }, [customFrom, customTo, tokenRange, usageRequestKey]);
+
+  const tokenLoading = Boolean(usageRequestKey) && usageState.key !== usageRequestKey;
+  const tokenUsage = usageState.error && usageState.key === usageRequestKey ? null : usageState.data;
+  const tokenError = usageState.key === usageRequestKey ? usageState.error : null;
 
   const addTodo = async () => {
     if (!newTodoTitle.trim()) return;
@@ -196,11 +219,13 @@ export default function ForYou() {
 
       {caps.datasetReports && <PinnedReportsSection />}
 
-      {/* ── Token Usage (always on top) ── */}
+      {/* ── Usage & Cost (always on top) ── */}
       {!loading && (
         <TokenUsageSection
           tokenUsage={tokenUsage}
-          tokenLoading={!tokenLoaded}
+          tokenLoading={tokenLoading}
+          tokenError={tokenError}
+          onRetry={() => setUsageRevision(prev => prev + 1)}
           tokenRange={tokenRange}
           onRangeChange={handleTokenRangeChange}
           customFrom={customFrom}
@@ -466,11 +491,60 @@ function utcDateStr(daysAgo = 0): string {
     .slice(0, 10);
 }
 
-function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange,
+interface UsageChartPoint {
+  bucket: string;
+  tokens: number;
+  cost: number;
+  imageJobs: number;
+  imageCount: number;
+  imageCost: number;
+  imageUnpricedJobs: number;
+  videoJobs: number;
+  videoSeconds: number;
+  videoUnknownDurationJobs: number;
+  videoCost: number;
+  videoUnpricedJobs: number;
+  mediaCost: number;
+}
+
+function emptyMediaFields() {
+  return {
+    imageJobs: 0,
+    imageCount: 0,
+    imageCost: 0,
+    imageUnpricedJobs: 0,
+    videoJobs: 0,
+    videoSeconds: 0,
+    videoUnknownDurationJobs: 0,
+    videoCost: 0,
+    videoUnpricedJobs: 0,
+    mediaCost: 0,
+  };
+}
+
+function mediaFields(bucket?: ForYouMediaBucket) {
+  if (!bucket) return emptyMediaFields();
+  return {
+    imageJobs: bucket.image_jobs,
+    imageCount: bucket.image_count,
+    imageCost: bucket.image_cost_usd,
+    imageUnpricedJobs: bucket.image_unpriced_jobs,
+    videoJobs: bucket.video_jobs,
+    videoSeconds: bucket.video_seconds,
+    videoUnknownDurationJobs: bucket.video_unknown_duration_jobs,
+    videoCost: bucket.video_cost_usd,
+    videoUnpricedJobs: bucket.video_unpriced_jobs,
+    mediaCost: bucket.total_cost_usd,
+  };
+}
+
+function TokenUsageSection({ tokenUsage, tokenLoading, tokenError, onRetry, tokenRange, onRangeChange,
   customFrom, customTo, onCustomFromChange, onCustomToChange,
 }: {
   tokenUsage: ForYouTokenUsage | null;
   tokenLoading: boolean;
+  tokenError: string | null;
+  onRetry: () => void;
   tokenRange: RangeMode;
   onRangeChange: (r: RangeMode) => void;
   customFrom: string;
@@ -478,55 +552,112 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
   onCustomFromChange: (v: string) => void;
   onCustomToChange: (v: string) => void;
 }) {
+  if (tokenError && !tokenUsage) {
+    return (
+      <section className="mb-6">
+        <div className="flex items-center justify-between mb-3 gap-3">
+          <h2 className="text-base font-semibold flex items-center gap-2">
+            <Zap size={16} style={{ color: '#f59e0b' }} />
+            Usage &amp; Cost
+          </h2>
+          <RangeSwitcher value={tokenRange} onChange={onRangeChange}
+            customFrom={customFrom} customTo={customTo}
+            onCustomFromChange={onCustomFromChange} onCustomToChange={onCustomToChange} />
+        </div>
+        <div role="alert" className="rounded-lg border px-4 py-3 text-sm flex items-center justify-between gap-3"
+          style={{ background: '#fef2f2', borderColor: '#fecaca', color: '#b91c1c' }}>
+          <span>{tokenError}</span>
+          <button type="button" onClick={onRetry}
+            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border cursor-pointer"
+            style={{ borderColor: '#fecaca', background: '#fff' }}>
+            <RefreshCw size={14} /> Retry
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   if (!tokenUsage) {
     return (
       <section className="mb-6">
         <div className="flex items-center justify-between mb-3 gap-3">
           <h2 className="text-base font-semibold flex items-center gap-2">
             <Zap size={16} style={{ color: '#f59e0b' }} />
-            Token & Cost
+            Usage &amp; Cost
           </h2>
           <RangeSwitcher value={tokenRange} onChange={onRangeChange}
             customFrom={customFrom} customTo={customTo}
             onCustomFromChange={onCustomFromChange} onCustomToChange={onCustomToChange} />
         </div>
         <div className="rounded-lg border p-6 text-center text-sm" style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-secondary)' }}>
-          {tokenLoading ? 'Loading token usage...' : 'No token usage data for this period.'}
+          {tokenLoading ? 'Loading usage...' : 'No usage data for this period.'}
         </div>
       </section>
     );
   }
 
+  const media = tokenUsage.media;
+  const mediaActive = hasMediaActivity(media);
   const hourly = tokenUsage.hourly ?? [];
-  const isHourly = hourly.length > 0;
-  const chartData = isHourly
-    ? hourly.map(h => ({
-      bucket: `${h.hour.slice(0, 10)} ${h.hour.slice(11, 16)} UTC`,
-      tokens: h.input_tokens + h.output_tokens,
-      cost: Math.round(h.cost_usd * 10000) / 10000,
-    }))
-    : tokenUsage.daily.length > 1
-      ? tokenUsage.daily.map(d => ({
+  const mediaHourly = mediaActive ? (media?.hourly ?? []) : [];
+  const mediaDaily = mediaActive ? (media?.daily ?? []) : [];
+  const mediaByHour = new Map(mediaHourly.map(m => [m.bucket, m]));
+  const mediaByDay = new Map(mediaDaily.map(m => [m.bucket, m]));
+
+  const hasTokenHourly = hourly.length > 0;
+  const isSingleDay = tokenUsage.daily.length === 1;
+  const mediaOnlySingleDayHourly = isSingleDay && !hasTokenHourly && mediaHourly.length > 0;
+  const mediaOnlyChart = (tokenUsage.total_tokens <= 0 && mediaActive) || mediaOnlySingleDayHourly;
+  const isHourly = hasTokenHourly || mediaOnlySingleDayHourly;
+
+  const chartData: UsageChartPoint[] = (() => {
+    if (mediaOnlySingleDayHourly) {
+      return mediaHourly.map(m => ({
+        bucket: `${m.bucket.slice(0, 10)} ${m.bucket.slice(11, 16)} UTC`,
+        tokens: 0,
+        cost: Math.round(m.total_cost_usd * 10000) / 10000,
+        ...mediaFields(m),
+      }));
+    }
+    if (hasTokenHourly) {
+      return hourly.map(h => ({
+        bucket: `${h.hour.slice(0, 10)} ${h.hour.slice(11, 16)} UTC`,
+        tokens: h.input_tokens + h.output_tokens,
+        cost: Math.round(h.cost_usd * 10000) / 10000,
+        ...mediaFields(mediaByHour.get(h.hour)),
+      }));
+    }
+    if (tokenUsage.daily.length > 1) {
+      return tokenUsage.daily.map(d => ({
         bucket: `${d.date} UTC`,
         tokens: d.input_tokens + d.output_tokens,
         cost: Math.round(d.cost_usd * 10000) / 10000,
-      }))
-      : [];
+        ...mediaFields(mediaByDay.get(d.date)),
+      }));
+    }
+    return [];
+  })();
+
   const hasTokenActivity = chartData.some(d => d.tokens > 0);
   const hasCostActivity = chartData.some(d => d.cost > 0);
-  const chartCaption = isHourly
-    ? `${hourly[0].hour.slice(0, 10)} · Hourly (UTC)`
-    : tokenUsage.daily.length > 1
-      ? `${tokenUsage.daily[0].date} – ${tokenUsage.daily[tokenUsage.daily.length - 1].date} · UTC`
-      : '';
+  const hasMediaCostActivity = chartData.some(d => d.mediaCost > 0);
+  const hasMediaJobsActivity = chartData.some(d => d.imageJobs > 0 || d.videoJobs > 0);
+  const chartCaption = (() => {
+    if (mediaOnlySingleDayHourly) return `${mediaHourly[0].bucket.slice(0, 10)} · Images & Videos Hourly (UTC)`;
+    if (hasTokenHourly) return `${hourly[0].hour.slice(0, 10)} · Hourly (UTC)`;
+    if (tokenUsage.daily.length > 1) {
+      return `${tokenUsage.daily[0].date} – ${tokenUsage.daily[tokenUsage.daily.length - 1].date} · UTC`;
+    }
+    return '';
+  })();
 
   return (
-    <section className="mb-6">
+    <section className="mb-6" aria-busy={tokenLoading}>
       {/* Header row */}
       <div className="flex items-center justify-between mb-3 gap-3">
         <h2 className="text-base font-semibold flex items-center gap-2">
           <Zap size={16} style={{ color: '#f59e0b' }} />
-          Token & Cost
+          Usage &amp; Cost
         </h2>
         <RangeSwitcher value={tokenRange} onChange={onRangeChange}
           customFrom={customFrom} customTo={customTo}
@@ -541,6 +672,8 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
         <StatCard label="Cost" value={formatCost(tokenUsage.total_cost_usd)} color="#f59e0b" />
       </div>
 
+      <MediaUsageStrip media={media} />
+
       <ChristmasUsageGift tokenUsage={tokenUsage} />
 
       {/* Chart */}
@@ -548,14 +681,39 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
         <div className="rounded-lg border p-4" style={{ background: 'var(--color-bg-secondary)', borderColor: 'var(--color-border)' }}>
           <div className="flex items-center justify-between gap-3 mb-3 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             <div className="flex items-center gap-4">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#6366f1' }} />
-                Tokens
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-0.5 rounded-full" style={{ background: '#f59e0b' }} />
-                Cost
-              </span>
+              {mediaOnlyChart ? (
+                <>
+                  {(media?.image_jobs ?? 0) > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#0d9488' }} />
+                      Image jobs
+                    </span>
+                  )}
+                  {(media?.video_jobs ?? 0) > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#e11d48' }} />
+                      Video jobs
+                    </span>
+                  )}
+                  {hasMediaCostActivity && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 rounded-full" style={{ background: '#f59e0b' }} />
+                      Media Cost
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm" style={{ background: '#6366f1' }} />
+                    Tokens
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-3 h-0.5 rounded-full" style={{ background: '#f59e0b' }} />
+                    Cost
+                  </span>
+                </>
+              )}
             </div>
             {chartCaption && <span className="tabular-nums">{chartCaption}</span>}
           </div>
@@ -577,66 +735,182 @@ function TokenUsageSection({ tokenUsage, tokenLoading, tokenRange, onRangeChange
                 minTickGap={isHourly ? 24 : 16}
                 interval="preserveStartEnd"
               />
-              <YAxis
-                yAxisId="tokens"
-                orientation="left"
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 11, fill: '#818cf8' }}
-                tickFormatter={formatLargeNum}
-                domain={hasTokenActivity ? [0, 'auto'] : [0, 4]}
-                allowDecimals={false}
-                width={48}
-              />
-              <YAxis
-                yAxisId="cost"
-                orientation="right"
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 11, fill: '#f59e0b' }}
-                tickFormatter={(v: number) => `$${v.toFixed(2)}`}
-                domain={hasCostActivity ? [0, 'auto'] : [0, 1]}
-                width={48}
-              />
-              <Tooltip
-                cursor={{ fill: 'var(--color-bg-tertiary)', fillOpacity: 0.45 }}
-                contentStyle={{
-                  background: 'var(--color-bg-secondary)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 8,
-                  fontSize: 12,
-                }}
-                formatter={(value: unknown, name: unknown) => {
-                  const v = Number(value);
-                  const label = String(name ?? '');
-                  if (label === 'Tokens' || label === 'tokens') return [formatLargeNum(v), 'Tokens'];
-                  if (label === 'Cost' || label === 'cost') return [`$${v.toFixed(4)}`, 'Cost'];
-                  return [String(v), label];
-                }}
-              />
-              <Bar
-                yAxisId="tokens"
-                dataKey="tokens"
-                name="Tokens"
-                fill="url(#forYouTokensGrad)"
-                radius={[4, 4, 0, 0]}
-                maxBarSize={isHourly ? 18 : 28}
-              />
-              <Line
-                yAxisId="cost"
-                type="monotone"
-                dataKey="cost"
-                name="Cost"
-                stroke="#f59e0b"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4, fill: '#f59e0b', stroke: 'var(--color-bg-secondary)', strokeWidth: 2 }}
-              />
+              {mediaOnlyChart ? (
+                <>
+                  <YAxis
+                    yAxisId="jobs"
+                    orientation="left"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: '#0d9488' }}
+                    domain={hasMediaJobsActivity ? [0, 'auto'] : [0, 4]}
+                    allowDecimals={false}
+                    width={48}
+                  />
+                  {hasMediaCostActivity && (
+                    <YAxis
+                      yAxisId="cost"
+                      orientation="right"
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 11, fill: '#f59e0b' }}
+                      tickFormatter={(v: number) => `$${v.toFixed(2)}`}
+                      domain={[0, 'auto']}
+                      width={48}
+                    />
+                  )}
+                  <Tooltip
+                    cursor={{ fill: 'var(--color-bg-tertiary)', fillOpacity: 0.45 }}
+                    content={<UsageTooltip mediaOnly />}
+                  />
+                  {(media?.image_jobs ?? 0) > 0 && (
+                    <Bar
+                      yAxisId="jobs"
+                      stackId="mediaJobs"
+                      dataKey="imageJobs"
+                      name="Image jobs"
+                      fill="#0d9488"
+                      fillOpacity={0.8}
+                      radius={(media?.video_jobs ?? 0) > 0 ? [0, 0, 0, 0] : [4, 4, 0, 0]}
+                      maxBarSize={isHourly ? 18 : 28}
+                    />
+                  )}
+                  {(media?.video_jobs ?? 0) > 0 && (
+                    <Bar
+                      yAxisId="jobs"
+                      stackId="mediaJobs"
+                      dataKey="videoJobs"
+                      name="Video jobs"
+                      fill="#e11d48"
+                      fillOpacity={0.8}
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={isHourly ? 18 : 28}
+                    />
+                  )}
+                  {hasMediaCostActivity && (
+                    <Line
+                      yAxisId="cost"
+                      type="monotone"
+                      dataKey="mediaCost"
+                      name="Media Cost"
+                      stroke="#f59e0b"
+                      strokeWidth={2}
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#f59e0b', stroke: 'var(--color-bg-secondary)', strokeWidth: 2 }}
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <YAxis
+                    yAxisId="tokens"
+                    orientation="left"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: '#818cf8' }}
+                    tickFormatter={formatLargeNum}
+                    domain={hasTokenActivity ? [0, 'auto'] : [0, 4]}
+                    allowDecimals={false}
+                    width={48}
+                  />
+                  <YAxis
+                    yAxisId="cost"
+                    orientation="right"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fontSize: 11, fill: '#f59e0b' }}
+                    tickFormatter={(v: number) => `$${v.toFixed(2)}`}
+                    domain={hasCostActivity ? [0, 'auto'] : [0, 1]}
+                    width={48}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'var(--color-bg-tertiary)', fillOpacity: 0.45 }}
+                    content={<UsageTooltip />}
+                  />
+                  <Bar
+                    yAxisId="tokens"
+                    dataKey="tokens"
+                    name="Tokens"
+                    fill="url(#forYouTokensGrad)"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={isHourly ? 18 : 28}
+                  />
+                  <Line
+                    yAxisId="cost"
+                    type="monotone"
+                    dataKey="cost"
+                    name="Cost"
+                    stroke="#f59e0b"
+                    strokeWidth={2}
+                    dot={false}
+                    activeDot={{ r: 4, fill: '#f59e0b', stroke: 'var(--color-bg-secondary)', strokeWidth: 2 }}
+                  />
+                </>
+              )}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}
     </section>
+  );
+}
+
+function UsageTooltip({ active, payload, label, mediaOnly = false }: {
+  active?: boolean;
+  payload?: Array<{ payload?: UsageChartPoint }>;
+  label?: string;
+  mediaOnly?: boolean;
+}) {
+  const point = payload?.[0]?.payload;
+  if (!active || !point) return null;
+
+  return (
+    <div
+      role="status"
+      className="rounded-lg border px-3 py-2 text-xs shadow-sm"
+      style={{
+        background: 'var(--color-bg-secondary)',
+        borderColor: 'var(--color-border)',
+        color: 'var(--color-text)',
+      }}
+    >
+      <div className="font-medium mb-1.5" style={{ color: 'var(--color-text)' }}>
+        {label ?? point.bucket}
+      </div>
+      <div className="flex flex-col gap-1">
+        {!mediaOnly && (
+          <>
+            <div className="flex items-center justify-between gap-4">
+              <span style={{ color: '#6366f1' }}>Tokens</span>
+              <span className="font-medium tabular-nums">{formatLargeNum(point.tokens)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span style={{ color: '#f59e0b' }}>Cost</span>
+              <span className="font-medium tabular-nums">${point.cost.toFixed(4)}</span>
+            </div>
+          </>
+        )}
+        {point.imageJobs > 0 && (
+          <div className="flex items-center justify-between gap-4">
+            <span style={{ color: '#0d9488' }}>Images</span>
+            <span className="font-medium tabular-nums">
+              {formatImageUsage(point.imageJobs, point.imageCount)} · {formatMediaCost(point.imageCost, point.imageJobs, point.imageUnpricedJobs)}
+            </span>
+          </div>
+        )}
+        {point.videoJobs > 0 && (
+          <div className="flex items-center justify-between gap-4">
+            <span style={{ color: '#e11d48' }}>Videos</span>
+            <span className="font-medium tabular-nums">
+              {formatVideoUsage(point.videoJobs, point.videoSeconds, point.videoUnknownDurationJobs)} · {formatMediaCost(point.videoCost, point.videoJobs, point.videoUnpricedJobs)}
+            </span>
+          </div>
+        )}
+        {mediaOnly && point.imageJobs === 0 && point.videoJobs === 0 && (
+          <div style={{ color: 'var(--color-text-secondary)' }}>No image or video jobs</div>
+        )}
+      </div>
+    </div>
   );
 }
 

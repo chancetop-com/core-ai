@@ -5,6 +5,7 @@ import ai.core.server.domain.FileRecord;
 import ai.core.server.domain.HomeTodoDigestRun;
 import ai.core.server.domain.UserReport;
 import ai.core.server.domain.UserTodo;
+import ai.core.server.gateway.MediaJobStore;
 import ai.core.server.home.HomeTodoDigestStore;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.trace.AnalyticsStatsStore;
@@ -41,6 +42,9 @@ public class ForYouService {
 
     @Inject
     AnalyticsStatsStore analyticsStatsStore;
+
+    @Inject
+    MediaJobStore mediaJobStore;
 
     @Inject
     ChatMessageService chatMessageService;
@@ -166,7 +170,7 @@ public class ForYouService {
     // --- Token Usage ---
 
     public TokenUsageData tokenUsage(String userId, String range, String fromDate, String toDate) {
-        var calculator = new ForYouTokenUsageCalculator(traceStore, dailyStatsStore, analyticsStatsStore);
+        var calculator = new ForYouTokenUsageCalculator(traceStore, dailyStatsStore, analyticsStatsStore, mediaJobStore);
         return calculator.compute(userId, range, fromDate, toDate, LocalDate.now(clock));
     }
 
@@ -179,6 +183,67 @@ public class ForYouService {
         public List<DailyUsageItem> daily;
         public List<HourlyUsageItem> hourly;
         public List<ModelUsageItem> models;
+        public MediaUsageData media;
+    }
+
+    public static class MediaUsageData {
+        public static MediaUsageData empty() {
+            var data = new MediaUsageData();
+            data.available = true;
+            data.daily = List.of();
+            data.hourly = List.of();
+            data.models = List.of();
+            return data;
+        }
+
+        public static MediaUsageData unavailable() {
+            var data = new MediaUsageData();
+            data.available = false;
+            data.daily = List.of();
+            data.hourly = List.of();
+            data.models = List.of();
+            return data;
+        }
+
+        public boolean available;
+        public long imageJobs;
+        public long imageCount;
+        public double imageCostUsd;
+        public long imageUnpricedJobs;
+        public long videoJobs;
+        public double videoSeconds;
+        public long videoUnknownDurationJobs;
+        public double videoCostUsd;
+        public long videoUnpricedJobs;
+        public double totalCostUsd;
+        public List<MediaBucketItem> daily;
+        public List<MediaBucketItem> hourly;
+        public List<MediaModelUsageItem> models;
+    }
+
+    public static class MediaBucketItem {
+        public String bucket;
+        public long imageJobs;
+        public long imageCount;
+        public double imageCostUsd;
+        public long imageUnpricedJobs;
+        public long videoJobs;
+        public double videoSeconds;
+        public long videoUnknownDurationJobs;
+        public double videoCostUsd;
+        public long videoUnpricedJobs;
+        public double totalCostUsd;
+    }
+
+    public static class MediaModelUsageItem {
+        public String model;
+        public String mediaType;
+        public long jobCount;
+        public long imageCount;
+        public double videoSeconds;
+        public long unknownDurationJobs;
+        public double costUsd;
+        public long unpricedJobs;
     }
 
     public static class HourlyUsageItem {

@@ -31,4 +31,7 @@ public class ForYouTokenUsageView {
 
     @Property(name = "models")
     public List<ForYouModelUsageView> models;
+
+    @Property(name = "media")
+    public ForYouMediaUsageView media;
 }

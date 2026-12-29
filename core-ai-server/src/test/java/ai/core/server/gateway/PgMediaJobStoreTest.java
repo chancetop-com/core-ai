@@ -30,6 +30,8 @@ class PgMediaJobStoreTest {
         database.password = System.getenv().getOrDefault("CORE_AI_PG_TEST_PASSWORD", "core_ai");
         database.view(PgMediaJobRow.class);
         database.view(PgMediaJobCountRow.class);
+        database.view(PgMediaUsageBucketRow.class);
+        database.view(PgMediaModelUsageRow.class);
         createTable();
         return database;
     }
@@ -97,6 +99,79 @@ class PgMediaJobStoreTest {
         var stored = store.get("job-1").orElseThrow();
         assertEquals("file-1", stored.fileId);
         assertEquals("stored", stored.artifactState);
+    }
+
+    @Test
+    void usageTrendAndModelUsageAggregateCompletedJobs() {
+        var store = new PgMediaJobStore();
+        store.database = DATABASE;
+        var dayStart = ZonedDateTime.parse("2026-12-24T00:00:00Z");
+        var dayEnd = ZonedDateTime.parse("2026-12-25T00:00:00Z");
+        seedUsageFixture(store, dayStart);
+
+        var daily = store.usageTrend("user-1", dayStart, dayEnd, false);
+        assertEquals(1, daily.size());
+        assertEquals(1L, daily.get(0).imageJobs());
+        assertEquals(2L, daily.get(0).imageCount());
+        assertEquals(0.08, daily.get(0).imageCostUsd(), 0.0001);
+        assertEquals(0L, daily.get(0).imageUnpricedJobs());
+        assertEquals(2L, daily.get(0).videoJobs());
+        assertEquals(8.0, daily.get(0).videoSeconds(), 0.0001);
+        assertEquals(1L, daily.get(0).videoUnknownDurationJobs());
+        assertEquals(0.32, daily.get(0).videoCostUsd(), 0.0001);
+        assertEquals(1L, daily.get(0).videoUnpricedJobs());
+        assertEquals(2, store.usageTrend("user-1", dayStart, dayEnd, true).size());
+
+        var models = store.modelUsage("user-1", dayStart, dayEnd);
+        assertEquals(2, models.size());
+        assertEquals("seedance-2", models.get(0).model());
+        assertEquals("video", models.get(0).mediaType());
+        assertEquals(2L, models.get(0).jobCount());
+        assertEquals(8.0, models.get(0).videoSeconds(), 0.0001);
+        assertEquals(1L, models.get(0).unknownDurationJobs());
+        assertEquals(1L, models.get(0).unpricedJobs());
+        assertEquals("gpt-image-1", models.get(1).model());
+        assertEquals("image", models.get(1).mediaType());
+        assertEquals(2L, models.get(1).imageCount());
+    }
+
+    private void seedUsageFixture(PgMediaJobStore store, ZonedDateTime dayStart) {
+        var image = completedJob("img-1", "image", "gpt-image-1", dayStart.plusHours(2), 0.08, "gateway_model");
+        image.requestedCount = 2;
+        image.mediaUnits = 2.0;
+        image.mediaUnitType = "image";
+        store.insert(image);
+
+        var legacyVideo = completedJob("vid-legacy", null, "seedance-2", dayStart.plusHours(3), 0.32, "upstream");
+        legacyVideo.requestedSeconds = 8;
+        store.insert(legacyVideo);
+
+        store.insert(completedJob("vid-unpriced", "video", "seedance-2", dayStart.plusHours(3).plusMinutes(10), null, "unavailable"));
+
+        var incomplete = job("video");
+        incomplete.id = "vid-incomplete";
+        incomplete.createdAt = dayStart.plusHours(4);
+        incomplete.completedAt = null;
+        incomplete.state = "processing";
+        incomplete.requestedSeconds = 10;
+        store.insert(incomplete);
+
+        var otherUser = completedJob("img-other", "image", "gpt-image-1", dayStart.plusHours(2), 1.0, "gateway_model");
+        otherUser.userId = "user-2";
+        store.insert(otherUser);
+    }
+
+    private MediaJob completedJob(String id, String mediaType, String model,
+                                  ZonedDateTime createdAt, Double costUsd, String costSource) {
+        var item = job(mediaType);
+        item.id = id;
+        item.requestedModel = model;
+        item.createdAt = createdAt;
+        item.updatedAt = createdAt;
+        item.completedAt = createdAt.plusSeconds(5);
+        item.costUsd = costUsd;
+        item.costSource = costSource;
+        return item;
     }
 
     private MediaJob job(String mediaType) {
