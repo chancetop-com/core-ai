@@ -18,11 +18,13 @@ import java.time.Duration;
 import java.util.List;
 
 /**
- * Uploads the built frontend assets to the public object storage container at startup.
+ * Uploads the built frontend assets to the public object storage container, in the background of the running server.
  * <p>
  * Asset file names carry content hashes, so an existing blob is never re-uploaded.
  * The redirect is only enabled after every missing file is uploaded and the public URL
- * probe succeeds; any failure keeps serving from the local image.
+ * probe succeeds; until then the assets are served from the local image. A failed attempt is
+ * repeated after growing pauses: the settings come from the database, which can run out of
+ * connections for a while when a rolling restart keeps old and new replicas alive together.
  *
  * @author stephen
  */
@@ -30,6 +32,12 @@ public class WebAssetsUploader {
     private static final Logger LOGGER = LoggerFactory.getLogger(WebAssetsUploader.class);
     private static final String ASSETS_PREFIX = "web-assets/";
     private static final Duration PROBE_TIMEOUT = Duration.ofSeconds(10);
+    private static final Duration LONGEST_PAUSE = Duration.ofMinutes(10);
+
+    static Duration nextPause(Duration pause) {
+        var doubled = pause.multipliedBy(2);
+        return doubled.compareTo(LONGEST_PAUSE) > 0 ? LONGEST_PAUSE : doubled;
+    }
 
     @Inject
     ObjectStorageServiceResolver storageResolver;
@@ -37,31 +45,62 @@ public class WebAssetsUploader {
     HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
+    Duration firstPause = Duration.ofSeconds(5);
+    volatile Thread worker;
+    private volatile boolean stopped;
 
-    public void upload(Path webDir, StaticFileController controller) {
+    public void start(Path webDir, StaticFileController controller) {
+        worker = Thread.ofVirtual().name("web-assets-uploader").start(() -> uploadUntilSettled(webDir, controller));
+    }
+
+    public void stop() {
+        stopped = true;
+        if (worker != null) worker.interrupt();
+    }
+
+    private void uploadUntilSettled(Path webDir, StaticFileController controller) {
+        var pause = firstPause;
+        while (!stopped && !upload(webDir, controller)) {
+            LOGGER.info("next attempt to upload web assets in {}", pause);
+            try {
+                Thread.sleep(pause);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            pause = nextPause(pause);
+        }
+    }
+
+    /**
+     * @return whether the matter is settled, that is the redirect is enabled or not configured; false after a failure
+     */
+    boolean upload(Path webDir, StaticFileController controller) {
         try {
             var storage = storageResolver.resolve();
             var publicBaseUrl = storageResolver.webAssetsPublicBaseUrl();
             if (storage == null || publicBaseUrl == null || publicBaseUrl.isBlank()) {
                 LOGGER.info("web assets redirect disabled, object storage or public base url not configured");
-                return;
+                return true;
             }
             var container = storageResolver.multimodalContainer();
             var redirectBase = storageResolver.webAssetsRedirectBase();
             var files = listAssets(webDir);
             if (files.isEmpty()) {
                 LOGGER.info("web assets redirect disabled, no assets directory found");
-                return;
+                return true;
             }
             uploadMissing(storage, container, webDir, files);
-            if (probePublicUrl(redirectBase + "/" + relativePath(webDir, files.get(0)))) {
-                controller.enableWebAssetsRedirect(redirectBase);
-                LOGGER.info("web assets redirect enabled, container={}, files={}", container, files.size());
-            } else {
+            if (!probePublicUrl(redirectBase + "/" + relativePath(webDir, files.get(0)))) {
                 LOGGER.error("web assets redirect disabled, public url probe failed, container={}", container);
+                return false;
             }
+            controller.enableWebAssetsRedirect(redirectBase);
+            LOGGER.info("web assets redirect enabled, container={}, files={}", container, files.size());
+            return true;
         } catch (RuntimeException e) {
             LOGGER.error("web assets upload failed, keeping local file serving", e);
+            return false;
         }
     }
 

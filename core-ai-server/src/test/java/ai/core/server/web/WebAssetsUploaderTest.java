@@ -12,19 +12,27 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WebAssetsUploaderTest {
+    private static final String REDIRECT_BASE = "https://assets.example.com/static/web-assets";
+
     @TempDir
     Path tempDir;
 
@@ -43,7 +51,7 @@ class WebAssetsUploaderTest {
         when(resolver.resolve()).thenReturn(storage);
         when(resolver.webAssetsPublicBaseUrl()).thenReturn("https://assets.example.com");
         when(resolver.multimodalContainer()).thenReturn("static");
-        when(resolver.webAssetsRedirectBase()).thenReturn("https://assets.example.com/static/web-assets");
+        when(resolver.webAssetsRedirectBase()).thenReturn(REDIRECT_BASE);
     }
 
     @Test
@@ -79,7 +87,7 @@ class WebAssetsUploaderTest {
 
         verify(storage, never()).uploadObject(eq("static"), eq("web-assets/assets/app.js"), any(Path.class), anyString());
         verify(storage).uploadObject(eq("static"), eq("web-assets/assets/app.css"), any(Path.class), eq("text/css"));
-        assertEquals("https://assets.example.com/static/web-assets", controller.webAssetsRedirectBase);
+        assertEquals(REDIRECT_BASE, controller.webAssetsRedirectBase);
     }
 
     @Test
@@ -104,6 +112,95 @@ class WebAssetsUploaderTest {
         assertNull(controller.webAssetsRedirectBase);
     }
 
+    @Test
+    void triesAgainUntilTheUploadSucceeds() throws Exception {
+        createAsset("app.js");
+        var outOfConnections = new RuntimeException("FATAL: remaining connection slots are reserved");
+        when(resolver.resolve()).thenThrow(outOfConnections).thenThrow(outOfConnections).thenReturn(storage);
+        mockProbe(200);
+
+        startAndFinish();
+
+        verify(resolver, times(3)).resolve();
+        assertEquals(REDIRECT_BASE, controller.webAssetsRedirectBase);
+    }
+
+    @Test
+    void triesAgainWhenPublicProbeFails() throws Exception {
+        createAsset("app.js");
+        mockProbe(503, 200);
+
+        startAndFinish();
+
+        assertEquals(REDIRECT_BASE, controller.webAssetsRedirectBase);
+    }
+
+    @Test
+    void doesNotTryAgainWhenRedirectIsNotConfigured() throws Exception {
+        createAsset("app.js");
+        when(resolver.webAssetsPublicBaseUrl()).thenReturn(null);
+
+        startAndFinish();
+
+        verify(resolver, times(1)).resolve();
+        assertNull(controller.webAssetsRedirectBase);
+    }
+
+    @Test
+    void stopsTryingOnceRedirectTurnsOutNotToBeConfigured() throws Exception {
+        createAsset("app.js");
+        when(resolver.resolve()).thenThrow(new RuntimeException("database down")).thenReturn(null);
+
+        startAndFinish();
+
+        verify(resolver, times(2)).resolve();
+        assertNull(controller.webAssetsRedirectBase);
+    }
+
+    @Test
+    void doesNotKeepTheServerWaiting() throws Exception {
+        createAsset("app.js");
+        mockProbe(200);
+        var settingsRead = new CountDownLatch(1);
+        when(resolver.resolve()).thenAnswer(invocation -> {
+            settingsRead.await(10, TimeUnit.SECONDS);
+            return storage;
+        });
+
+        uploader.start(tempDir, controller);
+
+        assertNull(controller.webAssetsRedirectBase);
+        settingsRead.countDown();
+        assertTrue(uploader.worker.join(Duration.ofSeconds(10)));
+        assertEquals(REDIRECT_BASE, controller.webAssetsRedirectBase);
+    }
+
+    @Test
+    void stopsTryingOnShutdown() throws Exception {
+        when(resolver.resolve()).thenThrow(new RuntimeException("database down"));
+        uploader.firstPause = Duration.ofHours(1);
+        uploader.start(tempDir, controller);
+        verify(resolver, timeout(10_000)).resolve();
+
+        uploader.stop();
+
+        assertTrue(uploader.worker.join(Duration.ofSeconds(10)));
+        verify(resolver, times(1)).resolve();
+    }
+
+    @Test
+    void pausesGrowUpToTenMinutes() {
+        assertEquals(Duration.ofSeconds(10), WebAssetsUploader.nextPause(Duration.ofSeconds(5)));
+        assertEquals(Duration.ofMinutes(10), WebAssetsUploader.nextPause(Duration.ofMinutes(6)));
+        assertEquals(Duration.ofMinutes(10), WebAssetsUploader.nextPause(Duration.ofMinutes(10)));
+    }
+
+    private void startAndFinish() throws InterruptedException {
+        uploader.firstPause = Duration.ofMillis(1);
+        uploader.start(tempDir, controller);
+        assertTrue(uploader.worker.join(Duration.ofSeconds(10)));
+    }
+
     private void createAsset(String name) throws IOException {
         var file = tempDir.resolve("assets").resolve(name);
         Files.createDirectories(Objects.requireNonNull(file.getParent()));
@@ -111,10 +208,10 @@ class WebAssetsUploaderTest {
     }
 
     @SuppressWarnings("unchecked")
-    private void mockProbe(int statusCode) throws IOException, InterruptedException {
+    private void mockProbe(Integer firstStatus, Integer... nextStatuses) throws IOException, InterruptedException {
         var client = mock(HttpClient.class);
         var response = mock(HttpResponse.class);
-        when(response.statusCode()).thenReturn(statusCode);
+        when(response.statusCode()).thenReturn(firstStatus, nextStatuses);
         when(client.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenReturn(response);
         uploader.httpClient = client;
     }

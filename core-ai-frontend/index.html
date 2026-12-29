@@ -7,6 +7,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#B88361" />
     <title>core-ai</title>
+    <script>
+      // During a rollout the scripts of this page may be asked from a replica of another release, which does not
+      // have them. Nothing would show up then, so load the page again, but not forever.
+      addEventListener('error', ({ target }) => {
+        const reloads = Number(sessionStorage.getItem('reloads-for-scripts'))
+        if (!target.src?.includes('/assets/js/') || reloads === 10) return
+        sessionStorage.setItem('reloads-for-scripts', reloads + 1)
+        setTimeout(() => location.reload(), 1000)
+      }, true)
+    </script>
   </head>
   <body>
     <div id="root"></div>

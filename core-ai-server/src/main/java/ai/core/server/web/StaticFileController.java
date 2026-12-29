@@ -30,7 +30,7 @@ public class StaticFileController {
     }
 
     /**
-     * Enables 301 redirects for /assets/* to the public object storage/CDN base URL.
+     * Enables 301 redirects for /assets/* to the public object storage/CDN base URL, except for scripts.
      * Only called after all assets are uploaded and the public URL probe succeeded.
      */
     public void enableWebAssetsRedirect(String baseUrl) {
@@ -42,7 +42,7 @@ public class StaticFileController {
         if ("/".equals(path)) path = "/index.html";
 
         var redirectBase = webAssetsRedirectBase;
-        if (redirectBase != null && path.startsWith("/assets/")) {
+        if (redirectBase != null && path.startsWith("/assets/") && !isScript(path)) {
             return Response.redirect(redirectBase + path, HTTPStatus.MOVED_PERMANENTLY)
                     .header(CACHE_CONTROL, IMMUTABLE_CACHE);
         }
@@ -70,6 +70,17 @@ public class StaticFileController {
         }
     }
 
+    /**
+     * Scripts are never redirected. The only pages that ask for them here name them with a local address: pages from
+     * a replica that serves the assets itself, or loaded before this one enabled the redirect. A browser identifies a
+     * module by the address it asked for, but resolves the imports of that module against the address that answered.
+     * With redirects the shared chunks (react, react-router) would run twice and break React context lookups
+     * (e.g. "useLocation() may be used only in the context of a <Router>").
+     */
+    private boolean isScript(String path) {
+        return path.endsWith(".js") || path.endsWith(".mjs");
+    }
+
     private boolean isIndexHtml(Path file) {
         var fileName = file.getFileName();
         return fileName != null && "index.html".equals(fileName.toString());
@@ -80,11 +91,8 @@ public class StaticFileController {
     }
 
     /**
-     * Serves index.html. When the web assets redirect is enabled, /assets/ references are
-     * rewritten to absolute blob/CDN URLs so module scripts load without 301 redirects.
-     * A 301 on module scripts can register the same file under two URLs, splitting shared
-     * chunks (react, react-router) into duplicate module instances and breaking React
-     * context lookups (e.g. "useLocation() may be used only in the context of a <Router>").
+     * Serves index.html. When the web assets redirect is enabled, /assets/ references are rewritten to absolute
+     * blob/CDN URLs. The scripts import each other by relative addresses, so the page then loads all of them from there.
      */
     private Response serveIndex(Path file) {
         var redirectBase = webAssetsRedirectBase;

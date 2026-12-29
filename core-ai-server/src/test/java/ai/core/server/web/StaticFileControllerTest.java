@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -71,6 +72,34 @@ class StaticFileControllerTest {
         assertEquals(HTTPStatus.NOT_FOUND, response.status());
         assertEquals(ContentType.TEXT_PLAIN, response.contentType().orElseThrow());
         assertTrue(response.header(CACHE_CONTROL).isEmpty());
+    }
+
+    @Test
+    void redirectsStylesAndPicturesWhenRedirectEnabled() {
+        var controller = new StaticFileController(webDir);
+        controller.enableWebAssetsRedirect("https://assets.example.com/web-assets");
+
+        for (var path : List.of("/assets/index-abc123.css", "/assets/wall-abc123.webp", "/assets/font-abc123.woff2")) {
+            var response = controller.serve(request(path));
+
+            assertEquals(HTTPStatus.MOVED_PERMANENTLY, response.status());
+            assertEquals("https://assets.example.com/web-assets" + path, response.header("Location").orElseThrow());
+        }
+    }
+
+    @Test
+    void neverRedirectsScripts() throws IOException {
+        Files.createDirectories(webDir.resolve("assets/js"));
+        Files.writeString(webDir.resolve("assets/js/index-abc123.js"), "console.log('ok');");
+        var controller = new StaticFileController(webDir);
+        controller.enableWebAssetsRedirect("https://assets.example.com/web-assets");
+
+        var response = controller.serve(request("/assets/js/index-abc123.js"));
+
+        assertEquals(HTTPStatus.OK, response.status());
+        assertEquals(APPLICATION_JS, response.contentType().orElseThrow());
+        assertEquals(HTTPStatus.NOT_FOUND, controller.serve(request("/assets/js/index-old.js")).status());
+        assertEquals(HTTPStatus.NOT_FOUND, controller.serve(request("/assets/index-old.js")).status());
     }
 
     @Test

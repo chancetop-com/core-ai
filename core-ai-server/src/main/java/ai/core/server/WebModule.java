@@ -30,7 +30,8 @@ public class WebModule extends Module {
 
     private void registerWebAssetsUploader(Path webDir, StaticFileController controller) {
         var uploader = bind(WebAssetsUploader.class);
-        onStartup(() -> uploader.upload(webDir, controller));
+        onStartup(() -> uploader.start(webDir, controller));
+        onShutdown(uploader::stop);
     }
 
     private void registerStaticFiles() {
@@ -46,7 +47,7 @@ public class WebModule extends Module {
         http().route(HTTPMethod.GET, "/apple-touch-icon.png", controller::serveAppleTouchIcon);
         // iOS Safari legacy probe; reuse favicon.svg to silence 404 noise.
         http().route(HTTPMethod.GET, "/apple-touch-icon-precomposed.png", controller::serveAppleTouchIcon);
-        http().route(HTTPMethod.GET, "/assets/:file", controller::serve);
+        http().route(HTTPMethod.GET, "/assets/:path(*)", controller::serve);
         for (var path : SpaRoutes.PATHS) {
             http().route(HTTPMethod.GET, path, controller::serve);
         }

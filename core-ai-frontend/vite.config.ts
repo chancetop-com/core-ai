@@ -16,8 +16,18 @@ export default defineConfig({
     outDir: 'build/dist',
     modulePreload: {
       resolveDependencies(_filename, deps, context) {
-        if (context.hostType !== 'html') return deps
+        // Vite would preload the scripts of a lazy page from the server, although the page may run from the CDN.
+        // Its imports load them from there anyway, so every script would be downloaded twice.
+        if (context.hostType !== 'html') return []
         return deps.filter(dep => !ROUTE_ONLY_PRELOADS.some(chunk => dep.includes(chunk)))
+      },
+    },
+    rolldownOptions: {
+      output: {
+        // The server never redirects scripts to the CDN. It used to, and browsers remember those permanent
+        // redirects for a year, so scripts must not move back to assets/.
+        entryFileNames: 'assets/js/[name]-[hash].js',
+        chunkFileNames: 'assets/js/[name]-[hash].js',
       },
     },
   },
