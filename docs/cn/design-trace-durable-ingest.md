@@ -327,6 +327,7 @@ core-ng 优先级：环境变量 > `-D` 系统属性 > `sys.properties`。**仅�
 |---|---|---|---|
 | `sys.db.pool.min` | `5` | `SYS_DB_POOL_MIN` | 主库 pool 最小连接 |
 | `sys.db.pool.max` | `50`（core-ng 默认，不默认砍半） | `SYS_DB_POOL_MAX` | 主库 pool 最大连接；Dev 等 `max_connections` 小的环境用显式配置（如 45），不要改代码默认 |
+| `sys.db.pool.budget.enabled` | `true` | `SYS_DB_POOL_BUDGET_ENABLED` | 启动时把主池收敛到单 pod 份额 `(max_connections - reserve) / (replicas + 1)`（见 5.2.3 的 surge 预算）；`false` 关闭收敛，完全按配置值建池 |
 | `sys.trace.store.mode` | `auto` | `SYS_TRACE_STORE_MODE` | 已在代码使用但未声明；本次补声明 |
 | `sys.trace.db.url` | 空 | `SYS_TRACE_DB_URL` | 空 = 继承 `sys.db.url`（同库独立 pool）；非空 = 专用 PG |
 | `sys.trace.db.user` | 空 | `SYS_TRACE_DB_USER` | 空 = 继承 `sys.db.user` |
@@ -414,6 +415,8 @@ core-ng 优先级：环境变量 > `-D` 系统属性 > `sys.properties`。**仅�
 > **专用 trace 库时主池单独校验**：`sys.trace.db.url` 非空后 trace pool 打在另一套 PG 上，启动期必须再按 `main × replicas + reserve ≤ max_connections` 校验主库预算（`TraceDbCheck` 的 `main` 预算），否则主池会绕过校验。
 >
 > **滚动升级要多算一个 surge pod**：`rollingUpdate.maxSurge=1` 时新旧 pod 并存，预算是 `(replicas + 1) × pool + reserve ≤ max_connections`；只有 2 副本 × 主池 50 = 100 刚好等于 Dev 的 `max_connections=100`，下一个 pod 连 Flyway 的一条连接都拿不到（`53300 remaining connection slots are reserved for roles with the SUPERUSER attribute`），滚动升级会卡在 CrashLoopBackOff。Dev 专用 trace 库时建议 `SYS_DB_POOL_MAX=30`（3 × 30 + 10 = 100）。
+>
+> **主池在建池前自动收敛到单 pod 份额**：只靠校验和文档约束仍然要靠部署方显式配 `SYS_DB_POOL_MAX`，部署没配就会重演上面的死锁。`PostgresModule` 因此在建池前用一条短连接读 `max_connections`，把 `sys.db.pool.max` 收敛到 `(max_connections - reserve) / (replicas + 1)`（trace pool 继承主库时再减 `sys.trace.db.pool.max`，`DbPoolBudget`）：Dev 自动得到 30 并 WARN 打出 `configuredMax/max/replicas/reserve/maxConnections`，UAT/Prod 的 `max_connections` 装得下 50 时保持 50 不变；读不到 `max_connections` 或 `sys.db.pool.budget.enabled=false` 时完全按配置值建池。`TraceDbCheck` 的 `main` 预算校验改用实际建池大小（`MainDbPool`），收敛后不再误报越预算。
 
 #### 5.2.4 切断 Ingest 对主库的双向耦合
 

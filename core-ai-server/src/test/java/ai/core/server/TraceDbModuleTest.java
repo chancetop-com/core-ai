@@ -124,6 +124,7 @@ class TraceDbModuleTest {
         @Override
         public <T> T bean(Class<T> instanceClass) {
             if (instanceClass == Database.class) return instanceClass.cast(mainDatabase);
+            if (instanceClass == MainDbPool.class) return instanceClass.cast(new MainDbPool(5, 50));
             throw new IllegalArgumentException("unexpected bean, type=" + instanceClass.getName());
         }
 
