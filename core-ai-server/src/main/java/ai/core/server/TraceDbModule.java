@@ -112,6 +112,7 @@ public class TraceDbModule extends Module {
 
         var check = new TraceDbCheck(booleanProperty("sys.trace.db.schema.check", true),
             plannedConnections(dedicated, poolMax),
+            dedicated ? plannedMainConnections() : 0,
             booleanProperty("sys.trace.db.conn.budget.fail", false));
         bind(check);
         if (dedicated) {
@@ -124,7 +125,14 @@ public class TraceDbModule extends Module {
         var replicas = intProperty("sys.trace.db.conn.budget.replicas", 2);
         var reserve = intProperty("sys.trace.db.conn.budget.reserve", 10);
         if (dedicated) return tracePoolMax * replicas + reserve;
-        return (intProperty("sys.db.pool.max", 50) + tracePoolMax) * replicas + reserve;
+        return plannedMainConnections() + tracePoolMax * replicas;
+    }
+
+    // the main pool draws on its own database when the trace database is dedicated, so it needs its own budget
+    private int plannedMainConnections() {
+        var replicas = intProperty("sys.trace.db.conn.budget.replicas", 2);
+        var reserve = intProperty("sys.trace.db.conn.budget.reserve", 10);
+        return intProperty("sys.db.pool.max", 50) * replicas + reserve;
     }
 
     private void registerViews(DBConfig config) {

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -18,6 +19,7 @@ import static org.mockito.Mockito.when;
  */
 class TraceDbCheckTest {
     private final Database database = mock(Database.class);
+    private final Database mainDatabase = mock(Database.class);
 
     @Test
     void passesWhenSchemaAndBudgetFit() {
@@ -26,7 +28,7 @@ class TraceDbCheckTest {
         when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
             .thenReturn(Optional.of(setting("100")));
 
-        var check = check(true, 100, false);
+        var check = check(true, 100, 0, false);
 
         assertDoesNotThrow(check::verify);
     }
@@ -40,7 +42,7 @@ class TraceDbCheckTest {
         when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
             .thenReturn(Optional.of(setting("300")));
 
-        var check = check(true, 100, false);
+        var check = check(true, 100, 0, false);
 
         var error = assertThrows(IllegalStateException.class, check::verify);
         assertTrue(error.getMessage().contains("app.spans"));
@@ -52,7 +54,7 @@ class TraceDbCheckTest {
         when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
             .thenReturn(Optional.of(setting("100")));
 
-        var check = check(false, 118, false);
+        var check = check(false, 118, 0, false);
 
         assertDoesNotThrow(check::verify);
     }
@@ -63,15 +65,55 @@ class TraceDbCheckTest {
         when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
             .thenReturn(Optional.of(setting("100")));
 
-        var check = check(false, 118, true);
+        var check = check(false, 118, 0, true);
 
         var error = assertThrows(IllegalStateException.class, check::verify);
         assertTrue(error.getMessage().contains("connection budget"));
     }
 
-    private TraceDbCheck check(boolean schemaCheck, int planned, boolean fail) {
-        var check = new TraceDbCheck(schemaCheck, planned, fail);
+    @Test
+    void mainPoolBudgetOverrunOnlyWarnsWhenTraceDatabaseIsDedicated() {
+        when(database.selectOne("SELECT 1 AS ok", PgStartupRow.class)).thenReturn(Optional.of(ok()));
+        when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
+            .thenReturn(Optional.of(setting("100")));
+        when(mainDatabase.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
+            .thenReturn(Optional.of(setting("100")));
+
+        var check = check(false, 18, 110, false);
+
+        assertDoesNotThrow(check::verify);
+    }
+
+    @Test
+    void mainPoolBudgetOverrunFailsWhenConfigured() {
+        when(database.selectOne("SELECT 1 AS ok", PgStartupRow.class)).thenReturn(Optional.of(ok()));
+        when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
+            .thenReturn(Optional.of(setting("100")));
+        when(mainDatabase.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
+            .thenReturn(Optional.of(setting("100")));
+
+        var check = check(false, 18, 110, true);
+
+        var error = assertThrows(IllegalStateException.class, check::verify);
+        assertTrue(error.getMessage().contains("main connection budget"));
+    }
+
+    @Test
+    void mainPoolIsNotCheckedWhenItSharesTheTraceDatabase() {
+        when(database.selectOne("SELECT 1 AS ok", PgStartupRow.class)).thenReturn(Optional.of(ok()));
+        when(database.selectOne(contains("current_setting"), eq(PgSettingRow.class), eq("max_connections")))
+            .thenReturn(Optional.of(setting("100")));
+
+        var check = check(false, 18, 0, false);
+
+        assertDoesNotThrow(check::verify);
+        verifyNoInteractions(mainDatabase);
+    }
+
+    private TraceDbCheck check(boolean schemaCheck, int planned, int plannedMain, boolean fail) {
+        var check = new TraceDbCheck(schemaCheck, planned, plannedMain, fail);
         check.database = database;
+        check.mainDatabase = mainDatabase;
         return check;
     }
 

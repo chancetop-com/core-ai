@@ -410,6 +410,10 @@ core-ng 优先级：环境变量 > `-D` 系统属性 > `sys.properties`。**仅�
 | Prod | 300 | 50 | 4 | **108** | 192 余量 |
 
 > **原则**：不把主池默认从 50 砍到 25；trace pool 2..4 足够（0.23 spans/s）。启动期用 `(main + trace) × expectedReplicas + reserve ≤ max_connections` 校验，Dev 通过环境变量显式配置，而不是改代码默认。
+>
+> **专用 trace 库时主池单独校验**：`sys.trace.db.url` 非空后 trace pool 打在另一套 PG 上，启动期必须再按 `main × replicas + reserve ≤ max_connections` 校验主库预算（`TraceDbCheck` 的 `main` 预算），否则主池会绕过校验。
+>
+> **滚动升级要多算一个 surge pod**：`rollingUpdate.maxSurge=1` 时新旧 pod 并存，预算是 `(replicas + 1) × pool + reserve ≤ max_connections`；只有 2 副本 × 主池 50 = 100 刚好等于 Dev 的 `max_connections=100`，下一个 pod 连 Flyway 的一条连接都拿不到（`53300 remaining connection slots are reserved for roles with the SUPERUSER attribute`），滚动升级会卡在 CrashLoopBackOff。Dev 专用 trace 库时建议 `SYS_DB_POOL_MAX=30`（3 × 30 + 10 = 100）。
 
 #### 5.2.4 切断 Ingest 对主库的双向耦合
 
