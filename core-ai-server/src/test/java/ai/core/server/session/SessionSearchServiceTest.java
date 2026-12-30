@@ -2,6 +2,7 @@ package ai.core.server.session;
 
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
+import ai.core.server.messaging.ChatMessageAttachments;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -103,6 +104,17 @@ class SessionSearchServiceTest {
         assertEquals(now.minusMinutes(10), hits.getFirst().lastMessageAt);
         assertEquals("user", hits.getFirst().snippets.getFirst().role);
         assertTrue(hits.getFirst().snippets.getFirst().text.contains("terraform stack"));
+    }
+
+    @Test
+    void theNoteForTheAgentIsNotSearched() {
+        when(chatSessionStore.find(any(ChatSessionQuery.class))).thenReturn(List.of(session("session-1", "a cat", now)));
+        when(chatMessageStore.find(any(ChatMessageQuery.class))).thenReturn(List.of(message("session-1", "user",
+                new ChatMessageAttachments(null, null, null).appendSandboxPaths("what breed is this cat", List.of("Image 1 -> /tmp/attachments/cat.png")), now)));
+
+        assertTrue(service.search(search("container", "user-1")).isEmpty());
+        assertEquals("what breed is this cat [Attached: cat.png]",
+                service.search(search("breed", "user-1")).getFirst().snippets.getFirst().text.replaceAll("\\s+", " "));
     }
 
     @Test

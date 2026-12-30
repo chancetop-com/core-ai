@@ -120,6 +120,33 @@ class LLMProviderModalityTest {
     }
 
     @Test
+    void aPictureTheProviderRefusesDoesNotFailTheConversation() {
+        provider.setModalityRegistry(ALL_UNKNOWN);
+        provider.failuresRemaining = 1;
+        provider.failureMessage = "LLM request rejected, statusCode=400, body={\"error\":{\"message\":\"Could not process image\"}}";
+
+        var response = provider.completion(inlineImageRequest("mystery-model", 1));
+
+        assertEquals("ok", response.choices.getFirst().message.content);
+        assertTrue(hasImagePart(provider.seenMessages.get(0)));
+        assertTrue(hasNoImagePart(provider.seenMessages.get(1)));
+        assertFalse(ModalityRuntimeOverrides.isMarkedUnsupported("mystery-model", InputModality.IMAGE));
+    }
+
+    @Test
+    void picturesAreBackAfterARejectionTheyDidNotCause() {
+        provider.setModalityRegistry(ALL_UNKNOWN);
+        provider.failuresRemaining = 2;
+        provider.failureMessage = "LLM request rejected, statusCode=400, body={\"error\":{\"message\":\"response_format is not supported\"}}";
+        var request = inlineImageRequest("mystery-model", 1);
+
+        assertThrows(RuntimeException.class, () -> provider.completion(request));
+
+        assertEquals(2, provider.seenMessages.size());
+        assertTrue(hasImagePart(request.messages));
+    }
+
+    @Test
     void requestTooLarge413RetriesWithoutInlineImages() {
         provider.setModalityRegistry(ALL_UNKNOWN);
         provider.failuresRemaining = 1;

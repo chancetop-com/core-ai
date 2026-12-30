@@ -104,6 +104,34 @@ class SessionShareFileServiceTest {
     }
 
     @Test
+    void listsAPictureThatIsAlsoASandboxFileOnce() {
+        var url = "https://storage.test/uploads/ai/conv/session/1.png";
+        when(service.storageResolver.webAssetsPublicBaseUrl()).thenReturn("https://storage.test");
+        when(service.storageResolver.locate(url)).thenReturn(new ObjectStorageServiceResolver.BlobLocation("uploads", "ai/conv/session/1.png"));
+        var image = new SessionAttachmentRef();
+        image.id = "image-1";
+        image.sessionId = session.id;
+        image.userId = session.userId;
+        image.container = "uploads";
+        image.blobName = "ai/conv/session/1.png";
+        var staged = new SessionAttachmentRef();
+        staged.id = "sandbox-1";
+        staged.sessionId = session.id;
+        staged.userId = session.userId;
+        staged.container = image.container;
+        staged.blobName = image.blobName;
+        staged.targetPath = "/workspace/attachments/session/menu.png";
+        when(service.attachmentRepository.findSandboxAttachments(session.id, session.userId)).thenReturn(List.of(staged));
+        when(service.attachmentRepository.findBySource(session.id, session.userId, image.container, image.blobName)).thenReturn(image);
+        var message = new ChatMessage();
+        message.sessionId = session.id;
+        message.seq = 1L;
+        message.content = "what is this\n\n" + url + "\n\n[Image 1 -> " + staged.targetPath + "]";
+
+        assertEquals(1, service.capture(session, List.of(message)).size());
+    }
+
+    @Test
     void refusesArbitraryRefIdsAndOversizedDownloads() {
         var file = new SessionShareFile();
         file.id = "allowed";

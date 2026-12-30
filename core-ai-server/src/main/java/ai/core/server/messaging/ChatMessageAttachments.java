@@ -3,6 +3,7 @@ package ai.core.server.messaging;
 import ai.core.agent.AttachedContent;
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
+import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.SessionAttachmentRef;
 import ai.core.server.domain.SessionAttachmentRefRepository;
 import ai.core.server.sandbox.PendingFile;
@@ -18,6 +19,8 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * The attachment side of an inbound chat message: the multimodal entries the web layer put into the command
@@ -30,6 +33,27 @@ public class ChatMessageAttachments {
     private static final Logger LOGGER = LoggerFactory.getLogger(ChatMessageAttachments.class);
     static final long MAX_IMAGE_BYTES = 50L * 1024 * 1024;
     private static final String SANDBOX_HINT = "\n\n[Attachments are also staged in the sandbox at ";
+    private static final String SANDBOX_HINT_USE = " — use a path to work on that file locally";
+    private static final String SANDBOX_HINT_END = " an extra reference changes the result and prompt wording does not cancel it]";
+
+    private static final Pattern STAGED_FILE = Pattern.compile("(?:Image \\d+|Video|File) -> /\\S.*?(?=, (?:Image \\d+|Video|File) -> |$)");
+    private static final Pattern UPLOAD_ADDRESS = Pattern.compile("://\\S+/ai/(?:uploads|conv)/");
+
+    /** What people are shown of a message: without the note that {@link #appendSandboxPaths} wrote for the agent. */
+    public static String shownText(ChatMessage message) {
+        if (message.content == null || !"user".equals(message.role)) return message.content;
+        var start = message.content.lastIndexOf(SANDBOX_HINT);
+        if (start < 0 && message.content.startsWith(SANDBOX_HINT.strip())) start = 0;
+        var end = start < 0 ? -1 : message.content.indexOf(SANDBOX_HINT_END, start);
+        if (end < 0) return message.content;
+        var text = (message.content.substring(0, start) + message.content.substring(end + SANDBOX_HINT_END.length())).strip();
+        // a chat message names its uploads by their address; one from a channel or another agent only in the note
+        if (UPLOAD_ADDRESS.matcher(text).find()) return text;
+        var files = message.content.substring(start, end).split(SANDBOX_HINT_USE, 2)[0];
+        var names = STAGED_FILE.matcher(files).results()
+                .map(file -> file.group().substring(file.group().lastIndexOf('/') + 1)).collect(Collectors.joining(", "));
+        return names.isEmpty() ? text : (text + "\n\n[Attached: " + names + "]").strip();
+    }
 
     private static String extension(String mediaType) {
         if (mediaType == null) return "png";
@@ -124,9 +148,9 @@ public class ChatMessageAttachments {
     public String appendSandboxPaths(String message, List<String> stagedPaths) {
         if (stagedPaths == null || stagedPaths.isEmpty()) return message;
         var hint = SANDBOX_HINT + String.join(", ", stagedPaths)
-                + " — use a path to work on that file locally (a container a model refuses, a crop, a mask) and pass the"
+                + SANDBOX_HINT_USE + " (a container a model refuses, a crop, a mask) and pass the"
                 + " result back with {\"sandbox_path\": \"<path>\"}. Reference only the attachments this request is about:"
-                + " an extra reference changes the result and prompt wording does not cancel it]";
+                + SANDBOX_HINT_END;
         return message == null || message.isBlank() ? hint.strip() : message + hint;
     }
 
@@ -262,7 +286,7 @@ public class ChatMessageAttachments {
         reference.container = container;
         reference.blobName = blobName;
         reference.fileName = (String) attachment.get("fileName");
-        reference.kind = "IMAGE";
+        reference.kind = SessionAttachmentRef.KIND_IMAGE;
         reference.contentType = (String) attachment.get("contentType");
         reference.sourceSizeBytes = size;
         reference.sourceETag = metadata == null ? null : metadata.etag();

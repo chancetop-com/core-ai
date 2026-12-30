@@ -19,7 +19,12 @@ public interface SessionAttachmentRefRepository {
 
     void attachFile(String referenceId, String fileId);
 
-    SessionAttachmentRef findBySource(String sessionId, String userId, String container, String blobName);
+    default SessionAttachmentRef findBySource(String sessionId, String userId, String container, String blobName) {
+        return findAllBySource(sessionId, userId, container, blobName).stream().findFirst().orElse(null);
+    }
+
+    /** Every record of one file: a picture sent in chat has one as an image and another as a sandbox file. */
+    List<SessionAttachmentRef> findAllBySource(String sessionId, String userId, String container, String blobName);
 
     List<SessionAttachmentRef> findSandboxAttachments(String sessionId, String userId);
 

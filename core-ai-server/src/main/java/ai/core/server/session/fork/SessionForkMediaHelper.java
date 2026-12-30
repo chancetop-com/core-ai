@@ -23,11 +23,14 @@ import java.util.regex.Pattern;
  * @author xander
  */
 final class SessionForkMediaHelper {
-    private static final Pattern REF_ID_PATTERN = Pattern.compile("(?:media|video)_[A-Za-z0-9-]+");
+    // "image_" also starts ordinary field names such as image_url, so only a whole id counts there
+    private static final Pattern REF_ID_PATTERN = Pattern.compile("(?:media|video)_[A-Za-z0-9-]+|image_[0-9a-f]{8}-[0-9a-f-]{27}");
 
+    /** The media named up to {@code lastLlmSeq}, the last model message the fork takes over. */
     static Set<String> extractRefIds(List<ChatMessage> displayMessages,
                                      List<SessionLlmMessageRecord> llmMessages,
                                      List<SessionContextViewRecord> views,
+                                     Long lastLlmSeq,
                                      SessionContextPayloadStore payloadStore) {
         var ids = new LinkedHashSet<String>();
         if (displayMessages != null) {
@@ -37,12 +40,12 @@ final class SessionForkMediaHelper {
         }
         if (llmMessages != null) {
             for (var msg : llmMessages) {
-                scanLlmMessage(msg, payloadStore, ids);
+                if (msg != null && takenOver(msg.seq, lastLlmSeq)) scanLlmMessage(msg, payloadStore, ids);
             }
         }
         if (views != null) {
             for (var view : views) {
-                if (view != null && view.syntheticMessagesJson != null) {
+                if (view != null && view.syntheticMessagesJson != null && takenOver(view.afterLlmSeq, lastLlmSeq)) {
                     scanText(view.syntheticMessagesJson, ids);
                 }
             }
@@ -107,9 +110,12 @@ final class SessionForkMediaHelper {
         }
     }
 
+    private static boolean takenOver(Long seq, Long lastLlmSeq) {
+        return seq == null || lastLlmSeq == null || seq <= lastLlmSeq;
+    }
+
     private static void scanLlmMessage(SessionLlmMessageRecord msg, SessionContextPayloadStore payloadStore,
                                        Set<String> ids) {
-        if (msg == null) return;
         if (msg.payloadJson != null) scanText(msg.payloadJson, ids);
         if (payloadStore == null || msg.blobRef == null || msg.blobRef.isBlank()) return;
         var resolved = payloadStore.readPayload(msg.blobRef);
@@ -125,7 +131,7 @@ final class SessionForkMediaHelper {
     }
 
     private static void scanText(String text, Set<String> out) {
-        if (text == null || !text.contains("media_") && !text.contains("video_")) return;
+        if (text == null) return;
         var matcher = REF_ID_PATTERN.matcher(text);
         while (matcher.find()) {
             out.add(matcher.group());

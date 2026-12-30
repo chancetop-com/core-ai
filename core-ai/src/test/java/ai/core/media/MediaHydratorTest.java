@@ -6,6 +6,8 @@ import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 
@@ -21,33 +23,54 @@ class MediaHydratorTest {
     private static final MediaRef REF = MediaRef.file("sha-1", "C:/missing/photo.png", "image/png", "png", 3, "sha-1")
             .displayName("photo.png")
             .source("attachment");
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0};
+
+    private static Content hydrated(byte[] bytes) {
+        var request = CompletionRequest.of(List.of(Message.of(RoleType.USER, Content.of(REF))), null, null, "model", null);
+        request.setMediaStore(new StubStore(bytes));
+        request.setMediaKey(KEY);
+        return MediaHydrator.hydrate(request).messages.getFirst().content.getFirst();
+    }
 
     @Test
     void replacesARefWithTheWireDataUriAndLeavesTheInputUntouched() {
         var message = Message.of(RoleType.USER, Content.of(REF));
         var request = CompletionRequest.of(List.of(message), null, null, "model", null);
-        request.setMediaStore(new StubStore(true));
+        request.setMediaStore(new StubStore(PNG));
         request.setMediaKey(KEY);
 
         var wire = MediaHydrator.hydrate(request);
 
         var part = wire.messages.getFirst().content.getFirst();
         assertEquals(Content.ContentType.IMAGE_URL, part.type);
-        assertEquals("data:image/png;base64,AQID", part.imageUrl.url);
+        assertEquals("data:image/png;base64," + Base64.getEncoder().encodeToString(PNG), part.imageUrl.url);
         assertEquals(Content.ContentType.IMAGE_REF, message.content.getFirst().type);
     }
 
     @Test
     void degradesAMissingObjectToATextPlaceholder() {
-        var request = CompletionRequest.of(List.of(Message.of(RoleType.USER, Content.of(REF))), null, null, "model", null);
-        request.setMediaStore(new StubStore(false));
-        request.setMediaKey(KEY);
+        var part = hydrated(null);
 
-        var wire = MediaHydrator.hydrate(request);
-
-        var part = wire.messages.getFirst().content.getFirst();
         assertEquals(Content.ContentType.TEXT, part.type);
         assertTrue(part.text.contains("photo.png"));
+    }
+
+    @Test
+    void namesTheFormatTheBytesReallyHave() {
+        var part = hydrated(JPEG);
+
+        assertEquals("image/jpeg", part.imageUrl.format);
+        assertTrue(part.imageUrl.url.startsWith("data:image/jpeg;base64,"));
+    }
+
+    @Test
+    void neverSendsAFileNoModelCanRead() {
+        var part = hydrated("<svg xmlns='http://www.w3.org/2000/svg'/>".getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(Content.ContentType.TEXT, part.type);
+        assertTrue(part.text.contains("photo.png"));
+        assertTrue(part.text.contains("not a readable image"));
     }
 
     @Test
@@ -57,10 +80,10 @@ class MediaHydratorTest {
     }
 
     private static final class StubStore implements SessionMediaStore {
-        private final boolean present;
+        private final byte[] bytes;
 
-        private StubStore(boolean present) {
-            this.present = present;
+        private StubStore(byte[] bytes) {
+            this.bytes = bytes;
         }
 
         @Override
@@ -80,7 +103,7 @@ class MediaHydratorTest {
 
         @Override
         public Optional<byte[]> read(SessionMediaKey key, MediaRef ref) {
-            return present ? Optional.of(new byte[]{1, 2, 3}) : Optional.empty();
+            return Optional.ofNullable(bytes);
         }
 
         @Override

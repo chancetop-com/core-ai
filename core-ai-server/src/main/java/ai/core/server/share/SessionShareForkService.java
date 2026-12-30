@@ -199,7 +199,7 @@ public class SessionShareForkService {
         long chars = 0L;
         for (var msg : loadBoundedMessages(share)) {
             if (!"user".equals(msg.role) && !"agent".equals(msg.role)) continue;
-            var text = projection.text(msg.content, share);
+            var text = projection.content(msg, share);
             if (text != null) chars += text.length();
         }
         return chars == 0L ? 0L : Math.max(1L, chars / 4L);
@@ -329,7 +329,7 @@ public class SessionShareForkService {
         var result = new ArrayList<ChatMessage>(sliced.size());
         long nextSeq = 0L;
         for (var src : sliced) {
-            var sanitized = projection.text(src.content, share);
+            var sanitized = projection.content(src, share);
             var rewritten = SessionShareForkFileCopier.rewriteSharedFileUrls(sanitized, share.token, urlByShareFileId);
             if (rewritten == null || rewritten.isBlank()) {
                 if (!"agent".equals(src.role)) continue;

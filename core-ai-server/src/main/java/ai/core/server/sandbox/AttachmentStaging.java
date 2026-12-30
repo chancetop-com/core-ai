@@ -29,6 +29,8 @@ final class AttachmentStaging {
     private static final Logger LOGGER = LoggerFactory.getLogger(AttachmentStaging.class);
     private static final String SANDBOX_BLOB_PREFIX = "uploads/";
     private static final String MULTIMODAL_BLOB_PREFIX = "ai/uploads/";
+    /** The desktop uploads below the id of its conversation. */
+    private static final String CONVERSATION_BLOB_PREFIX = "ai/conv/";
 
     /** Only this platform's own storage is staged: the sandbox container or the multimodal one. */
     static boolean validSource(SandboxService sandboxService, String container, String blobName) {
@@ -36,7 +38,8 @@ final class AttachmentStaging {
         var resolver = sandboxService.storageResolver;
         if (resolver == null) return false;
         if (container.equals(resolver.sandboxContainer())) return blobName.startsWith(SANDBOX_BLOB_PREFIX);
-        return container.equals(resolver.multimodalContainer()) && blobName.startsWith(MULTIMODAL_BLOB_PREFIX);
+        if (!container.equals(resolver.multimodalContainer())) return false;
+        return blobName.startsWith(MULTIMODAL_BLOB_PREFIX) || blobName.startsWith(CONVERSATION_BLOB_PREFIX);
     }
 
     static String effectiveContentType(String storageContentType, String requestContentType) {
@@ -73,7 +76,7 @@ final class AttachmentStaging {
     String stage(PendingFile file) {
         try {
             var fileName = fileName(file);
-            if (fileName == null || !validSource(sandboxService, file.container(), file.blobName())) {
+            if (fileName == null || !validSource(sandboxService, file.container(), file.blobName()) || ofAnotherConversation(file.blobName())) {
                 LOGGER.warn("attachment cannot be staged: session={}, container={}, blob={}",
                         sessionId, file.container(), file.blobName());
                 return null;
@@ -95,6 +98,11 @@ final class AttachmentStaging {
             LOGGER.warn("failed to stage attachment into sandbox: session={}, file={}", sessionId, file.fileName(), e);
             return null;
         }
+    }
+
+    /** A message brings its own uploads; what it says about the ones of another conversation is not trusted. */
+    private boolean ofAnotherConversation(String blobName) {
+        return blobName.startsWith(CONVERSATION_BLOB_PREFIX) && !blobName.startsWith(CONVERSATION_BLOB_PREFIX + sessionId + "/");
     }
 
     /** Uploads when the sandbox is live; otherwise the recorded reference materializes on the next acquire. */

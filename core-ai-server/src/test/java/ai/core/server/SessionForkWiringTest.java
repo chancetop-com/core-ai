@@ -23,6 +23,7 @@ import ai.core.server.messaging.PgCommandQueue;
 import ai.core.server.messaging.RpcClient;
 import ai.core.server.messaging.SessionOwnershipRegistry;
 import ai.core.server.messaging.TurnStateRegistry;
+import ai.core.server.sandbox.SandboxService;
 import ai.core.server.sandbox.snapshot.SandboxSnapshotService;
 import ai.core.server.session.AgentSessionManager;
 import ai.core.server.session.ChatMessageService;
@@ -105,6 +106,7 @@ class SessionForkWiringTest {
             context.bind(RpcClient.class, null, mock(RpcClient.class));
             context.bind(SessionCreateHelper.class, null, mock(SessionCreateHelper.class));
             context.bind(SandboxSnapshotService.class, null, mock(SandboxSnapshotService.class));
+            context.bind(SandboxService.class, null, mock(SandboxService.class));
             context.bind(SessionFeedbackStore.class, null, mock(SessionFeedbackStore.class));
             context.bind(AgentMemoryExperimentService.class, null, mock(AgentMemoryExperimentService.class));
             context.bind(UserStore.class, null, mock(UserStore.class));

@@ -2,6 +2,7 @@ package ai.core.server.web;
 
 import ai.core.api.server.session.SessionHistoryResponse;
 import ai.core.server.domain.ChatMessage;
+import ai.core.server.messaging.ChatMessageAttachments;
 import ai.core.server.session.ChatMessageService;
 import core.framework.json.JSON;
 import org.junit.jupiter.api.Test;
@@ -16,6 +17,17 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class SessionHistoryHelperTest {
+    private static String withNote(String text, String... files) {
+        return new ChatMessageAttachments(null, null, null).appendSandboxPaths(text, List.of(files));
+    }
+
+    private static String shown(String content) {
+        var message = new ChatMessage();
+        message.role = "user";
+        message.content = content;
+        return SessionHistoryHelper.toMessages(List.of(message)).getFirst().content;
+    }
+
     @Test
     void historyResponseIncludesPersistedSandboxState() {
         var service = mock(ChatMessageService.class);
@@ -50,6 +62,31 @@ class SessionHistoryHelperTest {
         var roundTripped = JSON.fromJSON(SessionHistoryResponse.class, json);
         assertEquals("sandbox-1", roundTripped.messages.getFirst().sandbox.sandboxId);
         assertEquals("ready", roundTripped.messages.getFirst().sandbox.sandboxType);
+    }
+
+    @Test
+    void theSandboxPathsOfAnAttachmentStayOutOfTheSentMessage() {
+        var sent = "look\n\nhttps://cdn/static/ai/conv/s-1/1.png";
+        var stored = withNote(sent, "Image 1 -> /workspace/attachments/s-1/photo[1].png") + "\n\n[Video attachment: clip.mp4]";
+        assertTrue(stored.contains("/workspace/attachments/s-1"));
+
+        assertEquals(sent + "\n\n[Video attachment: clip.mp4]", shown(stored));
+    }
+
+    @Test
+    void aMessageThatQuotesTheNoteKeepsItsWords() {
+        var question = "Why does my chat show \"" + withNote("", "Image 1 -> /workspace/attachments/s-1/a.png").substring(0, 70)
+                + "\"?\n\nhttps://cdn/static/ai/conv/s-1/1.png";
+
+        assertEquals(question, shown(withNote(question, "Image 1 -> /workspace/attachments/s-1/screenshot.png")));
+    }
+
+    @Test
+    void attachmentsThatOnlyTheNoteNamesKeepTheirNames() {
+        // a document another agent sent along, and a picture without words from a chat app
+        assertEquals("Summarize this\n\n[Attached: contract, final.docx, map.png]", shown(withNote("Summarize this",
+                "File -> /workspace/attachments/s-1/contract, final.docx", "Image 1 -> /workspace/attachments/s-1/map.png")));
+        assertEquals("[Attached: map.png]", shown(withNote("", "Image 1 -> /tmp/attachments/map.png")));
     }
 
     @Test

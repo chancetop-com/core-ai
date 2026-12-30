@@ -2,6 +2,7 @@ package ai.core.server.session;
 
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
+import ai.core.server.messaging.ChatMessageAttachments;
 import core.framework.inject.Inject;
 
 import java.time.ZonedDateTime;
@@ -89,7 +90,7 @@ public class SessionSearchService {
         var grouped = new LinkedHashMap<String, List<ScoredMessage>>();
         for (var message : messages) {
             if (message.createdAt == null || !sessionsById.containsKey(message.sessionId)) continue;
-            var score = SessionSearchTerms.matchCount(message.content, terms);
+            var score = SessionSearchTerms.matchCount(ChatMessageAttachments.shownText(message), terms);
             if (score > 0) {
                 grouped.computeIfAbsent(message.sessionId, key -> new ArrayList<>()).add(new ScoredMessage(message, score));
             }
@@ -111,7 +112,7 @@ public class SessionSearchService {
             var snippet = new SessionSearchHit.Snippet();
             snippet.role = entry.message().role;
             snippet.createdAt = entry.message().createdAt;
-            snippet.text = SessionSearchTerms.snippet(entry.message().content, terms, SNIPPET_RADIUS);
+            snippet.text = SessionSearchTerms.snippet(ChatMessageAttachments.shownText(entry.message()), terms, SNIPPET_RADIUS);
             hit.snippets.add(snippet);
         }
         return hit;

@@ -60,10 +60,10 @@ public class PgSessionAttachmentRefRepository implements SessionAttachmentRefRep
     }
 
     @Override
-    public SessionAttachmentRef findBySource(String sessionId, String userId, String container, String blobName) {
+    public List<SessionAttachmentRef> findAllBySource(String sessionId, String userId, String container, String blobName) {
         var rows = database.select(SELECT + " WHERE data ->> ? = ? AND data ->> ? = ? AND data ->> ? = ? AND data ->> ? = ?",
             PgDocumentRow.class, "sessionId", sessionId, "userId", userId, "container", container, "blobName", blobName);
-        return rows.stream().findFirst().map(row -> JsonUtil.fromJson(SessionAttachmentRef.class, row.data)).orElse(null);
+        return rows.stream().map(row -> JsonUtil.fromJson(SessionAttachmentRef.class, row.data)).toList();
     }
 
     @Override

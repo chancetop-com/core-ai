@@ -8,6 +8,8 @@ import java.time.ZonedDateTime;
 public class SessionAttachmentRef {
     public static final String KIND_SANDBOX = "SANDBOX";
     public static final String KIND_VIDEO = "VIDEO";
+    /** A picture the user sent. The file belongs to the upload, so nothing that reads it may delete it. */
+    public static final String KIND_IMAGE = "IMAGE";
     /** A session media object owned by the media store; it may have no originating message. */
     public static final String KIND_MEDIA = "MEDIA";
 

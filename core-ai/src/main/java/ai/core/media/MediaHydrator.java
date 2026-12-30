@@ -3,6 +3,7 @@ package ai.core.media;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.Content;
 import ai.core.llm.domain.Message;
+import ai.core.utils.ImageFormats;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -85,19 +86,17 @@ public final class MediaHydrator {
             LOGGER.warn("image ref is missing from the session media store, mediaId={}", ref.id);
             return Content.of(placeholder(ref));
         }
-        return Content.of(Content.ImageUrl.of(dataUri(ref, bytes.get()), mediaType(ref)));
-    }
-
-    public static String dataUri(MediaRef ref, byte[] bytes) {
-        return "data:" + mediaType(ref) + ";base64," + Base64.getEncoder().encodeToString(bytes);
-    }
-
-    private static String mediaType(MediaRef ref) {
-        if (ref.mediaType != null && !ref.mediaType.isBlank()) return ref.mediaType;
-        if (ref.format != null && !ref.format.isBlank()) {
-            return ref.format.contains("/") ? ref.format : "image/" + ref.format;
+        // the declared type of an upload is a claim: a provider rejects the whole request, and every later
+        // one of the conversation, over a picture it cannot decode or that is labelled as another format
+        var format = ImageFormats.detect(bytes.get());
+        if (!ImageFormats.isModelReadable(format)) {
+            LOGGER.warn("image ref is not a readable image, mediaId={}, declaredMediaType={}, detectedFormat={}", ref.id, ref.mediaType, format);
+            return Content.of("[Image " + ref.label() + " omitted from this request: its content is not a readable image ("
+                    + ImageFormats.READABLE_FORMAT_LIST + ").]");
         }
-        return "image/png";
+        var mediaType = ImageFormats.mimeType(format);
+        var dataUri = "data:" + mediaType + ";base64," + Base64.getEncoder().encodeToString(bytes.get());
+        return Content.of(Content.ImageUrl.of(dataUri, mediaType));
     }
 
     private static String placeholder(MediaRef ref) {

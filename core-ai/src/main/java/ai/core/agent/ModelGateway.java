@@ -36,7 +36,8 @@ final class ModelGateway {
         }
         var req = CompletionRequest.of(new CompletionRequest.CompletionRequestOptions(messages, reqTools, resolveTemperature(agent), effectiveModel, agent.getName(), null, agent.responseFormat, reasoningEffort));
         req.setSessionId(context.getSessionId());
-        req.setMediaStore(mediaStore);
+        // an agent that captions images keeps them out of its requests, also those stored before it did
+        req.setMediaStore(context.isVisionNative() ? mediaStore : null);
         req.setMediaKey(mediaKey);
         agent.lastLLMSpanContext = null;
         return aroundLLM(agent, r -> ResponseFormatFallbackHandler.invoke(agent, r), req);

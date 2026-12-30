@@ -282,12 +282,12 @@ public class AgentHelper {
     private static Content buildImageAttachedContent(AttachedContent attachedContent, ExecutionContext context) {
         var store = SessionMediaContext.store(context);
         var key = SessionMediaContext.key(context);
-        if (store != null && key != null && attachedContent.mediaRef != null) {
+        var captionPath = context != null && !context.isVisionNative();
+        if (!captionPath && store != null && key != null && attachedContent.mediaRef != null) {
             // the producer already owns the bytes (server upload blob): register, do not copy
             return Content.of(store.register(key, attachedContent.mediaRef));
         }
         if (!attachedContent.isBase64()) {
-            var captionPath = context != null && !context.isVisionNative();
             if (captionPath) return Content.of(imageReferenceText(attachedContent.url));
             return Content.of(Content.ImageUrl.of(attachedContent.url, null));
         }

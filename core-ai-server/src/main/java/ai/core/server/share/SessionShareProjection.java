@@ -10,6 +10,7 @@ import ai.core.api.server.trace.TraceView;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.SessionShare;
 import ai.core.server.domain.SessionShareFile;
+import ai.core.server.messaging.ChatMessageAttachments;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
 import ai.core.utils.JsonUtil;
@@ -36,10 +37,14 @@ public class SessionShareProjection {
         return SessionShareSanitizer.sanitize(rewritten);
     }
 
+    public String content(ChatMessage record, SessionShare share) {
+        return text(ChatMessageAttachments.shownText(record), share);
+    }
+
     public Message message(ChatMessage record, SessionShare share) {
         var view = new Message();
         view.role = record.role;
-        view.content = text(record.content, share);
+        view.content = content(record, share);
         view.thinking = text(record.thinking, share);
         if (record.thinkingBlocks != null) {
             view.thinkingBlocks = record.thinkingBlocks.stream().map(block -> {

@@ -3,6 +3,7 @@ package ai.core.server.web;
 import ai.core.api.server.session.Message;
 import ai.core.api.server.session.SessionArtifact;
 import ai.core.api.server.session.SessionHistoryResponse;
+import ai.core.server.messaging.ChatMessageAttachments;
 import ai.core.server.session.ChatMessageService;
 
 import java.util.ArrayList;
@@ -34,7 +35,7 @@ public final class SessionHistoryHelper {
         for (var record : records) {
             var msg = new Message();
             msg.role = record.role;
-            msg.content = record.content;
+            msg.content = ChatMessageAttachments.shownText(record);
             msg.thinking = record.thinking;
             if (record.thinkingBlocks != null) {
                 msg.thinkingBlocks = toThinkingBlocks(record.thinkingBlocks);

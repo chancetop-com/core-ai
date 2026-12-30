@@ -170,7 +170,8 @@ public class SessionShareFileService {
                               ChatSession session, String sourceUrl, Long messageSeq) {
         if (reference == null || !Objects.equals(reference.sessionId, session.id)
             || !Objects.equals(reference.userId, session.userId)) return;
-        var key = "attachment:" + reference.id;
+        // a picture has one record as an image and another as a sandbox file
+        var key = "attachment:" + reference.container + "/" + reference.blobName;
         var existing = files.get(key);
         if (existing != null) {
             recordFirstSeq(existing, messageSeq);

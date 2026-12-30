@@ -3,6 +3,7 @@ package ai.core.server.share;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.SessionShare;
 import ai.core.server.domain.SessionShareFile;
+import ai.core.server.messaging.ChatMessageAttachments;
 import ai.core.server.trace.domain.Span;
 import ai.core.server.trace.domain.Trace;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +35,16 @@ class SessionShareProjectionTest {
         share.token = "a".repeat(43);
         share.traceIds = List.of("trace-1");
         when(files.rewrite(anyString(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+    }
+
+    @Test
+    void visitorsDoNotSeeTheNoteForTheAgent() {
+        var message = new ChatMessage();
+        message.role = "user";
+        message.content = new ChatMessageAttachments(null, null, null).appendSandboxPaths(
+                "what is this\n\nhttps://cdn/static/ai/conv/s-1/1.png", List.of("Image 1 -> /workspace/attachments/s-1/photo.png"));
+
+        assertEquals("what is this\n\nhttps://cdn/static/ai/conv/s-1/1.png", projection.message(message, share).content);
     }
 
     @Test

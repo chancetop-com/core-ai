@@ -9,6 +9,7 @@ import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
+import ai.core.server.messaging.ChatMessageAttachments;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -41,6 +42,16 @@ class ChatMessageServiceTest {
         assertEquals("hello", captor.getValue().content);
         assertEquals(1L, captor.getValue().seq);
         verify(service.sessionRegistry).recordUserMessage("s-1", "hello");
+    }
+
+    @Test
+    void theNoteForTheAgentStaysOutOfTheTitle() {
+        var service = service();
+        var stored = new ChatMessageAttachments(null, null, null).appendSandboxPaths("describe this", List.of("Video -> /tmp/attachments/clip.mp4"));
+
+        service.writeUserMessage("s-1", stored);
+
+        verify(service.sessionRegistry).recordUserMessage("s-1", "describe this\n\n[Attached: clip.mp4]");
     }
 
     @Test

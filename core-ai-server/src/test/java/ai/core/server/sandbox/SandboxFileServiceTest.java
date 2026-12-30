@@ -255,6 +255,64 @@ class SandboxFileServiceTest {
     }
 
     @Test
+    void stagesAPictureOfACloudConversation() {
+        var fixture = fixture();
+        service.ensureSandboxReady("session-1");
+        var bytes = "photo".getBytes(StandardCharsets.UTF_8);
+        when(fixture.storage.headObject("uploads", "ai/conv/session-1/photo.jpg"))
+                .thenReturn(new ObjectStorageService.ObjectMetadata(5L, "etag-photo", "image/jpeg", "now"));
+        when(fixture.storage.downloadObject("uploads", "ai/conv/session-1/photo.jpg")).thenReturn(bytes);
+
+        var staged = service.stageAttachments("session-1", "user-1", List.of(new PendingFile(
+                "photo.jpg", "uploads", "ai/conv/session-1/photo.jpg", "image/jpeg")));
+
+        assertEquals(Map.of("ai/conv/session-1/photo.jpg", "/workspace/attachments/session-1/photo.jpg"), staged);
+        assertArrayEquals(bytes, fixture.uploads.get("/workspace/attachments/session-1/photo.jpg"));
+    }
+
+    @Test
+    void restoresAPictureOfACloudConversation() {
+        var fixture = fixture();
+        var reference = reference("staged", "photo.jpg", "/workspace/attachments/session-1/photo.jpg", "ai/conv/session-1/photo.jpg", 1);
+        reference.container = "uploads";
+        when(fixture.repository.findSandboxAttachments("session-1", "user-1")).thenReturn(List.of(reference));
+        when(fixture.storage.headObject("uploads", "ai/conv/session-1/photo.jpg"))
+                .thenReturn(new ObjectStorageService.ObjectMetadata(3L, "etag-staged", "image/jpeg", "now"));
+        when(fixture.storage.downloadObject("uploads", "ai/conv/session-1/photo.jpg")).thenReturn("img".getBytes(StandardCharsets.UTF_8));
+
+        service.ensureSandboxReady("session-1");
+
+        assertEquals("img", new String(fixture.uploads.get("/workspace/attachments/session-1/photo.jpg"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void restoresAPictureThatAForkBroughtFromItsSource() {
+        var fixture = fixture();
+        var reference = reference("staged", "photo.jpg", "/workspace/attachments/session-0/photo.jpg", "ai/conv/session-0/photo.jpg", 1);
+        reference.container = "uploads";
+        when(fixture.repository.findSandboxAttachments("session-1", "user-1")).thenReturn(List.of(reference));
+        when(fixture.storage.headObject("uploads", "ai/conv/session-0/photo.jpg"))
+                .thenReturn(new ObjectStorageService.ObjectMetadata(3L, "etag-staged", "image/jpeg", "now"));
+        when(fixture.storage.downloadObject("uploads", "ai/conv/session-0/photo.jpg")).thenReturn("img".getBytes(StandardCharsets.UTF_8));
+
+        service.ensureSandboxReady("session-1");
+
+        assertEquals("img", new String(fixture.uploads.get("/workspace/attachments/session-0/photo.jpg"), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void skipsAPictureOfAnotherConversation() {
+        var fixture = fixture();
+
+        var staged = service.stageAttachments("session-1", "user-1", List.of(new PendingFile(
+                "photo.jpg", "uploads", "ai/conv/session-2/photo.jpg", "image/jpeg")));
+
+        assertEquals(Map.of(), staged);
+        verify(fixture.storage, never()).headObject(any(), any());
+        verify(fixture.repository, never()).insert(any());
+    }
+
+    @Test
     void skipsSourcesOutsideThePlatformStorage() {
         var fixture = fixture();
 

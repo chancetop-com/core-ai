@@ -243,7 +243,8 @@ public class SessionForkService {
         var sourceViews = plan.anchor().anchorTurn() != null
                 ? viewStore.listBySession(plan.source().id) : List.<SessionContextViewRecord>of();
 
-        var refIds = SessionForkMediaHelper.extractRefIds(sourceDisplay, sourceLlmMessages, sourceViews, payloadStore);
+        var refIds = SessionForkMediaHelper.extractRefIds(sourceDisplay, sourceLlmMessages, sourceViews,
+                plan.anchor().anchorTurn() != null ? plan.anchor().anchorTurn().lastLlmSeq : null, payloadStore);
         var preparedMedia = mediaStore != null
                 ? mediaStore.prepareCopyForFork(plan.source().id, childSessionId, plan.command().callerUserId(), refIds)
                 : new BlobSessionMediaStore.PreparedMediaCopy(Map.of(), Map.of(), List.of());
@@ -296,7 +297,10 @@ public class SessionForkService {
         if (!chatSessionStore.insertIfAbsent(childSession)) {
             throw new IllegalStateException("child session id collision: " + childSession.id);
         }
-        if (mediaStore != null) mediaStore.insertPreparedRefs(prepared.media().preparedRefs());
+        if (mediaStore != null) {
+            mediaStore.insertPreparedRefs(prepared.media().preparedRefs());
+            mediaStore.carrySandboxFilesOver(plan.source().id, childSession.id, plan.command().callerUserId(), prepared.rewrittenDisplay());
+        }
         for (var turn : clonedContext.turns()) turnStore.insert(turn);
         if (!clonedContext.llmMessages().isEmpty()) llmMessageStore.insertBatch(clonedContext.llmMessages());
         for (var view : clonedContext.views()) viewStore.insert(view);

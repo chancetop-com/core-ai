@@ -12,6 +12,7 @@ import ai.core.api.server.session.ErrorEvent;
 import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.domain.ToolRef;
+import ai.core.server.messaging.ChatMessageAttachments;
 import core.framework.inject.Inject;
 import core.framework.log.ActionLogContext;
 import org.slf4j.Logger;
@@ -84,7 +85,7 @@ public class ChatMessageService {
         msg.traceId = ActionLogContext.id();
         msg.createdAt = ZonedDateTime.now();
         insertWithRetry(msg, sessionId);
-        sessionRegistry.recordUserMessage(sessionId, content);
+        sessionRegistry.recordUserMessage(sessionId, ChatMessageAttachments.shownText(msg));
         return msg.seq;
     }
 

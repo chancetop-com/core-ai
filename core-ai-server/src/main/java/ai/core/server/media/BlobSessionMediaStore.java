@@ -10,8 +10,13 @@ import ai.core.media.SessionMediaKey;
 import ai.core.media.SessionMediaStore;
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
+import ai.core.server.domain.ChatMessage;
 import ai.core.server.domain.SessionAttachmentRef;
 import ai.core.server.domain.SessionAttachmentRefRepository;
+import ai.core.server.util.ImageJpegCodec;
+import ai.core.utils.ImageDownscaler;
+import ai.core.utils.ImageFormats;
+import ai.core.utils.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,9 +32,10 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Server media store: bytes live in the multimodal object-storage container, the index is the same
- * {@code session_attachment_ref} collection used by uploads ({@code kind=MEDIA}). Owners are checked on
- * every read; a session may keep at most {@link MediaStoreLimits#MAX_SESSION_BYTES} and every object
- * expires after {@link MediaStoreLimits#TTL}.
+ * {@code session_attachment_ref} collection used by uploads. Owners are checked on every read. What the
+ * store wrote itself ({@code kind=MEDIA}) counts towards {@link MediaStoreLimits#MAX_SESSION_BYTES} and
+ * expires after {@link MediaStoreLimits#TTL}. A picture the user uploaded ({@code kind=IMAGE}) is only read
+ * here: share links and the sandbox copy use the same file, so it neither counts nor expires.
  *
  * @author core-ai
  */
@@ -43,6 +49,19 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** GIF, BMP and TIFF are refused by some or all models; the first frame as a JPEG is what every one of them reads. */
+    private static byte[] forModel(byte[] upload) {
+        var format = ImageFormats.detect(upload);
+        if (format == null || "png".equals(format) || "jpeg".equals(format) || "webp".equals(format)) return upload;
+        var jpeg = ImageJpegCodec.downscale(upload, ImageDownscaler.MAX_EDGE, ImageDownscaler.JPEG_QUALITY);
+        return jpeg == null ? upload : jpeg;
+    }
+
+    private static boolean readable(SessionAttachmentRef reference) {
+        return reference != null
+                && (SessionAttachmentRef.KIND_MEDIA.equals(reference.kind) || SessionAttachmentRef.KIND_IMAGE.equals(reference.kind));
     }
 
     private static MediaRef toRef(SessionAttachmentRef reference) {
@@ -127,16 +146,16 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         if (!container.equals(existing.container) || !existing.blobName.startsWith("ai/")) {
             throw new IllegalArgumentException("media ref does not belong to the multimodal container");
         }
-        var reference = repository.findBySource(key.sessionId(), key.userId(), existing.container, existing.blobName);
+        var reference = findReadable(key, existing);
         if (reference == null) {
             reference = new SessionAttachmentRef();
-            reference.id = existing.id != null && existing.id.startsWith("media_") ? existing.id : "media_" + UUID.randomUUID();
+            reference.id = "image_" + UUID.randomUUID();
             reference.sessionId = key.sessionId();
             reference.userId = key.userId();
             reference.container = existing.container;
             reference.blobName = existing.blobName;
             reference.fileName = existing.displayName;
-            reference.kind = SessionAttachmentRef.KIND_MEDIA;
+            reference.kind = SessionAttachmentRef.KIND_IMAGE;
             reference.contentType = existing.mediaType;
             reference.sourceSizeBytes = existing.sizeBytes;
             reference.sourceETag = existing.etag;
@@ -158,7 +177,9 @@ public class BlobSessionMediaStore implements SessionMediaStore {
     public Optional<byte[]> read(SessionMediaKey key, MediaRef ref) {
         if (ref == null || ref.id == null) return Optional.empty();
         var reference = repository.findOwned(ref.id, key.sessionId(), key.userId());
-        if (reference == null || !SessionAttachmentRef.KIND_MEDIA.equals(reference.kind)) {
+        // before 2.0.549 a conversation could keep the id of the sandbox record of a picture instead
+        if (!readable(reference)) reference = findReadable(key, ref);
+        if (reference == null) {
             missed.incrementAndGet();
             return Optional.empty();
         }
@@ -178,7 +199,8 @@ public class BlobSessionMediaStore implements SessionMediaStore {
                 missed.incrementAndGet();
                 return Optional.empty();
             }
-            return Optional.of(storage.downloadObject(reference.container, reference.blobName));
+            var bytes = storage.downloadObject(reference.container, reference.blobName);
+            return Optional.of(SessionAttachmentRef.KIND_IMAGE.equals(reference.kind) ? forModel(bytes) : bytes);
         } catch (RuntimeException e) {
             LOGGER.warn("failed to read a session media object: id={}, error={}", reference.id, e.getMessage());
             missed.incrementAndGet();
@@ -220,7 +242,7 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         try {
             for (var oldRefId : refIds) {
                 var sourceRef = repository.findOwned(oldRefId, sourceSessionId, userId);
-                if (!copyableForFork(sourceRef)) continue;
+                if (!copyableForFork(storage, sourceRef)) continue;
                 var copied = copySingleRefForFork(storage, targetContainer, targetSessionId, userId, sourceRef, preparedRefs);
                 idMap.put(oldRefId, copied.id);
                 refMap.put(oldRefId, copied);
@@ -232,9 +254,11 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         }
     }
 
-    private boolean copyableForFork(SessionAttachmentRef sourceRef) {
+    private boolean copyableForFork(ObjectStorageService storage, SessionAttachmentRef sourceRef) {
         if (sourceRef == null) return false;
         if (SessionAttachmentRef.KIND_MEDIA.equals(sourceRef.kind)) return !expired(sourceRef);
+        // nothing here keeps an upload alive, and one that is gone must not fail the fork
+        if (SessionAttachmentRef.KIND_IMAGE.equals(sourceRef.kind)) return storage.exists(sourceRef.container, sourceRef.blobName);
         return SessionAttachmentRef.KIND_VIDEO.equals(sourceRef.kind);
     }
 
@@ -242,8 +266,7 @@ public class BlobSessionMediaStore implements SessionMediaStore {
                                                       String targetSessionId, String userId,
                                                       SessionAttachmentRef sourceRef,
                                                       List<SessionAttachmentRef> preparedRefs) {
-        boolean isVideo = SessionAttachmentRef.KIND_VIDEO.equals(sourceRef.kind);
-        var newId = (isVideo ? "video_" : "media_") + UUID.randomUUID();
+        var newId = sourceRef.kind.toLowerCase(java.util.Locale.ROOT) + "_" + UUID.randomUUID();
         var newBlobName = BLOB_PREFIX + targetSessionId + "/" + UUID.randomUUID() + "." + extension(sourceRef.contentType);
         var copied = new SessionAttachmentRef();
         copied.id = newId;
@@ -266,6 +289,21 @@ public class BlobSessionMediaStore implements SessionMediaStore {
         return copied;
     }
 
+    /**
+     * The messages a fork takes over name files in the sandbox of the source, while its own sandbox starts empty. With
+     * the records of those files it gets them too, in the same places, as soon as it starts.
+     */
+    public void carrySandboxFilesOver(String sourceSessionId, String targetSessionId, String userId, List<ChatMessage> messages) {
+        for (var file : repository.findSandboxAttachments(sourceSessionId, userId)) {
+            if (file.targetPath == null || messages.stream().noneMatch(message -> message.content != null && message.content.contains(file.targetPath))) continue;
+            var copy = JsonUtil.fromJson(SessionAttachmentRef.class, JsonUtil.toJson(file));
+            copy.id = "sandbox_" + UUID.randomUUID();
+            copy.sessionId = targetSessionId;
+            copy.createdAt = ZonedDateTime.now();
+            repository.insert(copy);
+        }
+    }
+
     public void insertPreparedRefs(List<SessionAttachmentRef> refs) {
         if (refs == null || refs.isEmpty()) return;
         for (var ref : refs) {
@@ -284,6 +322,11 @@ public class BlobSessionMediaStore implements SessionMediaStore {
                 LOGGER.warn("failed to clean up copied fork media blob, id={}, error={}", ref.id, e.getMessage());
             }
         }
+    }
+
+    private SessionAttachmentRef findReadable(SessionMediaKey key, MediaRef ref) {
+        return repository.findAllBySource(key.sessionId(), key.userId(), ref.container, ref.blobName).stream()
+                .filter(BlobSessionMediaStore::readable).findFirst().orElse(null);
     }
 
     private void deleteObject(SessionAttachmentRef reference) {
@@ -308,7 +351,7 @@ public class BlobSessionMediaStore implements SessionMediaStore {
     }
 
     private boolean expired(SessionAttachmentRef reference) {
-        return reference.createdAt != null
+        return reference.createdAt != null && SessionAttachmentRef.KIND_MEDIA.equals(reference.kind)
                 && reference.createdAt.plus(MediaStoreLimits.TTL).isBefore(ZonedDateTime.now());
     }
 

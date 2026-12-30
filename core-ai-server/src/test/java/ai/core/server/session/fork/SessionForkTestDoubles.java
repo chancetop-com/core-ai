@@ -375,8 +375,8 @@ final class SessionForkTestDoubles {
         }
 
         @Override
-        public SessionAttachmentRef findBySource(String sessionId, String userId, String container, String blobName) {
-            return null;
+        public List<SessionAttachmentRef> findAllBySource(String sessionId, String userId, String container, String blobName) {
+            return List.of();
         }
 
         @Override

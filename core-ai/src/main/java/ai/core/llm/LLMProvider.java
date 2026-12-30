@@ -52,10 +52,25 @@ public abstract class LLMProvider {
     private static final Pattern REQUEST_TOO_LARGE_PATTERN = Pattern.compile(
             "statusCode=413|request entity too large|request body too large|payload too large|content too large"
                     + "|statusCode=400, content-type=null", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REQUEST_REJECTED_PATTERN = Pattern.compile("statusCode=4(?:00|15|22)\\b");
     private static final Set<String> UNKNOWN_MODALITY_WARNED = ConcurrentHashMap.newKeySet();
 
     private static boolean isRequestTooLarge(RuntimeException e) {
         return e.getMessage() != null && REQUEST_TOO_LARGE_PATTERN.matcher(e.getMessage()).find();
+    }
+
+    private static boolean isRequestRejected(RuntimeException e) {
+        return e.getMessage() != null && REQUEST_REJECTED_PATTERN.matcher(e.getMessage()).find()
+                && !ContextWindowErrors.isContextWindowExceeded(e);
+    }
+
+    private static boolean dropImages(CompletionRequest request, RuntimeException e) {
+        var pruned = InlineImagePruner.prune(request.messages, 0, 0);
+        if (pruned.prunedCount() == 0) return false;
+        LOGGER.warn("upstream refused the request, retrying without {} inline image(s), model={}, error={}",
+                pruned.prunedCount(), request.model, e.getMessage());
+        request.messages = pruned.messages();
+        return true;
     }
 
     private static void applyTtft(CompletionResponse response, FirstTokenProbe probe) {
@@ -215,30 +230,40 @@ public abstract class LLMProvider {
         try {
             response = invokeCompletionStream(request, probe, llmSpanContextSink, withTracing);
         } catch (RuntimeException e) {
-            if (request.isPassthrough() || !healRequest(request, e)) throw e;
-            // safe to reuse the wrapped callback: image-rejection 400s and oversized-body 413s both fail
-            // at connection time, before any SSE data reaches the callback; mid-stream failures never
-            // match the pattern checks in healRequest
-            response = invokeCompletionStream(request, probe, llmSpanContextSink, withTracing);
+            if (request.isPassthrough()) throw e;
+            response = retryHealed(request, e, probe, llmSpanContextSink, withTracing);
         }
         postprocess(request, response);
         return response;
     }
 
+    private CompletionResponse retryHealed(CompletionRequest request, RuntimeException error, FirstTokenProbe probe,
+                                           Consumer<SpanContext> llmSpanContextSink, boolean withTracing) {
+        var messages = request.messages;
+        if (!healRequest(request, error)) throw error;
+        // safe to reuse the wrapped callback: image-rejection 400s and oversized-body 413s both fail
+        // at connection time, before any SSE data reaches the callback; mid-stream failures never
+        // match the pattern checks in healRequest
+        try {
+            return invokeCompletionStream(request, probe, llmSpanContextSink, withTracing);
+        } catch (RuntimeException e) {
+            // the images were not the reason; whoever tries this request again for another one needs them
+            request.messages = messages;
+            throw e;
+        }
+    }
+
     private boolean healRequest(CompletionRequest request, RuntimeException e) {
-        if (isRequestTooLarge(e)) {
-            var pruned = InlineImagePruner.prune(request.messages, 0, 0);
-            if (pruned.prunedCount() == 0) return false;
-            LOGGER.warn("upstream rejected the request as too large, retrying without {} inline image(s), model={}, error={}",
-                    pruned.prunedCount(), request.model, e.getMessage());
-            request.messages = pruned.messages();
+        if (isRequestTooLarge(e)) return dropImages(request, e);
+        if (shouldRetryWithoutImages(request, e)) {
+            LOGGER.warn("upstream rejected image input, marking model={} as text-only and retrying downgraded, error={}", request.model, e.getMessage());
+            ModalityRuntimeOverrides.markUnsupported(request.model, InputModality.IMAGE);
+            enforceModalities(request);
             return true;
         }
-        if (!shouldRetryWithoutImages(request, e)) return false;
-        LOGGER.warn("upstream rejected image input, marking model={} as text-only and retrying downgraded, error={}", request.model, e.getMessage());
-        ModalityRuntimeOverrides.markUnsupported(request.model, InputModality.IMAGE);
-        enforceModalities(request);
-        return true;
+        // a provider refuses the whole request over one image it cannot decode, each in words of its own, and
+        // the image stays in the conversation: without this every later message would fail over it as well
+        return isRequestRejected(e) && dropImages(request, e);
     }
 
     private CompletionResponse invokeCompletionStream(CompletionRequest request, FirstTokenProbe probe, Consumer<SpanContext> llmSpanContextSink, boolean withTracing) {

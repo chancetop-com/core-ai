@@ -7,6 +7,7 @@ import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.media.FileSessionMediaStore;
 import ai.core.media.MediaHydrator;
+import ai.core.media.MediaRef;
 import ai.core.media.SessionMediaKey;
 import ai.core.media.SessionMediaStore;
 import ai.core.tool.ToolCallResult;
@@ -67,6 +68,22 @@ class AgentHelperMediaRefTest {
         var wirePart = imagePart(wire.getFirst());
         assertEquals(Content.ContentType.IMAGE_URL, wirePart.type);
         assertTrue(wirePart.imageUrl.url.startsWith("data:image/png;base64,"));
+    }
+
+    @Test
+    void aModelThatCannotSeeGetsTheLinkOfAnUploadedPicture() {
+        var context = context(new FileSessionMediaStore(tempDir));
+        context.setVisionNative(false);
+        var upload = AttachedContent.ofBase64(PNG, "image/png", AttachedContent.AttachedContentType.IMAGE, "photo.png");
+        upload.url = "https://storage.example/ai/uploads/photo.png";
+        upload.mediaRef = MediaRef.blob(null, "multimodal", "ai/uploads/photo.png", "image/png", "png", 70L);
+        context.setAttachedContents(List.of(upload));
+
+        var message = AgentHelper.buildUserMessage("what is this", context);
+
+        assertTrue(message.content.stream().allMatch(part -> part.type == Content.ContentType.TEXT));
+        assertTrue(message.content.getLast().text.contains("Call caption_image"));
+        assertTrue(message.content.getLast().text.contains(upload.url));
     }
 
     @Test

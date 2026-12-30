@@ -153,6 +153,21 @@ class PgSmallCollectionStoresTest {
     }
 
     @Test
+    void findsEveryRecordOfOneUpload() {
+        var image = attachment("s-1", "user-1", SessionAttachmentRef.KIND_IMAGE, "image_1", ZonedDateTime.now());
+        var sandbox = attachment("s-1", "user-1", SessionAttachmentRef.KIND_SANDBOX, "sandbox_1", ZonedDateTime.now());
+        sandbox.blobName = image.blobName;
+        attachmentRepository.insert(image);
+        attachmentRepository.insert(sandbox);
+        attachmentRepository.insert(attachment("s-1", "user-1", SessionAttachmentRef.KIND_IMAGE, "image_2", ZonedDateTime.now()));
+
+        var records = attachmentRepository.findAllBySource("s-1", "user-1", "uploads", image.blobName);
+
+        assertEquals(List.of("image_1", "sandbox_1"), records.stream().map(ref -> ref.id).sorted().toList());
+        assertTrue(attachmentRepository.findAllBySource("s-1", "user-2", "uploads", image.blobName).isEmpty());
+    }
+
+    @Test
     void geminiFilesFindBySourceAndReplace() {
         var file = new GeminiFile();
         file.id = UUID.randomUUID().toString();

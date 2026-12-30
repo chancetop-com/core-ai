@@ -25,6 +25,7 @@ import ai.core.api.server.conversation.ConversationWebService;
 import ai.core.api.server.session.SendMessageRequest;
 import ai.core.server.agenthub.AgentHubService;
 import ai.core.server.agent.AgentDefinitionService;
+import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
@@ -40,6 +41,7 @@ import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.messaging.TurnStatusResolver;
 import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
+import ai.core.server.sandbox.SandboxService;
 import ai.core.server.session.ChatMessageService;
 import ai.core.server.session.SessionRegistry;
 import ai.core.server.session.SessionState;
@@ -113,6 +115,8 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Inject UserStore userStore;
     @Inject SystemSettingsService systemSettingsService;
     @Inject ObjectStorageServiceResolver objectStorageResolver;
+    @Inject AgentDefinitionStore agentDefinitionStore;
+    @Inject SandboxService sandboxService;
 
     @Override
     public ConversationCapabilitiesResponse capabilities() {
@@ -311,9 +315,20 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     @Override
     public BlobUploadCredentialView attachmentCredential(String sessionId, ConversationAttachmentCredentialRequest request) {
         var userId = userId();
-        sessionRegistry.requireUserVisible(sessionId, userId);
+        var session = sessionRegistry.requireUserVisible(sessionId, userId);
+        if (request != null && "sandbox".equals(request.category) && !hasSandbox(session.agentId)) {
+            // the message could not be delivered without one, and its text would be lost with the file
+            throw new BadRequestException("this agent has no sandbox, it can only take pictures, videos and PDFs", "SANDBOX_REQUIRED");
+        }
         return ConversationAttachmentUploads.credential(objectStorageResolver, sessionId,
                 request != null ? request.contentType : null, request != null ? request.category : null);
+    }
+
+    private boolean hasSandbox(String agentId) {
+        var definition = agentId == null ? null : agentDefinitionStore.get(agentId).orElse(null);
+        var config = definition == null ? null
+                : definition.publishedConfig != null ? definition.publishedConfig.sandboxConfig : definition.sandboxConfig;
+        return sandboxService.isSandboxEnabled(sandboxService.getEffectiveConfig(config));
     }
 
     @Override
