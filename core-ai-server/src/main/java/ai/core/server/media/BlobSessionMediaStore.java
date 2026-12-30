@@ -177,7 +177,7 @@ public class BlobSessionMediaStore implements SessionMediaStore {
     public Optional<byte[]> read(SessionMediaKey key, MediaRef ref) {
         if (ref == null || ref.id == null) return Optional.empty();
         var reference = repository.findOwned(ref.id, key.sessionId(), key.userId());
-        // before 2.0.549 a conversation could keep the id of the sandbox record of a picture instead
+        // before 2.0.550 a conversation could keep the id of the sandbox record of a picture instead
         if (!readable(reference)) reference = findReadable(key, ref);
         if (reference == null) {
             missed.incrementAndGet();
@@ -291,15 +291,17 @@ public class BlobSessionMediaStore implements SessionMediaStore {
 
     /**
      * The messages a fork takes over name files in the sandbox of the source, while its own sandbox starts empty. With
-     * the records of those files it gets them too, in the same places, as soon as it starts.
+     * the records of those files it gets them too, in the same places, as soon as it starts. The records keep their
+     * time: of two uploads to one place the later one counts, unless it came after the fork point.
      */
     public void carrySandboxFilesOver(String sourceSessionId, String targetSessionId, String userId, List<ChatMessage> messages) {
+        var forkPoint = messages.isEmpty() ? null : messages.getLast().createdAt;
         for (var file : repository.findSandboxAttachments(sourceSessionId, userId)) {
+            if (forkPoint != null && file.createdAt != null && file.createdAt.isAfter(forkPoint)) continue;
             if (file.targetPath == null || messages.stream().noneMatch(message -> message.content != null && message.content.contains(file.targetPath))) continue;
             var copy = JsonUtil.fromJson(SessionAttachmentRef.class, JsonUtil.toJson(file));
             copy.id = "sandbox_" + UUID.randomUUID();
             copy.sessionId = targetSessionId;
-            copy.createdAt = ZonedDateTime.now();
             repository.insert(copy);
         }
     }

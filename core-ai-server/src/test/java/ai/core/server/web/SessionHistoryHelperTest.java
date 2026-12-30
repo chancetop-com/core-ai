@@ -7,11 +7,13 @@ import ai.core.server.session.ChatMessageService;
 import core.framework.json.JSON;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -71,6 +73,13 @@ class SessionHistoryHelperTest {
         assertTrue(stored.contains("/workspace/attachments/s-1"));
 
         assertEquals(sent + "\n\n[Video attachment: clip.mp4]", shown(stored));
+    }
+
+    @Test
+    void aLongPasteFullOfLinksIsShownAtOnce() {
+        var links = "https://example.com/item,".repeat(20_000);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> shown(withNote(links, "Image 1 -> /tmp/attachments/a.png")));
     }
 
     @Test

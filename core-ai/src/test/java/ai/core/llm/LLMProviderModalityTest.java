@@ -38,6 +38,8 @@ class LLMProviderModalityTest {
             + "body=<html><head><title>413 Request Entity Too Large</title></head>"
             + "<body><center><h1>413 Request Entity Too Large</h1></center><hr><center>openresty</center></body></html>";
 
+    private static final String PICTURE_REFUSED = "LLM request rejected, statusCode=400, body={\"error\":{\"message\":\"Could not process image\"}}";
+
     private static final ModelModalityRegistry IMAGE_UNSUPPORTED = (model, modality) ->
             modality == InputModality.TEXT ? ModalitySupport.SUPPORTED : ModalitySupport.UNSUPPORTED;
     private static final ModelModalityRegistry ALL_UNKNOWN = (model, modality) ->
@@ -120,17 +122,31 @@ class LLMProviderModalityTest {
     }
 
     @Test
-    void aPictureTheProviderRefusesDoesNotFailTheConversation() {
+    void aPictureTheProviderRefusedDoesNotFailLaterMessages() {
         provider.setModalityRegistry(ALL_UNKNOWN);
         provider.failuresRemaining = 1;
-        provider.failureMessage = "LLM request rejected, statusCode=400, body={\"error\":{\"message\":\"Could not process image\"}}";
+        provider.failureMessage = PICTURE_REFUSED;
 
-        var response = provider.completion(inlineImageRequest("mystery-model", 1));
+        var response = provider.completion(inlineImageRequest("mystery-model", 2));
 
         assertEquals("ok", response.choices.getFirst().message.content);
-        assertTrue(hasImagePart(provider.seenMessages.get(0)));
-        assertTrue(hasNoImagePart(provider.seenMessages.get(1)));
+        assertTrue(messageHasImagePart(provider.seenMessages.get(0).get(0)));
+        assertFalse(messageHasImagePart(provider.seenMessages.get(1).get(0)));
+        assertTrue(messageHasImagePart(provider.seenMessages.get(1).get(1)), "what was sent just now is still there");
         assertFalse(ModalityRuntimeOverrides.isMarkedUnsupported("mystery-model", InputModality.IMAGE));
+    }
+
+    @Test
+    void aCallAboutAPictureFailsWhenThePictureIsRefused() {
+        provider.setModalityRegistry(ALL_UNKNOWN);
+        provider.failuresRemaining = 1;
+        provider.failureMessage = PICTURE_REFUSED;
+        var request = inlineImageRequest("mystery-model", 1);
+
+        var error = assertThrows(RuntimeException.class, () -> provider.completion(request));
+
+        assertEquals(PICTURE_REFUSED, error.getMessage());
+        assertEquals(1, provider.seenMessages.size());
     }
 
     @Test
@@ -138,12 +154,12 @@ class LLMProviderModalityTest {
         provider.setModalityRegistry(ALL_UNKNOWN);
         provider.failuresRemaining = 2;
         provider.failureMessage = "LLM request rejected, statusCode=400, body={\"error\":{\"message\":\"response_format is not supported\"}}";
-        var request = inlineImageRequest("mystery-model", 1);
+        var request = inlineImageRequest("mystery-model", 2);
 
         assertThrows(RuntimeException.class, () -> provider.completion(request));
 
         assertEquals(2, provider.seenMessages.size());
-        assertTrue(hasImagePart(request.messages));
+        assertTrue(request.messages.stream().allMatch(this::messageHasImagePart));
     }
 
     @Test
@@ -212,7 +228,8 @@ class LLMProviderModalityTest {
         var messages = new ArrayList<Message>();
         for (var i = 0; i < images; i++) {
             messages.add(Message.of(new Message.MessageRecord(RoleType.USER,
-                    List.of(Content.of("look " + i), Content.of(Content.ImageUrl.of("data:image/png;base64,QUJD", "image/png"))),
+                    // each its own: the same image twice counts, and is sent, only once
+                    List.of(Content.of("look " + i), Content.of(Content.ImageUrl.of("data:image/png;base64,QUJ" + (char) ('D' + i), "image/png"))),
                     null, null, null, null)));
         }
         return CompletionRequest.of(messages, List.of(), null, model, "test");

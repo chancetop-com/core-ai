@@ -7,6 +7,7 @@ import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.blob.ObjectStorageService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
 import ai.core.server.domain.AgentDefinition;
+import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentSandboxConfig;
 import ai.core.server.domain.ChatSession;
 import ai.core.server.sandbox.SandboxService;
@@ -37,12 +38,18 @@ class ConversationAttachmentCredentialTest {
         return request;
     }
 
+    private static AgentSandboxConfig sandbox(boolean enabled) {
+        var config = new AgentSandboxConfig();
+        config.enabled = enabled;
+        return config;
+    }
+
     private final AgentDefinition agent = new AgentDefinition();
+    private final ChatSession session = new ChatSession();
     private ConversationWebServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        var session = new ChatSession();
         session.id = "session-1";
         session.agentId = "agent-1";
         var storage = mock(ObjectStorageService.class);
@@ -71,11 +78,30 @@ class ConversationAttachmentCredentialTest {
 
     @Test
     void anAgentWithoutASandboxRefusesAFileBeforeItIsUploaded() {
-        agent.sandboxConfig = new AgentSandboxConfig();
-        agent.sandboxConfig.enabled = Boolean.FALSE;
+        agent.sandboxConfig = sandbox(false);
 
         assertThrows(BadRequestException.class, () -> service.attachmentCredential("session-1", upload("text/csv", "sandbox")));
         assertEquals("static", service.attachmentCredential("session-1", upload("image/png", "multimodal")).container);
+    }
+
+    @Test
+    void theOwnerChatsWithTheDraftAndEverybodyElseWithThePublishedVersion() {
+        agent.userId = "user-1";
+        agent.sandboxConfig = sandbox(true);
+        agent.publishedConfig = new AgentPublishedConfig();
+        agent.publishedConfig.sandboxConfig = sandbox(false);
+        assertEquals("sandbox", service.attachmentCredential("session-1", upload("text/csv", "sandbox")).container);
+
+        agent.userId = "user-2";
+        assertThrows(BadRequestException.class, () -> service.attachmentCredential("session-1", upload("text/csv", "sandbox")));
+    }
+
+    @Test
+    void aConversationForkedWithoutItsAgentHasNoSandbox() {
+        session.agentId = null;
+        session.detachedNoTools = Boolean.TRUE;
+
+        assertThrows(BadRequestException.class, () -> service.attachmentCredential("session-1", upload("text/csv", "sandbox")));
     }
 
     @Test

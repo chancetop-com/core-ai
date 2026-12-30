@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -209,6 +210,27 @@ class BlobSessionMediaStoreTest {
     }
 
     @Test
+    void aForkGetsTheVersionOfAFileThatItsMessagesTalkAbout() {
+        var start = ZonedDateTime.now().minusHours(1);
+        for (var version = 1; version <= 3; version++) {
+            var file = uploadRecord("sandbox_" + version, SessionAttachmentRef.KIND_SANDBOX);
+            file.targetPath = "/tmp/report.xlsx";
+            file.blobName = "uploads/version-" + version + ".xlsx";
+            file.createdAt = start.plusMinutes(version);
+            repository.insert(file);
+        }
+        var message = new ChatMessage();
+        message.content = "[File uploaded to sandbox: /tmp/report.xlsx]";
+        message.createdAt = start.plusMinutes(2).plusSeconds(1);
+
+        store.carrySandboxFilesOver(KEY.sessionId(), "session-2", KEY.userId(), List.of(message));
+
+        // the sandbox takes the latest record of each place
+        assertEquals("uploads/version-2.xlsx", repository.findSandboxAttachments("session-2", KEY.userId()).stream()
+                .max(Comparator.comparing(file -> file.createdAt)).orElseThrow().blobName);
+    }
+
+    @Test
     void refusesToReadAnotherUsersObject() {
         var ref = store.put(KEY, new byte[]{1}, "image/png", "photo.png", "attachment");
 
@@ -354,6 +376,8 @@ class BlobSessionMediaStoreTest {
             return media.stream()
                     .filter(reference -> reference.sessionId.equals(sessionId) && reference.userId.equals(userId)
                             && SessionAttachmentRef.KIND_SANDBOX.equals(reference.kind))
+                    // newest first, like the database
+                    .sorted(Comparator.comparing((SessionAttachmentRef reference) -> reference.createdAt).reversed())
                     .toList();
         }
 

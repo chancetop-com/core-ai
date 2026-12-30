@@ -26,6 +26,7 @@ import ai.core.api.server.session.SendMessageRequest;
 import ai.core.server.agenthub.AgentHubService;
 import ai.core.server.agent.AgentDefinitionService;
 import ai.core.server.agent.AgentDefinitionStore;
+import ai.core.server.agent.AgentDependencyAccessPolicy;
 import ai.core.server.agent.PersonalAssistantService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.blob.ObjectStorageServiceResolver;
@@ -316,7 +317,7 @@ public class ConversationWebServiceImpl implements ConversationWebService {
     public BlobUploadCredentialView attachmentCredential(String sessionId, ConversationAttachmentCredentialRequest request) {
         var userId = userId();
         var session = sessionRegistry.requireUserVisible(sessionId, userId);
-        if (request != null && "sandbox".equals(request.category) && !hasSandbox(session.agentId)) {
+        if (request != null && "sandbox".equals(request.category) && !hasSandbox(session, userId)) {
             // the message could not be delivered without one, and its text would be lost with the file
             throw new BadRequestException("this agent has no sandbox, it can only take pictures, videos and PDFs", "SANDBOX_REQUIRED");
         }
@@ -324,10 +325,12 @@ public class ConversationWebServiceImpl implements ConversationWebService {
                 request != null ? request.contentType : null, request != null ? request.category : null);
     }
 
-    private boolean hasSandbox(String agentId) {
-        var definition = agentId == null ? null : agentDefinitionStore.get(agentId).orElse(null);
-        var config = definition == null ? null
-                : definition.publishedConfig != null ? definition.publishedConfig.sandboxConfig : definition.sandboxConfig;
+    private boolean hasSandbox(ChatSession session, String userId) {
+        if (ChatSession.isDetachedNoTools(session)) return false;
+        var agent = session.agentId == null ? null : agentDefinitionStore.get(session.agentId).orElse(null);
+        // the owner of an agent chats with its draft, everybody else with what was published
+        var draft = agent != null && (agent.publishedConfig == null || AgentDependencyAccessPolicy.isOwnedEditable(agent, userId));
+        var config = agent == null ? null : draft ? agent.sandboxConfig : agent.publishedConfig.sandboxConfig;
         return sandboxService.isSandboxEnabled(sandboxService.getEffectiveConfig(config));
     }
 

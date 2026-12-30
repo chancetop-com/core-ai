@@ -37,7 +37,6 @@ public class ChatMessageAttachments {
     private static final String SANDBOX_HINT_END = " an extra reference changes the result and prompt wording does not cancel it]";
 
     private static final Pattern STAGED_FILE = Pattern.compile("(?:Image \\d+|Video|File) -> /\\S.*?(?=, (?:Image \\d+|Video|File) -> |$)");
-    private static final Pattern UPLOAD_ADDRESS = Pattern.compile("://\\S+/ai/(?:uploads|conv)/");
 
     /** What people are shown of a message: without the note that {@link #appendSandboxPaths} wrote for the agent. */
     public static String shownText(ChatMessage message) {
@@ -48,7 +47,7 @@ public class ChatMessageAttachments {
         if (end < 0) return message.content;
         var text = (message.content.substring(0, start) + message.content.substring(end + SANDBOX_HINT_END.length())).strip();
         // a chat message names its uploads by their address; one from a channel or another agent only in the note
-        if (UPLOAD_ADDRESS.matcher(text).find()) return text;
+        if (text.lines().anyMatch(line -> line.contains("://") && (line.contains("/ai/uploads/") || line.contains("/ai/conv/")))) return text;
         var files = message.content.substring(start, end).split(SANDBOX_HINT_USE, 2)[0];
         var names = STAGED_FILE.matcher(files).results()
                 .map(file -> file.group().substring(file.group().lastIndexOf('/') + 1)).collect(Collectors.joining(", "));

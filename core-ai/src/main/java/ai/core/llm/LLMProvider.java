@@ -64,12 +64,23 @@ public abstract class LLMProvider {
                 && !ContextWindowErrors.isContextWindowExceeded(e);
     }
 
-    private static boolean dropImages(CompletionRequest request, RuntimeException e) {
-        var pruned = InlineImagePruner.prune(request.messages, 0, 0);
+    private static int lastUserIndex(List<Message> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (messages.get(i).role == RoleType.USER) return i;
+        }
+        return -1;
+    }
+
+    /** Replaces the inline images of the first {@code count} messages by text; false when there are none. */
+    private static boolean dropImages(CompletionRequest request, int count, RuntimeException e) {
+        if (count <= 0) return false;
+        var pruned = InlineImagePruner.prune(request.messages.subList(0, count), 0, 0);
         if (pruned.prunedCount() == 0) return false;
         LOGGER.warn("upstream refused the request, retrying without {} inline image(s), model={}, error={}",
                 pruned.prunedCount(), request.model, e.getMessage());
-        request.messages = pruned.messages();
+        var messages = new ArrayList<>(pruned.messages());
+        messages.addAll(request.messages.subList(count, request.messages.size()));
+        request.messages = messages;
         return true;
     }
 
@@ -83,13 +94,7 @@ public abstract class LLMProvider {
         if (request == null || request.messages == null || request.messages.isEmpty()) {
             return request;
         }
-        int lastUserIndex = -1;
-        for (int i = request.messages.size() - 1; i >= 0; i--) {
-            if (request.messages.get(i).role == RoleType.USER) {
-                lastUserIndex = i;
-                break;
-            }
-        }
+        int lastUserIndex = lastUserIndex(request.messages);
         boolean modified = false;
         var projected = new ArrayList<Message>(request.messages.size());
         for (int i = 0; i < request.messages.size(); i++) {
@@ -254,7 +259,7 @@ public abstract class LLMProvider {
     }
 
     private boolean healRequest(CompletionRequest request, RuntimeException e) {
-        if (isRequestTooLarge(e)) return dropImages(request, e);
+        if (isRequestTooLarge(e)) return dropImages(request, request.messages.size(), e);
         if (shouldRetryWithoutImages(request, e)) {
             LOGGER.warn("upstream rejected image input, marking model={} as text-only and retrying downgraded, error={}", request.model, e.getMessage());
             ModalityRuntimeOverrides.markUnsupported(request.model, InputModality.IMAGE);
@@ -262,8 +267,9 @@ public abstract class LLMProvider {
             return true;
         }
         // a provider refuses the whole request over one image it cannot decode, each in words of its own, and
-        // the image stays in the conversation: without this every later message would fail over it as well
-        return isRequestRejected(e) && dropImages(request, e);
+        // the image stays in the conversation: without this every later message would fail over it as well.
+        // What was sent just now is what the call is about, so its refusal is an error and must be seen as one
+        return isRequestRejected(e) && dropImages(request, lastUserIndex(request.messages), e);
     }
 
     private CompletionResponse invokeCompletionStream(CompletionRequest request, FirstTokenProbe probe, Consumer<SpanContext> llmSpanContextSink, boolean withTracing) {
