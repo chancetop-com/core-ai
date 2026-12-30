@@ -58,6 +58,7 @@ import ai.core.server.domain.GeminiFilesClient;
 import ai.core.server.domain.GeminiVideoUnderstandingService;
 import ai.core.server.gateway.GatewaySecretProtector;
 import ai.core.server.gateway.GatewaySpeechSynthesisProvider;
+import ai.core.server.gateway.GatewaySpendingGuard;
 import ai.core.server.gateway.GatewayTranscriptionProvider;
 import ai.core.server.gateway.GatewayVideoController;
 import ai.core.server.gateway.HubMediaModelService;
@@ -209,6 +210,7 @@ public class GatewayModule extends Module {
         bind(GatewayDecisionInputGuard.class);
         http().route(HTTPMethod.POST, "/api/gateway/v1/decisions", bind(GatewayDecisionController.class)::decide);
         var registry = bean(SseEndpointRegistry.class);
+        bind(GatewaySpendingGuard.class);
         // the body's stream flag decides, not Accept: streaming SDKs keep Accept: application/json
         registry.register(HTTPMethod.POST, "/api/gateway/v1/chat/completions", GatewayChatCompletionsSseEvent.class,
                 bind(GatewayChatCompletionsChannelListener.class), SseRouteGate.BODY_STREAM_FLAG);

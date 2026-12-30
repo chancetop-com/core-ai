@@ -7,6 +7,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
+ * quotaCostUsd is the daily spending limit in USD. quotaCostUsdAtReset is what was already spent when an admin reset
+ * the usage; it does not count against the limit and is only valid for the day of quotaWindowStart.
+ *
  * @author stephen
  */
 public class User {
@@ -53,6 +56,10 @@ public class User {
     public String createdBy;
 
     public List<ResourcePermission> permissions;
+
+    public Double quotaCostUsd;
+
+    public Double quotaCostUsdAtReset;
 
     public Long quotaInputTokens;
 

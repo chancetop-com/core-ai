@@ -1,5 +1,5 @@
 import { formatCostUsd } from '../traces/traceViewModel';
-import { quotaDetail, quotaProgress, type TodayCosts, type TokenQuotaUsage } from './todayUsage';
+import { progressLabel, quotaDetail, quotaProgress, type DailyLimitUsage, type TodayCosts } from './todayUsage';
 
 const WARNING_PERCENT = 80;
 
@@ -18,26 +18,24 @@ function TodayCost({ costs, userId }: { costs: TodayCosts; userId?: string }) {
 }
 
 export default function TodayUsageCell({ user, costs }: {
-  user: TokenQuotaUsage & { user_id?: string };
+  user: DailyLimitUsage;
   costs: TodayCosts;
 }) {
-  const progress = quotaProgress(user);
+  const progress = quotaProgress(user, costs);
   const reached = progress !== null && progress.percent >= 100;
 
   return (
-    <div className="min-w-44" title={quotaDetail(user)}>
+    <div className="min-w-44" title={quotaDetail(user, costs)}>
       <div className="flex items-baseline justify-between gap-3 whitespace-nowrap">
         <TodayCost costs={costs} userId={user.user_id} />
         {progress && (
           <span className="text-xs" style={{ color: reached ? 'var(--color-error)' : 'var(--color-text-secondary)' }}>
-            {reached
-              ? `${progress.kind === 'input' ? 'Input' : 'Output'} quota reached`
-              : `${progress.percent}% of ${progress.kind} quota`}
+            {progressLabel(user, progress)}
           </span>
         )}
       </div>
       {progress && (
-        <div role="progressbar" aria-label={`Daily ${progress.kind} token quota`}
+        <div role="progressbar" aria-label={progress.kind === 'cost' ? 'Daily spending limit' : `Daily ${progress.kind} token quota`}
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}
           className="mt-1.5 h-1 rounded-full overflow-hidden" style={{ background: 'var(--color-bg-tertiary)' }}>
           <div className="h-full rounded-full"

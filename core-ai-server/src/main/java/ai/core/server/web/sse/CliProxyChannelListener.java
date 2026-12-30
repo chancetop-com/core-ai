@@ -4,6 +4,8 @@ import ai.core.llm.LLMProviders;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.streaming.StreamingCallback;
+import ai.core.server.apiuser.ApiUserQuotaService;
+import ai.core.server.apiuser.QuotaExceededException;
 import ai.core.server.gateway.GatewayLLMProvider;
 import ai.core.server.gateway.GatewayTrafficPlane;
 import ai.core.server.web.auth.AuthContext;
@@ -32,6 +34,8 @@ import java.util.zip.GZIPInputStream;
  * <p>
  * Legacy path {@value #LEGACY_PATH} is kept as a deprecated alias for older CLI
  * binaries and will be removed once the CLI fleet has migrated.
+ * <p>
+ * The daily spending limit is reported as an error event: the CLI shows it at once, while it would retry a 429.
  */
 public class CliProxyChannelListener implements ChannelListener<Object> {
     private static final Logger LOGGER = LoggerFactory.getLogger(CliProxyChannelListener.class);
@@ -71,6 +75,9 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
     @Inject
     WebContext webContext;
 
+    @Inject
+    ApiUserQuotaService apiUserQuotaService;
+
     @Override
     public void onConnect(Request request, Channel<Object> channel, String lastEventId) {
         if (request.requestURL().startsWith(LEGACY_PATH)) {
@@ -86,6 +93,9 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
 
         var rawChannel = (RawSseChannel<Object>) channel;
         rawChannel.setOverflowData(errorEvent(OVERFLOW_MESSAGE, "client_too_slow"));
+
+        var userId = AuthContext.userId(webContext);
+        if (spendingLimitReached(userId, rawChannel)) return;
 
         try {
             var callback = new StreamingCallback() {
@@ -115,10 +125,21 @@ public class CliProxyChannelListener implements ChannelListener<Object> {
                     "invalid_request_error"));
             throw e;
         }
-        var userId = AuthContext.userId(webContext);
         LOGGER.info(userId);
         rawChannel.sendRawData("[DONE]");
         channel.close();
+    }
+
+    private boolean spendingLimitReached(String userId, RawSseChannel<Object> channel) {
+        try {
+            apiUserQuotaService.checkCostQuota(userId);
+            return false;
+        } catch (QuotaExceededException e) {
+            LOGGER.warn("cli proxy call refused, userId={}, reason={}", userId, e.getMessage());
+            channel.sendRawData(errorEvent(e.getMessage(), "insufficient_quota"));
+            channel.close();
+            return true;
+        }
     }
 
     private String errorEvent(String message, String type) {

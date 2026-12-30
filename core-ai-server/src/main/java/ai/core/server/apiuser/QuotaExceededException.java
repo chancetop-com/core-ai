@@ -8,7 +8,7 @@ import core.framework.log.Severity;
 import java.io.Serial;
 
 /**
- * Thrown when a user's daily token quota is exhausted (input or output).
+ * Thrown when a user's daily spending limit or daily token quota (input or output) is exhausted.
  * Maps to HTTP 429 with a dedicated errorCode so clients can distinguish
  * quota exhaustion from other rate-limit scenarios.
  *

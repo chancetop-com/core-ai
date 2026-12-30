@@ -99,6 +99,9 @@ public class ApiUserService {
         if (request.outboundCallerHeaders != null) {
             throw new BadRequestException("outbound_caller_headers can only be configured by admin on manager users");
         }
+        if (request.costQuotaUsd != null) {
+            throw new BadRequestException("cost_quota_usd can only be configured by admin");
+        }
         applyConfig(user, request);
         userStore.replace(user);
         return user;
@@ -106,7 +109,8 @@ public class ApiUserService {
 
     /**
      * Admin surface for configuring any user's permissions & quota.
-     * Manager users only accept outbound_caller_headers (per-business header injection config);
+     * Manager users only accept outbound_caller_headers (per-business header injection config) and the
+     * daily spending limit; what the request leaves out stays as it is.
      * sub users accept permissions/quota/metadata but never outbound_caller_headers.
      */
     public User updateConfigByAdmin(String adminUserId, String userId, UpdateApiUserConfigRequest request) {
@@ -118,9 +122,10 @@ public class ApiUserService {
         if (isManager) {
             if (request.permissions != null || request.inputTokenQuota != null || request.outputTokenQuota != null
                     || request.metadata != null) {
-                throw new BadRequestException("manager users only support outbound_caller_headers config");
+                throw new BadRequestException("manager users only support outbound_caller_headers and cost_quota_usd config");
             }
-            user.outboundCallerHeaders = toHeaderEntities(request.outboundCallerHeaders);
+            if (request.outboundCallerHeaders != null) user.outboundCallerHeaders = toHeaderEntities(request.outboundCallerHeaders);
+            applyCostQuota(user, request.costQuotaUsd);
         } else {
             if (request.outboundCallerHeaders != null) {
                 throw new BadRequestException("outbound_caller_headers can only be configured on manager users");
@@ -135,6 +140,7 @@ public class ApiUserService {
         if (request.permissions != null) {
             user.permissions = toEntities(request.permissions);
         }
+        applyCostQuota(user, request.costQuotaUsd);
         if (request.inputTokenQuota != null) {
             if (request.inputTokenQuota < 0) throw new BadRequestException("input_token_quota must be >= 0");
             user.quotaInputTokens = request.inputTokenQuota;
@@ -152,6 +158,12 @@ public class ApiUserService {
         if (request.metadata != null) {
             user.metadata = normalizeMetadata(request.metadata);
         }
+    }
+
+    private void applyCostQuota(User user, Double costQuotaUsd) {
+        if (costQuotaUsd == null) return;
+        if (!Double.isFinite(costQuotaUsd) || costQuotaUsd < 0) throw new BadRequestException("cost_quota_usd must be >= 0");
+        user.quotaCostUsd = costQuotaUsd;
     }
 
     private Map<String, String> normalizeMetadata(Map<String, String> metadata) {

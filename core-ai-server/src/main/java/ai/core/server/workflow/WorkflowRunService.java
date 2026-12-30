@@ -1,6 +1,7 @@
 package ai.core.server.workflow;
 
 import ai.core.api.server.workflow.PendingInputView;
+import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.domain.NodeRunStatus;
 import ai.core.server.domain.RunStatus;
 import ai.core.server.domain.TriggerType;
@@ -82,6 +83,9 @@ public class WorkflowRunService {
     @Inject
     WorkflowPrivateAgentSafetyValidator privateAgentSafetyValidator;
 
+    @Inject
+    ApiUserQuotaService apiUserQuotaService;
+
     public WorkflowRun createRun(String workflowId, String input, TriggerType triggeredBy, String userId) {
         return createRun(workflowId, input, triggeredBy, userId, null);
     }
@@ -103,6 +107,7 @@ public class WorkflowRunService {
             throw new ForbiddenException("workflow version is disabled: " + version.id);
         }
         privateAgentSafetyValidator.requireSafe(version);
+        apiUserQuotaService.checkCostQuota(userId);
         // null = the caller made no choice: inherit the workflow's visibility, so runs on a public workflow are
         // visible to everyone who can see the workflow instead of silently defaulting to private
         var effective = visibility != null ? visibility : WorkflowDefinitionService.visibilityOf(definition);
@@ -116,6 +121,7 @@ public class WorkflowRunService {
         if (!definition.userId.equals(userId)) {
             throw new ForbiddenException("workflow does not belong to the current user: " + workflowId);
         }
+        apiUserQuotaService.checkCostQuota(userId);
         WorkflowPublishedVersion version = publishService.createPreviewVersion(workflowId, userId);
         return insertRun(definition, version, input, triggeredBy, userId, WorkflowVisibility.PRIVATE);
     }
@@ -141,6 +147,7 @@ public class WorkflowRunService {
         }
         List<WorkflowNodeRun> priorRuns = nodeRunStore.listByRun(sourceRunId);
         requireExecuted(priorRuns, resumeNodeId, sourceRunId);
+        apiUserQuotaService.checkCostQuota(userId);
 
         Set<String> rerun = graph.descendantsInclusive(resumeNodeId);   // resume node + its forward cone re-run fresh
         String nextRunId = UUID.randomUUID().toString();
@@ -271,6 +278,7 @@ public class WorkflowRunService {
         }
         WorkflowNode node = resolveHumanNode(run, nodeId);
         HumanInputProtocol.validate(node, approve, input);   // mode + form schema enforced before settling
+        apiUserQuotaService.checkCostQuota(userId);
         var settlement = settleHumanNode(node, approve, input);
         boolean settled = nodeRunStore.settleWaiting(runId, nodeId, NodeRunStatus.COMPLETED,
             settlement.output(), settlement.chosenEdgeIds(), ZonedDateTime.now());

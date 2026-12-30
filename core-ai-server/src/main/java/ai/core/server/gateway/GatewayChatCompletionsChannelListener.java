@@ -13,12 +13,15 @@ public class GatewayChatCompletionsChannelListener implements ChannelListener<Ga
     @Inject
     GatewayProxyService gatewayProxyService;
     @Inject
+    GatewaySpendingGuard spendingGuard;
+    @Inject
     WebContext webContext;
 
     @Override
     public void onConnect(Request request, Channel<GatewayChatCompletionsSseEvent> channel, String lastEventId) {
         var body = request.body().orElseThrow(() -> new BadRequestException("body is required"));
         var userId = AuthContext.userId(webContext);
+        if (spendingGuard.refuse(userId, GatewayEndpointType.CHAT_COMPLETIONS, (RawSseChannel<?>) channel)) return;
         gatewayProxyService.streamToChannel(body, GatewayEndpointType.CHAT_COMPLETIONS, (RawSseChannel<?>) channel,
                 userId, GatewaySupport.sessionId(request, userId, body), GatewaySupport.agentName(request));
         channel.close();

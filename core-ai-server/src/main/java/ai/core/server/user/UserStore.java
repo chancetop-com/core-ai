@@ -46,5 +46,9 @@ public interface UserStore {
 
     void incrementQuotaUsage(String userId, long inputTokens, long outputTokens);
 
-    void resetQuota(String userId, ZonedDateTime now);
+    default void resetQuota(String userId, ZonedDateTime now) {
+        resetQuota(userId, now, 0);
+    }
+
+    void resetQuota(String userId, ZonedDateTime now, double costUsdAtReset);
 }

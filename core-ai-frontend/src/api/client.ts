@@ -138,6 +138,8 @@ export interface UserStatus {
   owner_name?: string;
   created_by?: string;
   permissions?: { resource_type: string; resource_id: string }[];
+  cost_quota_usd?: number;
+  cost_usd_at_reset?: number;
   input_token_quota?: number;
   output_token_quota?: number;
   quota_consumed_input_tokens?: number;
@@ -217,6 +219,7 @@ export const adminApi = {
     requestWithAuth<ListUsersResponse>('/api/auth/users'),
   updateUserConfig: (userId: string, config: {
     permissions?: { resource_type: string; resource_id: string }[];
+    cost_quota_usd?: number;
     input_token_quota?: number;
     output_token_quota?: number;
     metadata?: Record<string, string>;

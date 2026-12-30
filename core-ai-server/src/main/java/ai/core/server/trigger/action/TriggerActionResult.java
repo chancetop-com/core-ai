@@ -18,6 +18,12 @@ public class TriggerActionResult {
         return result;
     }
 
+    public static TriggerActionResult skipped(String runId) {
+        var result = skipped();
+        result.runId = runId;
+        return result;
+    }
+
     public String runId;
     public String status;
 }

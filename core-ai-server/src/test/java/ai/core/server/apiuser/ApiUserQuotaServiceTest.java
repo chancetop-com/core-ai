@@ -30,7 +30,7 @@ class ApiUserQuotaServiceTest {
         service.resetQuota("user-1");
 
         var captor = ArgumentCaptor.forClass(ZonedDateTime.class);
-        verify(store).resetQuota(eq("user-1"), captor.capture());
+        verify(store).resetQuota(eq("user-1"), captor.capture(), eq(0.0));
         assertNotNull(captor.getValue());
     }
 

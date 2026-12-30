@@ -529,7 +529,7 @@ Idempotency-Key: <可选幂等键，强烈建议传入>
 | 403 | `FORBIDDEN` | key 无权限调用该 Agent / 资源不属于当前业务系统 / `ctk_` 携带 `X-Subuser-Id` / `X-Subuser-Id` 目标不存在或不属于本系统 | 检查权限白名单、归属与 sub user id 来源 |
 | 404 | `NOT_FOUND` | 用户 / key / Agent / run 不存在 | 检查 ID 是否正确 |
 | 409 | `CONFLICT` | 资源冲突（一般幂等场景不会出现） | 重查既有资源 |
-| 429 | `QUOTA_EXCEEDED` | **每日 token 配额已用尽**（UTC 日窗口，次日 0 点重置） | 提示用户「额度已用完，请明日再来」 |
+| 429 | `QUOTA_EXCEEDED` | **每日 token 配额已用尽**，或达到平台管理员设置的**每日金额上限**（均为 UTC 日窗口，次日 0 点重置） | 提示用户「额度已用完，请明日再来」 |
 | 429 | `RATE_LIMITED` | 触发限流 | 退避重试 |
 | 400 | `BAD_REQUEST` | 参数缺失或非法 / `X-Subuser-Id` 用在不支持的路由 / 非 api key 凭证携带该头 | 检查请求体字段；去掉该头或改用支持的路由（见 4.0） |
 

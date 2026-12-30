@@ -34,6 +34,8 @@ class AuthServiceListUsersTest {
         assertEquals(700L, view.quotaConsumedInputTokens);
         assertEquals(30L, view.quotaConsumedOutputTokens);
         assertEquals(1_000L, view.inputTokenQuota);
+        assertEquals(5.0, view.costQuotaUsd);
+        assertEquals(1.5, view.costUsdAtReset);
     }
 
     @Test
@@ -43,6 +45,8 @@ class AuthServiceListUsersTest {
         assertEquals(0L, view.quotaConsumedInputTokens);
         assertEquals(0L, view.quotaConsumedOutputTokens);
         assertEquals(1_000L, view.inputTokenQuota);
+        assertEquals(5.0, view.costQuotaUsd);
+        assertEquals(0.0, view.costUsdAtReset);
     }
 
     private ListUsersResponse.UserStatusView list(User user) {
@@ -56,6 +60,8 @@ class AuthServiceListUsersTest {
         user.quotaInputTokens = 1_000L;
         user.quotaConsumedInputTokens = 700L;
         user.quotaConsumedOutputTokens = 30L;
+        user.quotaCostUsd = 5.0;
+        user.quotaCostUsdAtReset = 1.5;
         user.quotaWindowStart = windowStart;
         return user;
     }

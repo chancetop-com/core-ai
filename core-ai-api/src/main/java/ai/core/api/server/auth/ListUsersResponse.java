@@ -60,6 +60,12 @@ public class ListUsersResponse {
         @Property(name = "permissions")
         public List<ResourcePermissionView> permissions;
 
+        @Property(name = "cost_quota_usd")
+        public Double costQuotaUsd;
+
+        @Property(name = "cost_usd_at_reset")
+        public Double costUsdAtReset;
+
         @Property(name = "input_token_quota")
         public Long inputTokenQuota;
 

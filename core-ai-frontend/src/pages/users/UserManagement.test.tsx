@@ -96,6 +96,72 @@ describe('Today column', () => {
     expect(screen.getByText('41% of input quota')).toBeTruthy();
   });
 
+  it('measures a spending limit in dollars, from the last reset on', async () => {
+    vi.spyOn(adminApi, 'listUsers').mockResolvedValue({
+      users: [
+        user('ben@example.com', { cost_quota_usd: 5 }),
+        user('priya@example.com', { cost_quota_usd: 10 }),
+        user('alice@example.com', { cost_quota_usd: 50, cost_usd_at_reset: 28.64 }),
+        user('marco@example.com', { cost_quota_usd: 5 }),
+      ],
+    });
+    render(<UserManagement />);
+    await screen.findByText('$3.12');
+
+    expect(within(row('ben')).getByText('62% of $5.00')).toBeTruthy();
+    expect(within(row('ben')).getByTitle('Spent $3.12 / $5.00')).toBeTruthy();
+    expect(within(row('priya')).getByText('Limit reached')).toBeTruthy();
+    expect(within(row('alice')).getByText('$38.64')).toBeTruthy();
+    expect(within(row('alice')).getByText('20% of $50.00')).toBeTruthy();
+    expect(within(row('marco')).getByText('0% of $5.00')).toBeTruthy();
+    fireEvent.click(row('alice'));
+    expect(await screen.findByText('Spent $10.00 since the reset · Remaining $40.00 of $50.00')).toBeTruthy();
+  });
+
+  it('saves a spending limit without touching the token quotas', async () => {
+    const save = vi.spyOn(adminApi, 'updateUserConfig').mockResolvedValue(undefined);
+    render(<UserManagement />);
+    await screen.findByText('$38.64');
+    fireEvent.click(row('alice'));
+    const limit = await screen.findByLabelText(/Daily spending limit/);
+    expect(screen.getByText('Unlimited — no daily limit configured')).toBeTruthy();
+    expect(screen.queryByLabelText(/token quota \(millions/)).toBeNull();
+
+    fireEvent.change(limit, { target: { value: '-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Config' }));
+    expect(await screen.findByText('The daily spending limit must be 0 or more')).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+
+    fireEvent.change(limit, { target: { value: '2.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Config' }));
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('alice@example.com', { cost_quota_usd: 2.5, permissions: [] }));
+  });
+
+  it('keeps the token quotas of a user that already has them', async () => {
+    const save = vi.spyOn(adminApi, 'updateUserConfig').mockResolvedValue(undefined);
+    render(<UserManagement />);
+    await screen.findByText('$3.12');
+    fireEvent.click(row('ben'));
+    expect(await screen.findByText('Consumed: 2.05M · Remaining: 2.95M of 5M')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Config' }));
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('ben@example.com', {
+      cost_quota_usd: 0, permissions: [], input_token_quota: 5_000_000, output_token_quota: 1_000_000,
+    }));
+  });
+
+  it('offers only the spending limit for a business account', async () => {
+    vi.spyOn(adminApi, 'listUsers').mockResolvedValue({ users: [user('acme', { email: undefined, user_type: 'api' })] });
+    const save = vi.spyOn(adminApi, 'updateUserConfig').mockResolvedValue(undefined);
+    render(<UserManagement />);
+    fireEvent.click((await screen.findByText('Manager')).closest('tr')!);
+    fireEvent.change(await screen.findByLabelText(/Daily spending limit/), { target: { value: '20' } });
+    expect(screen.queryByText(/Resource permissions/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Config' }));
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith('acme', { cost_quota_usd: 20 }));
+  });
+
   it('keeps the list and the quotas when the analytics fail', async () => {
     vi.spyOn(api.adminAnalytics, 'byUser').mockRejectedValue(new Error('trace database is down'));
     render(<UserManagement />);

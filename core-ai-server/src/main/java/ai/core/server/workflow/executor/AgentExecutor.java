@@ -1,5 +1,6 @@
 package ai.core.server.workflow.executor;
 
+import ai.core.server.apiuser.QuotaExceededException;
 import ai.core.server.domain.WorkflowNodeTraceMetadata;
 import ai.core.server.sandbox.StagedFile;
 import ai.core.server.workflow.AgentRunGateway;
@@ -27,6 +28,8 @@ import java.util.List;
  * staged into the child sandbox by the platform, and the template renders each artifact with its local
  * {@code path} — the agent reads the file directly instead of fetching a URL. LLM nodes have no sandbox, so they
  * keep the url-in-prompt fallback (plain render, no staging).
+ *
+ * <p>At the daily spending limit the node fails without a retry, the limit stays reached until midnight UTC.
  *
  * @author Xander
  */
@@ -70,7 +73,12 @@ public class AgentExecutor implements NodeExecutor {
         } else {
             input = ctx.run().input;
         }
-        StartedAgentRun child = gateway.startChildRun(ctx.run(), ctx.node(), input, stagedFiles);
+        StartedAgentRun child;
+        try {
+            child = gateway.startChildRun(ctx.run(), ctx.node(), input, stagedFiles);
+        } catch (QuotaExceededException e) {
+            return new NodeOutcome.Fail(e.getMessage(), false);
+        }
         AgentRunResult result = gateway.awaitResult(child.runId());
         if (result.waitingApproval()) {
             return new NodeOutcome.Suspended(child.runId());

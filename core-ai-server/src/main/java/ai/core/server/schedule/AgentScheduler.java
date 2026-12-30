@@ -6,6 +6,8 @@ import ai.core.server.agent.AgentDefinitionStore;
 
 import ai.core.schedule.CronExpression;
 import ai.core.server.agent.PersonalAssistantService;
+import ai.core.server.apiuser.ApiUserQuotaService;
+import ai.core.server.apiuser.QuotaExceededException;
 import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentSchedule;
 import ai.core.server.domain.ConcurrencyPolicy;
@@ -22,6 +24,9 @@ import java.time.ZonedDateTime;
 import java.util.UUID;
 
 /**
+ * Fires due schedules. A run is billed to the owner of the agent; at that user's daily spending limit the occurrence is
+ * recorded as skipped and not repeated.
+ *
  * @author stephen
  */
 public class AgentScheduler {
@@ -44,6 +49,9 @@ public class AgentScheduler {
 
     @Inject
     PersonalAssistantService personalAssistantService;
+
+    @Inject
+    ApiUserQuotaService apiUserQuotaService;
 
     public void evaluate() {
         var now = ZonedDateTime.now();
@@ -107,6 +115,14 @@ public class AgentScheduler {
         if (definition.get().publishedConfig == null) {
             recordSkippedRun(schedule, "agent not published");
             LOGGER.warn("agent not published, skipping schedule, scheduleId={}, agentId={}", schedule.id, agentId);
+            return;
+        }
+
+        try {
+            apiUserQuotaService.checkCostQuota(definition.get().userId);
+        } catch (QuotaExceededException e) {
+            recordSkippedRun(schedule, e.getMessage());
+            LOGGER.warn("skipping schedule, {}, scheduleId={}, agentId={}, userId={}", e.getMessage(), schedule.id, agentId, definition.get().userId);
             return;
         }
 

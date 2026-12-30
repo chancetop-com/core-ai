@@ -51,6 +51,7 @@ import ai.core.server.skill.SkillService;
 import ai.core.server.skill.SkillStore;
 import ai.core.server.skill.SkillToolAssembler;
 import ai.core.server.systemprompt.SystemPromptService;
+import ai.core.server.trace.TraceStore;
 import ai.core.server.user.UserStore;
 import ai.core.server.web.AgentRunWebServiceImpl;
 import ai.core.server.web.auth.AuthContext;
@@ -436,6 +437,7 @@ class HeadlessAgentHarnessIntegrationTest {
 
     private void prepareServices() {
         modules.bind(UserStore.class, null, mock(UserStore.class));
+        modules.bind(TraceStore.class, null, mock(TraceStore.class));
         modules.bind(RoleRegistry.class, null, new RoleRegistry());
         modules.bind(AgentDefinitionStore.class, null, definitions);
         modules.bind(SystemPromptService.class, null, new SystemPromptService());

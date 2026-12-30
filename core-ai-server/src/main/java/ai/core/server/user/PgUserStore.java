@@ -152,7 +152,7 @@ public class PgUserStore implements UserStore {
     }
 
     @Override
-    public void resetQuota(String userId, ZonedDateTime now) {
+    public void resetQuota(String userId, ZonedDateTime now, double costUsdAtReset) {
         try (var transaction = database.beginTransaction()) {
             var row = database.selectOne(SELECT + " WHERE id = ? FOR UPDATE", PgUserRow.class, userId).orElse(null);
             if (row == null) {
@@ -162,6 +162,7 @@ public class PgUserStore implements UserStore {
             var user = toUser(row);
             user.quotaConsumedInputTokens = 0L;
             user.quotaConsumedOutputTokens = 0L;
+            user.quotaCostUsdAtReset = costUsdAtReset;
             user.quotaWindowStart = now;
             write(user);
             transaction.commit();

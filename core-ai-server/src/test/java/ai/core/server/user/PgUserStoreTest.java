@@ -100,6 +100,8 @@ class PgUserStoreTest {
             assertEquals(10L, store.get(id).orElseThrow().quotaConsumedInputTokens);
             store.resetQuota(id, ZonedDateTime.parse("2026-11-07T00:00:00Z"));
             assertEquals(0L, store.get(id).orElseThrow().quotaConsumedInputTokens);
+            store.resetQuota(id, ZonedDateTime.parse("2026-11-07T08:00:00Z"), 1.5);
+            assertEquals(1.5, store.get(id).orElseThrow().quotaCostUsdAtReset);
         } finally {
             store.delete(id);
         }

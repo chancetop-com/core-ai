@@ -16,6 +16,9 @@ public class UpdateApiUserConfigRequest {
     @Property(name = "permissions")
     public List<ResourcePermissionRequest> permissions;
 
+    @Property(name = "cost_quota_usd")
+    public Double costQuotaUsd;
+
     @Property(name = "input_token_quota")
     public Long inputTokenQuota;
 

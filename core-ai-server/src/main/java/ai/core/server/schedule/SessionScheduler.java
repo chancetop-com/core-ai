@@ -3,6 +3,8 @@ package ai.core.server.schedule;
 import ai.core.schedule.CronExpression;
 import ai.core.schedule.ScheduledTask;
 import ai.core.schedule.ScheduledTaskStore;
+import ai.core.server.apiuser.ApiUserQuotaService;
+import ai.core.server.apiuser.QuotaExceededException;
 import ai.core.server.messaging.CommandPublisher;
 import ai.core.server.messaging.SessionCommand;
 import ai.core.tool.tools.ScheduledTaskTool;
@@ -29,6 +31,9 @@ public class SessionScheduler {
 
     @Inject
     CommandPublisher commandPublisher;
+
+    @Inject
+    ApiUserQuotaService apiUserQuotaService;
 
     public void evaluate() {
         var now = ZonedDateTime.now();
@@ -57,6 +62,13 @@ public class SessionScheduler {
         var zone = ZoneId.of(task.timezone);
         var nextRunAt = new CronExpression(task.cronExpression).nextAfter(now, zone);
         if (!scheduledTaskStore.claim(task.id, task.nextRunAt, nextRunAt)) return;
+
+        try {
+            apiUserQuotaService.checkCostQuota(task.userId);
+        } catch (QuotaExceededException e) {
+            LOGGER.warn("skipping scheduled task, {}, id={}, sessionId={}, userId={}", e.getMessage(), task.id, task.sessionId, task.userId);
+            return;
+        }
 
         commandPublisher.publish(SessionCommand.sendMessage(task.sessionId, task.userId,
                 ScheduledTaskTool.buildTriggerMessage(task), null));

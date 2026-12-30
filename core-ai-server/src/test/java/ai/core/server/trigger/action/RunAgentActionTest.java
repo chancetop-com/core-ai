@@ -2,17 +2,22 @@ package ai.core.server.trigger.action;
 
 import ai.core.server.agent.AgentDefinitionStore;
 import ai.core.server.agent.PersonalAssistantStubs;
+import ai.core.server.apiuser.ApiUserQuotaService;
+import ai.core.server.apiuser.QuotaExceededException;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
+import ai.core.server.domain.AgentRun;
 import ai.core.server.domain.AgentStatus;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.TriggerType;
+import ai.core.server.event.AgentRunLifecycleTransitions;
 import ai.core.server.run.AgentRunner;
 import ai.core.server.skill.SkillService;
 import ai.core.server.trigger.domain.Trigger;
 import ai.core.skill.SkillMetadata;
 import core.framework.web.exception.ForbiddenException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
@@ -22,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -80,6 +86,26 @@ class RunAgentActionTest {
             eq(TriggerType.WEBHOOK), eq(null), eq(null));
     }
 
+    @Test
+    void skipsTheRunAtTheSpendingLimitOfTheTriggerOwnerAndRecordsWhy() {
+        AgentDefinition definition = definition("publisher", AgentStatus.PUBLISHED);
+        definition.publishedConfig = new AgentPublishedConfig();
+        definition.publishedConfig.skillValidationVersion = 1;
+        var harness = harness(definition);
+        doThrow(new QuotaExceededException("daily spending limit of $5.00 reached")).when(harness.action.apiUserQuotaService).checkCostQuota("viewer");
+
+        TriggerActionResult result = harness.action.execute(trigger("viewer"), "payload");
+
+        assertEquals("SKIPPED", result.status);
+        verifyNoInteractions(harness.runner);
+        var run = ArgumentCaptor.forClass(AgentRun.class);
+        verify(harness.action.lifecycleTransitions).insertSkippedInTransaction(run.capture());
+        assertEquals(result.runId, run.getValue().id);
+        assertEquals("viewer", run.getValue().userId);
+        assertEquals(TriggerType.WEBHOOK, run.getValue().triggeredBy);
+        assertEquals("daily spending limit of $5.00 reached", run.getValue().error);
+    }
+
     private Harness harness(AgentDefinition definition) {
         AgentDefinitionStore store = mock(AgentDefinitionStore.class);
         when(store.get(definition.id)).thenReturn(Optional.of(definition));
@@ -90,6 +116,8 @@ class RunAgentActionTest {
         action.agentRunner = runner;
         action.skillService = skillService;
         action.personalAssistantService = PersonalAssistantStubs.passThrough();
+        action.apiUserQuotaService = mock(ApiUserQuotaService.class);
+        action.lifecycleTransitions = mock(AgentRunLifecycleTransitions.class);
         return new Harness(action, runner, skillService);
     }
 

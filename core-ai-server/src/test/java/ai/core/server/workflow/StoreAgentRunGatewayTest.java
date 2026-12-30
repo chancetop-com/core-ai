@@ -1,9 +1,12 @@
 package ai.core.server.workflow;
 
+import ai.core.server.apiuser.ApiUserQuotaService;
+import ai.core.server.apiuser.QuotaExceededException;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.DefinitionType;
 import ai.core.server.domain.WorkflowPublishedVersion;
 import ai.core.server.domain.WorkflowRun;
+import ai.core.server.run.AgentRunner;
 import ai.core.workflow.engine.WorkflowNode;
 import core.framework.json.JSON;
 import org.junit.jupiter.api.Test;
@@ -52,7 +55,7 @@ class StoreAgentRunGatewayTest {
         doThrow(blocked).when(validator).requireSafe(version);
         var gateway = new StoreAgentRunGateway(validator);
         gateway.versionStore = versions;
-        gateway.agentRunner = mock(ai.core.server.run.AgentRunner.class);
+        gateway.agentRunner = mock(AgentRunner.class);
         var run = new WorkflowRun();
         run.versionId = version.id;
         run.preview = Boolean.FALSE;
@@ -78,7 +81,7 @@ class StoreAgentRunGatewayTest {
         var validator = mock(WorkflowPrivateAgentSafetyValidator.class);
         var gateway = new StoreAgentRunGateway(validator);
         gateway.versionStore = versions;
-        gateway.agentRunner = mock(ai.core.server.run.AgentRunner.class);
+        gateway.agentRunner = mock(AgentRunner.class);
         var run = new WorkflowRun();
         run.versionId = version.id;
         run.preview = Boolean.TRUE;
@@ -91,5 +94,25 @@ class StoreAgentRunGatewayTest {
         verifyNoInteractions(gateway.agentRunner);
         verifyNoInteractions(validator);
     }
-}
 
+    @Test
+    void startsNoChildRunAtTheSpendingLimitOfTheUserWhoRunsTheWorkflow() {
+        var version = new WorkflowPublishedVersion();
+        version.id = "workflow-1:v1";
+        version.agentSnapshots = Map.of("agent-node", JSON.toJSON(new AgentPublishedConfig()));
+        var gateway = new StoreAgentRunGateway(mock(WorkflowPrivateAgentSafetyValidator.class));
+        gateway.versionStore = mock(WorkflowVersionStore.class);
+        when(gateway.versionStore.get(version.id)).thenReturn(Optional.of(version));
+        gateway.agentRunner = mock(AgentRunner.class);
+        gateway.apiUserQuotaService = mock(ApiUserQuotaService.class);
+        doThrow(new QuotaExceededException("daily spending limit reached")).when(gateway.apiUserQuotaService).checkCostQuota("user-1");
+        var run = new WorkflowRun();
+        run.versionId = version.id;
+        run.userId = "user-1";
+        var node = new WorkflowNode("agent-node", "AGENT", List.of(), Map.of("agent_id", "agent-1"));
+
+        assertThrows(QuotaExceededException.class, () -> gateway.startChildRun(run, node, "{}", List.of()));
+
+        verifyNoInteractions(gateway.agentRunner);
+    }
+}

@@ -2,8 +2,10 @@ package ai.core.server.apiuser;
 
 import ai.core.api.server.apiuser.request.OutboundCallerHeaderRequest;
 import ai.core.api.server.apiuser.request.UpdateApiUserConfigRequest;
+import ai.core.server.domain.OutboundCallerHeaderConfig;
 import ai.core.server.domain.User;
 import ai.core.server.user.UserStore;
+import core.framework.web.exception.BadRequestException;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -145,7 +147,7 @@ class ApiUserServiceTest {
         var request = new UpdateApiUserConfigRequest();
         request.permissions = List.of();
 
-        assertThrows(core.framework.web.exception.BadRequestException.class,
+        assertThrows(BadRequestException.class,
             () -> service.updateConfigByAdmin("admin-1", "api:manager", request));
     }
 
@@ -161,8 +163,51 @@ class ApiUserServiceTest {
         header.valueSource = "external_id";
         request.outboundCallerHeaders = List.of(header);
 
-        assertThrows(core.framework.web.exception.BadRequestException.class,
+        assertThrows(BadRequestException.class,
             () -> service.updateConfig("api:manager", "api:sub", request));
+    }
+
+    @Test
+    void onlyAnAdminCanLimitTheDailySpending() {
+        var admin = new User();
+        admin.id = "admin-1";
+        admin.role = "admin";
+        var subUser = user("api:sub", "api:manager", "merchant-1");
+        subUser.userType = "api";
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("api:sub")).thenReturn(Optional.of(subUser));
+        var request = new UpdateApiUserConfigRequest();
+        request.costQuotaUsd = 2.5;
+
+        assertThrows(BadRequestException.class,
+            () -> service.updateConfig("api:manager", "api:sub", request));
+        assertNull(subUser.quotaCostUsd);
+
+        assertEquals(2.5, service.updateConfigByAdmin("admin-1", "api:sub", request).quotaCostUsd);
+        for (var invalid : List.of(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            request.costQuotaUsd = invalid;
+            assertThrows(BadRequestException.class,
+                () -> service.updateConfigByAdmin("admin-1", "api:sub", request));
+        }
+    }
+
+    @Test
+    void limitingTheSpendingOfAManagerKeepsItsCallerHeaders() {
+        var admin = new User();
+        admin.id = "admin-1";
+        admin.role = "admin";
+        var manager = user("api:manager", null, null);
+        manager.userType = "api";
+        manager.outboundCallerHeaders = List.of(new OutboundCallerHeaderConfig());
+        when(userStore.get("admin-1")).thenReturn(Optional.of(admin));
+        when(userStore.get("api:manager")).thenReturn(Optional.of(manager));
+        var request = new UpdateApiUserConfigRequest();
+        request.costQuotaUsd = 20.0;
+
+        var result = service.updateConfigByAdmin("admin-1", "api:manager", request);
+
+        assertEquals(20.0, result.quotaCostUsd);
+        assertEquals(1, result.outboundCallerHeaders.size());
     }
 
     private User user(String id, String ownerId, String externalId) {

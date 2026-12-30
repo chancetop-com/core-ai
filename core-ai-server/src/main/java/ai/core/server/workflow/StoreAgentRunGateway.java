@@ -4,6 +4,7 @@ import ai.core.server.run.AgentRunStore;
 
 import ai.core.server.artifact.PublicUrlConfiguration;
 import ai.core.server.agent.AgentDependencyAccessPolicy;
+import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.domain.AgentDefinition;
 import ai.core.server.domain.AgentPublishedConfig;
 import ai.core.server.domain.AgentRun;
@@ -90,6 +91,8 @@ public class StoreAgentRunGateway implements AgentRunGateway {
     FileService fileService;
     @Inject
     PublicUrlConfiguration publicUrlConfiguration;
+    @Inject
+    ApiUserQuotaService apiUserQuotaService;
 
     public StoreAgentRunGateway(WorkflowPrivateAgentSafetyValidator privateAgentSafetyValidator) {
         this.privateAgentSafetyValidator = Objects.requireNonNull(privateAgentSafetyValidator);
@@ -99,6 +102,7 @@ public class StoreAgentRunGateway implements AgentRunGateway {
     public StartedAgentRun startChildRun(WorkflowRun run, WorkflowNode node, String input, List<StagedFile> stagedFiles) {
         AgentPublishedConfig snapshot = loadSnapshot(run.versionId, node.id(), !Boolean.TRUE.equals(run.preview));
         AgentDefinition definition = transientDefinition(node, run.userId, snapshot);
+        apiUserQuotaService.checkCostQuota(run.userId);
         var traceContext = new WorkflowTraceContext(run.workflowId, run.id, node.id(), node.type());
         String runId = agentRunner.run(definition, input, TriggerType.WORKFLOW, null, null, new WorkflowRunContext(traceContext, stagedFiles));
         return new StartedAgentRun(runId, snapshot.model, snapshot.multiModalModel);

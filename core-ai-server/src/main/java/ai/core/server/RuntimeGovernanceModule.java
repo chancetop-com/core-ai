@@ -2,6 +2,8 @@ package ai.core.server;
 
 import ai.core.api.server.runtime.RuntimeWebService;
 import ai.core.api.server.sandbox.AdminSandboxWebService;
+import ai.core.server.apiuser.ApiUserQuotaService;
+import ai.core.server.gateway.GatewaySpendingInterceptor;
 import ai.core.server.messaging.TurnStateRegistry;
 import ai.core.server.run.AgentRunner;
 import ai.core.server.runtime.AdmissionInterceptor;
@@ -49,6 +51,7 @@ public class RuntimeGovernanceModule extends Module {
         var guard = new RuntimeCapacityGuard(limitsProvider, bean(TurnStateRegistry.class));
         bind(guard);
         http().intercept(new AdmissionInterceptor(guard));
+        http().intercept(new GatewaySpendingInterceptor(bean(ApiUserQuotaService.class)));
         // sandbox quotas are read live from system settings by the manager SandboxModule binds
         bean(SandboxManager.class).limitsSupplier = limitsProvider::get;
         // quota eviction never touches a session whose turn is still executing; an unreadable turn

@@ -1,21 +1,39 @@
 package ai.core.server.apiuser;
 
 import ai.core.server.domain.User;
+import ai.core.server.trace.TraceAggregation;
+import ai.core.server.trace.TraceQuery;
+import ai.core.server.trace.TraceStore;
 import ai.core.server.user.UserStore;
 import core.framework.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.Locale;
 
 /**
- * Daily token quota for all users. UTC day window, lazy reset.
+ * Daily spending limit and daily token quota for all users. UTC day window, lazy reset.
  * Unconfigured users (no quota) are unrestricted; only configured users are checked and metered.
+ * <p>
+ * The amount spent is not metered here: it is the cost of the user's traces of the day, the same number the
+ * admin analytics show, so it covers gateway calls and generated media as well. The trace database is a separate
+ * one: while it is down the limit is not enforced, so nobody loses access over it.
+ * <p>
+ * The gateway, the CLI proxy, schedules, webhooks and workflows check the spending limit only. Their tokens never
+ * counted as a reason to refuse them, so a token quota keeps not applying to them.
+ * <p>
+ * The refusal message stays below 80 characters, the CLI cuts longer ones.
  *
  * @author stephen
  */
 public class ApiUserQuotaService {
     private static final Logger LOGGER = LoggerFactory.getLogger(ApiUserQuotaService.class);
+    private static final ZoneId UTC = ZoneId.of("UTC");
 
     /**
      * Whether the consumed counters belong to an earlier day. They stay in the store until the next
@@ -23,11 +41,21 @@ public class ApiUserQuotaService {
      */
     public static boolean windowResetDue(User user, ZonedDateTime now) {
         if (user.quotaWindowStart == null) return true;
-        return !user.quotaWindowStart.toLocalDate().equals(now.toLocalDate());
+        return !utcDate(user.quotaWindowStart).equals(utcDate(now));
+    }
+
+    private static LocalDate utcDate(ZonedDateTime time) {
+        return time.withZoneSameInstant(UTC).toLocalDate();
+    }
+
+    private static boolean hasCostQuota(User user) {
+        return user.quotaCostUsd != null && user.quotaCostUsd > 0;
     }
 
     @Inject
     UserStore userStore;
+    @Inject
+    TraceStore traceStore;
 
     public void checkQuota(String userId) {
         var user = userStore.get(userId).orElse(null);
@@ -38,8 +66,10 @@ public class ApiUserQuotaService {
             userStore.resetQuota(userId, now);
             user.quotaConsumedInputTokens = 0L;
             user.quotaConsumedOutputTokens = 0L;
+            user.quotaCostUsdAtReset = 0.0;
             user.quotaWindowStart = now;
         }
+        checkCostQuota(user, now);
         if (user.quotaInputTokens != null && user.quotaInputTokens > 0) {
             long consumed = user.quotaConsumedInputTokens != null ? user.quotaConsumedInputTokens : 0L;
             if (consumed >= user.quotaInputTokens) {
@@ -52,6 +82,38 @@ public class ApiUserQuotaService {
                 throw new QuotaExceededException("output quota exceeded");
             }
         }
+    }
+
+    public void checkCostQuota(String userId) {
+        if (userId == null) return;
+        userStore.get(userId).ifPresent(user -> checkCostQuota(user, ZonedDateTime.now()));
+    }
+
+    private void checkCostQuota(User user, ZonedDateTime now) {
+        if (!hasCostQuota(user)) return;
+        double spent;
+        try {
+            spent = costOfDay(user.id, now);
+        } catch (RuntimeException e) {
+            LOGGER.warn("failed to read the cost of today, spending limit not checked, userId={}, error={}", user.id, e.getMessage());
+            return;
+        }
+        if (user.quotaCostUsdAtReset != null && !windowResetDue(user, now)) spent -= user.quotaCostUsdAtReset;
+        if (spent >= user.quotaCostUsd) {
+            var limit = new DecimalFormat("0.00##", DecimalFormatSymbols.getInstance(Locale.ROOT)).format(user.quotaCostUsd);
+            throw new QuotaExceededException("daily spending limit of $" + limit + " reached, resets at 00:00 UTC");
+        }
+    }
+
+    private double costOfDay(String userId, ZonedDateTime now) {
+        var query = new TraceQuery();
+        query.userId = userId;
+        query.startFrom = utcDate(now).atStartOfDay(UTC);
+        var aggregation = new TraceAggregation();
+        aggregation.query = query;
+        var rows = traceStore.aggregate(aggregation);
+        if (rows.isEmpty() || rows.getFirst().costUsd == null) return 0;
+        return rows.getFirst().costUsd;
     }
 
     /**
@@ -78,10 +140,13 @@ public class ApiUserQuotaService {
     /**
      * Manually resets the current quota window (admin action): consumed counters back to zero
      * and the window start moved to now, so the user immediately gets a fresh allowance.
+     * The cost of the day stays what it is, the limit only counts what is spent from here on.
      * Targeted $set so a concurrent quota $inc is not overwritten (same pattern as the lazy
      * day-boundary reset in {@link #checkQuota}).
      */
     public void resetQuota(String userId) {
-        userStore.resetQuota(userId, ZonedDateTime.now());
+        var now = ZonedDateTime.now();
+        var limited = userStore.get(userId).filter(ApiUserQuotaService::hasCostQuota).isPresent();
+        userStore.resetQuota(userId, now, limited ? costOfDay(userId, now) : 0);
     }
 }

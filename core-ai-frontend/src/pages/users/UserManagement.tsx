@@ -6,7 +6,10 @@ import {
 import { api, adminApi, apiUsersAdminApi, rbacApi, type CreateApiUserResponse } from '../../api/client';
 import RolesTab from './RolesTab';
 import TodayUsageCell from './TodayUsageCell';
-import { NEXT_TODAY_SORT, sortByTodayCost, type TodayCosts, type TodaySort } from './todayUsage';
+import DailyLimitFields, { type DailyLimitDraft } from './DailyLimitFields';
+import {
+  hasTokenQuota, NEXT_TODAY_SORT, sortByTodayCost, toM, toTokens, toUsd, type TodayCosts, type TodaySort,
+} from './todayUsage';
 
 const TODAY_SORT_ICONS = { none: ArrowUpDown, descending: ArrowDown, ascending: ArrowUp };
 
@@ -27,6 +30,8 @@ interface ManagedUser {
   owner_name?: string;
   created_by?: string;
   permissions?: { resource_type: string; resource_id: string }[];
+  cost_quota_usd?: number;
+  cost_usd_at_reset?: number;
   input_token_quota?: number;
   output_token_quota?: number;
   quota_consumed_input_tokens?: number;
@@ -84,6 +89,7 @@ export default function UserManagement() {
   useEffect(() => {
     if (selectedUser) {
       setConfigDraft({
+        costQuota: selectedUser.cost_quota_usd ? String(selectedUser.cost_quota_usd) : '',
         inputQuota: toM(selectedUser.input_token_quota),
         outputQuota: toM(selectedUser.output_token_quota),
         permissions: (selectedUser.permissions || []).map(p => ({ resourceType: p.resource_type, resourceId: p.resource_id })),
@@ -130,6 +136,8 @@ export default function UserManagement() {
         owner_name: u.owner_name,
         created_by: u.created_by,
         permissions: u.permissions,
+        cost_quota_usd: u.cost_quota_usd,
+        cost_usd_at_reset: u.cost_usd_at_reset,
         input_token_quota: u.input_token_quota,
         output_token_quota: u.output_token_quota,
         quota_consumed_input_tokens: u.quota_consumed_input_tokens,
@@ -325,6 +333,10 @@ export default function UserManagement() {
 
   const handleSaveConfig = async () => {
     if (!selectedUser || !configDraft) return;
+    if (Number(configDraft.costQuota) < 0) {
+      setError('The daily spending limit must be 0 or more');
+      return;
+    }
     setConfigSaving(true);
     setError('');
     try {
@@ -332,9 +344,12 @@ export default function UserManagement() {
         .filter(p => p.resourceType.trim() && p.resourceId.trim())
         .map(p => ({ resource_type: p.resourceType.trim(), resource_id: p.resourceId.trim() }));
       await adminApi.updateUserConfig(selectedUser.key, {
-        permissions,
-        input_token_quota: toTokens(configDraft.inputQuota),
-        output_token_quota: toTokens(configDraft.outputQuota),
+        cost_quota_usd: toUsd(configDraft.costQuota),
+        ...(isManager(selectedUser) ? {} : { permissions }),
+        ...(hasTokenQuota(selectedUser) ? {
+          input_token_quota: toTokens(configDraft.inputQuota),
+          output_token_quota: toTokens(configDraft.outputQuota),
+        } : {}),
       });
       setConfigSaved(true);
       await refresh();
@@ -347,13 +362,13 @@ export default function UserManagement() {
 
   const handleResetQuota = async () => {
     if (!selectedUser) return;
-    if (!confirm(`Reset daily quota usage for "${selectedUser.name}"? Consumed input and output tokens will be set to 0.`)) return;
+    if (!confirm(`Reset daily usage for "${selectedUser.name}"? The daily limit counts from 0 again; the cost shown under Today stays.`)) return;
     setQuotaResetting(true);
     setError('');
     try {
       await adminApi.resetUserQuota(selectedUser.key);
       setQuotaReset(true);
-      await refresh();
+      await Promise.all([refresh(), loadTodayCosts()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to reset quota');
     } finally {
@@ -700,6 +715,7 @@ export default function UserManagement() {
                 {configDraft && (
                   <PermissionsQuotaSection
                     user={selectedUser}
+                    costs={todayCosts}
                     draft={configDraft}
                     saved={configSaved}
                     saving={configSaving}
@@ -839,6 +855,7 @@ export default function UserManagement() {
                 {configDraft && (
                   <PermissionsQuotaSection
                     user={selectedUser}
+                    costs={todayCosts}
                     draft={configDraft}
                     saved={configSaved}
                     saving={configSaving}
@@ -960,9 +977,7 @@ function InfoRow({ label, value, mono }: { label: string; value: string; mono?: 
   );
 }
 
-interface ConfigDraft {
-  inputQuota: string;
-  outputQuota: string;
+interface ConfigDraft extends DailyLimitDraft {
   permissions: { resourceType: string; resourceId: string }[];
 }
 
@@ -972,14 +987,7 @@ interface CallerHeaderDraft {
   metadataKey: string;
 }
 
-const toM = (tokens?: number) => tokens != null ? String(Math.round((tokens / 1_000_000) * 1_000_000) / 1_000_000) : '';
-
-const toTokens = (m: string) => {
-  const v = m.trim();
-  if (v === '') return 0;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 1_000_000) : 0;
-};
+const isManager = (user: ManagedUser) => user.type === 'api' && !user.owner_id;
 
 function CallerHeadersSection({
   draft, saved, saving, onChange, onSave,
@@ -1059,9 +1067,10 @@ function CallerHeadersSection({
 }
 
 function PermissionsQuotaSection({
-  user, draft, saved, saving, quotaResetting, quotaReset, agents, onChange, onSave, onResetQuota,
+  user, costs, draft, saved, saving, quotaResetting, quotaReset, agents, onChange, onSave, onResetQuota,
 }: {
   user: ManagedUser;
+  costs: TodayCosts;
   draft: ConfigDraft;
   saved: boolean;
   saving: boolean;
@@ -1072,62 +1081,13 @@ function PermissionsQuotaSection({
   onSave: () => void;
   onResetQuota: () => void;
 }) {
-  const remaining = (quota: number | undefined, consumed: number | undefined) =>
-    quota != null && quota > 0 ? Math.max(0, quota - (consumed || 0)) : undefined;
-
   return (
     <section>
       <h3 className="text-xs font-medium uppercase tracking-wider mb-3"
         style={{ color: 'var(--color-text-secondary)' }}>Permissions & Quota</h3>
       <div className="space-y-3">
-        <div>
-          <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Daily input token quota (millions, 0 = unlimited)
-          </label>
-          <input
-            type="number"
-            min="0"
-            step="0.1"
-            value={draft.inputQuota}
-            onChange={(e) => onChange({ ...draft, inputQuota: e.target.value })}
-            placeholder="e.g. 1 = 1M input tokens"
-            className="w-full mt-1 px-3 py-2 rounded-lg text-sm border-0 outline-none"
-            style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}
-          />
-          {user.input_token_quota != null && user.input_token_quota > 0 ? (
-            <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Consumed: {toM(user.quota_consumed_input_tokens)}M · Remaining: {toM(remaining(user.input_token_quota, user.quota_consumed_input_tokens))}M of {toM(user.input_token_quota)}M
-            </div>
-          ) : (
-            <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Unlimited — no daily quota configured
-            </div>
-          )}
-        </div>
-        <div>
-          <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Daily output token quota (millions, 0 = unlimited)
-          </label>
-          <input
-            type="number"
-            min="0"
-            step="0.1"
-            value={draft.outputQuota}
-            onChange={(e) => onChange({ ...draft, outputQuota: e.target.value })}
-            placeholder="e.g. 1 = 1M output tokens"
-            className="w-full mt-1 px-3 py-2 rounded-lg text-sm border-0 outline-none"
-            style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)' }}
-          />
-          {user.output_token_quota != null && user.output_token_quota > 0 ? (
-            <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Consumed: {toM(user.quota_consumed_output_tokens)}M · Remaining: {toM(remaining(user.output_token_quota, user.quota_consumed_output_tokens))}M of {toM(user.output_token_quota)}M
-            </div>
-          ) : (
-            <div className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Unlimited — no daily quota configured
-            </div>
-          )}
-        </div>
+        <DailyLimitFields user={user} costs={costs} draft={draft} onChange={onChange} />
+        {!isManager(user) && (
         <div>
           <label className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             Resource permissions (empty = unrestricted)
@@ -1196,6 +1156,7 @@ function PermissionsQuotaSection({
             </button>
           </div>
         </div>
+        )}
         <button
           onClick={onResetQuota}
           disabled={quotaResetting}

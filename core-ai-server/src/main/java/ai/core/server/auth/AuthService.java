@@ -300,9 +300,11 @@ public class AuthService {
                     return pv;
                 }).toList();
             }
+            view.costQuotaUsd = user.quotaCostUsd;
             view.inputTokenQuota = user.quotaInputTokens;
             view.outputTokenQuota = user.quotaOutputTokens;
             var consumedEarlier = ApiUserQuotaService.windowResetDue(user, now);
+            view.costUsdAtReset = consumedEarlier ? Double.valueOf(0) : user.quotaCostUsdAtReset;
             view.quotaConsumedInputTokens = consumedEarlier ? Long.valueOf(0) : user.quotaConsumedInputTokens;
             view.quotaConsumedOutputTokens = consumedEarlier ? Long.valueOf(0) : user.quotaConsumedOutputTokens;
             view.outboundCallerHeaders = toCallerHeaderViews(user.outboundCallerHeaders);

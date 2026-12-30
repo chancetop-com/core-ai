@@ -20,6 +20,7 @@ import ai.core.server.rbac.PermissionCodes;
 import ai.core.server.rbac.PermissionsRequired;
 import ai.core.server.web.auth.AuthContext;
 import ai.core.schedule.ScheduledTask;
+import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.schedule.AgentScheduleService;
 import ai.core.server.schedule.AgentScheduleStore;
 import ai.core.server.schedule.SessionScheduleStore;
@@ -46,6 +47,9 @@ public class AgentScheduleWebServiceImpl implements AgentScheduleWebService {
     SessionScheduleStore sessionScheduleStore;
     @Inject
     PersonalAssistantService personalAssistantService;
+
+    @Inject
+    ApiUserQuotaService apiUserQuotaService;
 
     @Override
     @PermissionsRequired(PermissionCodes.TRIGGER_MANAGE)
@@ -137,6 +141,8 @@ public class AgentScheduleWebServiceImpl implements AgentScheduleWebService {
         if (definition.publishedConfig == null) {
             throw new RuntimeException("agent not published, agentId=" + agentId);
         }
+
+        apiUserQuotaService.checkCostQuota(definition.userId);
 
         var publishedConfig = definition.publishedConfig;
         var input = schedule.input != null && !schedule.input.isBlank() ? schedule.input : publishedConfig.inputTemplate;
