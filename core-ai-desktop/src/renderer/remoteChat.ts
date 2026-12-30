@@ -3,7 +3,8 @@
 // The transcript itself is the local chat view, hosted through RemoteChatHost.createTranscript.
 import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
 import { hasChristmasKeyword, isChristmasEnabled, triggerChristmasBurst } from './christmas';
-import { normalizeRemoteEvent, normalizeRemoteMessages, type RemoteEvent, type RemoteMessage } from './remoteProtocol';
+import { pastedFiles, type PastedFiles, type PastedImage } from './pastedFiles';
+import { keepOwnAttachments, normalizeRemoteEvent, normalizeRemoteMessages, type RemoteEvent, type RemoteMessage } from './remoteProtocol';
 
 export interface RemoteTranscriptHandle {
   root: HTMLElement;
@@ -74,6 +75,8 @@ interface PendingRemoteAttachment {
 /** A user message the client added itself; history does not persist attachment metadata yet. */
 interface RemoteChatMessage extends RemoteMessage {
   attachments?: PendingRemoteAttachment[];
+  /** Sending timed out, so only the history can tell whether the server has it. */
+  unconfirmed?: boolean;
 }
 
 const REMOTE_ICONS = {
@@ -444,10 +447,9 @@ async function loadHistoryPage(current: RemoteChatState, beforeSeq: number | nul
   try {
     const history = await window.coreai.remoteHistory(current.serverUrl, current.sessionId, beforeSeq, 50);
     if (token !== loadToken || active !== current) return false;
-    const rows = normalizeRemoteMessages(history?.messages);
+    const rows: RemoteChatMessage[] = normalizeRemoteMessages(history?.messages);
     if (beforeSeq == null) {
-      mergeLocalAttachments(rows, current.messages);
-      current.messages = rows;
+      current.messages = [...rows, ...notStoredYet(rows, current.messages)];
     } else {
       current.messages = mergeMessages(rows, current.messages);
     }
@@ -463,33 +465,17 @@ async function loadHistoryPage(current: RemoteChatState, beforeSeq: number | nul
   }
 }
 
+/**
+ * A message can be on its way while the history before it is being read, and the server stores it only
+ * after it has copied the files. It stays on screen until then.
+ */
+function notStoredYet(rows: RemoteChatMessage[], previous: RemoteChatMessage[]): RemoteChatMessage[] {
+  return keepOwnAttachments(rows, previous).filter((message) => !message.unconfirmed);
+}
+
 function mergeMessages(older: RemoteMessage[], current: RemoteMessage[]): RemoteMessage[] {
   const seen = new Set(current.map((message) => `${message.role}\u0000${message.seq ?? ''}\u0000${message.content}`));
   return [...older.filter((message) => !seen.has(`${message.role}\u0000${message.seq ?? ''}\u0000${message.content}`)), ...current];
-}
-
-/**
- * History carries no attachment metadata, so a reloaded snapshot would drop the chips the client
- * showed for its own messages. Match user messages in order (the stored text is the sent text plus
- * server-appended hints) and carry the local descriptors over.
- */
-function mergeLocalAttachments(rows: RemoteMessage[], previous: RemoteChatMessage[]): void {
-  const sent = previous.filter((message) => message.role === 'user' && message.attachments?.length);
-  let cursor = 0;
-  for (const row of rows) {
-    if (row.role !== 'user' || cursor >= sent.length) continue;
-    const match = sent.findIndex((message, index) => index >= cursor && sameUserMessage(message.content, row.content));
-    if (match < 0) continue;
-    (row as RemoteChatMessage).attachments = sent[match].attachments;
-    cursor = match + 1;
-  }
-}
-
-function sameUserMessage(sent: string, stored: string): boolean {
-  const left = (sent ?? '').trim();
-  const right = (stored ?? '').trim();
-  if (!left || !right) return !left && !right;
-  return right.startsWith(left) || left.startsWith(right);
 }
 
 function cleanError(error: unknown): string {
@@ -675,10 +661,11 @@ export function mountRemoteContent(container: HTMLElement): void {
     if (composerEl) fitComposerInput(composer, composerEl);
     paintStatus();
   };
+  composerEl.addEventListener('paste', (event) => void pasteRemoteAttachments(event));
   attachButton = el('button', 'composer-attach-btn') as HTMLButtonElement;
   attachButton.type = 'button';
   attachButton.append(remoteIcon('paperclip'));
-  attachButton.title = 'Attach a file — uploads to the cloud conversation';
+  attachButton.title = 'Attach images or files — or paste them into the message. They upload to the cloud conversation';
   attachButton.onclick = () => void chooseRemoteAttachments();
   statusEl = el('div', 'composer-controls remote-composer-controls');
   const controlsLeft = el('div', 'composer-controls-left');
@@ -873,12 +860,42 @@ async function chooseRemoteAttachments(): Promise<void> {
   }
   const paths = (picked?.paths ?? []).filter((entry) => typeof entry === 'string' && entry.trim());
   if (!paths.length || active !== current) return;
-  for (const filePath of paths) {
+  attachRemoteFiles(current, { paths, images: [] });
+}
+
+async function pasteRemoteAttachments(event: ClipboardEvent): Promise<void> {
+  const current = active;
+  const pasted = pastedFiles(event.clipboardData, (file) => window.coreai.pathForFile(file));
+  if (!current || !pasted) return;
+  event.preventDefault();
+  if (current.connection !== 'connected') {
+    toast('The connection is not ready — reconnect before attaching files');
+    return;
+  }
+  // Asked again rather than read from the state: a conversation that just opened may not know yet.
+  if (!await attachmentUploadSupported(current.serverUrl)) {
+    toast('This server does not accept attachments', 'error');
+    return;
+  }
+  if (active === current) attachRemoteFiles(current, pasted);
+}
+
+function attachRemoteFiles(current: RemoteChatState, { paths, images }: PastedFiles): void {
+  const sources: Array<{ name: string; upload(attachment: PendingRemoteAttachment): Promise<void> }> = [
+    ...paths.map((filePath) => ({
+      name: baseNameOf(filePath),
+      upload: (attachment: PendingRemoteAttachment) => uploadRemoteAttachment(current, attachment, filePath),
+    })),
+    ...images.map((image) => ({
+      name: image.name,
+      upload: (attachment: PendingRemoteAttachment) => uploadPastedImage(current, attachment, image),
+    })),
+  ];
+  for (const { name, upload } of sources) {
     if (current.attachments.length >= MAX_REMOTE_ATTACHMENTS) {
       toast(`At most ${MAX_REMOTE_ATTACHMENTS} attachments per message`);
       break;
     }
-    const name = baseNameOf(filePath);
     const attachment: PendingRemoteAttachment = {
       id: crypto.randomUUID(),
       name,
@@ -888,10 +905,50 @@ async function chooseRemoteAttachments(): Promise<void> {
       status: 'uploading',
     };
     current.attachments.push(attachment);
-    paintComposerAttachments();
-    void uploadRemoteAttachment(current, attachment, filePath);
+    paintStatus();
+    void upload(attachment);
   }
   composerEl?.focus();
+}
+
+/** Uploads read a file, so a picture from the clipboard is written to the staging directory first. */
+async function uploadPastedImage(current: RemoteChatState, attachment: PendingRemoteAttachment, image: PastedImage): Promise<void> {
+  let copy = '';
+  try {
+    const entry = { name: image.name, data: await image.file.arrayBuffer() };
+    // A folder of its own: the same picture pasted twice would share one copy, and it is deleted below.
+    const folder = `${current.sessionId}/${attachment.id}`;
+    const { attachments: [staged], skipped: [refused] } = await window.coreai.stageAttachmentBuffers(folder, [entry]);
+    if (!staged) throw new Error(refused?.reason ?? 'the picture could not be read');
+    copy = staged.path;
+    attachment.kind = 'image';
+    attachment.preview = staged.preview ?? null;
+    paintStatus();
+    await uploadRemoteAttachment(current, attachment, copy);
+  } catch (error) {
+    dropFailedUpload(current, attachment, error);
+  } finally {
+    if (copy) void window.coreai.removeAttachment(copy).catch(() => undefined);
+  }
+}
+
+/** The sandbox keeps the files of a message in one folder, so two of the same name need one of their own. */
+function separateNames(attachments: PendingRemoteAttachment[]): void {
+  const taken = new Set<string>();
+  for (const attachment of attachments) {
+    const { name } = attachment;
+    const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+    for (let count = 2; taken.has(attachment.name); count += 1) attachment.name = `${name.slice(0, dot)}-${count}${name.slice(dot)}`;
+    if (attachment.descriptor) attachment.descriptor.fileName = attachment.name;
+    taken.add(attachment.name);
+  }
+}
+
+function dropFailedUpload(current: RemoteChatState, attachment: PendingRemoteAttachment, error: unknown): void {
+  if (active !== current || !current.attachments.includes(attachment)) return;
+  current.attachments = current.attachments.filter((entry) => entry !== attachment);
+  toast(`Upload failed for ${attachment.name}: ${cleanError(error)}`, 'error');
+  paintChat();
 }
 
 async function uploadRemoteAttachment(current: RemoteChatState, attachment: PendingRemoteAttachment, filePath: string): Promise<void> {
@@ -906,17 +963,14 @@ async function uploadRemoteAttachment(current: RemoteChatState, attachment: Pend
     attachment.descriptor = {
       url: upload.url,
       type: upload.type,
-      fileName: upload.fileName,
+      fileName: attachment.name,
       contentType: upload.contentType,
       category: upload.category,
       container: upload.container,
       blobName: upload.blobName,
     };
   } catch (error) {
-    if (active !== current || !current.attachments.includes(attachment)) return;
-    current.attachments = current.attachments.filter((entry) => entry !== attachment);
-    toast(`Upload failed for ${attachment.name}: ${cleanError(error)}`, 'error');
-    paintChat();
+    dropFailedUpload(current, attachment, error);
     return;
   }
   paintChat();
@@ -977,6 +1031,7 @@ async function sendRemoteMessage(): Promise<void> {
     toast('The connection is not ready — reconnect before sending');
     return;
   }
+  separateNames(ready);
   current.sending = true;
   current.sendError = null;
   current.preTurnMaxSeq = maxSeqOf(current.messages);
@@ -1009,6 +1064,8 @@ async function sendRemoteMessage(): Promise<void> {
       renderRemoteMessages(current);
     } else if (/timeout|ECONNRESET|socket hang up|network/i.test(message)) {
       // The command may or may not have reached the server; never auto-resend it.
+      const last = current.messages.at(-1);
+      if (last) last.unconfirmed = true;
       current.sendError = `Send status unknown: ${message}. The server may still be running this message; check the conversation before retrying.`;
     } else {
       current.sendError = `Send failed: ${message}`;
@@ -1018,7 +1075,12 @@ async function sendRemoteMessage(): Promise<void> {
       if (active === current && composerEl) {
         if (!composerEl.value.trim()) composerEl.value = text;
         if (composerWrapEl) fitComposerInput(composerWrapEl, composerEl);
-        if (ready.length > 0 && current.attachments.length === 0) current.attachments = ready;
+        // More may have been pasted meanwhile.
+        current.attachments = [...ready, ...current.attachments];
+        if (current.attachments.length > MAX_REMOTE_ATTACHMENTS) {
+          current.attachments = current.attachments.slice(0, MAX_REMOTE_ATTACHMENTS);
+          toast(`At most ${MAX_REMOTE_ATTACHMENTS} attachments per message`);
+        }
       }
       renderRemoteMessages(current);
     }
@@ -1067,7 +1129,7 @@ async function refreshAfterTurn(attempt = 0): Promise<void> {
   try {
     const history = await window.coreai.remoteHistory(current.serverUrl, current.sessionId, null, 50);
     if (token !== loadToken || active !== current) return;
-    const rows = normalizeRemoteMessages(history?.messages);
+    const rows: RemoteChatMessage[] = normalizeRemoteMessages(history?.messages);
     if (current.turnActive && !historyHasAnswer(rows, current.preTurnMaxSeq)) {
       if (attempt < 12) {
         setTimeout(() => void refreshAfterTurn(attempt + 1), 250);
@@ -1075,12 +1137,15 @@ async function refreshAfterTurn(attempt = 0): Promise<void> {
       }
       current.turnActive = false;
     }
-    mergeLocalAttachments(rows, current.messages);
-    current.messages = rows;
-    current.turnActive = false;
+    const unstored = notStoredYet(rows, current.messages);
+    // Sent right after the answer this history is about; its own turn has begun.
+    const next = current.status === 'running' ? unstored : [];
+    current.messages = [...rows, ...next];
+    current.turnActive = next.length > 0;
     current.historyHasMore = history?.hasMore === true;
     current.oldestSeq = typeof history?.oldestSeq === 'number' ? history.oldestSeq : null;
     renderRemoteMessages(current);
+    if (current.turnActive) current.transcript?.beginTurn();
     paintChat();
     sessionsLoaded = false;
     host?.requestRenderSidebar();

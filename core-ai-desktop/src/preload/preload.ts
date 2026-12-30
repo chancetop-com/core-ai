@@ -1,5 +1,5 @@
 // contextBridge surface: the renderer gets an explicit, minimal API — no Node, no ipcRenderer.
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { TerminalData, TerminalExit, TerminalStartRequest } from '../shared/terminal';
 
 contextBridge.exposeInMainWorld('coreai', {
@@ -102,10 +102,12 @@ contextBridge.exposeInMainWorld('coreai', {
   restartEngine: (workspace: string) => ipcRenderer.invoke('engine:restart', workspace),
   engineCapabilities: (workspace: string) => ipcRenderer.invoke('engine:capabilities', workspace),
   pickAttachments: () => ipcRenderer.invoke('attachments:pick'),
+  checkAttachments: (paths: string[]) => ipcRenderer.invoke('attachments:check', paths),
   stageAttachments: (sessionId: string, paths: string[]) => ipcRenderer.invoke('attachments:stage', sessionId, paths),
   stageAttachmentBuffers: (sessionId: string, entries: Array<{ name: string; data: ArrayBuffer }>) =>
     ipcRenderer.invoke('attachments:stageBuffers', sessionId, entries),
   removeAttachment: (stagedPath: string) => ipcRenderer.invoke('attachments:remove', stagedPath),
+  pathForFile: (file: File) => webUtils.getPathForFile(file),
   browserStart: (url?: string) => ipcRenderer.invoke('browser:start', url),
   browserStop: () => ipcRenderer.invoke('browser:stop'),
   browserStatus: () => ipcRenderer.invoke('browser:status'),

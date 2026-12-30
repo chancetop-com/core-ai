@@ -1,5 +1,5 @@
 // Local tests for the attachment stager: classification, size/type gates, unique naming, reuse,
-// clipboard-buffer staging, removal boundary and the age-based sweep. Run via `npm test`
+// clipboard-buffer staging and the removal boundary. Run via `npm test`
 // (builds dist/test/attachmentStager.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import stagerModule from '../dist/test/attachmentStager.js';
 
-const { classifyAttachment, stagingDirOf, stageAttachments, stageBuffers, removeStaged, sweepStaging, MAX_IMAGE_BYTES, MAX_FILE_BYTES } = stagerModule;
+const { checkAttachments, classifyAttachment, stagingDirOf, stageAttachments, stageBuffers, removeStaged, MAX_IMAGE_BYTES, MAX_FILE_BYTES } = stagerModule;
 
 function tempDir() {
   return mkdtempSync(path.join(os.tmpdir(), 'attachment-stager-'));
@@ -167,22 +167,33 @@ test('removeStaged deletes inside the root and refuses paths outside it', async 
   assert.equal(await removeStaged(staging, path.join(staging, '..', 'keep.txt')), false);
 });
 
-test('sweepStaging drops old session directories only', async () => {
+test('removing the last copy of a folder removes the folder', async () => {
   const staging = tempDir();
-  const fresh = path.join(staging, 'fresh-session');
-  const stale = path.join(staging, 'stale-session');
-  mkdirSync(fresh, { recursive: true });
-  mkdirSync(stale, { recursive: true });
-  writeFileSync(path.join(stale, 'old.txt'), 'old');
-  const past = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
-  utimesSync(stale, past, past);
-
-  const removed = await sweepStaging(staging, 7 * 24 * 60 * 60 * 1000);
-  assert.equal(removed, 1);
-  assert.ok(!existsSync(stale));
-  assert.ok(existsSync(fresh));
+  const bytes = new Uint8Array([1, 2, 3]).buffer;
+  const { attachments: [one, two] } = await stageBuffers(staging, 'chat/upload-1', [{ name: 'a.png', data: bytes }, { name: 'b.png', data: bytes }]);
+  await removeStaged(staging, one.path);
+  assert.ok(existsSync(two.path), 'the other one stays');
+  await removeStaged(staging, two.path);
+  assert.ok(!existsSync(path.join(staging, 'chat', 'upload-1')));
 });
 
-test('sweepStaging tolerates a missing root', async () => {
-  assert.equal(await sweepStaging(path.join(tempDir(), 'never-created'), 1000), 0);
+test('a copy that an earlier message uses is told from a new one', async () => {
+  const root = tempDir();
+  const source = path.join(root, 'report.xlsx');
+  writeFileSync(source, 'cells');
+  const stage = async () => (await stageAttachments(path.join(root, 'staging'), 's', [source])).attachments[0].reused;
+  assert.deepEqual([await stage(), await stage()], [false, true]);
+});
+
+test('checkAttachments tells files, folders and what cannot be sent apart without copying', () => {
+  const root = tempDir();
+  const [report, folder, big] = ['report.pdf', 'src', 'big.bin'].map((name) => path.join(root, name));
+  writeFileSync(report, 'x');
+  mkdirSync(folder);
+  writeFileSync(big, 'x');
+  truncateSync(big, MAX_FILE_BYTES + 1);
+
+  const { paths, folders, skipped } = checkAttachments([report, folder, big, path.join(root, 'missing.txt')]);
+  assert.deepEqual([paths, folders], [[report], [folder]]);
+  assert.deepEqual(skipped.map((file) => file.name), ['big.bin', 'missing.txt']);
 });

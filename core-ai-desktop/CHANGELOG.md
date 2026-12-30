@@ -7,6 +7,16 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## Unreleased
+
+- **Paste pictures and files into Cloud chats.** Screenshots, and files copied in Finder or Explorer, are attached when you paste them into the message box. Local chats, which only took pictures, take any file now, too; for a folder they get its path.
+- **Cloud agents see the pictures you attach.** Small ones, such as a screenshot of part of the screen, got lost on the way, and an agent with a sandbox never got the original files to work on. This part needs the server to be updated.
+- **A picture sent without words is still there after the answer.** In Cloud chats it turned into a web address at that moment. When you open a chat again later, its pictures are still shown as addresses.
+- **A message sent right after an answer no longer disappears.** This could happen in Cloud chats until the next answer was there.
+- When sending fails in a Cloud chat, your files are back in the message box, also when you have pasted more meanwhile. Two files with the same name both reach the agent.
+- Cells copied from Excel and words copied from Word are pasted as text. Local chats used to attach a picture of them instead.
+- Files you attached to a local chat can still be opened by the agent after a week. A message waits until its files have been copied, and takes up to 20.
+
 ## 0.1.141 (2026-12-30)
 
 - **The agent can look at pictures in chats that use your server's models.** When the chat's model can't see images itself, the agent asks another model to describe the screenshot or image file. That step always failed with a "not found" error, so the agent carried on without having seen the picture.

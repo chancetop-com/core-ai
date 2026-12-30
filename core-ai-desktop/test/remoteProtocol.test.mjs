@@ -4,7 +4,48 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import protocol from '../dist/test/remoteProtocol.js';
 
-const { normalizeRemoteEvent, normalizeRemoteMessages } = protocol;
+const { keepOwnAttachments, normalizeRemoteEvent, normalizeRemoteMessages } = protocol;
+
+const upload = (type, category) => (name) => ({ descriptor: { type, category, url: `https://cdn/${name}`, fileName: name } });
+const [picture, video, file] = [upload('IMAGE', 'multimodal'), upload('VIDEO', 'multimodal'), upload('FILE', 'sandbox')];
+const user = (seq, content, attachments) => ({ role: 'user', content, seq, ...(attachments ? { attachments } : {}) });
+const shown = (rows) => rows.map((row) => [row.content, (row.attachments ?? []).map((item) => item.descriptor.fileName)]);
+
+test('attachments stay with the message that carried them, and their addresses go', () => {
+  const rows = [user(1, 'look\n\nhttps://cdn/a.png\n[File uploaded to sandbox: /tmp/b.xlsx]'), user(3, 'https://cdn/c.png')];
+  keepOwnAttachments(rows, [user(undefined, 'look', [picture('a.png'), file('b.xlsx')]), user(undefined, '', [picture('c.png')])]);
+  assert.deepEqual(shown(rows), [['look', ['a.png', 'b.xlsx']], ['', ['c.png']]], 'a picture sent without words is one of them');
+
+  const reloaded = [user(1, 'look\n\nhttps://cdn/a.png\n[File uploaded to sandbox: /tmp/b.xlsx]'), user(3, 'https://cdn/c.png')];
+  keepOwnAttachments(reloaded, rows);
+  assert.deepEqual(shown(reloaded), shown(rows), 'the next reload keeps them too');
+});
+
+test('an older message with the same words or the same file does not get them', () => {
+  const known = [user(1, 'look\n\n[File uploaded to sandbox: /tmp/b.xlsx]'), user(3, 'look')];
+  const rows = [...known.map((row) => ({ ...row })), user(5, 'look\n\n[File uploaded to sandbox: /tmp/b.xlsx]')];
+  keepOwnAttachments(rows, [...known, user(undefined, 'look', [file('b.xlsx')])]);
+  assert.deepEqual(shown(rows), [[known[0].content, []], ['look', []], ['look', ['b.xlsx']]]);
+});
+
+test('what the agent is told about a video goes with its address', () => {
+  const hints = '[Video download] clip.mp4: https://cdn/clip.mp4 — use it with curl when the staged copy is missing\n\n[Video attachment: clip.mp4]\nreference: video_1';
+  const rows = [user(1, `look\n\n${hints}`), user(3, hints)];
+  keepOwnAttachments(rows, [user(undefined, 'look', [video('clip.mp4')]), user(undefined, '', [video('clip.mp4')])]);
+  assert.deepEqual(shown(rows), [['look', ['clip.mp4']], ['', ['clip.mp4']]]);
+});
+
+test('messages the history does not have yet are named, ones it never got are not', () => {
+  const [first, lost, second, onItsWay] = [user(undefined, 'first'), user(undefined, 'lost'), user(undefined, 'second'), user(undefined, 'third', [picture('c.png')])];
+  assert.deepEqual(keepOwnAttachments([user(1, 'first'), user(3, 'second')], [first, lost, second, onItsWay]), [onItsWay]);
+  assert.deepEqual(keepOwnAttachments([user(1, 'first')], [user(1, 'first')]), []);
+});
+
+test('messages from other clients keep their text as it is', () => {
+  const rows = [user(1, 'look\n\nhttps://cdn/theirs.png')];
+  keepOwnAttachments(rows, [user(undefined, 'look', [picture('mine.png')])]);
+  assert.deepEqual(shown(rows), [['look\n\nhttps://cdn/theirs.png', []]]);
+});
 
 test('server text and reasoning chunks become canonical chunk events', () => {
   assert.equal(normalizeRemoteEvent({ type: 'text_chunk', content: 'hello' }).chunk, 'hello');

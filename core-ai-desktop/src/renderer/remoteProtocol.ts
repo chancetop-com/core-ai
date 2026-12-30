@@ -152,6 +152,49 @@ export function normalizeRemoteMessages(raw: unknown): RemoteMessage[] {
   });
 }
 
+/** The part of an uploaded attachment that the server repeats in the text it stores. */
+export interface SentAttachment {
+  descriptor?: { type: string; category: string; url: string; fileName: string };
+}
+
+type SentMessage = RemoteMessage & { attachments?: SentAttachment[] };
+
+/**
+ * History carries no attachment metadata, only a line of text for each: the address of a picture or
+ * PDF, the place of any other file, and for a video what the agent needs to open it. A reloaded page
+ * would therefore replace the pictures and files of the messages this client sent by such lines. Finds
+ * those messages again, by their number or, right after sending, by a line of theirs, and gives them
+ * their attachments back in its place. Answers the sent messages that the history does not have yet.
+ */
+export function keepOwnAttachments<M extends SentMessage>(rows: M[], previous: M[]): M[] {
+  let lastSeen = 0;
+  let missing: M[] = [];
+  for (const message of previous) {
+    if (message.role !== 'user') continue;
+    lastSeen = message.seq ?? lastSeen;
+    const sent = (message.attachments ?? []).flatMap(({ descriptor }) => descriptor ?? []);
+    const lines = sent.map(({ category, url, fileName }) => (
+      category === 'sandbox' ? `[File uploaded to sandbox: /tmp/${fileName}]` : url)).filter(Boolean);
+    const row = rows.find((candidate) => candidate.role === 'user'
+      && (message.seq == null ? (candidate.seq ?? Infinity) > lastSeen : candidate.seq === message.seq)
+      && (lines.length ? lines.some((line) => candidate.content.includes(line)) : candidate.content.trim() === message.content.trim()));
+    if (!row) {
+      if (message.seq == null) missing.push(message);
+      continue;
+    }
+    // The server stores messages in order, so one before this that it lacks will not come any more.
+    missing = [];
+    lastSeen = row.seq ?? lastSeen;
+    if (!lines.length) continue;
+    row.attachments = message.attachments;
+    const video = sent.find(({ type }) => type === 'VIDEO');
+    const videoLines = video ? row.content.indexOf(`[Video download] ${video.fileName}: ${video.url}`) : -1;
+    row.content = (videoLines < 0 ? row.content : row.content.slice(0, videoLines))
+      .split('\n').filter((line) => !lines.includes(line)).join('\n').trimEnd();
+  }
+  return missing;
+}
+
 function normalizeThinkingBlocks(raw: unknown): RemoteThinkingBlock[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const blocks = raw

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameS
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { removeStaged, stageAttachments, stageBuffers, sweepStaging, type StagedAttachment, type StagedBufferInput } from './attachments/AttachmentStager';
+import { checkAttachments, removeStaged, stageAttachments, stageBuffers, type StagedAttachment, type StagedBufferInput } from './attachments/AttachmentStager';
 import { artifactBase, registerArtifactProtocol } from './artifacts/ArtifactProtocol';
 import { chooseChatBackgroundFile, registerChatBackgroundProtocol } from './chat/ChatBackground';
 import { removeChatBackground, stageChatBackground } from './chat/chatBackgroundStore';
@@ -1966,6 +1966,8 @@ function registerIpc(): void {
     const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
     return { paths: result.canceled ? [] : result.filePaths };
   });
+  ipcMain.handle('attachments:check', (_event, paths: string[]) =>
+    checkAttachments(Array.isArray(paths) ? paths.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0) : []));
   ipcMain.handle('attachments:stage', async (_event, sessionId: string, paths: string[]) => {
     const id = String(sessionId ?? '').trim();
     if (!id) return { attachments: [], skipped: [{ name: '', reason: 'no session is open yet' }] };
@@ -2937,11 +2939,6 @@ else {
     registerArtifactProtocol();
     configureBackgroundScheduling();
     startRunResumer(ledger);
-    void sweepStaging(stagingRoot(), 7 * 24 * 60 * 60 * 1000)
-      .then((removed) => {
-        if (removed > 0) console.log(`[attachments] swept ${removed} stale staging dir(s)`);
-      })
-      .catch(() => undefined);
     createWindow();
     browserManager.attachWindow(mainWindow);
     app.on('activate', () => {

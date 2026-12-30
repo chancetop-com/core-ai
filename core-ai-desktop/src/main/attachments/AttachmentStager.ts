@@ -1,8 +1,9 @@
 // Stages user-picked files into the engine's per-session attachment staging directory and
 // classifies each file into the app-server part type (image / pdf / file). The staging root
 // (`~/.core-ai/app-server/staging/<sessionId>`) mirrors EngineSessionRegistry.stagingDir();
-// session/send reads attachment paths only inside the workspace or that directory.
-import { copyFile, mkdir, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+// session/send reads attachment paths only inside the workspace or that directory. The engine
+// deletes the copies of chats that no longer exist when it starts (Housekeeping).
+import { copyFile, mkdir, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -16,6 +17,8 @@ export interface StagedAttachment {
   name: string;
   kind: AttachmentKind;
   size: number;
+  /** The copy was there already; an earlier message of the chat may need it. */
+  reused?: boolean;
   /** Data-URL image preview for the composer tile and the sent-message bubble (main process). */
   preview?: string;
 }
@@ -58,38 +61,50 @@ export function stagingDirOf(stagingRoot: string, sessionId: string): string {
   return path.join(stagingRoot, sessionId);
 }
 
+type Inspected = { name: string; kind: AttachmentKind; size: number } | (SkippedAttachment & { folder?: boolean });
+
+function inspect(source: string): Inspected {
+  const name = path.basename(String(source ?? ''));
+  if (!name) return { name: String(source ?? ''), reason: 'not a file' };
+  const kind = classifyAttachment(name);
+  try {
+    const info = statSync(source);
+    if (!info.isFile()) return { name, reason: 'not a file', folder: info.isDirectory() };
+    return info.size > maxBytesOf(kind) ? { name, reason: sizeReasonOf(kind) } : { name, kind, size: info.size };
+  } catch (error) {
+    return { name, reason: `could not be read (${messageOf(error)})` };
+  }
+}
+
+/** What stageAttachments would take, without copying: a chat is not started for files that cannot be sent. */
+export function checkAttachments(sourcePaths: string[]): { paths: string[]; folders: string[]; skipped: SkippedAttachment[] } {
+  const result = { paths: [] as string[], folders: [] as string[], skipped: [] as SkippedAttachment[] };
+  for (const source of sourcePaths) {
+    const file = inspect(source);
+    if (!('reason' in file)) result.paths.push(source);
+    else if (file.folder) result.folders.push(source);
+    else result.skipped.push(file);
+  }
+  return result;
+}
+
 export async function stageAttachments(stagingRoot: string, sessionId: string, sourcePaths: string[]): Promise<StageResult> {
   const dir = stagingDirOf(stagingRoot, sessionId);
   const attachments: StagedAttachment[] = [];
   const skipped: SkippedAttachment[] = [];
   for (const source of sourcePaths) {
-    const name = path.basename(String(source ?? ''));
-    if (!name) {
-      skipped.push({ name: String(source ?? ''), reason: 'not a file' });
+    const file = inspect(source);
+    if ('reason' in file) {
+      skipped.push({ name: file.name, reason: file.reason });
       continue;
     }
-    const kind = classifyAttachment(name);
-    let size: number;
-    try {
-      const info = statSync(source);
-      if (!info.isFile()) {
-        skipped.push({ name, reason: 'not a file' });
-        continue;
-      }
-      size = info.size;
-    } catch (error) {
-      skipped.push({ name, reason: `could not be read (${messageOf(error)})` });
-      continue;
-    }
-    if (size > maxBytesOf(kind)) {
-      skipped.push({ name, reason: sizeReasonOf(kind) });
-      continue;
-    }
+    const { name, kind, size } = file;
     try {
       await mkdir(dir, { recursive: true });
       const target = uniqueTarget(dir, name, size, () => hashFile(source));
-      if (!existsSync(target)) await copyFile(source, target);
-      attachments.push({ path: target, name, kind, size });
+      const reused = existsSync(target);
+      if (!reused) await copyFile(source, target);
+      attachments.push({ path: target, name, kind, size, reused });
     } catch (error) {
       skipped.push({ name, reason: `could not be staged (${messageOf(error)})` });
     }
@@ -123,8 +138,9 @@ export async function stageBuffers(stagingRoot: string, sessionId: string, input
       await mkdir(dir, { recursive: true });
       const buf = Buffer.from(data);
       const target = uniqueTarget(dir, name, data.byteLength, () => hashBuffer(buf));
-      if (!existsSync(target)) await writeFile(target, buf);
-      attachments.push({ path: target, name, kind, size: data.byteLength });
+      const reused = existsSync(target);
+      if (!reused) await writeFile(target, buf);
+      attachments.push({ path: target, name, kind, size: data.byteLength, reused });
     } catch (error) {
       skipped.push({ name, reason: `could not be staged (${messageOf(error)})` });
     }
@@ -138,34 +154,11 @@ export async function removeStaged(stagingRoot: string, stagedPath: string): Pro
   if (!target.startsWith(root + path.sep)) return false;
   try {
     await unlink(target);
+    await rmdir(path.dirname(target)).catch(() => undefined); // refused while other copies are in there
     return true;
   } catch {
     return false;
   }
-}
-
-/** Drops staging directories untouched for maxAgeMs; called once at app start. */
-export async function sweepStaging(stagingRoot: string, maxAgeMs: number): Promise<number> {
-  let removed = 0;
-  try {
-    const entries = await readdir(stagingRoot, { withFileTypes: true });
-    const cutoff = Date.now() - maxAgeMs;
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const dir = path.join(stagingRoot, entry.name);
-      try {
-        if (statSync(dir).mtimeMs < cutoff) {
-          await rm(dir, { recursive: true, force: true });
-          removed += 1;
-        }
-      } catch {
-        // locked or already gone — leave it for the next sweep
-      }
-    }
-  } catch {
-    // staging root does not exist yet
-  }
-  return removed;
 }
 
 function maxBytesOf(kind: AttachmentKind): number {

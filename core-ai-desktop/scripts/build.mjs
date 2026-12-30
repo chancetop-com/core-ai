@@ -77,6 +77,7 @@ const targets = [
   { entryPoints: ['src/renderer/composerCollapse.ts'], outfile: 'dist/test/composerCollapse.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/scrollFollow.ts'], outfile: 'dist/test/scrollFollow.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/composerKeyboard.ts'], outfile: 'dist/test/composerKeyboard.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/renderer/pastedFiles.ts'], outfile: 'dist/test/pastedFiles.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/voice.ts'], outfile: 'dist/test/voice.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/sessionSurfaces.ts'], outfile: 'dist/test/sessionSurfaces.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/localPaths.ts'], outfile: 'dist/test/localPaths.js', platform: 'node', target: 'node20', format: 'cjs' },

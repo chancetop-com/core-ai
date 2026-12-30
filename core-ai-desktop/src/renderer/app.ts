@@ -11,6 +11,7 @@ import { mergeArtifactEntries, unscannedArtifactPaths } from './artifactList';
 import { addAssistantChips, addTranscriptToggle, createAssistToggle, fillPlanBlock, formatSpan, liveToolEntryView, planBlockEl, planState, prettyJson, reasoningBlockView, recordToolUse as recordToolUseChip, transcriptPre, type AssistToggle, type ToolUseChip } from './chat/transcriptView';
 import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
 import { handleComposerKeyDown } from './composerKeyboard';
+import { pastedFiles, type PastedFiles } from './pastedFiles';
 import { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } from './localPaths';
 import {
   defaultNotifyTarget,
@@ -440,6 +441,8 @@ interface PendingAttachment {
   name: string;
   kind: 'image' | 'file' | 'pdf';
   size: number;
+  /** Its copy belongs to an earlier message as well. */
+  reused?: boolean;
   preview?: string | null;
 }
 
@@ -716,9 +719,12 @@ interface CoreAiBridge extends PanelBridge, ChatGptPlanBridge, AntigravityBridge
   restartEngine(workspace: string): Promise<void>;
   engineCapabilities(workspace: string): Promise<string[]>;
   pickAttachments(): Promise<{ paths: string[] }>;
+  checkAttachments(paths: string[]): Promise<{ paths: string[]; folders: string[]; skipped: Array<{ name: string; reason: string }> }>;
   stageAttachments(sessionId: string, paths: string[]): Promise<StagedAttachmentResult>;
 stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: ArrayBuffer }>): Promise<StagedAttachmentResult>;
   removeAttachment(stagedPath: string): Promise<void>;
+  /** Where a pasted file is on disk; '' for a picture that is only on the clipboard. */
+  pathForFile(file: File): string;
   artifactBase(workspace: string): Promise<{ baseUrl: string }>;
   existingArtifacts(workspace: string, relativePaths: string[]): Promise<string[]>;
   transcriptOpenBlob(sessionId: string, path: string): Promise<{ ok: boolean; error?: string }>;
@@ -4687,6 +4693,8 @@ async function createNewSession(firstMessage: string): Promise<string | null> {
     if (composerInput) surfaces.get(null).draft = composerInput.value;
     surfaces.adopt(createdId);
     state.sessionId = createdId;
+    // Files pasted into the blank window belong to this chat now, and must not start another one.
+    for (const arrival of arriving) arrival.sessionId ??= createdId;
     state.sessionTitle = state.sessions.find((session) => session.sessionId === createdId)?.title ?? firstMessage;
   }
   if (state.notifyPending && state.workspace) {
@@ -5132,7 +5140,7 @@ function buildComposer(): HTMLElement {
   composerAttachBtn = el('button', 'composer-attach-btn') as HTMLButtonElement;
   composerAttachBtn.type = 'button';
   composerAttachBtn.append(icon('plus'));
-  composerAttachBtn.title = 'Attach images or files — pasted screenshots attach automatically';
+  composerAttachBtn.title = 'Attach images or files — or paste them into the message';
   composerAttachBtn.onclick = () => void chooseAttachments();
 
   composerMicEl = el('button', 'composer-mic-btn') as HTMLButtonElement;
@@ -5404,20 +5412,59 @@ async function chooseAttachments(): Promise<void> {
   }
   const paths = (picked?.paths ?? []).filter((entry) => typeof entry === 'string' && entry.trim());
   if (!paths.length) return;
-  let targetSessionId = state.sessionId;
-  if (!targetSessionId) {
+  await attachToMessage({ paths, images: [] });
+  composerInput?.focus();
+}
+
+/** A pasted screenshot or file is attached like a picked one; pasted text is left to the textarea. */
+async function handleComposerPaste(event: ClipboardEvent): Promise<void> {
+  const pasted = pastedFiles(event.clipboardData, (file) => window.coreai.pathForFile(file));
+  if (!pasted) return;
+  event.preventDefault();
+  await attachToMessage(pasted);
+}
+
+const MAX_ATTACHMENTS = 20;
+/** Files on their way to a message box, by its chat; null until a new chat has an id. The message waits for them. */
+const arriving = new Set<{ sessionId: string | null }>();
+
+async function attachToMessage(files: PastedFiles): Promise<void> {
+  const arrival = { sessionId: state.sessionId };
+  arriving.add(arrival);
+  try {
+    const { paths, images } = await attachable(files);
+    if (!paths.length && !images.length) return;
     // session/send only reads attachment paths inside the session's staging directory, so the
     // conversation must exist before the copy is made.
-    targetSessionId = await startNewSession(baseNameOf(paths[0]));
-    if (!targetSessionId) return;
-  }
-  let staged: StagedAttachmentResult | null = null;
-  try {
-    staged = await window.coreai.stageAttachments(targetSessionId, paths);
+    arrival.sessionId ??= await startNewSession(paths.length ? baseNameOf(paths[0]) : images[0].name);
+    if (!arrival.sessionId) return;
+    const staged = paths.length
+      ? await window.coreai.stageAttachments(arrival.sessionId, paths)
+      : await window.coreai.stageAttachmentBuffers(arrival.sessionId,
+        await Promise.all(images.map(async ({ name, file }) => ({ name, data: await file.arrayBuffer() }))));
+    // The copies are for that chat only; the message box may show another one by now.
+    if (state.sessionId === arrival.sessionId) showStaged(staged);
   } catch (error) {
     toast(`Attach failed: ${cleanIpcError(error)}`, 'error');
-    return;
+  } finally {
+    arriving.delete(arrival);
   }
+}
+
+/** The files a message can still take. A folder goes into the text: the agent can open it there. */
+async function attachable({ paths, images }: PastedFiles): Promise<PastedFiles> {
+  const checked = await window.coreai.checkAttachments(paths);
+  for (const skip of checked.skipped) toast(`Skipped ${skip.name || 'file'}: ${skip.reason}`, 'error');
+  if (checked.folders.length && composerInput) {
+    composerInput.setRangeText(checked.folders.join('\n'), composerInput.selectionStart, composerInput.selectionEnd, 'end');
+    composerInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  const room = Math.max(0, MAX_ATTACHMENTS - pendingAttachments.length);
+  if (checked.paths.length + images.length > room) toast(`At most ${MAX_ATTACHMENTS} attachments per message`, 'error');
+  return { paths: checked.paths.slice(0, room), images: images.slice(0, room) };
+}
+
+function showStaged(staged: StagedAttachmentResult): void {
   for (const skip of staged?.skipped ?? []) {
     toast(`Skipped ${skip.name || 'file'}: ${skip.reason}`, 'error');
   }
@@ -5427,82 +5474,15 @@ async function chooseAttachments(): Promise<void> {
     }
   }
   renderComposerAttachments();
-  composerInput?.focus();
-}
-
-/**
- * Screenshots (Win+Shift+S, QQ, …) live on the clipboard as a bitmap; pasting one in the composer
- * attaches it like a picked image. Clipboard text is left to the textarea's default paste.
- */
-async function handleComposerPaste(event: ClipboardEvent): Promise<void> {
-  const files = clipboardImageFiles(event);
-  if (!files.length) return;
-  event.preventDefault();
-  // Named once: the session title (first message) and the staged file must carry the same name.
-  const names = files.map((file, index) => pastedImageName(file, index, files.length));
-  let targetSessionId = state.sessionId;
-  if (!targetSessionId) {
-    targetSessionId = await startNewSession(names[0]);
-    if (!targetSessionId) return;
-  }
-  let entries: Array<{ name: string; data: ArrayBuffer }>;
-  try {
-    entries = await Promise.all(files.map(async (file, index) => ({ name: names[index], data: await file.arrayBuffer() })));
-  } catch (error) {
-    toast(`Paste failed: ${cleanIpcError(error)}`, 'error');
-    return;
-  }
-  let staged: StagedAttachmentResult | null = null;
-  try {
-    staged = await window.coreai.stageAttachmentBuffers(targetSessionId, entries);
-  } catch (error) {
-    toast(`Paste failed: ${cleanIpcError(error)}`, 'error');
-    return;
-  }
-  for (const skip of staged?.skipped ?? []) {
-    toast(`Skipped ${skip.name || 'image'}: ${skip.reason}`, 'error');
-  }
-  for (const attachment of staged?.attachments ?? []) {
-    if (!pendingAttachments.some((entry) => entry.path === attachment.path)) {
-      pendingAttachments.push(attachment);
-    }
-  }
-  renderComposerAttachments();
-}
-
-function clipboardImageFiles(event: ClipboardEvent): File[] {
-  const items = event.clipboardData?.items;
-  if (!items) return [];
-  const files: File[] = [];
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
-    const file = item.getAsFile();
-    if (file) files.push(file);
-  }
-  return files;
-}
-
-/** A clipboard bitmap arrives as the generic "image.png" — name it like the screenshot it is. */
-function pastedImageName(file: File, index: number, batchSize: number): string {
-  const raw = (file.name ?? '').trim();
-  if (raw && !/^image(\.(png|jpe?g|bmp|gif|webp))?$/i.test(raw)) return raw;
-  const subtype = (file.type.split('/')[1] ?? '').toLowerCase();
-  const extension = subtype === 'jpeg' ? 'jpg' : subtype.replace(/[^a-z0-9]/g, '') || 'png';
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, '0');
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const suffix = batchSize > 1 ? `-${index + 1}` : '';
-  return `screenshot-${stamp}${suffix}.${extension}`;
 }
 
 function removePendingAttachment(attachment: PendingAttachment): void {
   pendingAttachments = pendingAttachments.filter((entry) => entry.path !== attachment.path);
   renderComposerAttachments();
-  void window.coreai.removeAttachment(attachment.path).catch(() => undefined);
+  if (!attachment.reused) void window.coreai.removeAttachment(attachment.path).catch(() => undefined);
 }
 
-/** Staged copies stay on disk (removed by the age sweep); only the composer chips are dropped. */
+/** Staged copies stay on disk until the engine cleans up; only the composer chips are dropped. */
 function clearPendingAttachments(): void {
   if (pendingAttachments.length === 0) return;
   pendingAttachments = [];
@@ -8332,6 +8312,10 @@ async function sendCurrent(override?: { text: string }): Promise<void> {
   const text = override?.text ?? composerInput?.value ?? '';
   // A card reply answers the card only: a draft and its staged attachments stay for the user's own message.
   const attachments = override ? [] : [...pendingAttachments];
+  if (!override && [...arriving].some((arrival) => arrival.sessionId === state.sessionId)) {
+    toast('Attachments are still being copied — wait for them to finish');
+    return;
+  }
   if (!text.trim() && attachments.length === 0) return;
   if (isChristmasEnabled() && hasChristmasKeyword(text)) {
     triggerChristmasBurst('Merry Christmas! Wishing you a magical holiday!');
