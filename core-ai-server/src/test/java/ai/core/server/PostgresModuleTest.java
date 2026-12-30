@@ -4,6 +4,7 @@ import core.framework.async.Task;
 import core.framework.internal.log.LogManager;
 import core.framework.internal.module.ModuleContext;
 import core.framework.module.DBConfig;
+import core.framework.module.Module;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Type;
@@ -57,6 +58,11 @@ class PostgresModuleTest {
         @Override
         public DBConfig db() {
             return config;
+        }
+
+        // the trace module is a separate module; only the main datasource views are asserted here
+        @Override
+        protected void load(Module module) {
         }
 
         @Override
