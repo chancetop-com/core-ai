@@ -138,6 +138,9 @@ public class PostgresModule extends Module {
         // the desktop plugin registry list counts rows; a missing view fails every search with 500
         db().view(ai.core.server.plugin.PgPluginCountRow.class);
         db().view(PgStartupRow.class);
+        // TraceDbCheck reads max_connections on the main database when the trace database is dedicated;
+        // core-ng reports an unregistered view as java.lang.Error, which fails the startup (#168)
+        db().view(PgSettingRow.class);
     }
 
     private void registerAgentViews() {
