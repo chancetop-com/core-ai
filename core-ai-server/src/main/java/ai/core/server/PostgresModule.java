@@ -17,6 +17,10 @@ import ai.core.server.speech.PgSpeechVoiceRow;
 import ai.core.server.user.PgUserIdRow;
 import ai.core.server.user.PgUserRow;
 import core.framework.module.Module;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.OptionalInt;
 
 /**
  * Configures the shared PostgreSQL database before any module binds a PostgreSQL store. Dataset and
@@ -25,6 +29,8 @@ import core.framework.module.Module;
  * @author stephen
  */
 public class PostgresModule extends Module {
+    private static final Logger LOGGER = LoggerFactory.getLogger(PostgresModule.class);
+
     @Override
     protected void initialize() {
         var url = requiredProperty("sys.db.url");
@@ -33,7 +39,9 @@ public class PostgresModule extends Module {
         db().url(url);
         db().user(user);
         db().password(password);
-        db().poolSize(intProperty("sys.db.pool.min", 5), intProperty("sys.db.pool.max", 50));
+        var pool = mainPool(url, user, password);
+        db().poolSize(pool.min, pool.max);
+        bind(pool);
         // registered before trace and store startup checks so every later startup task sees the migrated schema
         onStartup(() -> PgSchemaMigrator.migrateMain(url, user, password));
         registerCoreViews();
@@ -43,6 +51,41 @@ public class PostgresModule extends Module {
         registerMessagingViews();
         registerSpeechViews();
         registerSkillTelemetryViews();
+    }
+
+    // one pod may only hold its share of the server's connections: a rolling update always adds a surge pod (#168)
+    private MainDbPool mainPool(String url, String user, String password) {
+        var min = intProperty("sys.db.pool.min", 5);
+        var configuredMax = intProperty("sys.db.pool.max", 50);
+        var max = clampedMax(url, user, password, configuredMax).orElse(configuredMax);
+        return new MainDbPool(Math.min(min, max), max);
+    }
+
+    private OptionalInt clampedMax(String url, String user, String password, int configuredMax) {
+        if (!poolBudgetEnabled()) return OptionalInt.empty();
+        var maxConnections = DbPoolBudget.maxConnections(url, user, password);
+        if (maxConnections.isEmpty()) return OptionalInt.empty();
+        var replicas = intProperty("sys.trace.db.conn.budget.replicas", 2);
+        var reserve = intProperty("sys.trace.db.conn.budget.reserve", 10);
+        var share = DbPoolBudget.poolMax(configuredMax, maxConnections.getAsInt(), replicas, reserve, siblingPoolMax());
+        if (share == configuredMax) {
+            LOGGER.info("main pool keeps the configured max, max={}, maxConnections={}", configuredMax, maxConnections.getAsInt());
+            return OptionalInt.of(configuredMax);
+        }
+        LOGGER.warn("main pool clamped to this pod's share of max_connections, configuredMax={}, max={}, replicas={}, reserve={}, maxConnections={}",
+            configuredMax, share, replicas, reserve, maxConnections.getAsInt());
+        return OptionalInt.of(share);
+    }
+
+    private boolean poolBudgetEnabled() {
+        return !"false".equalsIgnoreCase(property("sys.db.pool.budget.enabled").orElse("true").strip());
+    }
+
+    // the trace pool is drawn from the same budget while it inherits the main database
+    private int siblingPoolMax() {
+        if (!property("sys.trace.db.url").orElse("").isBlank()) return 0;
+        if ("false".equalsIgnoreCase(property("sys.trace.db.enabled").orElse("true").strip())) return 0;
+        return intProperty("sys.trace.db.pool.max", 4);
     }
 
     private void registerCoreViews() {

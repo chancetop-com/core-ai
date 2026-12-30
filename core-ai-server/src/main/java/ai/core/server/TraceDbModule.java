@@ -132,7 +132,12 @@ public class TraceDbModule extends Module {
     private int plannedMainConnections() {
         var replicas = intProperty("sys.trace.db.conn.budget.replicas", 2);
         var reserve = intProperty("sys.trace.db.conn.budget.reserve", 10);
-        return intProperty("sys.db.pool.max", 50) * replicas + reserve;
+        return mainPoolMax() * replicas + reserve;
+    }
+
+    // the pool PostgresModule really creates: it clamps the configured max to the server's connection budget
+    private int mainPoolMax() {
+        return bean(MainDbPool.class).max;
     }
 
     private void registerViews(DBConfig config) {
