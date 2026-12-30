@@ -1,10 +1,14 @@
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
   Users, CheckCircle, XCircle, RefreshCw, Trash2, Key, KeyRound, X, ArrowLeft,
-  Plus, Copy, Pause, Play, Search,
+  Plus, Copy, Pause, Play, Search, ArrowUpDown, ArrowDown, ArrowUp,
 } from 'lucide-react';
 import { api, adminApi, apiUsersAdminApi, rbacApi, type CreateApiUserResponse } from '../../api/client';
 import RolesTab from './RolesTab';
+import TodayUsageCell from './TodayUsageCell';
+import { NEXT_TODAY_SORT, sortByTodayCost, type TodayCosts, type TodaySort } from './todayUsage';
+
+const TODAY_SORT_ICONS = { none: ArrowUpDown, descending: ArrowDown, ascending: ArrowUp };
 
 interface ManagedUser {
   key: string;
@@ -32,6 +36,8 @@ interface ManagedUser {
 
 export default function UserManagement() {
   const [users, setUsers] = useState<ManagedUser[]>([]);
+  const [todayCosts, setTodayCosts] = useState<TodayCosts>('loading');
+  const [todaySort, setTodaySort] = useState<TodaySort>('none');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
@@ -145,7 +151,17 @@ export default function UserManagement() {
     }
   }, [fetchUsers]);
 
-  useEffect(() => { loadUsers(); }, [loadUsers]);
+  // Loaded apart from the users, so that slow or failing analytics never hold up the list.
+  const loadTodayCosts = useCallback(async () => {
+    try {
+      const { items } = await api.adminAnalytics.byUser({ mode: 'realtime' });
+      setTodayCosts(new Map(items.map(item => [item.key, item.costUsd])));
+    } catch {
+      setTodayCosts('failed');
+    }
+  }, []);
+
+  useEffect(() => { loadUsers(); loadTodayCosts(); }, [loadUsers, loadTodayCosts]);
 
   const refresh = useCallback(async () => {
     const all = await fetchUsers();
@@ -170,8 +186,8 @@ export default function UserManagement() {
         (u.email || '').toLowerCase().includes(q) ||
         (u.user_id || '').toLowerCase().includes(q));
     }
-    return list;
-  }, [users, managerFilter, search]);
+    return sortByTodayCost(list, todayCosts, todaySort);
+  }, [users, managerFilter, search, todayCosts, todaySort]);
 
   const handleUpdateStatus = async (email: string, status: string) => {
     setActionLoading(true);
@@ -396,6 +412,8 @@ export default function UserManagement() {
     );
   };
 
+  const TodaySortIcon = TODAY_SORT_ICONS[todaySort];
+
   return (
     <div className="p-6 max-w-5xl">
       <div className="flex items-center justify-between mb-6">
@@ -417,7 +435,7 @@ export default function UserManagement() {
             style={{ background: 'var(--color-primary)' }}>
             <Plus size={14} /> New API User
           </button>
-          <button onClick={loadUsers}
+          <button onClick={() => { loadUsers(); loadTodayCosts(); }}
             className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer transition-colors"
             style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}>
             <RefreshCw size={14} />
@@ -492,6 +510,14 @@ export default function UserManagement() {
                   style={{ color: 'var(--color-text-secondary)' }}>Type</th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider"
                   style={{ color: 'var(--color-text-secondary)' }}>Status</th>
+                <th className="px-4 py-3 text-left text-xs font-medium" aria-sort={todaySort}
+                  title="Cost since 00:00 UTC, same as the realtime dashboard"
+                  style={{ color: 'var(--color-text-secondary)' }}>
+                  <button onClick={() => setTodaySort(NEXT_TODAY_SORT[todaySort])}
+                    className="flex items-center gap-1 uppercase tracking-wider cursor-pointer">
+                    Today <TodaySortIcon size={12} />
+                  </button>
+                </th>
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider"
                   style={{ color: 'var(--color-text-secondary)' }}>Created</th>
               </tr>
@@ -527,6 +553,7 @@ export default function UserManagement() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-sm">{getStatusBadge(user.status)}</td>
+                  <td className="px-4 py-3 text-sm"><TodayUsageCell user={user} costs={todayCosts} /></td>
                   <td className="px-4 py-3 text-sm" style={{ color: 'var(--color-text-secondary)' }}>
                     {user.created_at ? new Date(user.created_at).toLocaleDateString() : '-'}
                   </td>

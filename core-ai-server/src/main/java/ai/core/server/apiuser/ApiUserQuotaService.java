@@ -17,6 +17,15 @@ import java.time.ZonedDateTime;
 public class ApiUserQuotaService {
     private static final Logger LOGGER = LoggerFactory.getLogger(ApiUserQuotaService.class);
 
+    /**
+     * Whether the consumed counters belong to an earlier day. They stay in the store until the next
+     * {@link #checkQuota}, so anything that displays them has to treat them as zero.
+     */
+    public static boolean windowResetDue(User user, ZonedDateTime now) {
+        if (user.quotaWindowStart == null) return true;
+        return !user.quotaWindowStart.toLocalDate().equals(now.toLocalDate());
+    }
+
     @Inject
     UserStore userStore;
 
@@ -74,10 +83,5 @@ public class ApiUserQuotaService {
      */
     public void resetQuota(String userId) {
         userStore.resetQuota(userId, ZonedDateTime.now());
-    }
-
-    private boolean windowResetDue(User user, ZonedDateTime now) {
-        if (user.quotaWindowStart == null) return true;
-        return !user.quotaWindowStart.toLocalDate().equals(now.toLocalDate());
     }
 }

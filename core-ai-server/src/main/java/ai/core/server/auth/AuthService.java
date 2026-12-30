@@ -6,6 +6,7 @@ import ai.core.api.server.auth.RegisterResponse;
 import ai.core.api.server.apiuser.response.OutboundCallerHeaderView;
 import ai.core.api.server.apiuser.response.ResourcePermissionView;
 import ai.core.api.server.user.GenerateApiKeyResponse;
+import ai.core.server.apiuser.ApiUserQuotaService;
 import ai.core.server.apiuser.PermissionService;
 import ai.core.server.domain.OutboundCallerHeaderConfig;
 import ai.core.server.domain.User;
@@ -274,6 +275,7 @@ public class AuthService {
         }
         var response = new ListUsersResponse();
         response.users = new ArrayList<>(users.size());
+        var now = ZonedDateTime.now();
         for (var user : users) {
             var view = new ListUsersResponse.UserStatusView();
             view.email = user.email;
@@ -300,8 +302,9 @@ public class AuthService {
             }
             view.inputTokenQuota = user.quotaInputTokens;
             view.outputTokenQuota = user.quotaOutputTokens;
-            view.quotaConsumedInputTokens = user.quotaConsumedInputTokens;
-            view.quotaConsumedOutputTokens = user.quotaConsumedOutputTokens;
+            var consumedEarlier = ApiUserQuotaService.windowResetDue(user, now);
+            view.quotaConsumedInputTokens = consumedEarlier ? Long.valueOf(0) : user.quotaConsumedInputTokens;
+            view.quotaConsumedOutputTokens = consumedEarlier ? Long.valueOf(0) : user.quotaConsumedOutputTokens;
             view.outboundCallerHeaders = toCallerHeaderViews(user.outboundCallerHeaders);
             response.users.add(view);
         }
