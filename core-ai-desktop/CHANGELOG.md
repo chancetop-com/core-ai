@@ -7,6 +7,10 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## 0.1.141 (2026-12-30)
+
+- **The agent can look at pictures in chats that use your server's models.** When the chat's model can't see images itself, the agent asks another model to describe the screenshot or image file. That step always failed with a "not found" error, so the agent carried on without having seen the picture.
+
 ## 0.1.140 (2026-12-29)
 
 - **Web search keeps working when its first source is busy.** The agent used to get a "rate limit" notice instead of results and often gave up. Now the search goes on with Bing.
