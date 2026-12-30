@@ -127,7 +127,7 @@ public class LiteLLMProvider extends LLMProvider {
     @Override
     protected CompletionResponse doCompletionStream(CompletionRequest dto, StreamingCallback callback) {
         if (LiteLLMResponsesBridge.isResponsesRequest(dto)) {
-            return new LiteLLMResponsesBridge(client, url, token, config).completionStream(dto, callback);
+            return new LiteLLMResponsesBridge(client, LLMRetrySupport.responsesBase(url), token, config).completionStream(dto, callback);
         }
         return chatCompletionStream(dto, callback);
     }

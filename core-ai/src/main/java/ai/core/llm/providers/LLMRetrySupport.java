@@ -40,10 +40,21 @@ final class LLMRetrySupport {
     static final int MAX_BODY_TEXT = 2000;
     private static final String SERVER_PROXY_PATH = "/api/cli/v1";
     private static final String SERVER_PROXY_LEGACY_PATH = "/api/litellm/v1";
+    private static final String SERVER_GATEWAY_PATH = "/api/gateway/v1";
     private static final Pattern STATUS_CODE = Pattern.compile("statusCode=(\\d{3})");
 
     static boolean isServerProxyEndpoint(String uri) {
         return uri != null && (uri.contains(SERVER_PROXY_PATH) || uri.contains(SERVER_PROXY_LEGACY_PATH));
+    }
+
+    /**
+     * The base that answers /responses for this endpoint. The core-ai-server CLI proxy only serves
+     * chat.completions; the gateway of the same server serves both and accepts the same user key.
+     */
+    static String responsesBase(String uri) {
+        if (!isServerProxyEndpoint(uri)) return uri;
+        var proxyPath = uri.contains(SERVER_PROXY_PATH) ? SERVER_PROXY_PATH : SERVER_PROXY_LEGACY_PATH;
+        return uri.substring(0, uri.indexOf(proxyPath)) + SERVER_GATEWAY_PATH;
     }
 
     static boolean retryable(RuntimeException error) {

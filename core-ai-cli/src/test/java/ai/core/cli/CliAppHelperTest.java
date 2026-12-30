@@ -1,6 +1,7 @@
 package ai.core.cli;
 
 import ai.core.bootstrap.BootstrapResult;
+import ai.core.bootstrap.LLMProviderFactory;
 import ai.core.bootstrap.PropertiesFileSource;
 import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.auth.RuntimeAuthConfig;
@@ -11,6 +12,7 @@ import ai.core.llm.LLMProviders;
 import ai.core.llm.providers.LiteLLMProvider;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -96,6 +98,39 @@ class CliAppHelperTest {
     }
 
     @Test
+    void usesTheGatewaysModelIdForImagesWhenSignedIn() {
+        var props = new PropertiesFileSource(new Properties());
+
+        CliAppHelper.injectLiteLLMFallback(props, auth());
+
+        assertEquals("responses/gpt-5-mini", multiModalModel(props));
+    }
+
+    @Test
+    void keepsAnExplicitVisionModelWhenSignedIn() {
+        for (var key : List.of("llm.model.multimodal", "litellm.model.multimodal")) {
+            var properties = new Properties();
+            properties.setProperty(key, "my-vision-model");
+            var props = new PropertiesFileSource(properties);
+
+            CliAppHelper.injectLiteLLMFallback(props, auth());
+
+            assertEquals("my-vision-model", multiModalModel(props), key);
+        }
+    }
+
+    @Test
+    void doesNotChangeTheVisionModelOfACustomLiteLLMProxy() {
+        var properties = new Properties();
+        properties.setProperty("litellm.api.base", "https://proxy.example.com/v1");
+        var props = new PropertiesFileSource(properties);
+
+        CliAppHelper.injectLiteLLMFallback(props, auth());
+
+        assertEquals("azure/responses/gpt-5-mini", multiModalModel(props));
+    }
+
+    @Test
     void parsesInlineImageByteBudgets() {
         assertEquals(4L * 1024 * 1024, CliAppHelper.parseByteSize("4MB"));
         assertEquals(4L * 1024 * 1024, CliAppHelper.parseByteSize("4m"));
@@ -174,6 +209,10 @@ class CliAppHelperTest {
         CliAppHelper.applyInlineImageLimits(result, new PropertiesFileSource(properties));
 
         assertEquals(2, minimax.config.getMaxInlineImages());
+    }
+
+    private String multiModalModel(PropertiesFileSource props) {
+        return LLMProviderFactory.create(props).getProvider(LLMProviderType.LITELLM).config.getMultiModalModel();
     }
 
     private AuthConfig auth() {

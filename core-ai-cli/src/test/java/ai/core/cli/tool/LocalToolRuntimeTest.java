@@ -6,11 +6,19 @@ import ai.core.cli.config.LlmProviderStore;
 import ai.core.cli.hub.HubCredentialResolver;
 import ai.core.llm.domain.Usage;
 import ai.core.tool.ToolCallResult;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,7 +62,7 @@ class LocalToolRuntimeTest {
     void exposesTheMediaAndMultimodalTools() {
         var runtime = runtime();
         var names = runtime.tools().stream().map(LocalToolRuntime.LocalBuiltinTool::name).toList();
-        assertEquals(java.util.List.of("generate_image", "generate_video", "get_video_status",
+        assertEquals(List.of("generate_image", "generate_video", "get_video_status",
                 "caption_image", "summarize_pdf", "transcribe_audio", "decide", "understand_video"), names);
         assertTrue(runtime.tool("generate_image").orElseThrow().description().contains("Default image model for this session: test-image"));
         assertTrue(runtime.tool("generate_video").orElseThrow().description().contains("Default video model for this session: test-video"));
@@ -85,6 +93,47 @@ class LocalToolRuntimeTest {
         assertEquals("test-vision", context.getCustomVariables().get("media.caption.model"));
         assertEquals("test-pdf", context.getCustomVariables().get("media.summarize_pdf.model"));
         assertNotNull(context.getCustomVariables().get("workspace"));
+    }
+
+    @Test
+    void captionsAnImageThroughTheGatewayWithOnlyASignIn() throws IOException {
+        var paths = new CopyOnWriteArrayList<String>();
+        var gatewayBody = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange -> {
+            var path = exchange.getRequestURI().getPath();
+            var body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (path.endsWith("/responses") || path.endsWith("/chat/completions")) paths.add(path);
+            if (!"/api/gateway/v1/responses".equals(path)) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
+            gatewayBody.set(body);
+            var reply = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\","
+                    + "\"content\":[{\"type\":\"output_text\",\"text\":\"a red square\"}]}]}}\n\n";
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            try (var out = exchange.getResponseBody()) {
+                out.write(reply.getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.start();
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort();
+            var runtime = LocalToolRuntime.load(tempDir, new HubCredentialResolver.HubCredentials(url, "key", false),
+                    new AuthConfig(url, "key", "u1", null, null, null, true, false),
+                    new PropertiesFileSource(new Properties()), isolatedStore());
+
+            var result = runtime.execute(runtime.tool("caption_image").orElseThrow(),
+                    "{\"query\": \"what is this\", \"url\": \"https://example.com/a.png\"}", 30, runtime.context("s1", "caption_image"));
+
+            assertTrue(result.getResult().contains("a red square"), result.getResult());
+            assertEquals(List.of("/api/gateway/v1/responses"), paths);
+            assertTrue(gatewayBody.get().contains("\"model\":\"gpt-5-mini\""), gatewayBody.get());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test

@@ -59,6 +59,9 @@ public class CliAppHelper {
     private static final String MEDIA_GATEWAY_PATH = "/api/gateway/v1";
     private static final String MEDIA_GATEWAY_BASE_PROPERTY = "media.gateway.api.base";
     private static final String MEDIA_GATEWAY_KEY_PROPERTY = "media.gateway.api.key";
+    /** The gateway's own model id: a provider prefix such as {@code azure/} is not accepted by every routing policy. */
+    private static final String SERVER_VISION_MODEL = "responses/gpt-5-mini";
+    private static final String SERVER_VISION_MODEL_PROPERTY = "litellm.model.multimodal";
     private static final DateTimeFormatter DISPLAY_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter SESSION_ID_FORMAT = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
     /** the CLI proxy rejects a request body over 10MB and the whole history is resent on every turn */
@@ -166,6 +169,9 @@ public class CliAppHelper {
             if (!stripTrailingSlashes(configuredBase).equals(proxyBase)) return;
             props.putProperty("litellm.api.base", proxyBase);
             if (props.property("litellm.api.key").isEmpty()) props.putProperty("litellm.api.key", auth.apiKey());
+        }
+        if (props.property(SERVER_VISION_MODEL_PROPERTY).isEmpty() && props.property("llm.model.multimodal").isEmpty()) {
+            props.putProperty(SERVER_VISION_MODEL_PROPERTY, SERVER_VISION_MODEL);
         }
         if (props.property(MEDIA_GATEWAY_BASE_PROPERTY).isEmpty()) {
             props.putProperty(MEDIA_GATEWAY_BASE_PROPERTY, serverBase + MEDIA_GATEWAY_PATH);
