@@ -1,12 +1,16 @@
 package ai.core.agent.internal;
 
 import ai.core.llm.domain.FunctionCall;
+import ai.core.tool.approval.CanonicalToolArguments;
+import core.framework.crypto.Hash;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
 
+/**
+ * Canonical fingerprint of a tool call based on tool name and canonicalized arguments hash.
+ *
+ * @author Stephen
+ */
 public class ToolCallFingerprint {
     public static ToolCallFingerprint of(FunctionCall call) {
         return new ToolCallFingerprint(
@@ -17,16 +21,11 @@ public class ToolCallFingerprint {
 
     static String hashArguments(String arguments) {
         if (arguments == null || arguments.isBlank()) return "";
+        var stripped = arguments.strip();
         try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            var hash = digest.digest(arguments.strip().getBytes(StandardCharsets.UTF_8));
-            var sb = new StringBuilder();
-            for (byte b : hash) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (NoSuchAlgorithmException e) {
-            return arguments.strip();
+            return CanonicalToolArguments.canonicalizeJson(stripped).sha256Hex();
+        } catch (RuntimeException e) {
+            return Hash.sha256Hex(stripped);
         }
     }
 

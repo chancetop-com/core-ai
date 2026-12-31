@@ -57,6 +57,10 @@ public abstract class AbstractLifecycle {
 
     }
 
+    public ToolCallResult interceptTool(FunctionCall functionCall, ExecutionContext executionContext) {
+        return null;
+    }
+
     public void beforeTool(FunctionCall functionCall, ExecutionContext executionContext) {
         // todo human in loop
 

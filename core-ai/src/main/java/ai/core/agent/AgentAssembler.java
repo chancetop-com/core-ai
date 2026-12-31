@@ -2,6 +2,7 @@ package ai.core.agent;
 
 import ai.core.agent.doomloop.DoomLoopLifecycle;
 import ai.core.agent.doomloop.DoomLoopStrategy;
+import ai.core.agent.doomloop.ErrorStreakStrategy;
 import ai.core.agent.doomloop.RepetitiveCallStrategy;
 import ai.core.agent.doomloop.TaskReminderStrategy;
 import ai.core.agent.doomloop.TodoReminderStrategy;
@@ -134,6 +135,7 @@ final class AgentAssembler {
         var strategies = new ArrayList<DoomLoopStrategy>();
         if (builder.doomLoopEnabled) {
             strategies.add(new RepetitiveCallStrategy(builder.doomLoopWindowSize, builder.doomLoopThreshold));
+            strategies.add(new ErrorStreakStrategy(builder.doomLoopThreshold));
         }
         boolean hasTaskV2 = hasTool(builder, WriteTodoTaskTool.TOOL_NAME_CREATE);
         if (hasTaskV2) {

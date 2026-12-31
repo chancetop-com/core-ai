@@ -57,6 +57,24 @@ class ToolCallFingerprintTest {
         assertEquals("my_tool", fp.getToolName());
     }
 
+    @Test
+    void jsonArgumentsWithDifferentKeyOrderAndWhitespaceAreEqual() {
+        var a = ToolCallFingerprint.of(call("edit_file", "{\"a\":1,\"b\":2,\"nested\":{\"x\":true,\"y\":[1,2]}}"));
+        var b = ToolCallFingerprint.of(call("edit_file", "  { \"b\" : 2 , \"nested\" : { \"y\" : [1, 2], \"x\" : true }, \"a\" : 1 }  "));
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+    }
+
+    @Test
+    void nonJsonArgumentsFallbackToStrippedSha256() {
+        var a = ToolCallFingerprint.of(call("raw_tool", "  not valid json  "));
+        var b = ToolCallFingerprint.of(call("raw_tool", "not valid json"));
+        var c = ToolCallFingerprint.of(call("raw_tool", "other raw text"));
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+        assertNotEquals(a, c);
+    }
+
     private FunctionCall call(String name, String arguments) {
         return FunctionCall.of("call_1", "function", name, arguments);
     }

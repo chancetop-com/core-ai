@@ -59,7 +59,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     ToolCallPruning.Config toolCallPruningConfig;
     ReasoningEffort reasoningEffort;
     boolean doomLoopEnabled = true;
-    int doomLoopWindowSize = 4;
+    int doomLoopWindowSize = 6;
     int doomLoopThreshold = 3;
     TodoCompletionGuardConfig todoCompletionGuardConfig = TodoCompletionGuardConfig.defaultConfig();
     Memory memory;

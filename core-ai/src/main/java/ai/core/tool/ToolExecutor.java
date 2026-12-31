@@ -34,6 +34,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -80,21 +81,34 @@ public class ToolExecutor {
     public ToolCallResult execute(ToolCall tool, FunctionCall functionCall, ExecutionContext context) {
         Map<String, Object> args;
         try {
-            args = tool.parseArguments(functionCall.function.arguments);
+            args = prepareArguments(tool, functionCall, context);
         } catch (RuntimeException e) {
             return malformedArgumentsResult(tool, e);
         }
-        tool.applyContextArguments(args, context);
-        tool.normalizeArguments(args);
-        functionCall.function.arguments = JsonUtil.toJson(args);
 
+        var argsBefore = functionCall.function.arguments;
         var refusal = ToolCallChecks.refusal(functionCall, lifecycles, context);
         if (refusal != null) return refusal;
+        if (!Objects.equals(argsBefore, functionCall.function.arguments)) {
+            try {
+                args = prepareArguments(tool, functionCall, context);
+            } catch (RuntimeException e) {
+                return malformedArgumentsResult(tool, e);
+            }
+        }
         var result = executeWithoutLifecycle(tool, functionCall, args, context);
         if (!result.isWaitingUserApproval()) {
             lifecycles.forEach(lc -> lc.afterTool(functionCall, context, result));
         }
         return result;
+    }
+
+    private Map<String, Object> prepareArguments(ToolCall tool, FunctionCall functionCall, ExecutionContext context) {
+        var args = tool.parseArguments(functionCall.function.arguments);
+        tool.applyContextArguments(args, context);
+        tool.normalizeArguments(args);
+        functionCall.function.arguments = JsonUtil.toJson(args);
+        return args;
     }
 
     public ToolCallResult executeApprovedFrozen(ToolCall tool, FunctionCall frozenCall,
@@ -182,9 +196,7 @@ public class ToolExecutor {
 
         if (!skipApprovalGate) {
             var approvalPause = ToolApprovalGate.check(tool, functionCall, args, context, statusUpdater);
-            if (approvalPause != null) {
-                return approvalPause;
-            }
+            if (approvalPause != null) return approvalPause;
         }
 
         var sanitizedArgs = tool.sanitizeTraceArguments(functionCall.function.arguments);
@@ -388,19 +400,12 @@ public class ToolExecutor {
     }
 
     private void consumeLlmUsage(ToolCallResult result, ExecutionContext context) {
+        var budget = context.getRunBudget();
         if (result.getLlmUsage() != null) {
-            if (llmUsageConsumer != null) {
-                llmUsageConsumer.accept(result.getLlmModel(), result.getLlmUsage());
-            }
-            var budget = context.getRunBudget();
-            if (budget != null) {
-                budget.recordExternalUsage("tool", result.getLlmModel(), result.getLlmUsage());
-            }
-        } else if (result.getCostUsd() != null) {
-            var budget = context.getRunBudget();
-            if (budget != null) {
-                budget.settleToolCost(result.getCostUsd(), "tool");
-            }
+            if (llmUsageConsumer != null) llmUsageConsumer.accept(result.getLlmModel(), result.getLlmUsage());
+            if (budget != null) budget.recordExternalUsage("tool", result.getLlmModel(), result.getLlmUsage());
+        } else if (budget != null && result.getCostUsd() != null) {
+            budget.settleToolCost(result.getCostUsd(), "tool");
         }
     }
 
@@ -425,18 +430,11 @@ public class ToolExecutor {
         if (result.isPending()) {
             AsyncToolTaskExecutor.getInstance().bindOwner(result.getTaskId(), context.getSessionId());
         }
-
         var asyncTaskManager = context.getAsyncTaskManager();
         if (asyncTaskManager != null && !result.isManagedTask() && isFreshTask(asyncTaskManager, result.getTaskId(), tool)) {
-            var asyncTask = new ToolCallAsyncTask(result.getTaskId(), tool, functionCall, result);
-            asyncTaskManager.storeTask(asyncTask, context.getSessionId());
+            asyncTaskManager.storeTask(new ToolCallAsyncTask(result.getTaskId(), tool, functionCall, result), context.getSessionId());
         }
-
-        if (result.isPending()) {
-            statusUpdater.accept(NodeStatus.WAITING_FOR_ASYNC_TASK);
-        } else {
-            statusUpdater.accept(NodeStatus.WAITING_FOR_USER_INPUT);
-        }
+        statusUpdater.accept(result.isPending() ? NodeStatus.WAITING_FOR_ASYNC_TASK : NodeStatus.WAITING_FOR_USER_INPUT);
     }
 
     @FunctionalInterface

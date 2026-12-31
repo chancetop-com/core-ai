@@ -4,6 +4,7 @@ import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -11,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RepetitiveCallStrategyTest {
@@ -215,6 +218,95 @@ class RepetitiveCallStrategyTest {
         ));
 
         assertTrue(strategy.detect(buildRequest(messages), null));
+    }
+
+    @Test
+    void defaultWindowDetectsThreeStepCyclicPattern() {
+        var defaultStrategy = new RepetitiveCallStrategy();
+        var messages = new ArrayList<>(List.of(
+                Message.of(RoleType.USER, "fix bug"),
+                assistantWithToolCall("c1", "read_file", "{\"path\":\"/a.txt\"}"),
+                toolResult("c1", "read_file", "content"),
+                assistantWithToolCall("c2", "edit_file", "{\"path\":\"/a.txt\",\"content\":\"x\"}"),
+                toolResult("c2", "edit_file", "done"),
+                assistantWithToolCall("c3", "run_bash_command", "{\"command\":\"test\"}"),
+                toolResult("c3", "run_bash_command", "failed"),
+                assistantWithToolCall("c4", "read_file", "{\"path\":\"/a.txt\"}"),
+                toolResult("c4", "read_file", "content"),
+                assistantWithToolCall("c5", "edit_file", "{\"path\":\"/a.txt\",\"content\":\"x\"}"),
+                toolResult("c5", "edit_file", "done"),
+                assistantWithToolCall("c6", "run_bash_command", "{\"command\":\"test\"}"),
+                toolResult("c6", "run_bash_command", "failed")
+        ));
+
+        assertTrue(defaultStrategy.detect(buildRequest(messages), null));
+        assertTrue(defaultStrategy.warningMessage().contains("pattern of length 3"));
+    }
+
+    @Test
+    void escalatesFromWarnAtThreeToBlockAtFiveAndResetsOnStreakBreak() {
+        var defaultStrategy = new RepetitiveCallStrategy();
+        var messages = new ArrayList<Message>();
+        messages.add(Message.of(RoleType.USER, "loop"));
+        for (int i = 1; i <= 3; i++) {
+            messages.add(assistantWithToolCall("c" + i, "edit_file", "{\"a\":1,\"b\":2}"));
+            messages.add(toolResult("c" + i, "edit_file", "done"));
+        }
+        assertTrue(defaultStrategy.detect(buildRequest(messages), null));
+        assertNull(defaultStrategy.blockReason(FunctionCall.of("c4", "function", "edit_file", "{\"b\": 2, \"a\": 1}"), null));
+
+        for (int i = 4; i <= 5; i++) {
+            messages.add(assistantWithToolCall("c" + i, "edit_file", "{\"b\": 2, \"a\": 1}"));
+            messages.add(toolResult("c" + i, "edit_file", "done"));
+        }
+        assertTrue(defaultStrategy.detect(buildRequest(messages), null));
+
+        var blocked = defaultStrategy.blockReason(FunctionCall.of("c6", "function", "edit_file", "{\"a\":1,\"b\":2}"), null);
+        assertNotNull(blocked);
+        assertTrue(blocked.contains("[DOOM_LOOP_BLOCKED]"));
+        assertNull(defaultStrategy.blockReason(FunctionCall.of("c6", "function", "read_file", "{\"path\":\"/a.txt\"}"), null));
+
+        defaultStrategy.afterTool(FunctionCall.of("c6", "function", "read_file", "{\"path\":\"/a.txt\"}"), null, ToolCallResult.completed("ok"));
+        assertNull(defaultStrategy.blockReason(FunctionCall.of("c7", "function", "edit_file", "{\"a\":1,\"b\":2}"), null));
+
+        assertTrue(defaultStrategy.detect(buildRequest(messages), null));
+        assertNotNull(defaultStrategy.blockReason(FunctionCall.of("c8", "function", "edit_file", "{\"a\":1,\"b\":2}"), null));
+        defaultStrategy.reset();
+        assertNull(defaultStrategy.blockReason(FunctionCall.of("c9", "function", "edit_file", "{\"a\":1,\"b\":2}"), null));
+    }
+
+    @Test
+    void blocksCyclicLoopAfterThreeRepeatsAndAllowsDifferentTool() {
+        var defaultStrategy = new RepetitiveCallStrategy();
+        var messages = new ArrayList<Message>();
+        messages.add(Message.of(RoleType.USER, "cycle"));
+        for (int r = 0; r < 3; r++) {
+            messages.add(assistantWithToolCall("a" + r, "read_file", "{\"path\":\"/a.txt\"}"));
+            messages.add(toolResult("a" + r, "read_file", "data"));
+            messages.add(assistantWithToolCall("b" + r, "edit_file", "{\"path\":\"/a.txt\"}"));
+            messages.add(toolResult("b" + r, "edit_file", "ok"));
+        }
+
+        assertTrue(defaultStrategy.detect(buildRequest(messages), null));
+        var blocked = defaultStrategy.blockReason(FunctionCall.of("a3", "function", "read_file", "{\"path\":\"/a.txt\"}"), null);
+        assertNotNull(blocked);
+        assertTrue(blocked.contains("[DOOM_LOOP_BLOCKED]"));
+        assertNull(defaultStrategy.blockReason(FunctionCall.of("d1", "function", "grep_file", "{\"pattern\":\"foo\"}"), null));
+    }
+
+    @Test
+    void newUserTurnResetsHistoryScan() {
+        var defaultStrategy = new RepetitiveCallStrategy();
+        var messages = new ArrayList<Message>();
+        messages.add(Message.of(RoleType.USER, "turn 1"));
+        for (int i = 1; i <= 5; i++) {
+            messages.add(assistantWithToolCall("c" + i, "edit_file", "{\"a\":1}"));
+            messages.add(toolResult("c" + i, "edit_file", "done"));
+        }
+        messages.add(Message.of(RoleType.USER, "turn 2"));
+
+        assertFalse(defaultStrategy.detect(buildRequest(messages), null));
+        assertNull(defaultStrategy.blockReason(FunctionCall.of("c6", "function", "edit_file", "{\"a\":1}"), null));
     }
 
     private CompletionRequest buildRequest(List<Message> messages) {

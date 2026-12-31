@@ -20,6 +20,15 @@ final class ToolCallChecks {
     private static final String NOBODY_THERE = " Nobody is answering at the moment, so avoid other calls that need approval and finish with what you have.";
 
     static ToolCallResult refusal(FunctionCall call, List<AbstractLifecycle> lifecycles, ExecutionContext context) {
+        for (var lifecycle : lifecycles) {
+            var intercepted = lifecycle.interceptTool(call, context);
+            if (intercepted != null) {
+                if (intercepted.getToolName() == null && call.function != null) {
+                    intercepted.withToolName(call.function.name);
+                }
+                return intercepted;
+            }
+        }
         try {
             lifecycles.forEach(lifecycle -> lifecycle.beforeTool(call, context));
             return null;

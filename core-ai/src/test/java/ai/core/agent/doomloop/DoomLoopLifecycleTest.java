@@ -1,17 +1,22 @@
 package ai.core.agent.doomloop;
 
 import ai.core.llm.domain.CompletionRequest;
+import ai.core.llm.domain.Content;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.tool.ToolCallResult;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DoomLoopLifecycleTest {
@@ -120,6 +125,49 @@ class DoomLoopLifecycleTest {
 
         // Warning should not be duplicated
         assertEquals(contentAfterFirst, contentAfterSecond);
+    }
+
+    @Test
+    void appendWarningHandlesEmptyContentAndDoesNotMutateSharedContent() {
+        var lifecycle = new DoomLoopLifecycle(List.of(new RepetitiveCallStrategy()));
+        var emptyToolMsg = new Message();
+        emptyToolMsg.role = RoleType.TOOL;
+        emptyToolMsg.content = List.of();
+        assertDoesNotThrow(() -> lifecycle.appendWarning(buildRequest(List.of(emptyToolMsg)), "[SYSTEM WARNING] test"));
+        assertEquals("[SYSTEM WARNING] test", emptyToolMsg.getTextContent());
+
+        var sharedPart = Content.of("original");
+        var toolMsg = Message.of(RoleType.TOOL, sharedPart);
+        lifecycle.appendWarning(buildRequest(List.of(toolMsg)), "[SYSTEM WARNING] test");
+        assertEquals("original", sharedPart.text);
+        assertEquals("original\n[SYSTEM WARNING] test", toolMsg.getTextContent());
+    }
+
+    @Test
+    void interceptToolBlocksAndBeforeAgentRunResetsState() {
+        var lifecycle = new DoomLoopLifecycle(List.of(new RepetitiveCallStrategy()));
+        assertFalse(lifecycle.inheritInSubagent());
+
+        var messages = new ArrayList<Message>();
+        messages.add(Message.of(RoleType.USER, "do something"));
+        for (int i = 1; i <= 5; i++) {
+            messages.add(assistantWithToolCall("c" + i, "edit_file", "{\"path\":\"/a.txt\"}"));
+            messages.add(toolResult("c" + i, "edit_file", "done"));
+        }
+        lifecycle.beforeModel(buildRequest(messages), null);
+
+        var blocked = lifecycle.interceptTool(FunctionCall.of("c6", "function", "edit_file", "{\"path\":\"/a.txt\"}"), null);
+        assertNotNull(blocked);
+        assertTrue(blocked.isFailed());
+        assertEquals("edit_file", blocked.getToolName());
+        assertTrue(blocked.getResult().contains("[DOOM_LOOP_BLOCKED]"));
+
+        lifecycle.beforeAgentRun(new AtomicReference<>("new turn"), null);
+        assertNull(lifecycle.interceptTool(FunctionCall.of("c7", "function", "edit_file", "{\"path\":\"/a.txt\"}"), null));
+
+        lifecycle.beforeModel(buildRequest(messages), null);
+        lifecycle.afterTool(FunctionCall.of("c8", "function", "read_file", "{\"path\":\"/b.txt\"}"), null, ToolCallResult.completed("ok"));
+        assertNull(lifecycle.interceptTool(FunctionCall.of("c9", "function", "edit_file", "{\"path\":\"/a.txt\"}"), null));
     }
 
     private CompletionRequest buildRequest(List<Message> messages) {
