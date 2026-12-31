@@ -1,6 +1,7 @@
 package ai.core.tool.mcp;
 
 import ai.core.mcp.client.McpClientManager;
+import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameter;
 import io.modelcontextprotocol.spec.McpSchema;
 
@@ -58,7 +59,7 @@ public class McpToolCalls extends ArrayList<McpToolCall> {
     }
 
     private static McpToolCall buildToolCall(McpSchema.Tool tool, McpClientManager manager, String serverName, String displayName) {
-        return McpToolCall.builder()
+        var builder = McpToolCall.builder()
                 .name(tool.name())
                 .namespace(serverName)
                 .description("[MCP:" + displayName + "] " + tool.description())
@@ -66,8 +67,18 @@ public class McpToolCalls extends ArrayList<McpToolCall> {
                 .parameters(buildParameters(tool.inputSchema()))
                 .mcpClientManager(manager)
                 .serverName(serverName)
-                .serverLabel(displayName)
-                .build();
+                .serverLabel(displayName);
+        var annotations = tool.annotations();
+        if (annotations != null) {
+            builder.readOnlyHint(annotations.readOnlyHint())
+                    .destructiveHint(annotations.destructiveHint())
+                    .idempotentHint(annotations.idempotentHint())
+                    .openWorldHint(annotations.openWorldHint());
+            if (Boolean.TRUE.equals(annotations.readOnlyHint()) && !Boolean.TRUE.equals(annotations.destructiveHint())) {
+                builder.concurrencyGroup(ToolCall.ConcurrencyGroupType.READ_ONLY.getTypeName());
+            }
+        }
+        return builder.build();
     }
 
     private static List<ToolCallParameter> buildParameters(McpSchema.JsonSchema inputSchema) {

@@ -16,6 +16,10 @@ public class McpToolCall extends ToolCall {
     McpClientManager mcpClientManager;
     String serverName;
     String serverLabel;
+    Boolean readOnlyHint;
+    Boolean destructiveHint;
+    Boolean idempotentHint;
+    Boolean openWorldHint;
 
     public String getServerName() {
         return serverName;
@@ -27,6 +31,27 @@ public class McpToolCall extends ToolCall {
      */
     public String getServerLabel() {
         return serverLabel != null && !serverLabel.isBlank() ? serverLabel : serverName;
+    }
+
+    public Boolean isReadOnlyHint() {
+        return readOnlyHint;
+    }
+
+    public Boolean isDestructiveHint() {
+        return destructiveHint;
+    }
+
+    public Boolean isIdempotentHint() {
+        return idempotentHint;
+    }
+
+    public Boolean isOpenWorldHint() {
+        return openWorldHint;
+    }
+
+    @Override
+    public boolean isConcurrencySafe(String arguments) {
+        return Boolean.TRUE.equals(readOnlyHint) && !Boolean.TRUE.equals(destructiveHint);
     }
 
     @Override
@@ -45,6 +70,10 @@ public class McpToolCall extends ToolCall {
         private McpClientManager mcpClientManager;
         private String serverName;
         private String serverLabel;
+        private Boolean readOnlyHint;
+        private Boolean destructiveHint;
+        private Boolean idempotentHint;
+        private Boolean openWorldHint;
 
         public Builder mcpClientManager(McpClientManager mcpClientManager) {
             this.mcpClientManager = mcpClientManager;
@@ -61,6 +90,26 @@ public class McpToolCall extends ToolCall {
             return this;
         }
 
+        public Builder readOnlyHint(Boolean readOnlyHint) {
+            this.readOnlyHint = readOnlyHint;
+            return this;
+        }
+
+        public Builder destructiveHint(Boolean destructiveHint) {
+            this.destructiveHint = destructiveHint;
+            return this;
+        }
+
+        public Builder idempotentHint(Boolean idempotentHint) {
+            this.idempotentHint = idempotentHint;
+            return this;
+        }
+
+        public Builder openWorldHint(Boolean openWorldHint) {
+            this.openWorldHint = openWorldHint;
+            return this;
+        }
+
         public McpToolCall build() {
             var toolCall = new McpToolCall();
             if (mcpClientManager == null) {
@@ -70,10 +119,17 @@ public class McpToolCall extends ToolCall {
                 throw new RuntimeException("serverName is required");
             }
             sourceType("mcp");
+            if (Boolean.TRUE.equals(readOnlyHint) && !Boolean.TRUE.equals(destructiveHint)) {
+                concurrencyGroup(ConcurrencyGroupType.READ_ONLY.getTypeName());
+            }
             build(toolCall);
             toolCall.mcpClientManager = mcpClientManager;
             toolCall.serverName = serverName;
             toolCall.serverLabel = serverLabel;
+            toolCall.readOnlyHint = readOnlyHint;
+            toolCall.destructiveHint = destructiveHint;
+            toolCall.idempotentHint = idempotentHint;
+            toolCall.openWorldHint = openWorldHint;
             return toolCall;
         }
 

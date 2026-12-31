@@ -35,6 +35,7 @@ public class WebFetchTool extends ToolCall {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WebFetchTool.class);
     private static final Set<String> SUPPORTED_METHODS = Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS");
+    private static final Set<String> READ_ONLY_METHODS = Set.of("GET", "HEAD");
     private static final Set<String> SKIP_TAGS = Set.of("script", "style", "noscript", "meta", "link", "iframe", "embed", "object", "head");
     private static final int MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
     private static final String CHROME_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -141,6 +142,16 @@ public class WebFetchTool extends ToolCall {
             if (result != null) return result;
         }
         return execute(arguments);
+    }
+
+    @Override
+    public boolean isConcurrencySafe(String arguments) {
+        try {
+            var argsMap = parseArguments(arguments);
+            return READ_ONLY_METHODS.contains(requestMethod(argsMap));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private ToolCallResult tryInternalResolve(String arguments, InternalUrlResolver resolver) {

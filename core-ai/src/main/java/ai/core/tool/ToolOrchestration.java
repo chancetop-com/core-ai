@@ -8,6 +8,7 @@ import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.tool.async.AsyncToolTaskExecutor;
+import ai.core.tool.mcp.McpToolCall;
 import ai.core.tool.wait.WaitRequests;
 import io.opentelemetry.context.Context;
 
@@ -16,7 +17,9 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,6 +33,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class ToolOrchestration {
     private static final int DEFAULT_MAX_CONCURRENCY = 10;
+    static final int DEFAULT_MAX_MCP_SERVER_CONCURRENCY = 4;
+    private static final String READ_ONLY_GROUP = ToolCall.ConcurrencyGroupType.READ_ONLY.getTypeName();
+    private static final Set<String> READ_ONLY_GROUPS = Set.of(
+            ToolCall.ConcurrencyGroupType.READ_ONLY.getTypeName(),
+            ToolCall.ConcurrencyGroupType.FILE_SEARCH.getTypeName(),
+            ToolCall.ConcurrencyGroupType.WEB_QUERY.getTypeName(),
+            ToolCall.ConcurrencyGroupType.SHELL_COMMAND.getTypeName()
+    );
 
     private final int maxConcurrency;
     private final List<AbstractLifecycle> lifecycles;
@@ -89,10 +100,7 @@ public class ToolOrchestration {
         String currentGroup = null;
 
         for (var tc : toolCalls) {
-            var group = resolveGroup(tc);
-            if (!isCallConcurrencySafe(tc) || isWaitCall(tc) || requiresApproval(tc)) {
-                group = null;
-            }
+            var group = resolveBatchGroup(tc);
             boolean sameGroup = group != null && group.equals(currentGroup);
 
             if (!sameGroup) {
@@ -116,7 +124,7 @@ public class ToolOrchestration {
             return executeOne(batch.getFirst());
         }
 
-        var group = resolveGroup(batch.getFirst());
+        var group = resolveBatchGroup(batch.getFirst());
         lifecycles.forEach(lc -> lc.beforeBatch(group, batch, context));
         try {
             var refusals = new ArrayList<ToolCallResult>();
@@ -148,8 +156,14 @@ public class ToolOrchestration {
     }
 
     private List<ToolCallResult> runBatchConcurrently(List<FunctionCall> batch, String group) {
-        var semaphore = new Semaphore(maxConcurrency);
-        var errored = new AtomicBoolean(false);
+        var failFast = !READ_ONLY_GROUP.equals(group);
+        var errored = failFast ? new AtomicBoolean(false) : null;
+        var concurrency = new BatchConcurrency(
+                new Semaphore(maxConcurrency),
+                new ConcurrentHashMap<>(),
+                DEFAULT_MAX_MCP_SERVER_CONCURRENCY,
+                errored,
+                group);
         var futures = batch.stream()
                 .map(tc -> {
                     if (context.isCancelled()) {
@@ -157,7 +171,7 @@ public class ToolOrchestration {
                         return CompletableFuture.completedFuture(
                                 ToolCallResult.failed("cancelled: " + (token != null ? token.getReason() : "unknown")));
                     }
-                    return submitTool(semaphore, errored, group, tc);
+                    return submitTool(concurrency, tc);
                 })
                 .toList();
 
@@ -168,36 +182,69 @@ public class ToolOrchestration {
         return results;
     }
 
-    private CompletableFuture<ToolCallResult> submitTool(Semaphore semaphore, AtomicBoolean errored, String group, FunctionCall tc) {
+    private CompletableFuture<ToolCallResult> submitTool(BatchConcurrency concurrency, FunctionCall tc) {
         var executor = AsyncToolTaskExecutor.getInstance().getExecutor();
         // Capture OTel context on the calling thread so tool spans created in the virtual thread
         // still nest under the agent/LLM span that triggered this batch.
         var otelContext = Context.current();
+        var tool = resolveTool(tc);
+        var serverSemaphore = concurrency.serverSemaphore(tool);
         return CompletableFuture.supplyAsync(() -> {
-            try {
-                semaphore.acquire();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            if (!acquirePermits(concurrency.batchSemaphore(), serverSemaphore)) {
                 return ToolCallResult.failed("interrupted");
             }
             try (var _ = otelContext.makeCurrent()) {
-                if (errored.get()) {
-                    return ToolCallResult.failed("Skipped: previous tool in group '" + group + "' failed");
-                }
-                var tool = resolveTool(tc);
-                if (tool == null) {
-                    errored.set(true);
-                    return ToolCallResult.failed("tool not found: " + tc.function.name);
-                }
-                var result = toolExecutor.executeWithoutLifecycle(tool, tc, context);
-                if (result.isFailed()) {
-                    errored.set(true);
-                }
-                return result;
+                return executeSubmittedTool(tool, tc, concurrency);
             } finally {
-                semaphore.release();
+                releasePermits(concurrency.batchSemaphore(), serverSemaphore);
             }
         }, executor);
+    }
+
+    private ToolCallResult executeSubmittedTool(ToolCall tool, FunctionCall tc, BatchConcurrency concurrency) {
+        var errored = concurrency.errored();
+        if (errored != null && errored.get()) {
+            return ToolCallResult.failed("Skipped: previous tool in group '" + concurrency.group() + "' failed");
+        }
+        if (tool == null) {
+            if (errored != null) errored.set(true);
+            return ToolCallResult.failed("tool not found: " + tc.function.name);
+        }
+        var result = toolExecutor.executeWithoutLifecycle(tool, tc, context);
+        if (errored != null && result.isFailed()) {
+            errored.set(true);
+        }
+        return result;
+    }
+
+    private boolean acquirePermits(Semaphore batchSemaphore, Semaphore serverSemaphore) {
+        if (serverSemaphore != null && !acquirePermit(serverSemaphore)) {
+            return false;
+        }
+        if (!acquirePermit(batchSemaphore)) {
+            if (serverSemaphore != null) {
+                serverSemaphore.release();
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private boolean acquirePermit(Semaphore semaphore) {
+        try {
+            semaphore.acquire();
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private void releasePermits(Semaphore batchSemaphore, Semaphore serverSemaphore) {
+        batchSemaphore.release();
+        if (serverSemaphore != null) {
+            serverSemaphore.release();
+        }
     }
 
     private ToolCallResult awaitResult(CompletableFuture<ToolCallResult> future, AtomicBoolean errored) {
@@ -205,10 +252,10 @@ public class ToolOrchestration {
             return future.get();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            errored.set(true);
+            if (errored != null) errored.set(true);
             return ToolCallWait.interrupted(context, "tool call interrupted");
         } catch (ExecutionException e) {
-            errored.set(true);
+            if (errored != null) errored.set(true);
             var cause = e.getCause();
             return ToolCallResult.failed("tool call failed: " + (cause != null ? cause.getMessage() : e.getMessage()));
         }
@@ -267,12 +314,24 @@ public class ToolOrchestration {
         }
     }
 
+    private String resolveBatchGroup(FunctionCall tc) {
+        var rawGroup = resolveGroup(tc);
+        if (rawGroup == null) return null;
+        if (!isCallConcurrencySafe(tc) || isWaitCall(tc) || requiresApproval(tc)) {
+            return null;
+        }
+        return READ_ONLY_GROUPS.contains(rawGroup) ? READ_ONLY_GROUP : rawGroup;
+    }
+
     private String resolveGroup(FunctionCall tc) {
-        return groupIndex.get(tc.function.name);
+        var group = groupIndex.get(tc.function.name);
+        if (group != null) return group;
+        var tool = resolveTool(tc);
+        return tool != null ? tool.getConcurrencyGroup() : null;
     }
 
     private boolean isCallConcurrencySafe(FunctionCall tc) {
-        var tool = toolIndex.get(tc.function.name);
+        var tool = resolveTool(tc);
         if (tool == null) return false;
         return tool.isConcurrencySafe(tc.function.arguments);
     }
@@ -298,5 +357,19 @@ public class ToolOrchestration {
         return AgentHelper.buildToolMessage(tc, ToolCallResult.failed(
                 "Tool call skipped: the user sent a new message while the agent was waiting for an async task. "
                         + "Read the latest user message instead of retrying this call."), false, context);
+    }
+
+    private record BatchConcurrency(
+            Semaphore batchSemaphore,
+            Map<String, Semaphore> mcpServerSemaphores,
+            int maxMcpServerConcurrency,
+            AtomicBoolean errored,
+            String group) {
+        Semaphore serverSemaphore(ToolCall tool) {
+            if (!(tool instanceof McpToolCall mcpTool)) return null;
+            var server = mcpTool.getServerName();
+            if (server == null) return null;
+            return mcpServerSemaphores.computeIfAbsent(server, key -> new Semaphore(maxMcpServerConcurrency));
+        }
     }
 }
