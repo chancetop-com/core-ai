@@ -15,6 +15,7 @@ export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
   ignoreDeadLinks: false,
+  srcExclude: ['DESIGN_EVOLUTION.md', 'USER_FEEDBACK.md'],
   transformPageData(pageData) {
     pageData.frontmatter.alternate = alternateFor(pageData.relativePath, resolve(__dirname, '..'));
     if (/(?:^|\/)(?:design[-_]|DESIGN|experiment[-_]|.*(?:-plan|TODOS|llm-wiki)\.)/.test(pageData.relativePath)) {
