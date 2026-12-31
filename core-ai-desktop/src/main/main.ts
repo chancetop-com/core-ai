@@ -1,17 +1,18 @@
 // Electron main: window + IPC + engine supervision. Agent work (loops, file IO, compression)
 // stays in the engine child process; this process only routes.
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, nativeTheme, Notification, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, ClipboardItem as ElectronClipboardItem, dialog, ipcMain, Menu, nativeImage, net, nativeTheme, Notification, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
 import QRCode from 'qrcode';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checkAttachments, removeStaged, stageAttachments, stageBuffers, type StagedAttachment, type StagedBufferInput } from './attachments/AttachmentStager';
 import { artifactBase, registerArtifactProtocol } from './artifacts/ArtifactProtocol';
+import { decodeImageDataUrl, defaultSaveName, saveDialogFiltersFor } from './artifacts/imageActions';
 import { chooseChatBackgroundFile, registerChatBackgroundProtocol } from './chat/ChatBackground';
 import { removeChatBackground, stageChatBackground } from './chat/chatBackgroundStore';
 import { PluginPageHost, PluginPageError } from './plugins/PluginPageHost';
@@ -2446,6 +2447,78 @@ function registerIpc(): void {
     }
     clipboard.writeText(absolute);
     return absolute;
+  });
+  ipcMain.handle('shell:copyImage', async (_event, input: { workspace?: string; relativePath?: string; dataUrl?: string }) => {
+    try {
+      let image: Electron.NativeImage | null = null;
+      if (input && typeof input.workspace === 'string' && typeof input.relativePath === 'string' && input.workspace && input.relativePath) {
+        const absolute = resolveInsideWorkspace(input.workspace, input.relativePath);
+        if (!absolute) return { ok: false, error: 'path escapes the workspace' };
+        if (!statSync(absolute).isFile()) return { ok: false, error: 'file not found' };
+        image = nativeImage.createFromPath(absolute);
+        if (image.isEmpty()) return { ok: false, unsupported: true };
+      } else if (input && typeof input.dataUrl === 'string' && input.dataUrl) {
+        const decoded = decodeImageDataUrl(input.dataUrl);
+        if (!decoded) return { ok: false, error: 'invalid image data' };
+        const fromBuf = nativeImage.createFromBuffer(decoded.buffer);
+        image = fromBuf.isEmpty() ? nativeImage.createFromDataURL(input.dataUrl) : fromBuf;
+        if (image.isEmpty()) return { ok: false, unsupported: true };
+      } else {
+        return { ok: false, error: 'missing image source' };
+      }
+      const png = image.toPNG();
+      if (!png.length) return { ok: false, unsupported: true };
+      await clipboard.write([
+        new ElectronClipboardItem({
+          'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }),
+        }),
+      ]);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+  ipcMain.handle('shell:copyImageAt', (event, x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+    try {
+      event.sender.copyImageAt(Math.round(x), Math.round(y));
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  ipcMain.handle('shell:saveFile', async (_event, input: { workspace?: string; relativePath?: string; dataUrl?: string; defaultName?: string }) => {
+    try {
+      let sourcePath: string | null = null;
+      let decodedBuffer: Buffer | null = null;
+      let fileName = 'image.png';
+      if (input && typeof input.workspace === 'string' && typeof input.relativePath === 'string' && input.workspace && input.relativePath) {
+        const absolute = resolveInsideWorkspace(input.workspace, input.relativePath);
+        if (!absolute) return { ok: false, error: 'path escapes the workspace' };
+        if (!statSync(absolute).isFile()) return { ok: false, error: 'file not found' };
+        sourcePath = absolute;
+        fileName = defaultSaveName({ defaultName: input.defaultName, relativePath: input.relativePath });
+      } else if (input && typeof input.dataUrl === 'string' && input.dataUrl) {
+        const decoded = decodeImageDataUrl(input.dataUrl);
+        if (!decoded) return { ok: false, error: 'invalid image data' };
+        decodedBuffer = decoded.buffer;
+        fileName = defaultSaveName({ defaultName: input.defaultName, fallbackExt: decoded.ext });
+      } else {
+        return { ok: false, error: 'missing file source' };
+      }
+      const options: Electron.SaveDialogOptions = {
+        defaultPath: path.join(app.getPath('downloads'), fileName),
+        filters: saveDialogFiltersFor(fileName),
+      };
+      const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+      if (sourcePath) copyFileSync(sourcePath, result.filePath);
+      else if (decodedBuffer) writeFileSync(result.filePath, decodedBuffer);
+      return { ok: true, path: result.filePath };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
   });
   ipcMain.handle('shell:openExternal', async (_event, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) await shell.openExternal(url);

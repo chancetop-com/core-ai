@@ -33,6 +33,7 @@ export interface PanelHost {
   /** Highlighted, escaped HTML, or null when the language is not known. */
   highlight(code: string, path: string): string | null;
   renderMarkdown(body: HTMLElement, text: string): void;
+  renderImageViewer?(options: { src: string; name: string; workspace: string; relativePath: string }): { root: HTMLElement; destroy(): void };
   mentionFile(path: string): void;
   openFile(path: string): void;
   trustWorkspace(): void;

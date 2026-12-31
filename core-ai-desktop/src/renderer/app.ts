@@ -11,6 +11,24 @@ import { mergeArtifactEntries, unscannedArtifactPaths } from './artifactList';
 import { addAssistantChips, addTranscriptToggle, createAssistToggle, fillPlanBlock, formatSpan, liveToolEntryView, planBlockEl, planState, prettyJson, reasoningBlockView, recordToolUse as recordToolUseChip, transcriptPre, type AssistToggle, type ToolUseChip } from './chat/transcriptView';
 import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
 import { handleComposerKeyDown } from './composerKeyboard';
+import {
+  closeImageContextMenu,
+  copyImageAsset,
+  createImageViewer,
+  openImageContextMenu,
+  openImageLightbox,
+  saveImageAsset,
+  type ImageAsset,
+  type ImageViewerCallbacks,
+  type ImageViewerHandle,
+} from './imageViewer';
+import {
+  dedupeInlineArtifacts,
+  extractImageArtifactCandidate,
+  isPreviewableImageArtifact,
+  isPreviewableVideoArtifact,
+  parseArtifactCustomData,
+} from './inlineArtifacts';
 import { pastedFiles, type PastedFiles } from './pastedFiles';
 import { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } from './localPaths';
 import {
@@ -233,6 +251,7 @@ function renderMarkdownInto(body: HTMLElement, text: string, options: { streamin
     }
   }
   rewriteLocalImageSources(body);
+  rewriteLocalImageReferences(body);
   rewriteLocalVideoLinks(body);
   rewriteRemoteMedia(body, Boolean(options.streaming));
 }
@@ -829,6 +848,9 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   chatBackgroundPick(): Promise<ChatBackgroundPickResult>;
   chatBackgroundClear(): Promise<ChatBackgroundClearResult>;
   openPath(workspace: string, relativePath: string): Promise<string | null>;
+  copyImage(input: { workspace?: string; relativePath?: string; dataUrl?: string }): Promise<{ ok: boolean; unsupported?: boolean; error?: string }>;
+  copyImageAt(x: number, y: number): Promise<boolean>;
+  saveFile(input: { workspace?: string; relativePath?: string; dataUrl?: string; defaultName?: string }): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>;
   openExternal(url: string): Promise<void>;
   onEvent(callback: (payload: any) => void): () => void;
   onLog(callback: (payload: any) => void): () => void;
@@ -1132,8 +1154,11 @@ let pluginDockNodes: Array<{ key: string; title: string; panel: HTMLElement }> =
 let artifactsToggleEl: HTMLButtonElement | null = null;
 let artifactPaneEl: HTMLElement | null = null;
 let artifactBodyEl: HTMLElement | null = null;
+let activeArtifactImageViewer: ImageViewerHandle | null = null;
 /** Artifacts produced by a tool call, keyed by callId, so the tool card can show a thumbnail. */
 const artifactByCallId = new Map<string, ArtifactEntry>();
+/** Explicit turn artifacts emitted as `artifact` custom events, keyed by assistant bubble. */
+const explicitArtifactsByBubble = new WeakMap<HTMLElement, ArtifactEntry[]>();
 
 interface MemoryRun {
   runId: string;
@@ -1184,6 +1209,8 @@ interface StreamingState {
   compressionRows: number;
   taskToggle: AssistToggle | null;
   toolUses: Map<ToolUseKind, ToolUseChip> | null;
+  /** Artifacts emitted during this turn, rendered inline in the chat bubble. */
+  artifacts: ArtifactEntry[];
 }
 
 /**
@@ -1523,7 +1550,8 @@ function hasAssistantContent(wrapper: HTMLElement | null, current: StreamingStat
   if (!wrapper) return false;
   if (wrapper.querySelector('.assist-chips .assist-chip')) return true;
   if (wrapper.querySelector('.tool-entry')) return true;
-  if (current && (current.text.trim() || current.reasoningBlocks.length > 0)) return true;
+  if (wrapper.querySelector('.turn-artifacts')) return true;
+  if (current && (current.text.trim() || current.reasoningBlocks.length > 0 || current.artifacts.length > 0)) return true;
   const body = wrapper.querySelector('.md-body');
   return Boolean(body && (body.textContent ?? '').trim());
 }
@@ -1725,6 +1753,7 @@ const ICONS = {
   file: '<path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/>',
   globe: '<circle cx="12" cy="12" r="9"/><line x1="3.6" y1="9" x2="20.4" y2="9"/><line x1="3.6" y1="15" x2="20.4" y2="15"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   laptop: '<rect x="3" y="4" width="18" height="12" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/>',
@@ -5260,6 +5289,8 @@ function imageTileEl(attachment: PendingAttachment, removable: boolean): HTMLEle
   const img = el('img', undefined) as HTMLImageElement;
   img.src = attachment.preview as string;
   img.alt = attachment.name;
+  img.dataset.imageName = attachment.name;
+  img.dataset.imageSize = String(attachment.size || 0);
   img.onclick = () => openAttachmentLightbox(attachment.preview as string, attachment.name, attachment.size);
   tile.append(img);
   if (removable) {
@@ -5275,28 +5306,21 @@ function imageTileEl(attachment: PendingAttachment, removable: boolean): HTMLEle
   return tile;
 }
 
-/** Full-size preview overlay; appended to the body so it covers the window, not the message flow. */
+function imageViewerCallbacks(includeOpenInPanel = true): ImageViewerCallbacks {
+  return {
+    bridge: window.coreai,
+    toast,
+    onOpenInPanel: includeOpenInPanel
+      ? (relativePath) => openArtifactInDock(findArtifactByPath(relativePath) ?? artifactEntryFromPath(relativePath))
+      : undefined,
+    onLightboxOpen: () => hideBrowserView(),
+    onLightboxClose: () => scheduleBrowserBounds(),
+  };
+}
+
+/** Full-size interactive preview overlay with zoom, pan, copy and save. */
 function openAttachmentLightbox(src: string, name: string, size: number): void {
-  const overlay = el('div', 'attachment-lightbox');
-  const inner = el('div', 'lightbox-inner');
-  const figure = el('figure', 'lightbox-figure');
-  const image = el('img', undefined) as HTMLImageElement;
-  image.src = src;
-  image.alt = name;
-  figure.append(image);
-  figure.append(el('figcaption', 'lightbox-caption', `${name} · ${fmtBytes(size)}`));
-  inner.append(figure);
-  overlay.append(inner);
-  document.body.append(overlay);
-  const close = () => {
-    overlay.remove();
-    document.removeEventListener('keydown', onKey);
-  };
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') close();
-  };
-  document.addEventListener('keydown', onKey);
-  overlay.addEventListener('click', close);
+  openImageLightbox({ src, name, size }, imageViewerCallbacks(false));
 }
 
 // --- voice input: record locally, transcribe on the server through the engine. The engine owns the
@@ -5902,6 +5926,15 @@ function ensurePanelDock(): PanelDock {
       return hljs.getLanguage(language) ? hljs.highlight(code, { language, ignoreIllegals: true }).value : null;
     },
     renderMarkdown: (body, text) => renderMarkdownInto(body, text),
+    renderImageViewer: ({ src, name, workspace, relativePath }) => {
+      const asset: ImageAsset = { src, name, workspace, relativePath };
+      return createImageViewer({
+        asset,
+        callbacks: imageViewerCallbacks(false),
+        variant: 'panel',
+        onExpand: () => openImageLightbox(asset, imageViewerCallbacks(false)),
+      });
+    },
     mentionFile: (path) => insertComposerText(`${/\s/.test(path) ? `@"${path}"` : `@${path}`} `),
     openFile: (path) => void openWorkspaceFile(path),
     trustWorkspace: () => void trustCurrentWorkspace(),
@@ -6463,9 +6496,10 @@ function renderDockTabs(): void {
 
   if (dockHeaderActionsEl) {
     const renderers = artifactsOpen && entry ? artifactRenderers(state.plugins, entry.name) : [];
+    const entryIsImage = Boolean(entry && artifactIsImage(entry));
     const actionsKey = surface.dock === 'none'
       ? 'hidden'
-      : `${surface.dock}|${entry?.path ?? ''}|${surface.artifactSource ? 1 : 0}|${renderers.map((r) => `${r.pluginId}:${r.pageId}:${r.title}`).join(',')}`;
+      : `${surface.dock}|${entry?.path ?? ''}|${entryIsImage ? 1 : 0}|${surface.artifactSource ? 1 : 0}|${renderers.map((r) => `${r.pluginId}:${r.pageId}:${r.title}`).join(',')}`;
     if (actionsKey !== lastDockActionsKey) {
       lastDockActionsKey = actionsKey;
       dockHeaderActionsEl.replaceChildren();
@@ -6494,20 +6528,56 @@ function renderDockTabs(): void {
           }
           const copy = el('button', 'artifact-icon-btn') as HTMLButtonElement;
           copy.type = 'button';
-          copy.title = 'Copy file path';
-          copy.setAttribute('aria-label', 'Copy file path');
-          copy.append(icon('copy'));
-          copy.onclick = async () => {
-            const copied = await window.coreai.copyPath(state.workspace as string, entry.path);
-            if (copied) {
-              copy.replaceChildren(icon('check'));
-              toast('Path copied');
-              window.setTimeout(() => {
-                if (copy.isConnected) copy.replaceChildren(icon('copy'));
-              }, 1200);
-            } else {
-              toast('Could not copy the path', 'error');
-            }
+          if (entryIsImage && !surface.artifactSource) {
+            copy.title = 'Copy image';
+            copy.setAttribute('aria-label', 'Copy image');
+            copy.append(icon('copy'));
+            copy.onclick = async () => {
+              const ok = await copyImageAsset({
+                src: artifactUrl(entry.path, artifactVersion(entry)),
+                name: entry.name,
+                size: entry.size,
+                workspace: state.workspace,
+                relativePath: entry.path,
+                imgEl: activeArtifactImageViewer?.img ?? null,
+              }, imageViewerCallbacks(false));
+              if (ok) {
+                copy.replaceChildren(icon('check'));
+                window.setTimeout(() => {
+                  if (copy.isConnected) copy.replaceChildren(icon('copy'));
+                }, 1200);
+              }
+            };
+          } else {
+            copy.title = 'Copy file path';
+            copy.setAttribute('aria-label', 'Copy file path');
+            copy.append(icon('copy'));
+            copy.onclick = async () => {
+              const copied = await window.coreai.copyPath(state.workspace as string, entry.path);
+              if (copied) {
+                copy.replaceChildren(icon('check'));
+                toast('Path copied');
+                window.setTimeout(() => {
+                  if (copy.isConnected) copy.replaceChildren(icon('copy'));
+                }, 1200);
+              } else {
+                toast('Could not copy the path', 'error');
+              }
+            };
+          }
+          const save = el('button', 'artifact-icon-btn') as HTMLButtonElement;
+          save.type = 'button';
+          save.title = entryIsImage ? 'Save image as…' : 'Save file as…';
+          save.setAttribute('aria-label', entryIsImage ? 'Save image as…' : 'Save file as…');
+          save.append(icon('download'));
+          save.onclick = async () => {
+            const result = await window.coreai.saveFile({
+              workspace: state.workspace as string,
+              relativePath: entry.path,
+              defaultName: entry.name,
+            });
+            if (result.ok) toast('File saved');
+            else if (!result.canceled) toast(result.error ? `Could not save file: ${result.error}` : 'Could not save file', 'error');
           };
           const reveal = el('button', 'artifact-icon-btn') as HTMLButtonElement;
           reveal.type = 'button';
@@ -6515,7 +6585,7 @@ function renderDockTabs(): void {
           reveal.setAttribute('aria-label', 'Reveal in folder');
           reveal.append(icon('folder'));
           reveal.onclick = () => window.coreai.revealPath(state.workspace as string, entry.path);
-          dockHeaderActionsEl.append(copy, reveal);
+          dockHeaderActionsEl.append(copy, save, reveal);
         }
         const maximize = el('button', 'artifact-icon-btn') as HTMLButtonElement;
         maximize.type = 'button';
@@ -6634,6 +6704,9 @@ function renderArtifactPanel(): void {
 
 function renderArtifactBody(): void {
   if (!artifactBodyEl) return;
+  activeArtifactImageViewer?.destroy();
+  activeArtifactImageViewer = null;
+  artifactBodyEl.classList.remove('is-image-preview');
   const seq = ++artifactBodySeq;
   artifactBodyEl.replaceChildren();
   const entry = activeArtifact();
@@ -6676,13 +6749,30 @@ function renderArtifactBody(): void {
   // Format dispatch mirrors the server ArtifactDrawer: json / image / video / html / markdown / pdf / text.
   if (artifactIsJson(entry)) { void renderArtifactSourceText(url, 'json', seq); return; }
   if (artifactIsImage(entry)) {
-    const img = el('img', 'artifact-image') as HTMLImageElement;
-    img.src = url;
-    img.alt = entry.name;
-    img.onerror = () => {
-      if (seq === artifactBodySeq && img.isConnected) artifactBodyEl?.replaceChildren(artifactUnavailable(entry));
+    artifactBodyEl.classList.add('is-image-preview');
+    const asset: ImageAsset = {
+      src: url,
+      name: entry.name,
+      size: entry.size,
+      workspace: state.workspace,
+      relativePath: entry.path,
     };
-    artifactBodyEl.append(img);
+    const viewer = createImageViewer({
+      asset,
+      callbacks: imageViewerCallbacks(false),
+      variant: 'panel',
+      onError: () => {
+        if (seq === artifactBodySeq && artifactBodyEl) {
+          activeArtifactImageViewer?.destroy();
+          activeArtifactImageViewer = null;
+          artifactBodyEl.classList.remove('is-image-preview');
+          artifactBodyEl.replaceChildren(artifactUnavailable(entry));
+        }
+      },
+      onExpand: () => openImageLightbox(asset, imageViewerCallbacks(false)),
+    });
+    activeArtifactImageViewer = viewer;
+    artifactBodyEl.append(viewer.root);
     return;
   }
   if (artifactIsVideo(entry)) {
@@ -6853,25 +6943,28 @@ function openArtifactInDock(entry: ArtifactEntry): void {
  * change what the visible pane shows.
  */
 function applyArtifactEvent(view: SessionView, event: any): void {
-  let payload: any;
-  try { payload = JSON.parse(event.data ?? '{}'); } catch { return; }
-  if (!payload || typeof payload.path !== 'string' || !payload.path) return;
-  if (isInternalTaskArtifact(payload.path)) return;
-  const entry: ArtifactEntry = {
-    path: payload.path,
-    name: typeof payload.name === 'string' && payload.name ? payload.name : baseName(payload.path),
-    kind: typeof payload.kind === 'string' ? payload.kind : 'file',
-    size: Number(payload.size ?? 0),
-    contentType: typeof payload.contentType === 'string' ? payload.contentType : null,
-    createdAt: typeof payload.createdAt === 'string' ? payload.createdAt : null,
-    tool: typeof payload.tool === 'string' ? payload.tool : null,
-  };
+  const parsed = parseArtifactCustomData(event.data);
+  if (!parsed) return;
+  const entry: ArtifactEntry = parsed;
   state.artifacts = [entry, ...state.artifacts.filter((item) => item.path !== entry.path)];
   if (view.sessionId) {
     const owned = sessionArtifacts.get(view.sessionId) ?? [];
     sessionArtifacts.set(view.sessionId, [entry, ...owned.filter((item) => item.path !== entry.path)]);
   }
   if (typeof event.callId === 'string' && event.callId) artifactByCallId.set(event.callId, entry);
+  if (view.backend === 'local') {
+    if (view.streaming || view.status === 'running') {
+      const current = ensureStreaming(view);
+      current.artifacts = dedupeInlineArtifacts([...current.artifacts, entry]);
+      syncBubbleArtifacts(current.bubble, current.artifacts);
+      scrollTranscript(view);
+    } else {
+      const orphanStrip = el('div', 'turn-artifacts orphan');
+      orphanStrip.append(buildInlineArtifactItem(entry));
+      view.transcript.append(orphanStrip);
+      scrollTranscript(view);
+    }
+  }
   const owner = surfaces.get(view.sessionId);
   owner.activeArtifactPath = entry.path;
   owner.artifactSource = false;
@@ -6880,6 +6973,7 @@ function applyArtifactEvent(view: SessionView, event: any): void {
     renderSessionItems();
     return;
   }
+  hydrateArtifactReferences(view);
   renderArtifactPanel();
   if (surface.dock === 'none' && !surface.artifactDismissedForTurn) {
     setRightDock('artifacts');
@@ -6965,8 +7059,234 @@ async function refreshArtifactBaseline(): Promise<void> {
       surface.activeArtifactPath = entries[0].path;
     }
     if (surface.openDockTabs.length !== prevTabCount) renderDockTabs();
+    if (mountedView) hydrateArtifactReferences(mountedView);
   }
   if (artifactListSignature() !== before) renderArtifactPanel();
+}
+
+function buildInlineImageCard(entry: ArtifactEntry): HTMLElement {
+  const card = el('div', 'chat-artifact-card is-image');
+  card.dataset.artifactPath = entry.path;
+  const url = artifactUrl(entry.path, artifactVersion(entry));
+  const media = el('div', 'chat-artifact-media');
+  const img = el('img', 'chat-artifact-img') as HTMLImageElement;
+  img.src = url;
+  img.alt = entry.name;
+  img.loading = 'lazy';
+  img.dataset.artifactPath = entry.path;
+  img.dataset.imageName = entry.name;
+  img.dataset.imageSize = String(entry.size || 0);
+
+  const assetOf = (): ImageAsset => ({
+    src: img.currentSrc || url,
+    name: entry.name,
+    size: entry.size,
+    workspace: state.workspace,
+    relativePath: entry.path,
+    imgEl: img,
+  });
+
+  img.title = `${entry.name} — Click to zoom · Right-click for options`;
+  img.onclick = () => openImageLightbox(assetOf(), imageViewerCallbacks(true));
+  img.onerror = () => {
+    if (!card.isConnected) return;
+    const unavailable = el('button', 'chat-artifact-chip is-unavailable') as HTMLButtonElement;
+    unavailable.type = 'button';
+    unavailable.title = `${entry.path} (file moved or deleted)`;
+    unavailable.append(icon('image'), el('span', 'chat-artifact-name', entry.name), el('span', 'chat-artifact-meta', 'File unavailable'));
+    unavailable.onclick = () => void refreshArtifactBaseline();
+    card.replaceWith(unavailable);
+  };
+  media.append(img);
+
+  const foot = el('div', 'chat-artifact-foot');
+  const labelWrap = el('div', 'chat-artifact-label');
+  const nameEl = el('span', 'chat-artifact-name', entry.name);
+  nameEl.title = entry.path;
+  labelWrap.append(icon('image'), nameEl);
+  if (entry.size > 0) labelWrap.append(el('span', 'chat-artifact-meta', fmtBytes(entry.size)));
+
+  const actions = el('div', 'chat-artifact-actions');
+  const zoomBtn = el('button', 'chat-artifact-btn') as HTMLButtonElement;
+  zoomBtn.type = 'button';
+  zoomBtn.title = 'Zoom / View full size';
+  zoomBtn.setAttribute('aria-label', 'Zoom image');
+  zoomBtn.append(icon('maximize'));
+  zoomBtn.onclick = (event) => {
+    event.stopPropagation();
+    openImageLightbox(assetOf(), imageViewerCallbacks(true));
+  };
+
+  const copyBtn = el('button', 'chat-artifact-btn') as HTMLButtonElement;
+  copyBtn.type = 'button';
+  copyBtn.title = 'Copy image';
+  copyBtn.setAttribute('aria-label', 'Copy image');
+  copyBtn.append(icon('copy'));
+  copyBtn.onclick = async (event) => {
+    event.stopPropagation();
+    const ok = await copyImageAsset(assetOf(), imageViewerCallbacks(true));
+    if (ok && copyBtn.isConnected) {
+      copyBtn.replaceChildren(icon('check'));
+      copyBtn.classList.add('copied');
+      window.setTimeout(() => {
+        if (copyBtn.isConnected) {
+          copyBtn.replaceChildren(icon('copy'));
+          copyBtn.classList.remove('copied');
+        }
+      }, 1200);
+    }
+  };
+
+  const saveBtn = el('button', 'chat-artifact-btn') as HTMLButtonElement;
+  saveBtn.type = 'button';
+  saveBtn.title = 'Save image as…';
+  saveBtn.setAttribute('aria-label', 'Save image as…');
+  saveBtn.append(icon('download'));
+  saveBtn.onclick = (event) => {
+    event.stopPropagation();
+    void saveImageAsset(assetOf(), imageViewerCallbacks(true));
+  };
+
+  const dockBtn = el('button', 'chat-artifact-btn') as HTMLButtonElement;
+  dockBtn.type = 'button';
+  dockBtn.title = 'Open in side panel';
+  dockBtn.setAttribute('aria-label', 'Open in side panel');
+  dockBtn.append(icon('panel-right'));
+  dockBtn.onclick = (event) => {
+    event.stopPropagation();
+    openArtifactInDock(findArtifactByPath(entry.path) ?? entry);
+  };
+
+  actions.append(zoomBtn, copyBtn, saveBtn, dockBtn);
+  foot.append(labelWrap, actions);
+  card.append(media, foot);
+  return card;
+}
+
+function buildInlineArtifactItem(entry: ArtifactEntry): HTMLElement {
+  if (isPreviewableImageArtifact(entry.name, entry.contentType)) {
+    return buildInlineImageCard(entry);
+  }
+  if (isPreviewableVideoArtifact(entry.name, entry.contentType)) {
+    const card = el('div', 'chat-artifact-card is-video');
+    card.dataset.artifactPath = entry.path;
+    const video = el('video', 'chat-artifact-video') as HTMLVideoElement;
+    video.controls = true;
+    video.preload = 'metadata';
+    video.playsInline = true;
+    const src = artifactUrl(entry.path, artifactVersion(entry));
+    video.src = src.includes('#') ? src : `${src}#t=0.001`;
+    const foot = el('div', 'chat-artifact-foot');
+    const labelWrap = el('div', 'chat-artifact-label');
+    const nameEl = el('span', 'chat-artifact-name', entry.name);
+    nameEl.title = entry.path;
+    labelWrap.append(icon('artifacts'), nameEl);
+    if (entry.size > 0) labelWrap.append(el('span', 'chat-artifact-meta', fmtBytes(entry.size)));
+    const actions = el('div', 'chat-artifact-actions');
+    const saveBtn = el('button', 'chat-artifact-btn') as HTMLButtonElement;
+    saveBtn.type = 'button';
+    saveBtn.title = 'Save video as…';
+    saveBtn.append(icon('download'));
+    saveBtn.onclick = async () => {
+      const result = await window.coreai.saveFile({
+        workspace: state.workspace as string,
+        relativePath: entry.path,
+        defaultName: entry.name,
+      });
+      if (result.ok) toast('File saved');
+      else if (!result.canceled) toast(result.error ? `Could not save file: ${result.error}` : 'Could not save file', 'error');
+    };
+    const dockBtn = el('button', 'chat-artifact-btn') as HTMLButtonElement;
+    dockBtn.type = 'button';
+    dockBtn.title = 'Open in side panel';
+    dockBtn.append(icon('panel-right'));
+    dockBtn.onclick = () => openArtifactInDock(findArtifactByPath(entry.path) ?? entry);
+    actions.append(saveBtn, dockBtn);
+    foot.append(labelWrap, actions);
+    card.append(video, foot);
+    return card;
+  }
+  const chip = el('button', 'chat-artifact-chip') as HTMLButtonElement;
+  chip.type = 'button';
+  chip.dataset.artifactPath = entry.path;
+  chip.title = `${entry.path} — Open in side panel`;
+  chip.append(icon('file'), el('span', 'chat-artifact-name', entry.name));
+  if (entry.size > 0) chip.append(el('span', 'chat-artifact-meta', fmtBytes(entry.size)));
+  chip.append(el('span', 'chat-artifact-open', 'Preview'));
+  chip.onclick = () => openArtifactInDock(findArtifactByPath(entry.path) ?? entry);
+  return chip;
+}
+
+/**
+ * Renders the inline artifact preview strip at the bottom of an assistant bubble: combines explicit
+ * `artifact` custom events from that turn with known workspace image artifacts referenced in inline
+ * code or links, while skipping any path already rendered as an inline markdown `<img>`.
+ */
+function syncBubbleArtifacts(bubble: HTMLElement, explicitEntries: ArtifactEntry[]): void {
+  explicitArtifactsByBubble.set(bubble, explicitEntries);
+  if (!state.workspace || !state.artifactBase) return;
+  const body = bubble.querySelector('.md-body') as HTMLElement | null;
+  const renderedPaths = new Set<string>();
+  if (body) {
+    for (const img of Array.from(body.querySelectorAll<HTMLImageElement>('img[data-artifact-path]'))) {
+      const p = img.dataset.artifactPath;
+      if (p) renderedPaths.add(p);
+    }
+  }
+
+  const referenced: ArtifactEntry[] = [];
+  if (body) {
+    for (const candidateEl of Array.from(body.querySelectorAll<HTMLElement>('[data-artifact-candidate]'))) {
+      const relative = candidateEl.dataset.artifactCandidate;
+      if (!relative) continue;
+      const known = findArtifactByPath(relative);
+      if (!known) continue;
+      referenced.push(known);
+      if (!candidateEl.classList.contains('artifact-ref-link')) {
+        candidateEl.classList.add('artifact-ref-link');
+        candidateEl.title = `${known.name} — Click to view image`;
+        candidateEl.onclick = (event) => {
+          event.preventDefault();
+          const latest = findArtifactByPath(relative) ?? known;
+          openImageLightbox({
+            src: artifactUrl(latest.path, artifactVersion(latest)),
+            name: latest.name,
+            size: latest.size,
+            workspace: state.workspace,
+            relativePath: latest.path,
+          }, imageViewerCallbacks(true));
+        };
+      }
+    }
+  }
+
+  const combined = dedupeInlineArtifacts([...explicitEntries, ...referenced])
+    .filter((entry) => !renderedPaths.has(entry.path));
+
+  const existingStrip = bubble.querySelector(':scope > .turn-artifacts') as HTMLElement | null;
+  if (!combined.length) {
+    existingStrip?.remove();
+    return;
+  }
+  const key = combined.map((entry) => `${entry.path}\u0000${artifactVersion(entry)}`).join('\u0001');
+  if (existingStrip && existingStrip.dataset.artifactsKey === key) return;
+
+  const strip = existingStrip ?? el('div', 'turn-artifacts');
+  strip.dataset.artifactsKey = key;
+  strip.replaceChildren(...combined.map((entry) => buildInlineArtifactItem(entry)));
+  if (!existingStrip) {
+    if (body) body.after(strip);
+    else bubble.append(strip);
+  }
+}
+
+/** Re-hydrates assistant bubbles after `refreshArtifactBaseline` loads registered workspace artifacts. */
+function hydrateArtifactReferences(view: SessionView): void {
+  if (view.backend !== 'local') return;
+  for (const bubble of Array.from(view.transcript.querySelectorAll<HTMLElement>('.msg.assistant .bubble'))) {
+    const explicit = explicitArtifactsByBubble.get(bubble) ?? [];
+    syncBubbleArtifacts(bubble, explicit);
+  }
 }
 
 /** Rewrites `<img>` links that point at workspace files to the in-app protocol so generated images render. */
@@ -6977,10 +7297,87 @@ function rewriteLocalImageSources(root: HTMLElement): void {
     if (!src) continue;
     const relative = workspaceRelativePath(state.workspace, decodePathRef(src));
     if (!relative) continue;
-    img.src = artifactUrl(relative);
+    const known = findArtifactByPath(relative);
+    const name = known?.name ?? baseName(relative);
+    const size = known?.size ?? 0;
+    const url = artifactUrl(relative, known ? artifactVersion(known) : null);
+    img.src = url;
     img.loading = 'lazy';
     img.classList.add('artifact-inline-image');
-    img.onclick = () => openArtifactInDock(artifactEntryFromPath(relative));
+    img.dataset.artifactPath = relative;
+    img.dataset.imageName = name;
+    img.dataset.imageSize = String(size);
+    img.title = `${name} — Click to zoom · Right-click for options`;
+    const assetOf = (): ImageAsset => ({
+      src: img.currentSrc || url,
+      name,
+      size,
+      workspace: state.workspace,
+      relativePath: relative,
+      imgEl: img,
+    });
+    img.onclick = () => openImageLightbox(assetOf(), imageViewerCallbacks(true));
+
+    if (!img.parentElement?.classList.contains('chat-md-image-wrap') && !img.closest('td, th')) {
+      const wrap = el('span', 'chat-md-image-wrap');
+      const actions = el('span', 'chat-md-image-actions');
+      const copyBtn = el('button', 'chat-md-image-btn') as HTMLButtonElement;
+      copyBtn.type = 'button';
+      copyBtn.title = 'Copy image';
+      copyBtn.setAttribute('aria-label', 'Copy image');
+      copyBtn.append(icon('copy'));
+      copyBtn.onclick = async (event) => {
+        event.stopPropagation();
+        const ok = await copyImageAsset(assetOf(), imageViewerCallbacks(true));
+        if (ok && copyBtn.isConnected) {
+          copyBtn.replaceChildren(icon('check'));
+          window.setTimeout(() => {
+            if (copyBtn.isConnected) copyBtn.replaceChildren(icon('copy'));
+          }, 1200);
+        }
+      };
+      const saveBtn = el('button', 'chat-md-image-btn') as HTMLButtonElement;
+      saveBtn.type = 'button';
+      saveBtn.title = 'Save image as…';
+      saveBtn.setAttribute('aria-label', 'Save image as…');
+      saveBtn.append(icon('download'));
+      saveBtn.onclick = (event) => {
+        event.stopPropagation();
+        void saveImageAsset(assetOf(), imageViewerCallbacks(true));
+      };
+      const panelBtn = el('button', 'chat-md-image-btn') as HTMLButtonElement;
+      panelBtn.type = 'button';
+      panelBtn.title = 'Open in side panel';
+      panelBtn.setAttribute('aria-label', 'Open in side panel');
+      panelBtn.append(icon('panel-right'));
+      panelBtn.onclick = (event) => {
+        event.stopPropagation();
+        openArtifactInDock(findArtifactByPath(relative) ?? artifactEntryFromPath(relative));
+      };
+      actions.append(copyBtn, saveBtn, panelBtn);
+      img.replaceWith(wrap);
+      wrap.append(img, actions);
+    }
+  }
+}
+
+/**
+ * Tags inline `<code>` and local image `<a href>` mentions so `syncBubbleArtifacts` can surface
+ * known workspace image artifacts right inside the message when the model names a file path
+ * instead of embedding markdown `![](…)`.
+ */
+function rewriteLocalImageReferences(root: HTMLElement): void {
+  if (!state.workspace || !state.artifactBase) return;
+  for (const anchor of Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]'))) {
+    const href = anchor.getAttribute('href');
+    if (!href) continue;
+    const relative = extractImageArtifactCandidate(state.workspace, decodePathRef(href));
+    if (relative) anchor.dataset.artifactCandidate = relative;
+  }
+  for (const code of Array.from(root.querySelectorAll<HTMLElement>('code'))) {
+    if (code.closest('pre, a')) continue;
+    const relative = extractImageArtifactCandidate(state.workspace, code.textContent);
+    if (relative) code.dataset.artifactCandidate = relative;
   }
 }
 
@@ -7020,9 +7417,19 @@ function rewriteRemoteMedia(root: HTMLElement, streaming: boolean): void {
   const serverBase = activeRemoteServerUrl() ?? state.auth?.serverUrl ?? null;
   for (const img of Array.from(root.querySelectorAll('img'))) {
     const raw = img.getAttribute('src');
-    if (!raw || !raw.startsWith('/')) continue;
-    const resolved = resolveRemoteUrl(raw, serverBase);
-    if (resolved) img.src = resolved;
+    if (raw && raw.startsWith('/')) {
+      const resolved = resolveRemoteUrl(raw, serverBase);
+      if (resolved) img.src = resolved;
+    }
+    if (!img.classList.contains('artifact-inline-image') && !img.dataset.lightboxBound) {
+      img.dataset.lightboxBound = '1';
+      img.classList.add('chat-remote-image');
+      img.onclick = () => openImageLightbox({
+        src: img.currentSrc || img.src,
+        name: img.alt || 'image',
+        imgEl: img,
+      }, imageViewerCallbacks(false));
+    }
   }
 
   const seenVideos = new Set<string>();
@@ -7824,8 +8231,18 @@ function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   const compressions = turn.items.filter((item): item is CompressionItem => item.kind === 'compression');
   const notices = turn.items.filter((item): item is NoticeItem => item.kind === 'notice');
   const customs = turn.items.filter((item): item is CustomItem => item.kind === 'custom');
+  const turnArtifacts: ArtifactEntry[] = [];
+  const otherCustoms: CustomItem[] = [];
+  for (const custom of customs) {
+    if (view.backend === 'local' && custom.name === 'artifact') {
+      const parsed = parseArtifactCustomData(custom.data);
+      if (parsed) turnArtifacts.push(parsed);
+      continue;
+    }
+    otherCustoms.push(custom);
+  }
   const hasAssistant = text.length || reasoning.length || toolItems.length || taskItems.length
-    || compressions.length || turn.memoryRuns.length;
+    || compressions.length || turn.memoryRuns.length || turnArtifacts.length;
   let assistantWrapper: HTMLElement | null = null;
   if (hasAssistant) {
     const wrapper = addMessageBubble(view, 'assistant', text.join('\n\n'), [], turn.startedAt);
@@ -7845,10 +8262,11 @@ function renderTranscriptTurn(view: SessionView, turn: Turn): void {
           if (taskItems.length) addTranscriptTasks(chips, panels, taskItems);
         },
       });
+      if (view.backend === 'local') syncBubbleArtifacts(bubble, dedupeInlineArtifacts(turnArtifacts));
     }
   }
   if (turn.plan) view.transcript.append(planBlockEl(turn.plan));
-  for (const custom of customs) renderTranscriptCustom(view, custom);
+  for (const custom of otherCustoms) renderTranscriptCustom(view, custom);
   for (const notice of notices) renderTranscriptNotice(view, notice);
   const cancelBanner = cancelHeadline(turn.summary?.cancelReason, turn.summary?.cancelDetail);
   if (cancelBanner) {
@@ -8085,6 +8503,15 @@ function parseRecordJson(text: string | undefined): Record<string, unknown> {
 }
 
 function renderTranscriptCustom(view: SessionView, item: CustomItem): void {
+  if (view.backend === 'local' && item.name === 'artifact') {
+    const parsed = parseArtifactCustomData(item.data);
+    if (parsed && state.workspace && state.artifactBase) {
+      const strip = el('div', 'turn-artifacts orphan');
+      strip.append(buildInlineArtifactItem(parsed));
+      view.transcript.append(strip);
+    }
+    return;
+  }
   const data = parseRecordJson(item.data);
   if (item.name === 'quick_replies') {
     const options = Array.isArray(data.options) ? data.options : [];
@@ -8273,6 +8700,7 @@ function addMessageBubble(view: SessionView, role: 'user' | 'assistant', text: s
     const body = el('div', 'md-body');
     renderMarkdownInto(body, text);
     bubble.append(body);
+    if (view.backend === 'local') syncBubbleArtifacts(bubble, []);
   } else {
     const body = text ? el('div', 'msg-text') : null;
     if (body) {
@@ -8458,7 +8886,7 @@ function ensureStreaming(view: SessionView): StreamingState {
     bubble.append(body);
     wrapper.append(bubble);
     view.transcript.append(wrapper);
-    view.streaming = { view, text: '', renderedText: '', renderTimer: null, bubble, body, reasoningToggle: null, reasoningScroller: null, reasoningBlocks: [], activeReasoning: null, reasoningTotalMs: 0, reasoningTick: null, reasoningLiveStart: null, chips: null, panels: null, toolsPanel: null, toolsToggle: null, tools: [], compressionToggle: null, compressionRows: 0, taskToggle: null, toolUses: null };
+    view.streaming = { view, text: '', renderedText: '', renderTimer: null, bubble, body, reasoningToggle: null, reasoningScroller: null, reasoningBlocks: [], activeReasoning: null, reasoningTotalMs: 0, reasoningTick: null, reasoningLiveStart: null, chips: null, panels: null, toolsPanel: null, toolsToggle: null, tools: [], compressionToggle: null, compressionRows: 0, taskToggle: null, toolUses: null, artifacts: [] };
     ensureAssistBlock(view.streaming);
     // A rich card emitted mid-turn seals the bubble it arrived under; the turn status rides along
     // onto this new message's role line so "Running · Ns" keeps ticking next to the live output.
@@ -8495,6 +8923,7 @@ function flushStreamingMarkdown(current: StreamingState, final = false): void {
   renderMarkdownInto(current.body, current.text, { streaming: !final });
   current.renderedText = current.text;
   current.renderedStreaming = !final;
+  if (current.view.backend === 'local') syncBubbleArtifacts(current.bubble, current.artifacts);
   const wrapper = current.bubble.parentElement;
   if (wrapper && current.text.trim()) attachMessageCopy(wrapper, () => current.text);
   scrollTranscript(current.view);
@@ -9061,18 +9490,30 @@ function appendToolThumbnail(tool: UiTool, entry: ArtifactEntry): void {
   const thumb = el('div', 'tool-artifact-thumb');
   const type = artifactContentType(entry);
   if (type.startsWith('image/') && type !== 'image/svg+xml') {
+    const url = artifactUrl(entry.path, artifactVersion(entry));
     const img = el('img') as HTMLImageElement;
-    img.src = artifactUrl(entry.path, artifactVersion(entry));
+    img.src = url;
     img.alt = entry.name;
     img.loading = 'lazy';
+    img.dataset.artifactPath = entry.path;
+    img.dataset.imageName = entry.name;
+    img.dataset.imageSize = String(entry.size || 0);
     img.onerror = () => {
       if (img.isConnected) img.replaceWith(el('span', 'tool-artifact-icon', '▤'));
     };
     thumb.append(img);
+    thumb.onclick = () => openImageLightbox({
+      src: img.currentSrc || url,
+      name: entry.name,
+      size: entry.size,
+      workspace: state.workspace,
+      relativePath: entry.path,
+      imgEl: img,
+    }, imageViewerCallbacks(true));
   } else {
     thumb.append(el('span', 'tool-artifact-icon', entry.kind === 'video' ? '▶' : '▤'), el('span', undefined, entry.name));
+    thumb.onclick = () => openArtifactInDock(entry);
   }
-  thumb.onclick = () => openArtifactInDock(entry);
   body.append(thumb);
 }
 
@@ -11030,6 +11471,9 @@ const CHAT_BACKGROUND_MENU_EXCLUDES = [
   '.plan-block',
   '.rich-card',
   '.remote-banner',
+  '.attachment-lightbox',
+  '.image-context-menu',
+  'img',
   'button',
   'input',
   'textarea',
@@ -11047,6 +11491,7 @@ function isChatBackgroundContextTarget(target: EventTarget | null): boolean {
 /** Right-click on the chat background: pick or clear the background image without leaving the chat. */
 function openChatBackgroundMenu(x: number, y: number): void {
   closeChatBackgroundMenu();
+  closeImageContextMenu();
   const menu = el('div', 'chat-bg-menu');
   menu.setAttribute('role', 'menu');
 
@@ -14760,10 +15205,10 @@ function openAppCommandPalette(): void {
 }
 
 function setupGlobalShortcuts(): void {
-  const hasBlockingModal = (): boolean => Boolean(document.querySelector('.overlay, .remote-picker-overlay'));
+  const hasBlockingModal = (): boolean => Boolean(document.querySelector('.overlay, .remote-picker-overlay, .attachment-lightbox'));
   const hasOpenFloatingMenu = (): boolean => Boolean(
     profileMenu || connectionPopover || libraryMenu
-    || document.querySelector('.session-menu, .composer-menu, .chat-context-menu'),
+    || document.querySelector('.session-menu, .composer-menu, .chat-context-menu, .image-context-menu'),
   );
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -14995,7 +15440,44 @@ async function bootstrap(): Promise<void> {
     })();
   });
 
+  window.addEventListener('coreai-dismiss-menus', () => closeChatBackgroundMenu());
+
+  document.addEventListener('click', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLImageElement)) return;
+    if (!target.closest('.rich-card-image')) return;
+    openImageLightbox({
+      src: target.currentSrc || target.src,
+      name: target.alt || 'image',
+      imgEl: target,
+    }, imageViewerCallbacks(false));
+  });
+
   document.addEventListener('contextmenu', (event) => {
+    const target = event.target;
+    if (target instanceof HTMLImageElement && target.closest('.transcript, .composer, .attachment-lightbox, .artifact-panel, .files-pane, .rich-card, .remote-transcript')) {
+      event.preventDefault();
+      const relativePath = target.dataset.artifactPath || null;
+      const asset: ImageAsset = {
+        src: target.currentSrc || target.src,
+        name: target.dataset.imageName || target.alt || (relativePath ? baseName(relativePath) : 'image'),
+        size: Number(target.dataset.imageSize || 0) || undefined,
+        workspace: relativePath ? state.workspace : null,
+        relativePath,
+        imgEl: target,
+      };
+      const inLightbox = Boolean(target.closest('.attachment-lightbox'));
+      const callbacks = imageViewerCallbacks(Boolean(relativePath));
+      openImageContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        asset,
+        callbacks,
+        inLightbox,
+        onExpand: inLightbox ? undefined : () => openImageLightbox(asset, callbacks),
+      });
+      return;
+    }
     if (!isChatBackgroundContextTarget(event.target)) return;
     event.preventDefault();
     openChatBackgroundMenu(event.clientX, event.clientY);

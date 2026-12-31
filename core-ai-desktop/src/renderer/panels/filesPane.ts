@@ -29,6 +29,7 @@ export class FilesPane {
   private found: FileSearchResult | null = null;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
   private eventTimer: ReturnType<typeof setTimeout> | null = null;
+  private imageViewer: { destroy(): void } | null = null;
 
   constructor(private readonly host: PanelHost) {
     this.root.hidden = true;
@@ -91,6 +92,8 @@ export class FilesPane {
   }
 
   private reset(): void {
+    this.imageViewer?.destroy();
+    this.imageViewer = null;
     this.folders.clear();
     this.expanded.clear();
     this.drawn = '';
@@ -265,6 +268,8 @@ export class FilesPane {
   // --- viewer
 
   private renderViewer(): void {
+    this.imageViewer?.destroy();
+    this.imageViewer = null;
     const { selected: path, preview } = this;
     if (path === null) {
       this.viewer.replaceChildren(messageView({ title: 'Select a file to view it' }));
@@ -296,7 +301,7 @@ export class FilesPane {
       iconButton(this.host, 'copy', 'Copy file path', () => void copyFilePath(this.host, workspace, path)),
       iconButton(this.host, 'arrow-up-right', 'Reveal in folder', () => void this.host.bridge.revealPath(workspace, path)),
     );
-    const body = createEl('div', 'files-body');
+    const body = createEl('div', preview?.kind === 'image' ? 'files-body files-body-image' : 'files-body');
     body.append(...this.previewNodes(path, preview, markdown));
     this.viewer.replaceChildren(head, body);
   }
@@ -305,6 +310,13 @@ export class FilesPane {
     if (!preview) return [messageView({ title: 'Loading…' })];
     switch (preview.kind) {
       case 'image': {
+        const workspace = this.context.workspace;
+        if (workspace && this.host.renderImageViewer) {
+          const name = path.split(/[\\/]/).pop() || path;
+          const viewer = this.host.renderImageViewer({ src: preview.dataUrl, name, workspace, relativePath: path });
+          this.imageViewer = viewer;
+          return [viewer.root];
+        }
         const image = createEl('img', 'files-image') as HTMLImageElement;
         image.src = preview.dataUrl;
         image.alt = path;

@@ -3,6 +3,7 @@
 // The transcript itself is the local chat view, hosted through RemoteChatHost.createTranscript.
 import { attachComposerCollapse, fitComposerInput, type ComposerCollapseController } from './composerCollapse';
 import { hasChristmasKeyword, isChristmasEnabled, triggerChristmasBurst } from './christmas';
+import { openImageLightbox } from './imageViewer';
 import { pastedFiles, type PastedFiles, type PastedImage } from './pastedFiles';
 import { keepOwnAttachments, normalizeRemoteEvent, normalizeRemoteMessages, type RemoteEvent, type RemoteMessage } from './remoteProtocol';
 
@@ -823,25 +824,13 @@ function removeAttachmentButton(attachment: PendingRemoteAttachment): HTMLButton
 }
 
 function openRemotePreview(src: string, name: string, size: number): void {
-  const overlay = el('div', 'attachment-lightbox');
-  const inner = el('div', 'lightbox-inner');
-  const figure = el('figure', 'lightbox-figure');
-  const image = el('img', undefined) as HTMLImageElement;
-  image.src = src;
-  image.alt = name;
-  figure.append(image, el('figcaption', 'lightbox-caption', `${name}${size ? ` · ${fmtBytes(size)}` : ''}`));
-  inner.append(figure);
-  overlay.append(inner);
-  document.body.append(overlay);
-  const close = () => {
-    overlay.remove();
-    document.removeEventListener('keydown', onKey);
-  };
-  const onKey = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') close();
-  };
-  document.addEventListener('keydown', onKey);
-  overlay.addEventListener('click', close);
+  openImageLightbox(
+    { src, name, size },
+    {
+      bridge: window.coreai,
+      toast,
+    },
+  );
 }
 
 async function chooseRemoteAttachments(): Promise<void> {
