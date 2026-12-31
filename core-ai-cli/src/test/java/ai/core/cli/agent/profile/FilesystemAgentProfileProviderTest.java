@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -65,6 +66,6 @@ class FilesystemAgentProfileProviderTest {
 
         assertEquals(AgentProfileKind.SUBAGENT, profile.kind());
         assertEquals(List.of("read_file"), profile.tools());
-        assertEquals(null, profile.turnTimeoutSeconds());
+        assertNull(profile.turnTimeoutSeconds());
     }
 }
