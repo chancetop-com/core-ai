@@ -134,51 +134,68 @@ public class TaskTool extends ToolCall {
         }
     }
 
-    /**
-     * Resolves the thread the call addresses — an existing one to continue, a new one to start — and
-     * hands it to a run once its gate is taken.
-     */
     private ToolCallResult dispatch(TaskCall call, ExecutionContext context) {
         var registry = context.getSubagentThreads();
         var thread = call.taskIdProvided() ? registry.find(call.taskId()).orElse(null) : null;
-        // an id no thread answers to starts a new subagent under that id; the result footer says so explicitly
-        var noEarlierContext = thread == null && call.taskIdProvided();
         if (thread != null) {
             var invalid = validateContinuation(thread, call.subagentType());
-            if (invalid != null) {
-                return ToolCallResult.failed(invalid);
+            if (invalid != null) return ToolCallResult.failed(invalid);
+            if (!registry.tryAcquire(thread)) {
+                return SubagentSteering.handleRunning(thread, call.prompt(), call.model(), call.steer());
             }
-            if (call.description() != null && !call.description().isBlank()) {
-                thread.updateDescription(call.description());
-            }
-        } else if (call.subagentType() == null || call.subagentType().isBlank()) {
+            if (!blank(call.description())) thread.updateDescription(call.description());
+            return continueAcquiredThread(thread, call, registry, context);
+        }
+        if (blank(call.subagentType())) {
             return ToolCallResult.failed("subagent_type is required to start a new subagent");
         }
+        return startAndRunNewThread(call, registry, context, call.taskIdProvided());
+    }
 
-        var type = thread != null ? thread.type() : call.subagentType();
-        var profile = resolveProfile(type, context);
-        var config = resolveConfig(type, context);
-        SubagentModelSelector.ModelSelection selection;
+    private ToolCallResult continueAcquiredThread(SubagentThread thread, TaskCall call,
+                                                  SubagentThreadRegistry registry, ExecutionContext context) {
+        var gateHeld = true;
         try {
-            selection = SubagentModelSelector.select(call.model(), thread, profile, config, context);
+            var profile = resolveProfile(thread.type(), context);
+            var selection = selectModel(call, thread, profile, context);
+            if (selection.failure() != null) return selection.failure();
+            var subContext = buildSubContext(thread.type(), context, call.taskId(), call.description());
+            gateHeld = false;
+            return runThread(new ThreadRun(thread, call, registry, context, subContext, false, selection.value(), profile));
+        } finally {
+            if (gateHeld) registry.abort(thread);
+        }
+    }
+
+    private ToolCallResult startAndRunNewThread(TaskCall call, SubagentThreadRegistry registry,
+                                                ExecutionContext context, boolean noEarlierContext) {
+        var type = call.subagentType();
+        var profile = resolveProfile(type, context);
+        var selection = selectModel(call, null, profile, context);
+        if (selection.failure() != null) return selection.failure();
+        var subContext = buildSubContext(type, context, call.taskId(), call.description());
+        var activeThread = startNewThread(call, registry, subContext, type, profile, selection.value());
+        if (call.forkContext()) SubagentContextForker.seedFromParent(activeThread.agent(), context);
+        if (!registry.tryAcquire(activeThread)) {
+            SubagentSteering.close(subContext);
+            return SubagentSteering.handleRunning(activeThread, call.prompt(), call.model(), call.steer());
+        }
+        return runThread(new ThreadRun(activeThread, call, registry, context, subContext, noEarlierContext, selection.value(), profile));
+    }
+
+    private ModelSelectionResult selectModel(TaskCall call, SubagentThread thread, AgentProfile profile, ExecutionContext context) {
+        var type = thread != null ? thread.type() : call.subagentType();
+        try {
+            var selection = SubagentModelSelector.select(call.model(), thread, profile, resolveConfig(type, context), context);
+            return new ModelSelectionResult(selection, null);
         } catch (SubagentModelUnavailableException e) {
             if (thread != null && blank(call.model()) && !blank(thread.model())) {
-                return ToolCallResult.failed("[SUBAGENT_THREAD_MODEL_UNAVAILABLE] subagent " + thread.taskId()
+                return new ModelSelectionResult(null, ToolCallResult.failed("[SUBAGENT_THREAD_MODEL_UNAVAILABLE] subagent " + thread.taskId()
                         + " was created with model '" + e.model() + "', which is no longer available. "
-                        + "Start a new subagent or restore the provider configuration.");
+                        + "Start a new subagent or restore the provider configuration."));
             }
-            return ToolCallResult.failed(SubagentModelSelector.error(e, context));
+            return new ModelSelectionResult(null, ToolCallResult.failed(SubagentModelSelector.error(e, context)));
         }
-
-        // an explicit model switches a live thread under the run gate; a legacy thread gets its model recorded after it
-        var subContext = buildSubContext(type, context, call.taskId(), call.description());
-        var activeThread = thread == null
-                ? startNewThread(call, registry, subContext, type, profile, selection)
-                : thread;
-        if (!registry.tryAcquire(activeThread)) {
-            return ToolCallResult.failed("subagent " + call.taskId() + " is still running; wait for its task-notification before continuing it, or cancel it with async_task_output");
-        }
-        return runThread(new ThreadRun(activeThread, call, registry, context, subContext, noEarlierContext, selection, profile));
     }
 
     private SubagentThread startNewThread(TaskCall call, SubagentThreadRegistry registry, ExecutionContext subContext,
@@ -208,6 +225,7 @@ public class TaskTool extends ToolCall {
         try {
             var agent = resolveThreadAgent(run);
             agent.resetCancellation();
+            agent.setExecutionContext(run.subContext());
             if (("CALL".equals(run.selection().source()) || blank(run.thread().model())) && !blank(run.selection().model())) {
                 run.thread().updateModel(run.selection().model(), run.selection().providerName());
             }
@@ -226,6 +244,7 @@ public class TaskTool extends ToolCall {
             return ToolCallResult.failed("Cannot continue subagent " + run.call().taskId() + ": " + e.getMessage());
         } finally {
             if (gateOwned) {
+                SubagentSteering.close(run.subContext());
                 run.registry().abort(run.thread());
             }
         }
@@ -253,7 +272,10 @@ public class TaskTool extends ToolCall {
         try {
             var handle = taskManager.submit(run.call().taskId(),
                     () -> runAndCollect(run, agent), run.context().getCancellationToken(),
-                    () -> run.registry().abort(run.thread()), run.call().notifyOnCompletion());
+                    () -> {
+                        SubagentSteering.close(run.subContext());
+                        run.registry().abort(run.thread());
+                    }, run.call().notifyOnCompletion());
             submitted = true;
             taskManager.register(new Task(run.call().taskId(), run.call().description(), run.context().getTaskId(), handle.future(), run.subContext()));
             return ToolCallResult.asyncLaunched(run.call().taskId(), TaskToolPrompt.asyncLaunchedNotificationXml(
@@ -261,6 +283,7 @@ public class TaskTool extends ToolCall {
                     run.call().notifyOnCompletion()));
         } finally {
             if (!submitted) {
+                SubagentSteering.close(run.subContext());
                 releaseThread(run, agent);
             }
         }
@@ -274,6 +297,7 @@ public class TaskTool extends ToolCall {
         try {
             return runAgent(agent, run.call().prompt(), run.subContext());
         } finally {
+            SubagentSteering.close(run.subContext());
             releaseThread(run, agent);
         }
     }
@@ -334,11 +358,14 @@ public class TaskTool extends ToolCall {
         subContext.setSubagentModelResolver(context.getSubagentModelResolver());
         subContext.setToolRegistry(inheritedToolRegistry(context.getToolRegistry()));
         subContext.setAgentProfileRegistry(context.getAgentProfileRegistry());
+        subContext.setPermissionMode(context.getPermissionMode());
+        subContext.setPendingUserInput(SubagentSteering.newQueue());
         return subContext;
     }
 
     private record TaskCall(String taskId, boolean taskIdProvided, String subagentType, String description,
-                            String prompt, String model, boolean runInBackground, boolean notifyOnCompletion) {
+                            String prompt, String model, boolean runInBackground, boolean notifyOnCompletion,
+                            boolean forkContext, boolean steer) {
         static TaskCall of(Map<String, Object> argsMap) {
             var requestedTaskId = getStringValue(argsMap, "task_id");
             var taskIdProvided = requestedTaskId != null && !requestedTaskId.isBlank();
@@ -350,8 +377,13 @@ public class TaskTool extends ToolCall {
                     getStringValue(argsMap, "prompt"),
                     getStringValue(argsMap, "model"),
                     Boolean.TRUE.equals(argsMap.get("run_in_background")),
-                    !Boolean.FALSE.equals(argsMap.get("notify")));
+                    !Boolean.FALSE.equals(argsMap.get("notify")),
+                    Boolean.TRUE.equals(argsMap.get("fork_context")),
+                    Boolean.TRUE.equals(argsMap.get("steer")));
         }
+    }
+
+    private record ModelSelectionResult(SubagentModelSelector.ModelSelection value, ToolCallResult failure) {
     }
 
     private record ThreadRun(SubagentThread thread, TaskCall call, SubagentThreadRegistry registry,
@@ -393,6 +425,12 @@ public class TaskTool extends ToolCall {
                     ToolCallParameters.ParamSpec.of(Boolean.class, "notify",
                             "Only for run_in_background=true. Set to false when you only need this agent's side effect and will not act on its result; "
                                     + "you can still poll it with async_task_output. Defaults to true.")
+                            .optional(),
+                    ToolCallParameters.ParamSpec.of(Boolean.class, "fork_context",
+                            "Set to true when starting a new subagent to inherit a snapshot of the parent conversation history so the subagent has full context without repeating background. Ignored when continuing an existing task_id.")
+                            .optional(),
+                    ToolCallParameters.ParamSpec.of(Boolean.class, "steer",
+                            "Set to true with an existing running task_id to deliver a steering message to the in-flight subagent without waiting for it to finish. Ignored when the subagent is idle (runs as a normal continuation).")
                             .optional()
             ));
 

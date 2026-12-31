@@ -31,11 +31,12 @@ final class TaskToolPrompt {
             Usage notes:
             1. Launch multiple agents concurrently whenever possible, to maximize performance; to do that, use a single message with multiple tool uses
             2. When the agent is done, it will return a single message back to you. The result returned by the agent is not visible to the user. To show the user the result, you should send a text message back to the user with a concise summary of the result. The result ends with a [subagent task_id=...] line — reuse that task_id to continue the same subagent session later.
-            3. Each agent invocation starts with a fresh context unless you provide an existing task_id to continue a subagent (which keeps its previous messages and tool outputs). When starting fresh, your prompt should contain a highly detailed task description for the agent to perform autonomously and you should specify exactly what information the agent should return back to you in its final and only message to you.
+            3. Each agent invocation starts with a fresh context unless you provide an existing task_id to continue a subagent (which keeps its previous messages and tool outputs), or set fork_context=true when starting a new subagent (which inherits a snapshot of your current conversation history). When starting fresh, your prompt should contain a highly detailed task description for the agent to perform autonomously and you should specify exactly what information the agent should return back to you in its final and only message to you.
             4. The agent's outputs should generally be trusted
             5. Clearly tell the agent whether you expect it to write code or just to do research (search, file reads, web fetches, etc.), since it is not aware of the user's intent. Tell it how to verify its work if possible (e.g., relevant test commands).
             6. If the agent description mentions that it should be used proactively, then you should try your best to use it without the user having to ask for it first. Use your judgement.
             7. `model` is optional. Omit it to run the subagent on your current model. Use an exact model id available in this session; an unavailable model fails the call. Omit it when you are unsure, or when the user did not ask for a specific model.
+            8. To guide an already-running background subagent without cancelling it, call task with its existing task_id and steer=true; your prompt will be injected before its next turn.
 
             Example usage (NOTE: The agents below are fictional examples for illustration only - use the actual agents listed above):
 

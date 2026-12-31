@@ -689,6 +689,7 @@ public class Agent extends Node<Agent> {
         context.setStreamingCallback(getStreamingCallback());
         context.setLifecycles(agentLifecycles);
         context.setToolRegistry(toolRegistry);
+        context.setParentMessagesSupplier(() -> LiveMessages.snapshot(getMessages()));
         return context;
     }
 
