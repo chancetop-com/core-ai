@@ -770,6 +770,7 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   observationsList(): Promise<{ ok: boolean; watches?: ObservationWatchView[]; error?: string }>;
   observationsCancel(watchId: string): Promise<{ ok: boolean; watchId?: string; deliveryState?: string | null; error?: string }>;
   onNotificationDelivery(callback: (result: { ok: boolean; error?: string; targetLabel?: string }) => void): () => void;
+  onOpenSession(callback: (payload: { workspace: string; sessionId: string }) => void): () => void;
   approvalsWaiting(): Promise<WaitingApproval[]>;
   onApprovalsWaiting(callback: (approvals: WaitingApproval[]) => void): () => void;
   runsLastResumed(): Promise<ResumeReport | null>;
@@ -11343,6 +11344,20 @@ async function renderSettingsPanel(): Promise<HTMLElement> {
     continueToggle,
   ));
 
+  const systemNotifyToggle = el('input', 'switch') as HTMLInputElement;
+  systemNotifyToggle.type = 'checkbox';
+  systemNotifyToggle.checked = currentSettings?.systemNotifications !== false;
+  systemNotifyToggle.onchange = async () => {
+    const saved = await window.coreai.setSettings({ systemNotifications: systemNotifyToggle.checked });
+    systemNotifyToggle.checked = saved?.systemNotifications !== false;
+    toast(systemNotifyToggle.checked ? 'System notifications enabled' : 'System notifications disabled');
+  };
+  desktopCard.append(formRow(
+    'System notifications',
+    'Show a system notification when a session finishes while the window is in the background (not focused, minimized, or in the tray).',
+    systemNotifyToggle,
+  ));
+
   const backgroundToggle = el('input', 'switch') as HTMLInputElement;
   backgroundToggle.type = 'checkbox';
   backgroundToggle.checked = currentSettings?.backgroundScheduling === true;
@@ -15019,6 +15034,14 @@ async function bootstrap(): Promise<void> {
   });
   window.coreai.onNotificationDelivery((result) => {
     if (result && result.ok === false) toast(`Notification failed: ${result.error ?? 'unknown error'}`, 'error');
+  });
+  window.coreai.onOpenSession((payload) => {
+    if (!payload || typeof payload.workspace !== 'string' || !payload.workspace
+      || typeof payload.sessionId !== 'string' || !payload.sessionId) return;
+    dismissPluginPage();
+    setDockFullscreen(false);
+    if (isCommandPaletteOpen()) closeCommandPalette();
+    void openWorkspaceSession(payload.workspace, payload.sessionId);
   });
   window.coreai.onEngineReloaded((payload) => {
     if (payload?.workspace && state.workspace && payload.workspace !== state.workspace) return;

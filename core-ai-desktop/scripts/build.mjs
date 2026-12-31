@@ -45,6 +45,7 @@ const targets = [
   { entryPoints: ['src/main/channels/OcgClient.ts'], outfile: 'dist/test/ocgClient.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/channels/OcgCli.ts'], outfile: 'dist/test/ocgCli.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/notifications/CompletionNotifier.ts'], outfile: 'dist/test/completionNotifier.js', platform: 'node', target: 'node20', format: 'cjs' },
+  { entryPoints: ['src/main/notifications/SystemNotifier.ts'], outfile: 'dist/test/systemNotifier.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/thinkingMenu.ts'], outfile: 'dist/test/thinkingMenu.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/renderer/modelDefaults.ts'], outfile: 'dist/test/modelDefaults.js', platform: 'node', target: 'node20', format: 'cjs' },
   { entryPoints: ['src/main/providers/ProviderStore.ts'], outfile: 'dist/test/providerStore.js', platform: 'node', target: 'node20', format: 'cjs' },

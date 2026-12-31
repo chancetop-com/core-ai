@@ -9,6 +9,7 @@ heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its 
 
 ## Unreleased
 
+- **A system notification tells you when a chat finishes while you are in another app.** When the window is in the background, minimized or in the tray, a finished or failed turn in any chat is announced by your system's notifications; click it to bring core-ai back and open that chat. Turn it off under Settings → General → System notifications.
 - **Paste pictures and files into Cloud chats.** Screenshots, and files copied in Finder or Explorer, are attached when you paste them into the message box. Local chats, which only took pictures, take any file now, too; for a folder they get its path.
 - **Cloud agents see the pictures you attach.** Small ones, such as a screenshot of part of the screen, got lost on the way, and an agent with a sandbox never got the original files to work on. This part needs the server to be updated.
 - **A picture sent without words is still there after the answer.** In Cloud chats it turned into a web address at that moment. When you open a chat again later, its pictures are still shown as addresses.

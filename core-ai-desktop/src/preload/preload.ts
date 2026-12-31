@@ -160,6 +160,13 @@ contextBridge.exposeInMainWorld('coreai', {
       ipcRenderer.removeListener('notifications:delivery', listener);
     };
   },
+  onOpenSession: (callback: (payload: { workspace: string; sessionId: string }) => void) => {
+    const listener = (_event: unknown, payload: { workspace: string; sessionId: string }) => callback(payload);
+    ipcRenderer.on('notifications:openSession', listener);
+    return () => {
+      ipcRenderer.removeListener('notifications:openSession', listener);
+    };
+  },
   usageReport: (query: Record<string, unknown>) => ipcRenderer.invoke('usage:report', query),
   usageCloud: (range: string) => ipcRenderer.invoke('usage:cloud', range),
   plansList: () => ipcRenderer.invoke('plans:list'),

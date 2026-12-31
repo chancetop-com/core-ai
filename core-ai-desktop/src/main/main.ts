@@ -1,6 +1,6 @@
 // Electron main: window + IPC + engine supervision. Agent work (loops, file IO, compression)
 // stays in the engine child process; this process only routes.
-import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, nativeTheme, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, nativeTheme, Notification, powerSaveBlocker, protocol, screen, session, shell, Tray, utilityProcess } from 'electron';
 import QRCode from 'qrcode';
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -55,6 +55,7 @@ import { UsageTracker } from './usage/UsageTracker';
 import type { ToolUsageReport } from '../shared/toolUsage';
 import { cloudWindow, fillCloudDays, normalizeRange, rangeStart, type CloudUsage, type UsageEnvelope, type UsageQuery, type UsageReport } from '../shared/usage';
 import { CompletionNotifier, normalizeNotifySessions, normalizeNotifyTarget, notifyHandshakeText, notifySessionKey, type NotifyTarget } from './notifications/CompletionNotifier';
+import { SystemNotifier } from './notifications/SystemNotifier';
 import { probeModels } from './providers/ProviderProbe';
 import {
   blankStore,
@@ -144,6 +145,8 @@ interface DesktopSettings {
   notifyTarget?: NotifyTarget | null;
   /** Per-session notification switches, key = "<workspace>::<sessionId>". */
   notifySessions?: Record<string, boolean>;
+  /** Show OS-native notifications when a turn finishes while the window is not active (default on). */
+  systemNotifications?: boolean;
   backgroundScheduling?: boolean;
   /** Expose the session's local tools to skill scripts through the engine's loopback SDK broker. */
   sdkBrokerEnabled?: boolean;
@@ -211,6 +214,9 @@ let updateService: UpdateService | null = null;
 let scheduleWaker: ScheduleWaker | null = null;
 let channelBridge: ChannelBridge | null = null;
 let completionNotifier: CompletionNotifier | null = null;
+let systemNotifier: SystemNotifier | null = null;
+/** Shown OS notifications stay referenced until they close, so their click handler is never collected. */
+const shownSystemNotifications = new Set<Notification>();
 let originStore: OriginStore | null = null;
 let watchStore: WatchStore | null = null;
 let usageTracker: UsageTracker | null = null;
@@ -241,6 +247,7 @@ const providerReloadInFlight = new Set<string>();
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? 'com.chancetop.core-ai' : process.execPath);
 // One call for every custom scheme: a later call re-builds the privilege categories from its own
 // list and drops the earlier call's schemes (see shared/protocolSchemes).
 protocol.registerSchemesAsPrivileged(PRIVILEGED_SCHEMES);
@@ -334,6 +341,7 @@ function normalizeSettings(loaded: DesktopSettings): DesktopSettings {
   if (result.launchAtLogin === undefined) result.launchAtLogin = true;
   if (result.autoUpdate === undefined) result.autoUpdate = true;
   if (result.continueInterrupted === undefined) result.continueInterrupted = true;
+  if (result.systemNotifications === undefined) result.systemNotifications = true;
   if (!isChatBackgroundFile(result.chatBackgroundImage)) {
     delete result.chatBackgroundImage;
     delete result.chatBackgroundName;
@@ -1591,6 +1599,7 @@ function registerIpc(): void {
     if (patch.chatLinkTarget !== undefined) settings.chatLinkTarget = normalizeLinkTarget(patch.chatLinkTarget);
     if (patch.notifyTarget !== undefined) settings.notifyTarget = normalizeNotifyTarget(patch.notifyTarget);
     if (patch.notifySessions !== undefined) settings.notifySessions = normalizeNotifySessions(patch.notifySessions);
+    if (patch.systemNotifications !== undefined) settings.systemNotifications = patch.systemNotifications !== false;
     if (typeof patch.backgroundScheduling === 'boolean') configureBackgroundScheduling();
     if (typeof patch.launchAtLogin === 'boolean') applyLaunchAtLogin();
     if (typeof patch.autoUpdate === 'boolean') updateService?.setAutoDownload(patch.autoUpdate);
@@ -2772,6 +2781,7 @@ else {
         pluginPageHost?.onEngineEvent(workspace, method, params);
         channelBridge?.onEngineEvent(workspace, method, params);
         completionNotifier?.onEngineEvent(workspace, method, params);
+        systemNotifier?.onEngineEvent(workspace, method, params);
         mcpService?.onEngineEvent(workspace, method, params);
         if (method === 'host/request') void handleHostRequest(workspace, params);
         if (method === 'session/lifecycle' && !quitting) subscriptionService?.onEngineEvent(workspace, method, params);
@@ -2907,6 +2917,36 @@ else {
       sessionTitle: (workspace, sessionId) => readSessionTitle(workspace, sessionId),
       log: (line) => console.log(`[notifications] ${line}`),
       onDelivery: (result) => send('notifications:delivery', result),
+    });
+    systemNotifier = new SystemNotifier({
+      isEnabled: () => settings.systemNotifications !== false,
+      isWindowActive: () => {
+        const win = mainWindow;
+        return !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused();
+      },
+      sessionTitle: (workspace, sessionId) => readSessionTitle(workspace, sessionId),
+      notify: (notice, onClick) => {
+        if (quitting || !Notification.isSupported()) return;
+        const notification = new Notification({ title: notice.title, body: notice.body });
+        const release = (): void => { shownSystemNotifications.delete(notification); };
+        shownSystemNotifications.add(notification);
+        if (shownSystemNotifications.size > 50) {
+          const oldest = shownSystemNotifications.values().next().value;
+          if (oldest) shownSystemNotifications.delete(oldest);
+        }
+        notification.on('close', release);
+        notification.on('failed', release);
+        notification.on('click', () => {
+          release();
+          onClick();
+        });
+        notification.show();
+      },
+      openSession: (workspace, sessionId) => {
+        showMainWindow();
+        send('notifications:openSession', { workspace, sessionId });
+      },
+      log: (line) => console.log(`[notifications] ${line}`),
     });
     channelBridge = new ChannelBridge({
       workspace: (message) => resolveBridgeWorkspace(message),
