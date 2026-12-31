@@ -43,3 +43,12 @@
   - 在 `Agent` 与 `AgentCompletionGuardRunner` 中引入有界续写策略（连续上限 `MAX_LENGTH_CONTINUATIONS = 3`，普通轮次归零）：文本截断保留已生成内容并无缝拼接续写（guarded 模式下缓冲拼接后再跑 `CompletionGuard`）；工具调用截断拒绝执行残缺 JSON，为每个 `toolCall.id` 补齐协议合法的 `RoleType.TOOL` 错误反馈提示模型拆分写入并继续循环；
   - 将 `enrichAndThrow`、`waitBeforeRetry`（指数退避 + 抖动 + 取消感知休眠）与 `isServerEndpoint` 收敛至 `LLMRetrySupport`，由 `LiteLLMProvider` 与 `LiteLLMResponsesBridge` 共享，并为 `LiteLLMResponsesBridge` 补齐 `OutputTrackingCallback`、`terminated()` 检查、不可重试错误立即失败及 `JsonEOFException` 映射。
 - **Files**：`core-ai/src/main/java/ai/core/agent/{Agent,AgentCompletionGuardRunner}.java`、`core-ai/src/main/java/ai/core/agent/lifecycle/ResponseValidationLifecycle.java`、`core-ai/src/main/java/ai/core/prompt/Prompts.java`、`core-ai/src/main/java/ai/core/llm/LLMProvider.java`、`core-ai/src/main/java/ai/core/llm/providers/{LLMRetrySupport,LiteLLMProvider,LiteLLMResponsesBridge,LiteLLMResponsesStreamState,ResponsesStream}.java`
+
+### EVO-004（2026-12-31）：方向 A / 课题 1.3 — 缓存友好的零成本微压缩与 `forceCompress` 兜底降级
+- **Why / Root Cause**：原有上下文压缩仅有 80% 阈值的重型 LLM 有损摘要（无轻量旧工具结果清理层），且 `CompressionLifecycle.onModelError` 在 `forceCompress` 无法缩小消息数时直接返回 `false` 导致单条超大消息或短对话溢出场景恢复失败。
+- **Goal**：在不破坏热 KV/Prompt Cache 前缀的前提下，先以零 LLM 成本离散批次清理陈旧臃肿工具结果；并在上下文溢出且摘要压缩无效时提供确定性兜底缩容，同时不令 `Compression.java` 突破 450 行门禁。
+- **Solution & Trade-offs**：
+  - 新增 `ToolResultMicroCompactor`：仅在 Token 达到 `min(0.70, triggerThreshold)` 且可回收量达到 `clearAtLeastTokens` 门槛时以离散批次触发（低水位零修改保护缓存），保留最近 6 条工具结果、受保护摘要与多模态内容，未落盘输出经 `SessionSpillStore` 落盘后再替换为不可变副本占位符（仅按真实 Spill 头解析既有路径防误判）；
+  - 新增 `EmergencyContextShrinker` 并在 `CompressionLifecycle.onModelError` 中串联：当 `forceCompress` 无效或仍超 `learnedWindow` 时，按 Stage 1（清空臃肿工具结果）→ Stage 2（剥离超长 `reasoningContent` + 头尾截断并落盘）确定性缩容，并以严格 Token 下降而非仅消息条数下降作为恢复成功判据。
+- **Files**：`core-ai/src/main/java/ai/core/context/{ToolResultMicroCompactor,EmergencyContextShrinker,CompressionLifecycle}.java`
+

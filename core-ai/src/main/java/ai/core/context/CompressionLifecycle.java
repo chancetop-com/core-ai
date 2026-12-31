@@ -75,9 +75,20 @@ public class CompressionLifecycle extends AbstractLifecycle {
         }
 
         var messages = LiveMessages.snapshot(request.messages);
-        List<Message> compressed = compression.compress(messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
-        if (compressed == messages) return;
-        LiveMessages.replaceFirst(request.messages, messages.size(), compressed);
+        String sid = sessionId(executionContext);
+        Sandbox sb = sandbox(executionContext);
+        boolean archiveEnabled = canReadArchive(executionContext);
+
+        List<Message> working = ToolResultMicroCompactor.compact(
+                messages, compression.getMaxContextTokens(), compression.getTriggerThreshold(), sid, sb, archiveEnabled);
+        if (working != messages) {
+            LiveMessages.replaceFirst(request.messages, messages.size(), working);
+            LOGGER.debug("Micro-compacted stale tool results before model call");
+        }
+
+        List<Message> compressed = compression.compress(working, sid, sb, archiveEnabled);
+        if (compressed == working) return;
+        LiveMessages.replaceFirst(request.messages, working.size(), compressed);
         thrashGuard.onCompression();
         LOGGER.debug("Messages compressed before model call, agent messages updated in-place");
     }
@@ -89,7 +100,8 @@ public class CompressionLifecycle extends AbstractLifecycle {
             return false;
         }
 
-        int observedTokens = MessageTokenCounterUtil.count(request.messages);
+        var messages = LiveMessages.snapshot(request.messages);
+        int observedTokens = MessageTokenCounterUtil.count(messages);
         if (observedTokens <= 0) {
             return false;
         }
@@ -97,19 +109,41 @@ public class CompressionLifecycle extends AbstractLifecycle {
         int learnedWindow = declaredLimit > 0 ? declaredLimit : (int) (observedTokens * 0.8);
         compression.learnContextWindow(request.model, learnedWindow);
 
-        var messages = LiveMessages.snapshot(request.messages);
         int before = messages.size();
-        List<Message> compressed = compression.forceCompress(messages, sessionId(executionContext), sandbox(executionContext), canReadArchive(executionContext));
-        if (compressed == messages || compressed.size() >= before) {
+        String sid = sessionId(executionContext);
+        Sandbox sb = sandbox(executionContext);
+        boolean archiveEnabled = canReadArchive(executionContext);
+
+        List<Message> compressed = compression.forceCompress(messages, sid, sb, archiveEnabled);
+        int afterForceTokens = compressed == messages ? observedTokens : MessageTokenCounterUtil.count(compressed);
+
+        List<Message> working = afterForceTokens < observedTokens ? compressed : messages;
+        int workingTokens = Math.min(afterForceTokens, observedTokens);
+
+        List<Message> result = workingTokens < learnedWindow && workingTokens < observedTokens
+                ? working
+                : shrinkIfNeeded(working, Math.min(learnedWindow, workingTokens), sid, sb, archiveEnabled);
+        int finalTokens = result == working ? workingTokens : MessageTokenCounterUtil.count(result);
+
+        if (finalTokens >= observedTokens) {
             LOGGER.warn("context window exceeded but compression could not shrink the conversation, model={}, tokens={}",
                     request.model, observedTokens);
             return false;
         }
-        LiveMessages.replaceFirst(request.messages, before, compressed);
+        LiveMessages.replaceFirst(request.messages, before, result);
         thrashGuard.onCompression();
-        LOGGER.warn("recovered from a context-window rejection, model={}, tokens={}, learnedWindow={}, messages={}->{}",
-                request.model, observedTokens, learnedWindow, before, compressed.size());
+        LOGGER.warn("recovered from a context-window rejection, model={}, tokens={}->{}, learnedWindow={}, messages={}->{}",
+                request.model, observedTokens, finalTokens, learnedWindow, before, result.size());
         return true;
+    }
+
+    @SuppressWarnings("PMD.CompareObjectsWithEquals")
+    private List<Message> shrinkIfNeeded(List<Message> working, int limit, String sid, Sandbox sb, boolean archiveEnabled) {
+        List<Message> shrunk = EmergencyContextShrinker.shrink(working, limit, sid, sb, archiveEnabled);
+        if (shrunk == working) {
+            return working;
+        }
+        return MessageTokenCounterUtil.count(shrunk) < MessageTokenCounterUtil.count(working) ? shrunk : working;
     }
 
     @Override
