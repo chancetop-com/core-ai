@@ -352,10 +352,10 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
         // Fetch prompts from Langfuse if configured
         AgentAssembler.fetchLangfusePromptsIfConfigured(this);
         AgentAssembler.configureSkills(this);
-        AgentAssembler.configureToolDiscovery(this);
         AgentAssembler.configureSystemPrompt(this);
         AgentAssembler.configureToolRegistry(this);
         AgentAssembler.configureModalityTools(this);
+        AgentAssembler.configureToolDiscovery(this);
 
         AgentAssembler.assemble(this, agent);
 

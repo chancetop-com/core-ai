@@ -21,7 +21,6 @@ import ai.core.prompt.langfuse.LangfusePrompt;
 import ai.core.prompt.langfuse.LangfusePromptProvider;
 import ai.core.prompt.langfuse.LangfusePromptProviderRegistry;
 import ai.core.rag.RagConfig;
-import ai.core.tool.ToolCall;
 import ai.core.tool.registry.BuiltinToolProvider;
 import ai.core.tool.registry.ListToolProvider;
 import ai.core.tool.registry.ToolExposure;
@@ -165,13 +164,29 @@ final class AgentAssembler {
     }
 
     static void configureToolDiscovery(AgentBuilder builder) {
-        var discoverableTools = builder.toolCalls.stream().filter(ToolCall::isDiscoverable).toList();
-        if (!discoverableTools.isEmpty()) {
-            for (var tool : discoverableTools) {
-                tool.setLlmVisible(Boolean.FALSE);
-                tool.setExposure(ToolExposure.DEFERRED);
-            }
-            builder.toolCalls.add(ToolActivationTool.builder().allToolCalls(builder.toolCalls).build());
+        if (builder.toolRegistry == null || builder.toolRegistry.providers().isEmpty()) {
+            return;
+        }
+        var allTools = builder.toolRegistry.getToolCalls();
+        var discoverableTools = allTools.stream()
+                .filter(ToolActivationTool::isDiscoverableTool)
+                .toList();
+        if (discoverableTools.isEmpty()) {
+            return;
+        }
+        for (var tool : discoverableTools) {
+            tool.setExposure(ToolExposure.DEFERRED);
+            tool.setLlmVisible(Boolean.FALSE);
+        }
+        boolean alreadyRegistered = allTools.stream()
+                .anyMatch(t -> ToolActivationTool.TOOL_NAME.equals(t.getName()));
+        if (!alreadyRegistered) {
+            var activationTool = ToolActivationTool.builder()
+                    .toolRegistry(builder.toolRegistry)
+                    .allToolCalls(allTools)
+                    .build();
+            builder.toolRegistry.registerProvider(
+                    ListToolProvider.of(ToolActivationTool.TOOL_NAME, List.of(activationTool)));
         }
     }
 

@@ -1,25 +1,32 @@
 package ai.core.tool.tools;
 
 import ai.core.agent.internal.AgentHelper;
+import ai.core.mcp.client.McpClientManager;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
+import ai.core.tool.mcp.McpToolCall;
+import ai.core.tool.registry.ListToolProvider;
+import ai.core.tool.registry.ToolExposure;
+import ai.core.tool.registry.ToolRegistryFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /**
  * Tests for ToolActivationTool — the progressive tool disclosure mechanism.
  * <p>
  * Two modes based on tool count:
  * <ul>
- *   <li><b>Catalog mode</b> (≤ 30 discoverable tools): full list in description, LLM picks directly</li>
+ *   <li><b>Catalog mode</b> (&le; 30 discoverable tools): deterministic static list in description, LLM picks directly</li>
  *   <li><b>Search mode</b> (&gt; 30): LLM searches by keyword first, then activates from results</li>
  * </ul>
  *
@@ -28,22 +35,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ToolActivationToolTest {
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolActivationToolTest.class);
 
-    // ==================== Static Helpers ====================
-
     private static ToolCall createTool(String name, String description, boolean discoverable) {
-        return new ToolCall() {
-            {
-                setName(name);
-                setDescription(description);
-                setParameters(List.of());
-                setDiscoverable(discoverable);
-            }
+        return new StubTool(name, description, discoverable, null);
+    }
 
-            @Override
-            public ToolCallResult execute(String arguments) {
-                return ToolCallResult.completed("executed " + getName());
-            }
-        };
+    private static ToolCall createDeferredTool(String name, String description) {
+        return new StubTool(name, description, false, ToolExposure.DEFERRED);
+    }
+
+    private static ToolCall createHiddenTool(String name, String description) {
+        return new StubTool(name, description, false, ToolExposure.HIDDEN);
     }
 
     private static List<ToolCall> buildLargeToolList(int targetCount) {
@@ -57,7 +58,7 @@ class ToolActivationToolTest {
                 new String[]{"delete", "Delete a %s record"},
                 new String[]{"get", "Get a single %s by ID"});
 
-        var tools = new java.util.ArrayList<ToolCall>();
+        var tools = new ArrayList<ToolCall>();
         for (var service : services) {
             for (var op : operations) {
                 if (tools.size() >= targetCount) break;
@@ -72,8 +73,6 @@ class ToolActivationToolTest {
         return tools;
     }
 
-    // ==================== Instance Fields & Setup ====================
-
     private List<ToolCall> allToolCalls;
     private ToolCall coreReadFile;
 
@@ -84,13 +83,11 @@ class ToolActivationToolTest {
         var discoverablePostgres = createTool("postgres_query", "Execute SQL queries against PostgreSQL database", true);
         var discoverableMysql = createTool("mysql_connect", "Connect to MySQL database and run queries", true);
         var discoverableRedis = createTool("redis_client", "Redis key-value store operations", true);
-        allToolCalls = new java.util.ArrayList<>(List.of(coreReadFile, coreWriteFile, discoverablePostgres, discoverableMysql, discoverableRedis));
+        allToolCalls = new ArrayList<>(List.of(coreReadFile, coreWriteFile, discoverablePostgres, discoverableMysql, discoverableRedis));
     }
 
-    // ==================== Catalog Mode (few tools) ====================
-
     @Test
-    void catalogModeShouldListDiscoverableToolsInDescription() {
+    void catalogModeShouldListDiscoverableToolsDeterministicallySorted() {
         for (var tool : allToolCalls) {
             if (tool.isDiscoverable()) tool.setLlmVisible(Boolean.FALSE);
         }
@@ -102,11 +99,13 @@ class ToolActivationToolTest {
         assertTrue(desc.contains("mysql_connect"));
         assertTrue(desc.contains("redis_client"));
         assertFalse(desc.contains("read_file"));
+        assertTrue(desc.indexOf("mysql_connect") < desc.indexOf("postgres_query"));
+        assertTrue(desc.indexOf("postgres_query") < desc.indexOf("redis_client"));
     }
 
     @Test
     void catalogModeShouldTruncateLongDescriptions() {
-        var tools = new java.util.ArrayList<ToolCall>();
+        var tools = new ArrayList<ToolCall>();
         tools.add(createTool("verbose_tool", "A".repeat(200), true));
         var catalog = ToolActivationTool.buildCatalogDescription(tools);
 
@@ -115,23 +114,33 @@ class ToolActivationToolTest {
     }
 
     @Test
-    void catalogModeShouldExcludeAlreadyActivatedTools() {
+    void catalogModeDescriptionShouldStayStaticAfterActivationForPromptCacheStability() {
         for (var tool : allToolCalls) {
             if (tool.isDiscoverable()) tool.setLlmVisible(Boolean.FALSE);
         }
         var activationTool = ToolActivationTool.builder().allToolCalls(allToolCalls).build();
 
-        assertTrue(activationTool.getDescription().contains("postgres_query"));
-        activationTool.execute("{\"tool_names\": [\"postgres_query\"]}");
+        var descBefore = activationTool.getDescription();
+        assertTrue(descBefore.contains("postgres_query"));
+
+        var firstActivation = activationTool.execute("{\"tool_names\": [\"postgres_query\"]}");
+        assertTrue(firstActivation.isCompleted());
+        assertTrue(firstActivation.getResult().contains("Activated tools: postgres_query"));
 
         var descAfter = activationTool.getDescription();
-        LOGGER.info("Catalog after activation:\n{}", descAfter);
-        assertFalse(descAfter.contains("postgres_query"));
-        assertTrue(descAfter.contains("mysql_connect"));
-        assertTrue(descAfter.contains("redis_client"));
-    }
+        assertEquals(descBefore, descAfter);
 
-    // ==================== Search Mode (many tools) ====================
+        var searchAfter = activationTool.execute("{\"query\": \"postgres\"}");
+        assertTrue(searchAfter.isCompleted());
+        assertTrue(searchAfter.getResult().contains("No tools found"));
+
+        var mixedActivation = activationTool.execute("{\"tool_names\": [\"redis_client\", \"postgres_query\", \"missing_tool\"]}");
+        assertTrue(mixedActivation.isCompleted());
+        assertTrue(mixedActivation.getResult().contains("Activated tools: redis_client"));
+        assertTrue(mixedActivation.getResult().contains("Already active: postgres_query."));
+        assertTrue(mixedActivation.getResult().contains("Tools not found: missing_tool"));
+        assertEquals(descBefore, activationTool.getDescription());
+    }
 
     @Test
     void searchModeShouldBeEnabledWhenToolCountExceedsThreshold() {
@@ -188,6 +197,38 @@ class ToolActivationToolTest {
     }
 
     @Test
+    void searchShouldMatchByMcpServerLabel() {
+        var manager = mock(McpClientManager.class);
+        var githubTool = McpToolCall.builder()
+                .name("create_issue")
+                .description("Open a new tracking ticket")
+                .mcpClientManager(manager)
+                .serverName("srv-opaque-1")
+                .serverLabel("github")
+                .exposure(ToolExposure.DEFERRED)
+                .build();
+        var jiraTool = McpToolCall.builder()
+                .name("create_ticket")
+                .description("Open a new tracking ticket")
+                .mcpClientManager(manager)
+                .serverName("srv-opaque-2")
+                .serverLabel("jira")
+                .exposure(ToolExposure.DEFERRED)
+                .build();
+        var descOnlyTool = createDeferredTool("misc_helper", "Works with github repositories");
+
+        var registry = ToolRegistryFactory.createEmpty();
+        registry.registerProvider(ListToolProvider.of("mcp-deferred", List.of(descOnlyTool, jiraTool, githubTool)));
+        var activationTool = ToolActivationTool.builder().toolRegistry(registry).build();
+
+        var result = activationTool.execute("{\"query\": \"github\"}");
+        assertTrue(result.isCompleted());
+        assertTrue(result.getResult().contains("create_issue"));
+        assertFalse(result.getResult().contains("create_ticket"));
+        assertTrue(result.getResult().indexOf("create_issue") < result.getResult().indexOf("misc_helper"));
+    }
+
+    @Test
     void searchThenActivateShouldWork() {
         var tools = buildLargeToolList(ToolActivationTool.CATALOG_MODE_THRESHOLD + 10);
         for (var tool : tools) {
@@ -216,8 +257,6 @@ class ToolActivationToolTest {
         assertTrue(result.getResult().contains("No tools found"));
     }
 
-    // ==================== Activation (shared behavior) ====================
-
     @Test
     void activateShouldMakeDiscoverableToolVisible() {
         for (var tool : allToolCalls) {
@@ -240,6 +279,66 @@ class ToolActivationToolTest {
     }
 
     @Test
+    void deferredExposureWithoutLlmVisibleFalseShouldBeDiscoveredAndActivated() {
+        var deferredTool = createDeferredTool("warehouse_sql", "Run analytics SQL queries");
+        assertTrue(deferredTool.isLlmVisible());
+        assertFalse(deferredTool.isDiscoverable());
+        assertEquals(ToolExposure.DEFERRED, deferredTool.getExposure());
+
+        var registry = ToolRegistryFactory.createEmpty();
+        registry.registerProvider(ListToolProvider.of("analytics", List.of(coreReadFile, deferredTool)));
+        var activationTool = ToolActivationTool.builder().toolRegistry(registry).build();
+        registry.registerProvider(ListToolProvider.of(ToolActivationTool.TOOL_NAME, List.of(activationTool)));
+
+        var initialDefs = registry.materialize().definitions().stream().map(t -> t.function.name).toList();
+        assertFalse(initialDefs.contains("warehouse_sql"));
+        assertTrue(initialDefs.contains(ToolActivationTool.TOOL_NAME));
+        assertTrue(activationTool.getDescription().contains("warehouse_sql"));
+
+        var searchBefore = activationTool.execute("{\"query\": \"analytics\"}");
+        assertTrue(searchBefore.isCompleted());
+        assertTrue(searchBefore.getResult().contains("warehouse_sql"));
+
+        var descBefore = activationTool.getDescription();
+        var activateResult = activationTool.execute("{\"tool_names\": [\"warehouse_sql\"]}");
+        assertTrue(activateResult.isCompleted());
+        assertTrue(activateResult.getResult().contains("Activated tools: warehouse_sql"));
+        assertEquals(ToolExposure.DIRECT, deferredTool.getExposure());
+        assertTrue(deferredTool.isLlmVisible());
+        assertEquals(descBefore, activationTool.getDescription());
+
+        var afterDefs = registry.materialize().definitions().stream().map(t -> t.function.name).toList();
+        assertTrue(afterDefs.contains("warehouse_sql"));
+
+        var searchAfter = activationTool.execute("{\"query\": \"analytics\"}");
+        assertTrue(searchAfter.getResult().contains("No tools found"));
+
+        var secondActivate = activationTool.execute("{\"tool_names\": [\"warehouse_sql\"]}");
+        assertTrue(secondActivate.isCompleted());
+        assertTrue(secondActivate.getResult().contains("Already active: warehouse_sql."));
+    }
+
+    @Test
+    void hiddenToolsShouldNeverBeDiscoveredOrActivated() {
+        var hiddenTool = createHiddenTool("internal_audit", "Internal audit hook");
+        var deferredTool = createDeferredTool("public_report", "Generate report");
+
+        var registry = ToolRegistryFactory.createEmpty();
+        registry.registerProvider(ListToolProvider.of("mixed", List.of(hiddenTool, deferredTool)));
+        var activationTool = ToolActivationTool.builder().toolRegistry(registry).build();
+
+        assertFalse(activationTool.getDescription().contains("internal_audit"));
+        assertTrue(activationTool.getDescription().contains("public_report"));
+
+        var searchResult = activationTool.execute("{\"query\": \"audit\"}");
+        assertTrue(searchResult.getResult().contains("No tools found"));
+
+        var activateResult = activationTool.execute("{\"tool_names\": [\"internal_audit\"]}");
+        assertTrue(activateResult.getResult().contains("Tools not found: internal_audit"));
+        assertEquals(ToolExposure.HIDDEN, hiddenTool.getExposure());
+    }
+
+    @Test
     void activateIdempotent() {
         for (var tool : allToolCalls) {
             if (tool.isDiscoverable()) tool.setLlmVisible(Boolean.FALSE);
@@ -249,6 +348,7 @@ class ToolActivationToolTest {
         activationTool.execute("{\"tool_names\": [\"postgres_query\"]}");
         var result = activationTool.execute("{\"tool_names\": [\"postgres_query\"]}");
         assertTrue(result.isCompleted());
+        assertTrue(result.getResult().contains("Already active: postgres_query."));
     }
 
     @Test
@@ -275,5 +375,22 @@ class ToolActivationToolTest {
         var activationTool = ToolActivationTool.builder().allToolCalls(allToolCalls).build();
         var result = activationTool.execute("{\"tool_names\": []}");
         assertTrue(result.isFailed());
+    }
+
+    private static final class StubTool extends ToolCall {
+        StubTool(String name, String description, boolean discoverable, ToolExposure exposure) {
+            setName(name);
+            setDescription(description);
+            setParameters(List.of());
+            setDiscoverable(discoverable);
+            if (exposure != null) {
+                setExposure(exposure);
+            }
+        }
+
+        @Override
+        public ToolCallResult execute(String arguments) {
+            return ToolCallResult.completed("executed " + getName());
+        }
     }
 }

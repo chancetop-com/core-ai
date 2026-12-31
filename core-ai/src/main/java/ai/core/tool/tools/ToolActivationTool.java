@@ -5,15 +5,23 @@ import ai.core.tool.ToolCallParameter;
 import ai.core.tool.ToolCallParameterType;
 import ai.core.tool.ToolCallResult;
 import ai.core.tool.ToolSearchScorer;
+import ai.core.tool.mcp.McpToolCall;
 import ai.core.tool.registry.ToolExposure;
+import ai.core.tool.registry.ToolRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
+ * Progressive tool disclosure tool that lets an agent search and activate deferred tools on demand
+ * while keeping its own tool definition static for prompt-cache stability.
+ *
  * @author stephen
  */
 public class ToolActivationTool extends ToolCall {
@@ -35,7 +43,17 @@ public class ToolActivationTool extends ToolCall {
         return new Builder();
     }
 
+    public static boolean isDiscoverableTool(ToolCall tool) {
+        if (tool == null || tool.getExposure() == ToolExposure.HIDDEN) {
+            return false;
+        }
+        return tool.isDiscoverable() || tool.getExposure() == ToolExposure.DEFERRED;
+    }
+
     static String buildCatalogDescription(List<ToolCall> discoverableTools) {
+        var sorted = discoverableTools.stream()
+                .sorted(Comparator.comparing(ToolCall::getName, Comparator.nullsLast(String::compareTo)))
+                .toList();
         var sb = new StringBuilder(256);
         sb.append("""
                 Activate additional tools to make them available for use.
@@ -43,10 +61,25 @@ public class ToolActivationTool extends ToolCall {
                 
                 Tool Catalog:
                 """);
-        for (var tool : discoverableTools) {
+        for (var tool : sorted) {
             sb.append("- ").append(tool.getName()).append(": ").append(truncateDesc(tool.getDescription())).append('\n');
         }
         return sb.toString();
+    }
+
+    private static boolean isInactive(ToolCall tool) {
+        if (tool.getExposure() == ToolExposure.DEFERRED) {
+            return true;
+        }
+        return tool.isDiscoverable() && !tool.isLlmVisible();
+    }
+
+    private static boolean isInactiveDiscoverable(ToolCall tool) {
+        return isDiscoverableTool(tool) && isInactive(tool);
+    }
+
+    private static String serverNameOf(ToolCall tool) {
+        return tool instanceof McpToolCall mcp ? mcp.getServerLabel() : null;
     }
 
     private static String truncateDesc(String desc) {
@@ -57,16 +90,8 @@ public class ToolActivationTool extends ToolCall {
     }
 
     private List<ToolCall> allToolCalls;
-    private boolean searchMode;
-
-    @Override
-    public String getDescription() {
-        if (searchMode) {
-            return SEARCH_MODE_DESC;
-        }
-        var inactiveTools = allToolCalls.stream().filter(t -> t.isDiscoverable() && !t.isLlmVisible()).toList();
-        return buildCatalogDescription(inactiveTools);
-    }
+    private ToolRegistry toolRegistry;
+    private final Set<String> activatedToolNames = ConcurrentHashMap.newKeySet();
 
     @Override
     public ToolCallResult execute(String arguments) {
@@ -88,13 +113,20 @@ public class ToolActivationTool extends ToolCall {
         }
     }
 
+    private List<ToolCall> resolveTools() {
+        if (toolRegistry != null) {
+            return toolRegistry.latestToolCalls();
+        }
+        return allToolCalls != null ? allToolCalls : List.of();
+    }
+
     private ToolCallResult executeSearch(String query) {
-        var matches = allToolCalls.stream()
-                .filter(tool -> tool.isDiscoverable() && !tool.isLlmVisible())
-                .map(tool -> new ToolSearchHit(tool, ToolSearchScorer.match(tool.getName(), tool.getDescription(), null, query)))
+        var matches = resolveTools().stream()
+                .filter(ToolActivationTool::isInactiveDiscoverable)
+                .map(tool -> new ToolSearchHit(tool, ToolSearchScorer.match(tool.getName(), tool.getDescription(), serverNameOf(tool), query)))
                 .filter(hit -> hit.match().anyTokenHit())
                 .sorted(Comparator.comparingInt((ToolSearchHit hit) -> hit.match().score()).reversed()
-                        .thenComparing(hit -> hit.tool().getName()))
+                        .thenComparing(hit -> hit.tool().getName(), Comparator.nullsLast(String::compareTo)))
                 .limit(MAX_SEARCH_RESULTS)
                 .toList();
 
@@ -115,23 +147,30 @@ public class ToolActivationTool extends ToolCall {
     }
 
     private ToolCallResult executeActivate(List<String> toolNames) {
+        var tools = resolveTools();
         var activated = new ArrayList<String>();
+        var alreadyActive = new ArrayList<String>();
         var notFound = new ArrayList<String>();
 
         for (var requestedName : toolNames) {
-            boolean found = false;
-            for (var tool : allToolCalls) {
-                if (tool.isDiscoverable() && tool.getName().equalsIgnoreCase(requestedName)) {
-                    tool.setLlmVisible(Boolean.TRUE);
-                    tool.setExposure(ToolExposure.DIRECT);
-                    activated.add(tool.getName());
-                    found = true;
-                    break;
-                }
+            if (requestedName == null || requestedName.isBlank()) {
+                continue;
             }
-            if (!found) {
+            var matched = findManagedTool(tools, requestedName);
+            if (matched == null) {
                 notFound.add(requestedName);
+            } else if (isInactive(matched)) {
+                matched.setExposure(ToolExposure.DIRECT);
+                matched.setLlmVisible(Boolean.TRUE);
+                activatedToolNames.add(matched.getName().toLowerCase(Locale.ROOT));
+                activated.add(matched.getName());
+            } else if (!activated.contains(matched.getName()) && !alreadyActive.contains(matched.getName())) {
+                alreadyActive.add(matched.getName());
             }
+        }
+
+        if (activated.isEmpty() && alreadyActive.isEmpty() && notFound.isEmpty()) {
+            return ToolCallResult.failed("Provide either 'query' to search or 'tool_names' to activate");
         }
 
         var sb = new StringBuilder(128);
@@ -139,20 +178,42 @@ public class ToolActivationTool extends ToolCall {
             sb.append("Activated tools: ").append(String.join(", ", activated))
                     .append(". These tools are now available for you to use.");
         }
+        if (!alreadyActive.isEmpty()) {
+            if (!sb.isEmpty()) sb.append('\n');
+            sb.append("Already active: ").append(String.join(", ", alreadyActive)).append('.');
+        }
         if (!notFound.isEmpty()) {
             if (!sb.isEmpty()) sb.append('\n');
             sb.append("Tools not found: ").append(String.join(", ", notFound));
         }
 
-        LOGGER.debug("activate_tools activated={}, notFound={}", activated, notFound);
+        LOGGER.debug("activate_tools activated={}, alreadyActive={}, notFound={}", activated, alreadyActive, notFound);
         return ToolCallResult.completed(sb.toString());
+    }
+
+    private ToolCall findManagedTool(List<ToolCall> tools, String requestedName) {
+        for (var tool : tools) {
+            if (tool.getName() == null || !tool.getName().equalsIgnoreCase(requestedName)) {
+                continue;
+            }
+            if (isDiscoverableTool(tool) || activatedToolNames.contains(tool.getName().toLowerCase(Locale.ROOT))) {
+                return tool;
+            }
+        }
+        return null;
     }
 
     public static class Builder extends ToolCall.Builder<Builder, ToolActivationTool> {
         private List<ToolCall> allToolCalls;
+        private ToolRegistry toolRegistry;
 
         public Builder allToolCalls(List<ToolCall> allToolCalls) {
             this.allToolCalls = allToolCalls;
+            return this;
+        }
+
+        public Builder toolRegistry(ToolRegistry toolRegistry) {
+            this.toolRegistry = toolRegistry;
             return this;
         }
 
@@ -162,11 +223,14 @@ public class ToolActivationTool extends ToolCall {
         }
 
         public ToolActivationTool build() {
-            var discoverableCount = allToolCalls.stream().filter(ToolCall::isDiscoverable).count();
-            var isSearchMode = discoverableCount > CATALOG_MODE_THRESHOLD;
+            var initialTools = resolveInitialTools();
+            var discoverableTools = initialTools.stream()
+                    .filter(ToolActivationTool::isDiscoverableTool)
+                    .toList();
+            var isSearchMode = discoverableTools.size() > CATALOG_MODE_THRESHOLD;
 
             this.name(TOOL_NAME);
-            this.description(isSearchMode ? SEARCH_MODE_DESC : buildCatalogDescription(allToolCalls.stream().filter(ToolCall::isDiscoverable).toList()));
+            this.description(isSearchMode ? SEARCH_MODE_DESC : buildCatalogDescription(discoverableTools));
 
             var params = new ArrayList<ToolCallParameter>();
             params.add(ToolCallParameter.builder()
@@ -178,7 +242,7 @@ public class ToolActivationTool extends ToolCall {
             if (isSearchMode) {
                 params.add(ToolCallParameter.builder()
                         .name("query")
-                        .description("Search keyword to find tools by name or description")
+                        .description("Search keyword to find tools by name, server, or description")
                         .classType(String.class)
                         .build());
             }
@@ -187,8 +251,18 @@ public class ToolActivationTool extends ToolCall {
             var tool = new ToolActivationTool();
             build(tool);
             tool.allToolCalls = this.allToolCalls;
-            tool.searchMode = isSearchMode;
+            tool.toolRegistry = this.toolRegistry;
             return tool;
+        }
+
+        private List<ToolCall> resolveInitialTools() {
+            if (allToolCalls != null) {
+                return allToolCalls;
+            }
+            if (toolRegistry != null) {
+                return toolRegistry.getToolCalls();
+            }
+            throw new IllegalStateException("Either toolRegistry or allToolCalls is required");
         }
     }
 

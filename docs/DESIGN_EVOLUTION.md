@@ -87,3 +87,11 @@
   - `McpToolCalls` 提取 `tool.annotations()` 写入 `McpToolCall`，仅在 `readOnlyHint == true && destructiveHint != true` 时标记为 `READ_ONLY` 并发安全；
   - `ToolOrchestration` 将 `READ_ONLY`/`FILE_SEARCH`/`WEB_QUERY`/只读 `SHELL_COMMAND` 归一化到共享 `"ReadOnly"` 批次（保留自定义非只读组的独立批次与 fail-fast 语义），对 `"ReadOnly"` 批次取消失败连坐，并为 `McpToolCall` 增加单 server 并发信号量（上限 `4`，先于全局上限 `10` 获取以防队头阻塞与死锁）。
 - **Files**：`core-ai/src/main/java/ai/core/tool/{ToolCall,ToolOrchestration}.java`、`core-ai/src/main/java/ai/core/tool/mcp/{McpToolCall,McpToolCalls}.java`、`core-ai/src/main/java/ai/core/tool/tools/{HashReadFileTool,WebFetchTool}.java`
+
+### EVO-009（2026-12-31）：方向 C / 课题 3.2 — 统一 `ToolRegistry` 延迟发现与缓存友好工具搜索
+- **Why / Root Cause**：`AgentAssembler.configureToolDiscovery` 原先在 `configureToolRegistry` 之前仅扫描 `builder.toolCalls`，完全漏掉通过 `ToolRegistry`（如 `McpToolProvider`、`BuiltinToolProvider` 或 `toolNames` 派生注册表）注入的延迟工具；`ToolActivationTool.getDescription()` 每轮动态剔除已激活工具导致 `tools[]` 前缀漂移击穿 Prompt Cache；`exposure` 与 `llmVisible` 双字段状态割裂；`executeSearch` 向 `ToolSearchScorer` 传 `serverName = null` 导致按 MCP 服务名搜不到工具。
+- **Goal**：打通 `ToolRegistry` 全量延迟工具发现，消除 `activate_tools` 描述随激活变更引发的缓存失效，并补齐 MCP `serverLabel` 搜索评分与 `exposure`/`llmVisible` 一致性。
+- **Solution & Trade-offs**：
+  - 将 `AgentAssembler.configureToolDiscovery` 移至 `configureToolRegistry` 与 `configureModalityTools` 之后，扫描 `builder.toolRegistry.getToolCalls()`，对所有 `isDiscoverable() || exposure == DEFERRED`（且非 `HIDDEN`）工具统一同步 `exposure=DEFERRED` + `llmVisible=false` 并按需注册 `ToolActivationTool`；
+  - `ToolActivationTool` 支持 `toolRegistry(ToolRegistry)`（保持 `allToolCalls` 向后兼容），`getDescription()` 改为构建期按工具名确定性排序生成后永久静态不可变（护住 Prompt Cache 前缀）；`executeActivate` 区分 `Activated tools` / `Already active` / `Tools not found`；`executeSearch` 对 `McpToolCall` 透传 `getServerLabel()` 参与 `ToolSearchScorer` 评分。
+- **Files**：`core-ai/src/main/java/ai/core/agent/{AgentBuilder,AgentAssembler}.java`、`core-ai/src/main/java/ai/core/tool/tools/ToolActivationTool.java`
