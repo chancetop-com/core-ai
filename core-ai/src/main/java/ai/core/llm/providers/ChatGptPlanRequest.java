@@ -1,7 +1,6 @@
 package ai.core.llm.providers;
 
 import ai.core.llm.domain.CompletionRequest;
-import core.framework.util.Strings;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,9 +27,6 @@ final class ChatGptPlanRequest {
         UNSUPPORTED_FIELDS.forEach(body::remove);
         body.put("store", Boolean.FALSE);
         body.put("reasoning", reasoning(body.get("reasoning"), extraBody));
-        if (!Strings.isBlank(request.getSessionId())) {
-            body.put("prompt_cache_key", request.getSessionId());
-        }
         var input = replay.insertInto((List<Map<String, Object>>) body.get("input"), request.model);
         for (var item : input) {
             if ("function_call".equals(item.get("type"))) item.put("namespace", TOOL_NAMESPACE);

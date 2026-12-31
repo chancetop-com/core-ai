@@ -4,8 +4,10 @@ import ai.core.mcp.client.McpClientManager;
 import ai.core.mcp.client.McpClientManagerRegistry;
 import ai.core.tool.ToolCall;
 import ai.core.tool.registry.ToolProvider;
+import io.modelcontextprotocol.spec.McpSchema;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -85,14 +87,31 @@ public class McpToolProvider implements ToolProvider {
             var names = mgr.getServerNames();
             if (names == null || names.isEmpty()) return Map.of();
             servers = new ArrayList<>(names);
+            servers.sort(String::compareTo);
         }
         if (mgr.isSnapshotMode()) {
             return fromSnapshots(mgr, servers);
         }
-        var tools = McpToolCalls.from(mgr, servers, includes, null, serverName);
+        return fromLive(mgr, servers);
+    }
+
+    private Map<String, ToolCall> fromLive(McpClientManager mgr, List<String> servers) {
         var map = new LinkedHashMap<String, ToolCall>();
-        for (var tc : tools) {
-            map.put(tc.getName(), tc);
+        var winners = new LinkedHashMap<String, String>();
+        for (var server : servers) {
+            var tools = new ArrayList<ToolCall>(McpToolCalls.from(mgr, List.of(server), includes, null, serverName));
+            tools.sort(Comparator.comparing(ToolCall::getName));
+            for (var tc : tools) {
+                var winner = winners.get(tc.getName());
+                if (winner != null) {
+                    if (!winner.equals(server)) {
+                        mgr.recordToolConflict(tc.getName(), winner, server);
+                    }
+                    continue;
+                }
+                map.put(tc.getName(), tc);
+                winners.put(tc.getName(), server);
+            }
         }
         return map;
     }
@@ -106,7 +125,9 @@ public class McpToolProvider implements ToolProvider {
             var snapshot = mgr.toolSnapshot(server).orElse(null);
             if (snapshot == null) continue;
             var display = serverName != null ? serverName : server;
-            for (var tool : snapshot) {
+            var sortedSnapshot = new ArrayList<>(snapshot);
+            sortedSnapshot.sort(Comparator.comparing(McpSchema.Tool::name, Comparator.nullsLast(Comparator.naturalOrder())));
+            for (var tool : sortedSnapshot) {
                 var winner = winners.get(tool.name());
                 if (winner != null) {
                     mgr.recordToolConflict(tool.name(), winner, server);

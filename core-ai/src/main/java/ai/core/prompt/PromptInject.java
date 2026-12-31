@@ -13,6 +13,11 @@ public interface PromptInject {
         return SectionType.CUSTOM;
     }
 
+    default boolean volatileSection() {
+        var sectionType = type();
+        return sectionType == SectionType.MEMORY || sectionType == SectionType.HOOK;
+    }
+
     enum SectionType {
         IDENTITY,
         ENVIRONMENT,

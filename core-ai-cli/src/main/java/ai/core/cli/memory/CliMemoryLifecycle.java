@@ -34,6 +34,11 @@ public class CliMemoryLifecycle extends AbstractLifecycle {
     }
 
     @Override
+    public boolean inheritInSubagent() {
+        return false;
+    }
+
+    @Override
     public void afterAgentBuild(Agent agent) {
         this.agent = agent;
         service.setDailyLogsEnabled(dailyLogsEnabled);

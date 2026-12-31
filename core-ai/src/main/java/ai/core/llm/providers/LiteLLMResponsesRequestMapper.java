@@ -35,6 +35,9 @@ final class LiteLLMResponsesRequestMapper {
         LiteLLMResponsesUtil.putIfNotNull(body, "tools", mapTools(request.tools));
         LiteLLMResponsesUtil.putIfNotNull(body, "text", mapText(request.responseFormat));
         LiteLLMResponsesUtil.putIfNotNull(body, "reasoning", mapReasoning(request));
+        if (!Strings.isBlank(request.getSessionId())) {
+            body.put("prompt_cache_key", request.getSessionId());
+        }
         return body;
     }
 

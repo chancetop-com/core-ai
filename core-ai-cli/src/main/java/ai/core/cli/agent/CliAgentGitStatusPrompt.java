@@ -18,6 +18,11 @@ record CliAgentGitStatusPrompt(Path workspace) implements PromptInject {
     }
 
     @Override
+    public boolean volatileSection() {
+        return true;
+    }
+
+    @Override
     public String inject() {
         if (!Files.isDirectory(workspace.resolve(".git"))) {
             return "";

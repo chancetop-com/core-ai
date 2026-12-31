@@ -80,6 +80,37 @@ class LiteLLMResponsesBridgeTest {
 
         var reasoning = (Map<String, Object>) body.get("reasoning");
         assertEquals("low", reasoning.get("effort"));
+        assertFalse(body.containsKey("prompt_cache_key"));
+    }
+
+    @Test
+    void propagatesSessionIdAsPromptCacheKey() {
+        var request = CompletionRequest.of(
+                List.of(Message.of(RoleType.USER, "Hello")),
+                null,
+                null,
+                "responses/gpt-5-mini",
+                "test");
+        request.setSessionId("session-abc-123");
+
+        var body = LiteLLMResponsesBridge.toResponsesBody(request);
+
+        assertEquals("session-abc-123", body.get("prompt_cache_key"));
+    }
+
+    @Test
+    void omitsPromptCacheKeyWhenSessionIdIsBlank() {
+        var request = CompletionRequest.of(
+                List.of(Message.of(RoleType.USER, "Hello")),
+                null,
+                null,
+                "responses/gpt-5-mini",
+                "test");
+        request.setSessionId("   ");
+
+        var body = LiteLLMResponsesBridge.toResponsesBody(request);
+
+        assertFalse(body.containsKey("prompt_cache_key"));
     }
 
     @Test

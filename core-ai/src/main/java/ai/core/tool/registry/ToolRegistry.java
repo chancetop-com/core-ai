@@ -3,6 +3,7 @@ package ai.core.tool.registry;
 import ai.core.agent.ExecutionContext;
 import ai.core.llm.domain.Tool;
 import ai.core.tool.ToolCall;
+import ai.core.tool.mcp.McpToolProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.SequencedMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -25,6 +27,15 @@ import java.util.stream.Collectors;
  */
 public class ToolRegistry {
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolRegistry.class);
+
+    private static Iterable<Map.Entry<String, ToolCall>> orderedEntries(Map<String, ToolCall> toolMap) {
+        if (toolMap.size() <= 1 || toolMap instanceof SequencedMap) {
+            return toolMap.entrySet();
+        }
+        return toolMap.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .toList();
+    }
 
     private final Map<String, ToolProvider> providers = new ConcurrentHashMap<>();
     private final Map<String, Map<String, ToolCall>> providerCache = new ConcurrentHashMap<>();
@@ -107,7 +118,7 @@ public class ToolRegistry {
 
     private CollectResult collectTools() {
         var sorted = providers.values().stream()
-                .sorted(Comparator.comparingInt(ToolProvider::priority))
+                .sorted(Comparator.comparingInt(ToolProvider::priority).thenComparing(ToolProvider::id))
                 .toList();
         var tools = new LinkedHashMap<String, ToolCall>();
         var toolProviderIndex = new LinkedHashMap<String, String>();
@@ -124,7 +135,7 @@ public class ToolRegistry {
             if (isMcpProvider(provider) != mcpPhase) continue;
             try {
                 var toolMap = resolveToolMap(provider);
-                for (var entry : toolMap.entrySet()) {
+                for (var entry : orderedEntries(toolMap)) {
                     var name = entry.getKey();
                     if (isExcluded(name)) {
                         continue;
@@ -140,7 +151,7 @@ public class ToolRegistry {
     }
 
     private boolean isMcpProvider(ToolProvider provider) {
-        return provider instanceof ai.core.tool.mcp.McpToolProvider;
+        return provider instanceof McpToolProvider;
     }
 
     private Map<String, ToolCall> resolveToolMap(ToolProvider provider) {

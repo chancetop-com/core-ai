@@ -1,8 +1,11 @@
 package ai.core.cli.agent;
 
+import ai.core.cli.memory.MemorySystemPrompt;
 import ai.core.prompt.PromptInject;
 import ai.core.prompt.Prompts;
 import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -51,5 +54,17 @@ class CliAgentBehaviorPromptTest {
         assertTrue(prompt.contains("`write_file`"), prompt);
         assertFalse(prompt.contains("VERY frequently"), prompt);
         assertFalse(prompt.contains("-\\s"), prompt);
+    }
+
+    @Test
+    void volatileSectionsMarkGitStatusMemoryAndHookAsVolatile() {
+        var workspace = Path.of(".");
+
+        assertFalse(new CliAgentWorkingRulesPrompt().volatileSection());
+        assertFalse(new CliAgentEnvironmentPrompt(workspace, null).volatileSection());
+        assertFalse(new CliAgentInstructionsPrompt(workspace).volatileSection());
+        assertTrue(new CliAgentGitStatusPrompt(workspace).volatileSection());
+        assertTrue(new MemorySystemPrompt("").volatileSection());
+        assertTrue(new CliAgentHookPrompt("").volatileSection());
     }
 }

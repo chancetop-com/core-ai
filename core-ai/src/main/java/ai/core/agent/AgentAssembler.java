@@ -15,6 +15,7 @@ import ai.core.context.ToolCallPruning;
 import ai.core.context.ToolCallPruningLifecycle;
 import ai.core.memory.MemoryConfig;
 import ai.core.memory.MemoryLifecycle;
+import ai.core.prompt.PromptInject;
 import ai.core.prompt.langfuse.LangfusePrompt;
 import ai.core.prompt.langfuse.LangfusePromptProvider;
 import ai.core.prompt.langfuse.LangfusePromptProviderRegistry;
@@ -193,8 +194,19 @@ final class AgentAssembler {
     }
 
     static void configureSystemPrompt(AgentBuilder builder) {
-        var sections = new StringBuilder();
+        var ordered = new ArrayList<PromptInject>(builder.systemPromptSections.size());
         for (var section : builder.systemPromptSections) {
+            if (section != null && !section.volatileSection()) {
+                ordered.add(section);
+            }
+        }
+        for (var section : builder.systemPromptSections) {
+            if (section != null && section.volatileSection()) {
+                ordered.add(section);
+            }
+        }
+        var sections = new StringBuilder();
+        for (var section : ordered) {
             var text = section.inject();
             if (text != null && !text.isEmpty()) {
                 if (!sections.isEmpty()) sections.append("\n\n");

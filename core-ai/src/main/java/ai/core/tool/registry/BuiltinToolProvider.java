@@ -6,6 +6,7 @@ import ai.core.tool.ToolCall;
 import ai.core.tool.github.GitHubTokenProvider;
 import ai.core.tool.tools.UnderstandVideoTool;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -71,7 +72,7 @@ public class BuiltinToolProvider implements ToolProvider {
         for (var tool : toolList) {
             map.put(tool.getName(), tool);
         }
-        return Map.copyOf(map);
+        return Collections.unmodifiableSequencedMap(map);
     }
 
     private final String id;

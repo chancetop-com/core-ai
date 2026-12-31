@@ -25,3 +25,12 @@
   - 新建 [`docs/DESIGN_EVOLUTION.md`](DESIGN_EVOLUTION.md) 与 [`docs/USER_FEEDBACK.md`](USER_FEEDBACK.md) 作为 Git 跟踪的演进与反馈台账，并在 [`docs/.vitepress/config.mts`](.vitepress/config.mts) 通过 `srcExclude` 将两份内部研发台账排除出公开 GitHub Pages 构建，避免外链校验冲突或暴露内部过程记录；
   - 同步在 `.core-ai/knowledge/` 中补齐课题研究工作流与反馈信噪比过滤知识条目并索引至 `MEMORY.md`。
 - **Files**：`AGENTS.md`、`docs/DESIGN_EVOLUTION.md`、`docs/USER_FEEDBACK.md`、`docs/.vitepress/config.mts`
+
+### EVO-002（2026-12-31）：方向 A / 课题 1.1 — Prompt Cache 稳定性与工具确定性排序底座
+- **Why / Root Cause**：`ToolRegistry` 使用 `ConcurrentHashMap` 且仅按 `priority` 排序，`BuiltinToolProvider` 与 `ToolMaterialization` 使用 `Map.copyOf(...)`（JVM 级随机迭代序），`McpToolProvider` 未按 server/tool 排序，导致多轮/多会话间 `tools[]` 定义顺序非确定性漂移并击穿 Prompt Cache；OpenAI `/responses` 请求未透传 `prompt_cache_key`；`AgentAssembler` 拼接 `PromptInject` 时无静态/动态分区保护；CLI `CliMemoryLifecycle` 漏覆写 `inheritInSubagent()` 导致子代理污染父会话实例状态。
+- **Goal**：在不破坏既有 provider 兼容性与调用方相对顺序的前提下，消除工具定义与系统提示词前缀的非确定性抖动，打通 `/responses` 会话级缓存路由，并修复子代理记忆生命周期串台缺陷。
+- **Solution & Trade-offs**：
+  - `ToolRegistry` 按 `priority -> provider.id` 排序，对非 `SequencedMap` 工具表按工具名稳定排序；`BuiltinToolProvider` 与 `ToolMaterialization` 改用 `Collections.unmodifiableSequencedMap`；`McpToolProvider` 在实连与快照双模式均按 server 名与工具名稳定排序并统一采用“先排序 server 胜出 + `recordToolConflict`”语义；
+  - 在 `LiteLLMResponsesRequestMapper` 透传 `prompt_cache_key = sessionId` 并移除 `ChatGptPlanRequest` 重复赋值（故意不往通用 `/chat/completions` 塞未知字段，避免第三方 OpenAI 兼容网关返回 400）；
+  - 为 `PromptInject` 增加 `volatileSection()` 默认契约（`MEMORY`/`HOOK` 默认为易变，`CliAgentGitStatusPrompt` 显式标记易变），`AgentAssembler` 稳定分区将非易变段置于易变段之前；`CliMemoryLifecycle.inheritInSubagent()` 返回 `false`。
+- **Files**：`core-ai/src/main/java/ai/core/tool/registry/{ToolRegistry,BuiltinToolProvider,ToolMaterialization}.java`、`core-ai/src/main/java/ai/core/tool/mcp/McpToolProvider.java`、`core-ai/src/main/java/ai/core/llm/providers/{LiteLLMResponsesRequestMapper,ChatGptPlanRequest}.java`、`core-ai/src/main/java/ai/core/prompt/PromptInject.java`、`core-ai/src/main/java/ai/core/agent/AgentAssembler.java`、`core-ai-cli/src/main/java/ai/core/cli/agent/CliAgentGitStatusPrompt.java`、`core-ai-cli/src/main/java/ai/core/cli/memory/CliMemoryLifecycle.java`

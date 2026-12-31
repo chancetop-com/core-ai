@@ -3,6 +3,8 @@ package ai.core.tool.registry;
 import ai.core.llm.domain.Tool;
 import ai.core.tool.ToolCall;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -18,8 +20,8 @@ public class ToolMaterialization {
 
     ToolMaterialization(List<Tool> definitions, Map<String, ToolCall> dispatchMap, Map<String, String> toolProviderIndex) {
         this.definitions = List.copyOf(definitions);
-        this.dispatchMap = Map.copyOf(dispatchMap);
-        this.toolProviderIndex = Map.copyOf(toolProviderIndex);
+        this.dispatchMap = Collections.unmodifiableSequencedMap(new LinkedHashMap<>(dispatchMap));
+        this.toolProviderIndex = Collections.unmodifiableSequencedMap(new LinkedHashMap<>(toolProviderIndex));
     }
 
     public List<Tool> definitions() {
