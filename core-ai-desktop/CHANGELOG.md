@@ -7,8 +7,12 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
-## Unreleased
+## 0.1.142 (2026-12-31)
 
+- **Approvals alert you when core-ai is in the background.** When a tool waits for your permission while the window is unfocused, minimized or hidden, core-ai sends a system notification and flashes the taskbar (or bounces the Dock icon); click the notification to jump straight to that chat.
+- **Session file-edit approvals stay with the chat.** Allowing file edits for a session now covers both creating and editing files and survives idle pauses, while sensitive `.core-ai/tool-permissions.json` and `.core-ai/hooks.json` files still ask every time.
+- **Approval timeouts and denials tell you what happened.** Instead of showing a plain "Cancelled", the chat now explains that an approval timed out or was denied, keeps the turn saved, and lets the agent know why it stopped when you continue.
+- **Image edits go straight to the image model.** Multi-image and region edits try a direct image edit first instead of spending minutes writing pixel-masking scripts.
 - **A system notification tells you when a chat finishes while you are in another app.** When the window is in the background, minimized or in the tray, a finished or failed turn in any chat is announced by your system's notifications; click it to bring core-ai back and open that chat. Turn it off under Settings → General → System notifications.
 - **Paste pictures and files into Cloud chats.** Screenshots, and files copied in Finder or Explorer, are attached when you paste them into the message box. Local chats, which only took pictures, take any file now, too; for a folder they get its path.
 - **Cloud agents see the pictures you attach.** Small ones, such as a screenshot of part of the screen, got lost on the way, and an agent with a sandbox never got the original files to work on. This part needs the server to be updated.
