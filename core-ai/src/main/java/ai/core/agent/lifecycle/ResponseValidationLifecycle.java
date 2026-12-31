@@ -3,6 +3,7 @@ package ai.core.agent.lifecycle;
 import ai.core.agent.ExecutionContext;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
+import ai.core.llm.domain.FinishReason;
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
 import ai.core.prompt.Prompts;
@@ -21,6 +22,7 @@ public class ResponseValidationLifecycle extends AbstractLifecycle {
     @Override
     public List<Message> onModelResponse(CompletionRequest request, CompletionResponse response, ExecutionContext context) {
         var choice = response.choices.getFirst();
+        if (choice.finishReason == FinishReason.LENGTH) return null;
         var hasToolCalls = choice.message.toolCalls != null && !choice.message.toolCalls.isEmpty();
         if (hasToolCalls) return null;
 

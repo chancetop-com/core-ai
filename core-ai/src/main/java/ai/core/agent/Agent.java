@@ -48,6 +48,8 @@ import java.util.function.BiFunction;
  * @author stephen
  */
 public class Agent extends Node<Agent> {
+    static final int MAX_LENGTH_CONTINUATIONS = 3;
+
     public static AgentBuilder builder() {
         return new AgentBuilder();
     }
@@ -174,20 +176,26 @@ public class Agent extends Node<Agent> {
     private String executeTurnsLoop(AgentCompletionGuardRunner guards, int initialTurns, long priorActiveElapsedMs,
                                     BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
         int turns = initialTurns;
+        int lengthContinuations = 0;
         long segmentStartMs = System.currentTimeMillis();
         try {
             while (!isCancelled() && turns < maxTurnNumber) {
                 guards.beginTurn(++turns);
                 PendingUserInputInjector.inject(this);
                 var mat = toolRegistry.materialize(getExecutionContext());
-                var messages = turn(getMessages(), mat, constructionAssistantMsg);
-                logger.debug("Agent[{}] turn {}: received {} messages", getName(), turns, messages.size());
-                addTurnMessages(messages);
+                var outcome = executeTurn(getMessages(), mat, constructionAssistantMsg, lengthContinuations, turns < maxTurnNumber);
+                lengthContinuations = outcome.nextLengthContinuations();
+                logger.debug("Agent[{}] turn {}: received {} messages", getName(), turns, outcome.messages().size());
+                addTurnMessages(outcome.messages());
                 if (getNodeStatus() == NodeStatus.WAITING_FOR_USER_APPROVAL) {
                     capturePauseHarness(guards, turns, priorActiveElapsedMs + System.currentTimeMillis() - segmentStartMs);
                     break;
                 }
-                if (!guards.afterTurn(messages, maxTurnNumber - turns)) break;
+                if (outcome.stopAfterLengthCap()) {
+                    guards.stopForLengthCap(outcome.messages(), outcome.lengthCapReached());
+                    break;
+                }
+                if (!guards.afterTurn(outcome.messages(), maxTurnNumber - turns, outcome.continuingTruncatedText())) break;
             }
             return guards.finish(turns);
         } finally {
@@ -335,14 +343,54 @@ public class Agent extends Node<Agent> {
     }
 
     public List<Message> turn(List<Message> messages, ToolMaterialization toolMaterialization, BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg) {
-        var resultMsg = new ArrayList<Message>();
+        return executeTurn(messages, toolMaterialization, constructionAssistantMsg, 0, true).messages();
+    }
+
+    private TurnOutcome executeTurn(List<Message> messages, ToolMaterialization toolMaterialization,
+                                    BiFunction<List<Message>, List<Tool>, Choice> constructionAssistantMsg,
+                                    int lengthContinuations, boolean hasMoreTurns) {
         var choice = constructionAssistantMsg.apply(messages, toolMaterialization.definitions());
-        resultMsg.add(choice.message.toMessage());
+        var assistantMsg = choice.message.toMessage();
+        if (choice.finishReason == FinishReason.LENGTH) {
+            return handleLengthTruncation(assistantMsg, lengthContinuations, hasMoreTurns);
+        }
+        var resultMsg = new ArrayList<Message>();
+        resultMsg.add(assistantMsg);
         if (choice.finishReason == FinishReason.TOOL_CALLS) {
-            var funcMsg = handleFunc(choice.message.toMessage(), toolMaterialization.getDispatchMap());
+            var funcMsg = handleFunc(assistantMsg, toolMaterialization.getDispatchMap());
             resultMsg.addAll(funcMsg);
         }
-        return resultMsg;
+        return new TurnOutcome(resultMsg, 0, false, false, false);
+    }
+
+    private TurnOutcome handleLengthTruncation(Message assistantMsg, int lengthContinuations, boolean hasMoreTurns) {
+        var resultMsg = new ArrayList<Message>();
+        resultMsg.add(assistantMsg);
+        boolean hasToolCalls = assistantMsg.toolCalls != null && !assistantMsg.toolCalls.isEmpty();
+        boolean capReached = lengthContinuations >= MAX_LENGTH_CONTINUATIONS;
+        boolean canContinue = !capReached && hasMoreTurns && !isCancelled();
+        if (hasToolCalls) {
+            for (var tc : assistantMsg.toolCalls) {
+                if (tc == null) continue;
+                var toolName = tc.function != null ? tc.function.name : null;
+                resultMsg.add(Message.of(RoleType.TOOL, Prompts.LENGTH_TRUNCATED_TOOL_CALL_ERROR, toolName, tc.id, null));
+            }
+            if (canContinue) {
+                logger.warn("Agent[{}] tool call(s) truncated by max_tokens (continuation {}/{}), skipping execution",
+                        getName(), lengthContinuations + 1, MAX_LENGTH_CONTINUATIONS);
+                return new TurnOutcome(resultMsg, lengthContinuations + 1, false, false, false);
+            }
+            logger.warn("Agent[{}] tool call(s) truncated by max_tokens, stopping continuation", getName());
+            return new TurnOutcome(resultMsg, lengthContinuations, false, true, capReached);
+        }
+        if (canContinue) {
+            logger.warn("Agent[{}] text reply truncated by max_tokens (continuation {}/{}), requesting continuation",
+                    getName(), lengthContinuations + 1, MAX_LENGTH_CONTINUATIONS);
+            resultMsg.add(Message.of(RoleType.USER, Prompts.LENGTH_CONTINUATION_REMINDER));
+            return new TurnOutcome(resultMsg, lengthContinuations + 1, true, false, false);
+        }
+        logger.warn("Agent[{}] text reply truncated by max_tokens, stopping continuation", getName());
+        return new TurnOutcome(resultMsg, lengthContinuations, false, false, capReached);
     }
 
     public List<Message> handleFunc(Message funcMsg, Map<String, ToolCall> dispatchMap) {
@@ -642,5 +690,12 @@ public class Agent extends Node<Agent> {
         if (registry == null) return true;
         var effectiveModel = model != null ? model : llmProvider.config == null ? null : llmProvider.config.getModel();
         return AgentHelper.resolveVisionNative(effectiveModel, registry);
+    }
+
+    private record TurnOutcome(List<Message> messages,
+                               int nextLengthContinuations,
+                               boolean continuingTruncatedText,
+                               boolean stopAfterLengthCap,
+                               boolean lengthCapReached) {
     }
 }

@@ -2,13 +2,16 @@ package ai.core.llm.providers;
 
 import ai.core.http.GatewayHeaderCodec;
 import ai.core.llm.LLMProviderConfig;
+import ai.core.llm.ResponseFormatRejection;
 import ai.core.llm.domain.CompletionRequest;
 import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.domain.FinishReason;
 import ai.core.llm.streaming.StreamingCallback;
+import ai.core.media.MediaHydrator;
 import ai.core.utils.JsonUtil;
 import core.framework.http.ContentType;
 import core.framework.http.HTTPClient;
+import core.framework.http.HTTPClientException;
 import core.framework.http.HTTPMethod;
 import core.framework.http.HTTPRequest;
 import core.framework.util.Strings;
@@ -18,12 +21,7 @@ import java.time.Duration;
 import java.util.Map;
 
 final class LiteLLMResponsesBridge {
-    private static final int MAX_RETRIES = 3;
-    private static final Duration RETRY_WAIT_TIME = Duration.ofSeconds(3);
-
-    // session id header consumed by the core-ai gateway to merge one conversation into a single trace
     private static final String SESSION_ID_HEADER = "x-session-id";
-    // agent name header consumed by the core-ai gateway to synthesize an agent layer above the LLM span
     private static final String AGENT_NAME_HEADER = "x-agent-name";
 
     static void applyGatewayHeaders(HTTPRequest req, CompletionRequest request) {
@@ -80,6 +78,7 @@ final class LiteLLMResponsesBridge {
     }
 
     CompletionResponse completionStream(CompletionRequest request, StreamingCallback callback) {
+        MediaHydrator.assertNoUnhydratedRefs(request.messages);
         var extraBody = request.getExtraBody() != null ? request.getExtraBody() : config.resolveExtraBody(request.model);
         var reqUrl = url.contains("/responses") ? url : url + "/responses";
         var req = new HTTPRequest(HTTPMethod.POST, reqUrl);
@@ -98,44 +97,48 @@ final class LiteLLMResponsesBridge {
         }
         req.body(JsonUtil.toJson(bodyMap).getBytes(StandardCharsets.UTF_8), ContentType.APPLICATION_JSON);
 
-        return executeSSERequest(req, callback, request.responseFormat != null);
+        return executeSSERequest(req, callback, request);
     }
 
-    private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback, boolean formatted) {
+    private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback, CompletionRequest request) {
+        var tracker = new LLMRetrySupport.OutputTrackingCallback(callback, request.isPassthrough());
+        boolean serverEndpoint = LLMRetrySupport.isServerEndpoint(req.uri);
         CompletionResponse response = null;
         RuntimeException lastError = null;
-        for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        long firstFailureNanos = 0;
+        int failures = 0;
+        while (true) {
             if (callback.isCancelled()) break;
             try {
-                response = ResponsesStream.read(client, req, callback).response();
+                response = readCompleteResponse(req, tracker, serverEndpoint);
                 break;
             } catch (LLMStreamException e) {
-                // an in-stream error event is a definitive upstream rejection; retrying cannot help
                 throw e;
             } catch (RuntimeException e) {
                 if (callback.isCancelled()) break;
-                if (formatted && !LLMRetrySupport.retryable(e)) throw e;
+                if (e instanceof HTTPClientException httpError && (request.responseFormat == null || !ResponseFormatRejection.matches(httpError))) {
+                    LLMRetrySupport.enrichAndThrow(client, req, httpError);
+                }
                 lastError = e;
-                if (attempt < MAX_RETRIES && !retrySleep()) break;
+                if (tracker.outputEmitted()) throw LLMRetrySupport.interruptedStream(req.uri, serverEndpoint, e);
+                if (!LLMRetrySupport.retryable(e)) throw e;
+                failures++;
+                if (firstFailureNanos == 0) firstFailureNanos = System.nanoTime();
+                if (!LLMRetrySupport.waitBeforeRetry(req.uri, config.getServerRetryDuration(), failures, firstFailureNanos, tracker, e)) break;
             }
         }
         if (callback.isCancelled()) return ResponsesStream.cancelled(response, callback);
         if (response == null) {
-            if (lastError != null) {
-                throw lastError;
-            }
-            throw new RuntimeException("LLM responses stream returned no data, uri=" + req.uri);
+            throw LLMRetrySupport.unavailable(req.uri, serverEndpoint, failures, firstFailureNanos, lastError);
         }
         return ResponsesStream.completed(response, callback);
     }
 
-    private boolean retrySleep() {
-        try {
-            Thread.sleep(RETRY_WAIT_TIME.toMillis());
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
+    private CompletionResponse readCompleteResponse(HTTPRequest req, StreamingCallback tracker, boolean serverEndpoint) {
+        var result = ResponsesStream.read(client, req, tracker);
+        if (!tracker.isCancelled() && !result.terminated()) {
+            throw LLMRetrySupport.incompleteStream(req.uri, serverEndpoint, "before the response was complete");
         }
+        return result.response();
     }
 }

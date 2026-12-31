@@ -350,9 +350,9 @@ final class LiteLLMResponsesStreamState {
     }
 
     private FinishReason finishReason(Map<String, Object> completedResponse) {
-        if (hasFunctionCalls(completedResponse)) return FinishReason.TOOL_CALLS;
         var status = LiteLLMResponsesUtil.string(completedResponse.get("status"));
         if ("incomplete".equals(status)) return FinishReason.LENGTH;
+        if (hasFunctionCalls(completedResponse)) return FinishReason.TOOL_CALLS;
         return FinishReason.STOP;
     }
 

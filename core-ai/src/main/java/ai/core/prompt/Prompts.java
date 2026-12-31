@@ -119,6 +119,8 @@ public class Prompts {
 
     public static final String TOOL_DIRECT_RETURN_REMINDER_PROMPT = "  %s successfully executed.%n<system-reminder>%n  This tool is triggered manually by the user or executed automatically by the system.%n  please return the tool results directly to the user.%n  The tool result is :%n%n  %s%n%n  </system-reminder>%n";
     public static final String EMPTY_RESPONSE_REMINDER = "Your previous response was empty. Please provide a complete response.";
+    public static final String LENGTH_CONTINUATION_REMINDER = "Your previous response was truncated because it reached the maximum output token limit. Continue directly from where you stopped without repeating prior text.";
+    public static final String LENGTH_TRUNCATED_TOOL_CALL_ERROR = "Error: This tool call was truncated because the response reached the maximum output token limit (max_tokens) and was not executed. Split large writes or arguments into smaller tool calls and retry.";
     public static final String COMPRESSION_SUMMARY_PREFIX = "[Previous Conversation Summary]\n";
     public static final String COMPRESSION_SUMMARY_SUFFIX = "\n[End Summary]";
     public static final String COMPRESSION_PROMPT = """

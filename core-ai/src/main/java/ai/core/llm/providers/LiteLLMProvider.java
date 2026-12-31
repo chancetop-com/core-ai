@@ -6,7 +6,6 @@ import ai.core.llm.streaming.DefaultStreamingCallback;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.document.Embedding;
 import ai.core.internal.http.PatchedHTTPClientBuilder;
-import ai.core.llm.ContextWindowErrors;
 import ai.core.llm.LLMProvider;
 import ai.core.llm.LLMProviderConfig;
 import ai.core.llm.ResponseFormatRejection;
@@ -43,8 +42,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -257,7 +254,7 @@ public class LiteLLMProvider extends LLMProvider {
 
     private CompletionResponse executeSSERequest(HTTPRequest req, StreamingCallback callback, CompletionRequest request) {
         var tracker = new LLMRetrySupport.OutputTrackingCallback(callback, request.isPassthrough());
-        boolean serverProxy = LLMRetrySupport.isServerProxyEndpoint(req.uri);
+        boolean serverEndpoint = LLMRetrySupport.isServerEndpoint(req.uri);
         CompletionResponse response = null;
         RuntimeException lastError = null;
         long firstFailureNanos = 0;
@@ -268,84 +265,26 @@ public class LiteLLMProvider extends LLMProvider {
                 response = streamConsumer.consume(req, tracker);
                 break;
             } catch (LLMStreamException e) {
-                // an in-stream error event is a definitive upstream rejection; retrying cannot help
                 throw e;
             } catch (RuntimeException e) {
                 if (callback.isCancelled()) break;
                 if (e instanceof HTTPClientException httpError && (request.responseFormat == null || !ResponseFormatRejection.matches(httpError))) {
-                    enrichAndThrow(req, httpError);
+                    LLMRetrySupport.enrichAndThrow(client, req, httpError);
                 }
                 lastError = e;
-                if (tracker.outputEmitted()) throw LLMRetrySupport.interruptedStream(req.uri, serverProxy, e);
+                if (tracker.outputEmitted()) throw LLMRetrySupport.interruptedStream(req.uri, serverEndpoint, e);
                 if (!LLMRetrySupport.retryable(e)) throw e;
                 failures++;
                 if (firstFailureNanos == 0) firstFailureNanos = System.nanoTime();
-                if (!waitBeforeRetry(req.uri, serverProxy, failures, firstFailureNanos, tracker, e)) break;
+                if (!LLMRetrySupport.waitBeforeRetry(req.uri, config.getServerRetryDuration(), failures, firstFailureNanos, tracker, e)) break;
             }
         }
         if (callback.isCancelled()) return cancelled(response, callback);
         if (response == null) {
-            throw LLMRetrySupport.unavailable(req.uri, serverProxy, failures, firstFailureNanos, lastError);
+            throw LLMRetrySupport.unavailable(req.uri, serverEndpoint, failures, firstFailureNanos, lastError);
         }
         completeCallbacks(response, callback);
         return response;
-    }
-
-    /**
-     * core-ng's SSE transport reports only the status code, so a 400 context-length rejection would reach
-     * the agent without the provider's message. Re-read the rejected request once to keep the body: the
-     * upstream already refused it before running inference, so this costs no model tokens.
-     */
-    private void enrichAndThrow(HTTPRequest req, HTTPClientException error) {
-        var statusCode = LLMRetrySupport.statusCode(error.getMessage());
-        if (statusCode == null || statusCode != 400 && statusCode != 413 && statusCode != 422) {
-            return;
-        }
-        try {
-            var response = client.execute(req);
-            if (response.statusCode >= 200 && response.statusCode < 300) {
-                return;
-            }
-            var body = LLMRetrySupport.bodyText(response.text());
-            // the request id is the only handle the provider's support team can look the call up by,
-            // so it must survive into the error message that reaches the trace
-            var requestId = LLMRetrySupport.isServerProxyEndpoint(req.uri)
-                    ? null : ProviderRequestIds.fromHeaders(response.headers);
-            var message = "LLM request rejected, statusCode=" + response.statusCode
-                    + (requestId != null ? ", request_id=" + requestId : "")
-                    + ", body=" + body;
-            if (ContextWindowErrors.matches(body)) {
-                throw new LLMContextWindowExceededException(message, error);
-            }
-            var rejected = new LLMStreamException(message);
-            rejected.addSuppressed(error);
-            throw rejected;
-        } catch (LLMContextWindowExceededException | LLMStreamException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            error.addSuppressed(e);
-        }
-    }
-
-    private boolean waitBeforeRetry(String uri, boolean serverProxy, int failures, long firstFailureNanos,
-                                    StreamingCallback callback, RuntimeException error) {
-        long delayMillis;
-        if (serverProxy) {
-            double jitter = ThreadLocalRandom.current().nextDouble(-LLMRetrySupport.SERVER_RETRY_JITTER, LLMRetrySupport.SERVER_RETRY_JITTER);
-            delayMillis = LLMRetrySupport.retryDelayMillis(failures, jitter);
-            long elapsedNanos = System.nanoTime() - firstFailureNanos;
-            if (elapsedNanos + TimeUnit.MILLISECONDS.toNanos(delayMillis) > config.getServerRetryDuration().toNanos()) {
-                LOGGER.warn("core-ai-server still unavailable after retries, endpoint={}, failures={}, elapsed={}ms, error={}",
-                        uri, failures, elapsedNanos / 1_000_000L, LLMRetrySupport.errorMessage(error));
-                return false;
-            }
-        } else {
-            if (failures > LLMRetrySupport.MAX_RETRIES) return false;
-            delayMillis = LLMRetrySupport.RETRY_WAIT_MILLIS;
-        }
-        LOGGER.warn("llm request failed, retrying, endpoint={}, failures={}, delay={}ms, error={}",
-                uri, failures, delayMillis, LLMRetrySupport.errorMessage(error));
-        return LLMRetrySupport.sleep(delayMillis, callback);
     }
 
     private CompletionResponse cancelled(CompletionResponse response, StreamingCallback callback) {

@@ -34,3 +34,12 @@
   - 在 `LiteLLMResponsesRequestMapper` 透传 `prompt_cache_key = sessionId` 并移除 `ChatGptPlanRequest` 重复赋值（故意不往通用 `/chat/completions` 塞未知字段，避免第三方 OpenAI 兼容网关返回 400）；
   - 为 `PromptInject` 增加 `volatileSection()` 默认契约（`MEMORY`/`HOOK` 默认为易变，`CliAgentGitStatusPrompt` 显式标记易变），`AgentAssembler` 稳定分区将非易变段置于易变段之前；`CliMemoryLifecycle.inheritInSubagent()` 返回 `false`。
 - **Files**：`core-ai/src/main/java/ai/core/tool/registry/{ToolRegistry,BuiltinToolProvider,ToolMaterialization}.java`、`core-ai/src/main/java/ai/core/tool/mcp/McpToolProvider.java`、`core-ai/src/main/java/ai/core/llm/providers/{LiteLLMResponsesRequestMapper,ChatGptPlanRequest}.java`、`core-ai/src/main/java/ai/core/prompt/PromptInject.java`、`core-ai/src/main/java/ai/core/agent/AgentAssembler.java`、`core-ai-cli/src/main/java/ai/core/cli/agent/CliAgentGitStatusPrompt.java`、`core-ai-cli/src/main/java/ai/core/cli/memory/CliMemoryLifecycle.java`
+
+### EVO-003（2026-12-31）：方向 A / 课题 1.2 — `FinishReason.LENGTH` 截断恢复与 `/responses` 链路容错对齐
+- **Why / Root Cause**：`LLMProvider.postprocess` 与 `LiteLLMResponsesStreamState` 将被 `max_tokens` 截断的工具调用覆盖为 `TOOL_CALLS`，核心 Loop 对 `FinishReason.LENGTH` 零处理导致长文本静默截断或残缺工具参数被直接执行报错；同时 `LiteLLMResponsesBridge` 缺失 `OutputTrackingCallback`、`enrichAndThrow`（400 上下文超限丢失错误体导致 `CompressionLifecycle.onModelError` 失效）、流终止完整性检查与取消感知退避，且对 400/401/403 盲目重试。
+- **Goal**：为文本输出与工具调用截断建立有界、协议合法的自动恢复机制，并将 `/responses` 传输层可靠性完全拉齐至 `/chat/completions` 基座。
+- **Solution & Trade-offs**：
+  - 仅在 `finishReason` 为 `STOP`/`null` 时归一化为 `TOOL_CALLS`，完整保留 `FinishReason.LENGTH`（含 `/responses` 的 `status=incomplete`）；
+  - 在 `Agent` 与 `AgentCompletionGuardRunner` 中引入有界续写策略（连续上限 `MAX_LENGTH_CONTINUATIONS = 3`，普通轮次归零）：文本截断保留已生成内容并无缝拼接续写（guarded 模式下缓冲拼接后再跑 `CompletionGuard`）；工具调用截断拒绝执行残缺 JSON，为每个 `toolCall.id` 补齐协议合法的 `RoleType.TOOL` 错误反馈提示模型拆分写入并继续循环；
+  - 将 `enrichAndThrow`、`waitBeforeRetry`（指数退避 + 抖动 + 取消感知休眠）与 `isServerEndpoint` 收敛至 `LLMRetrySupport`，由 `LiteLLMProvider` 与 `LiteLLMResponsesBridge` 共享，并为 `LiteLLMResponsesBridge` 补齐 `OutputTrackingCallback`、`terminated()` 检查、不可重试错误立即失败及 `JsonEOFException` 映射。
+- **Files**：`core-ai/src/main/java/ai/core/agent/{Agent,AgentCompletionGuardRunner}.java`、`core-ai/src/main/java/ai/core/agent/lifecycle/ResponseValidationLifecycle.java`、`core-ai/src/main/java/ai/core/prompt/Prompts.java`、`core-ai/src/main/java/ai/core/llm/LLMProvider.java`、`core-ai/src/main/java/ai/core/llm/providers/{LLMRetrySupport,LiteLLMProvider,LiteLLMResponsesBridge,LiteLLMResponsesStreamState,ResponsesStream}.java`

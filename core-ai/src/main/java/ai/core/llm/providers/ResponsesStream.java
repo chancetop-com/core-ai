@@ -6,10 +6,12 @@ import ai.core.llm.domain.CompletionResponse;
 import ai.core.llm.domain.FinishReason;
 import ai.core.llm.streaming.StreamingCallback;
 import ai.core.utils.JsonUtil;
+import com.fasterxml.jackson.core.io.JsonEOFException;
 import core.framework.http.HTTPClient;
 import core.framework.http.HTTPRequest;
 import core.framework.util.Strings;
 
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,14 +27,12 @@ final class ResponsesStream {
         String providerRequestId;
         try (var eventSource = client.sse(req)) {
             callback.setActiveConnection(eventSource);
-            // on the server-proxy endpoint the headers belong to our own server, not to the upstream
-            // provider, so they must not be recorded as provider ids
-            providerRequestId = LLMRetrySupport.isServerProxyEndpoint(req.uri)
+            providerRequestId = LLMRetrySupport.isServerEndpoint(req.uri)
                     ? null : ProviderRequestIds.fromHeaders(eventSource.headers);
             for (var event : eventSource) {
                 if (callback.isCancelled()) break;
                 for (var payload : LiteLLMResponsesStreamState.responsePayloads(event.data())) {
-                    state.accept(JsonUtil.fromJson(Map.class, payload), callback);
+                    state.accept(parsePayload(req.uri, payload), callback);
                 }
             }
         } finally {
@@ -73,6 +73,17 @@ final class ResponsesStream {
         }
         callback.onComplete();
         return response;
+    }
+
+    private static Map<?, ?> parsePayload(String uri, String payload) {
+        try {
+            return JsonUtil.fromJson(Map.class, payload);
+        } catch (UncheckedIOException e) {
+            if (e.getCause() instanceof JsonEOFException) {
+                throw LLMRetrySupport.incompleteStream(uri, LLMRetrySupport.isServerEndpoint(uri), "mid-event", e);
+            }
+            throw e;
+        }
     }
 
     private static boolean hasPartialContent(CompletionResponse response) {

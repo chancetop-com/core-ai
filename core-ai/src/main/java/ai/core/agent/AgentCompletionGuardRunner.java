@@ -34,9 +34,11 @@ final class AgentCompletionGuardRunner {
     private final Map<CompletionGuard, Integer> iterations = new IdentityHashMap<>();
     private final Map<CompletionGuard, List<String>> failedCriteria = new IdentityHashMap<>();
     private final StringBuilder output = new StringBuilder();
+    private final StringBuilder lengthContinuationBuffer = new StringBuilder();
     private Runnable disarm;
     private boolean accepted;
     private boolean stopped;
+    private boolean previousTurnContinuedText;
 
     AgentCompletionGuardRunner(Agent agent, String query) {
         this.agent = agent;
@@ -143,25 +145,69 @@ final class AgentCompletionGuardRunner {
     }
 
     boolean afterTurn(List<Message> messages, int remaining) {
+        return afterTurn(messages, remaining, false);
+    }
+
+    boolean afterTurn(List<Message> messages, int remaining, boolean continuingTruncatedText) {
         if (Boolean.TRUE.equals(context.getCustomVariable(AgentHarnessOptions.DECISION_FAILURE))) {
             throw new IllegalStateException("DECIDE_FAIL_CLOSED: decision unavailable");
         }
         if (!guarded) appendLegacyText(messages);
         if (agent.isCancelled()) return false;
-        if (AgentHelper.lastIsToolMsg(agent.getMessages()) || PendingUserInputInjector.hasPending(agent)) return true;
+        if (continuingTruncatedText) {
+            if (guarded) appendGuardedContinuation(messages);
+            previousTurnContinuedText = true;
+            return true;
+        }
+        previousTurnContinuedText = false;
+        if (AgentHelper.lastIsToolMsg(agent.getMessages()) || PendingUserInputInjector.hasPending(agent)) {
+            lengthContinuationBuffer.setLength(0);
+            return true;
+        }
         var last = messages.getLast();
         if (guarded && (last.role != RoleType.ASSISTANT || last.toolCalls != null && !last.toolCalls.isEmpty())) return true;
-        String candidate = Objects.requireNonNullElse(last.getJoinedTextContent(), "");
-        if (guarded && last.reasoningContent != null && candidate.startsWith("<think>" + last.reasoningContent + "</think>\n")) {
-            candidate = candidate.substring(last.reasoningContent.length() + "<think></think>\n".length());
+        String candidate = extractGuardedCandidate(last);
+        if (guarded && !lengthContinuationBuffer.isEmpty()) {
+            candidate = lengthContinuationBuffer + candidate;
+            lengthContinuationBuffer.setLength(0);
         }
         return evaluate(candidate, remaining);
     }
 
+    void stopForLengthCap(List<Message> messages, boolean lengthCapReached) {
+        if (Boolean.TRUE.equals(context.getCustomVariable(AgentHarnessOptions.DECISION_FAILURE))) {
+            throw new IllegalStateException("DECIDE_FAIL_CLOSED: decision unavailable");
+        }
+        if (!guarded) appendLegacyText(messages);
+        previousTurnContinuedText = false;
+        lengthContinuationBuffer.setLength(0);
+        if (lengthCapReached) stopped = true;
+    }
+
+    private void appendGuardedContinuation(List<Message> messages) {
+        for (var message : messages) {
+            if (message.role == RoleType.ASSISTANT) {
+                lengthContinuationBuffer.append(extractGuardedCandidate(message));
+            }
+        }
+    }
+
+    private String extractGuardedCandidate(Message message) {
+        String candidate = Objects.requireNonNullElse(message.getJoinedTextContent(), "");
+        if (guarded && message.reasoningContent != null && candidate.startsWith("<think>" + message.reasoningContent + "</think>\n")) {
+            return candidate.substring(message.reasoningContent.length() + "<think></think>\n".length());
+        }
+        return candidate;
+    }
+
     private void appendLegacyText(List<Message> messages) {
-        var text = messages.stream().filter(m -> m.role == RoleType.ASSISTANT).map(Message::getTextContent).collect(Collectors.joining(""));
+        var text = messages.stream()
+                .filter(m -> m.role == RoleType.ASSISTANT)
+                .map(Message::getTextContent)
+                .filter(Objects::nonNull)
+                .collect(Collectors.joining(""));
         if (text.isEmpty()) return;
-        if (!output.isEmpty()) output.append("\n\n");
+        if (!previousTurnContinuedText && !output.isEmpty()) output.append("\n\n");
         output.append(text);
     }
 

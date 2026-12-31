@@ -1,18 +1,25 @@
 package ai.core.llm.providers;
 
 import ai.core.agent.CancellationException;
+import ai.core.llm.ContextWindowErrors;
 import ai.core.llm.domain.FunctionCall;
 import ai.core.llm.streaming.StreamingCallback;
+import core.framework.http.HTTPClient;
 import core.framework.http.HTTPClientException;
+import core.framework.http.HTTPRequest;
 import core.framework.util.Strings;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.security.cert.CertificateException;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -26,6 +33,7 @@ import java.util.regex.Pattern;
  * @author stephen
  */
 final class LLMRetrySupport {
+    private static final Logger LOGGER = LoggerFactory.getLogger(LLMRetrySupport.class);
     static final int MAX_RETRIES = 3;
     static final long RETRY_WAIT_MILLIS = TimeUnit.SECONDS.toMillis(3);
     // a rolling restart of core-ai-server can keep the CLI proxy down for tens of seconds; a turn
@@ -45,6 +53,10 @@ final class LLMRetrySupport {
 
     static boolean isServerProxyEndpoint(String uri) {
         return uri != null && (uri.contains(SERVER_PROXY_PATH) || uri.contains(SERVER_PROXY_LEGACY_PATH));
+    }
+
+    static boolean isServerEndpoint(String uri) {
+        return isServerProxyEndpoint(uri) || uri != null && uri.contains(SERVER_GATEWAY_PATH);
     }
 
     /**
@@ -113,6 +125,54 @@ final class LLMRetrySupport {
             }
         }
         return false;
+    }
+
+    static void enrichAndThrow(HTTPClient client, HTTPRequest req, HTTPClientException error) {
+        var statusCode = statusCode(error.getMessage());
+        if (statusCode == null || statusCode != 400 && statusCode != 413 && statusCode != 422) {
+            return;
+        }
+        try {
+            var response = client.execute(req);
+            if (response.statusCode >= 200 && response.statusCode < 300) {
+                return;
+            }
+            var body = bodyText(response.text());
+            var requestId = isServerEndpoint(req.uri) ? null : ProviderRequestIds.fromHeaders(response.headers);
+            var message = "LLM request rejected, statusCode=" + response.statusCode
+                    + (requestId != null ? ", request_id=" + requestId : "")
+                    + ", body=" + body;
+            if (ContextWindowErrors.matches(body)) {
+                throw new LLMContextWindowExceededException(message, error);
+            }
+            var rejected = new LLMStreamException(message);
+            rejected.addSuppressed(error);
+            throw rejected;
+        } catch (LLMContextWindowExceededException | LLMStreamException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            error.addSuppressed(e);
+        }
+    }
+
+    static boolean waitBeforeRetry(String uri, Duration serverRetryDuration, int failures, long firstFailureNanos,
+                                   StreamingCallback callback, RuntimeException error) {
+        boolean serverEndpoint = isServerEndpoint(uri);
+        double jitter = ThreadLocalRandom.current().nextDouble(-SERVER_RETRY_JITTER, SERVER_RETRY_JITTER);
+        long delayMillis = retryDelayMillis(failures, jitter);
+        if (serverEndpoint) {
+            long elapsedNanos = System.nanoTime() - firstFailureNanos;
+            if (elapsedNanos + TimeUnit.MILLISECONDS.toNanos(delayMillis) > serverRetryDuration.toNanos()) {
+                LOGGER.warn("core-ai-server still unavailable after retries, endpoint={}, failures={}, elapsed={}ms, error={}",
+                        uri, failures, elapsedNanos / 1_000_000L, errorMessage(error));
+                return false;
+            }
+        } else if (failures > MAX_RETRIES) {
+            return false;
+        }
+        LOGGER.warn("llm request failed, retrying, endpoint={}, failures={}, delay={}ms, error={}",
+                uri, failures, delayMillis, errorMessage(error));
+        return sleep(delayMillis, callback);
     }
 
     static RuntimeException incompleteStream(String uri, boolean serverProxy, String phase) {
