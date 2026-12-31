@@ -426,7 +426,7 @@ private boolean isAllowed(String toolName) {
 2. **新增 `SessionAgentStore`**（仿 `SessionModelStore.java:27-103` 的 `agents.json`，路径与 `models.json` 同目录）：`sessionId → {agent}`；接入 `SessionSidecars` 供 `SessionLifecycle` 删除/清理、`SessionRetention` 保留活跃会话、`session/list` 输出 `agent`（未设置时省略/`default`）。**不新建数据库表、不改会话持久化格式**。
 3. **构建会话时应用角色**：`EngineSessionRegistry.agentConfig(sessionId)`（`EngineSessionRegistry.java:394-409`）读取角色，传给扩展后的 `CliAgent.Config`：
    - `CliAgent.of` 在构建 `toolRegistry`（含后加桌面工具安装只需在物化层过滤，无需改顺序）后调用 `toolRegistry.restrictTo(profile.tools())`；
-   - `configureSystemPrompt` 在 identity 段之后追加 `AgentProfilePrompt(profile.systemPrompt())`（`PromptInject`，`SectionType.CUSTOM`/`INSTRUCTIONS`，verbatim 不经过 Mustache，避免 profile 文本中的 `{{` 被当模板）；
+   - `configureSystemPrompt` 在 identity 段之后追加 `AgentProfilePrompt(profile.systemPrompt())`（`PromptInject`，`SectionType.CUSTOM`/`INSTRUCTIONS`，verbatim 不经过 Mustache，避免 profile 文本中的双花括号被当模板）；
    - `maxTurn` 取 `profile.maxTurnNumber() != null ? ... : config.maxTurn`；
    - `turnTimeoutSeconds` 作为 `InProcessAgentSession` 的单轮 watchdog 覆盖值（见 §6.7）。
 4. **恢复 / 模型切换**：`EngineSessionRegistry.build(sessionId, load)` 读 sidecar 应用同一角色；模型切换触发的 `changeAgent` 重建（`EngineSessionRegistry.java:318-328`）走同一 `agentConfig(sessionId)`，角色自动保留；`session/resume` 对旧会话无角色 → 默认全量 agent，行为不变。
