@@ -4,10 +4,12 @@ import ai.core.tool.tools.ShellCommandTool;
 import ai.core.tool.tools.WebFetchTool;
 import ai.core.utils.ReadOnlyCommandChecker;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Rules have the form {@code tool} or {@code tool(argument)}. For {@code web_fetch} the argument is the method and the
@@ -49,7 +51,7 @@ public class PermissionRule {
                 .map(arguments::get)
                 .filter(Objects::nonNull)
                 .map(Object::toString)
-                .sorted(java.util.Comparator.comparingInt(String::length))
+                .sorted(Comparator.comparingInt(String::length))
                 .toList();
         if (!matched.isEmpty()) return Optional.of(matched.getFirst());
         return arguments.keySet().stream()
@@ -80,18 +82,50 @@ public class PermissionRule {
     }
 
     static boolean globMatch(String pattern, String text) {
+        if (pattern == null || text == null) return false;
         String normalizedPattern = normalizePath(pattern);
         String normalizedText = normalizePath(text);
-        if ("*".equals(normalizedPattern)) return true;
-        if (normalizedPattern.endsWith("**")) {
-            String prefix = normalizedPattern.substring(0, normalizedPattern.length() - 3);
-            return normalizedText.startsWith(prefix);
+        if ("*".equals(normalizedPattern) || "**".equals(normalizedPattern)) return true;
+        return Pattern.compile(globToRegex(normalizedPattern)).matcher(normalizedText).matches();
+    }
+
+    private static String globToRegex(String glob) {
+        boolean pathPattern = glob.indexOf('/') >= 0;
+        var regex = new StringBuilder(glob.length() * 2 + 2);
+        regex.append('^');
+        int i = 0;
+        while (i < glob.length()) {
+            if (i > 0 && glob.startsWith("/**", i) && i + 3 == glob.length()) {
+                regex.append("(?:/.*)?");
+                i += 3;
+            } else if (glob.startsWith("/**/", i)) {
+                regex.append("(?:/|/.*/)");
+                i += 4;
+            } else if (glob.startsWith("**/", i)) {
+                regex.append("(?:.*/)?");
+                i += 3;
+            } else if (glob.startsWith("**", i)) {
+                regex.append(".*");
+                i += 2;
+            } else {
+                appendSingleToken(regex, glob.charAt(i), pathPattern);
+                i++;
+            }
         }
-        if (normalizedPattern.endsWith("*")) {
-            String prefix = normalizedPattern.substring(0, normalizedPattern.length() - 2);
-            return normalizedText.startsWith(prefix);
+        regex.append('$');
+        return regex.toString();
+    }
+
+    private static void appendSingleToken(StringBuilder regex, char ch, boolean pathPattern) {
+        if (ch == '*') {
+            regex.append(pathPattern ? "[^/\\r\\n]*" : "[^\\r\\n]*");
+        } else if (ch == '?') {
+            regex.append("[^/\\r\\n]");
+        } else if ("\\.^$+()[]{}|".indexOf(ch) >= 0) {
+            regex.append('\\').append(ch);
+        } else {
+            regex.append(ch);
         }
-        return normalizedPattern.equals(normalizedText);
     }
 
     private static String normalizePath(String path) {

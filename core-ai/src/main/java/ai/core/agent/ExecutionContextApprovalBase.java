@@ -1,5 +1,6 @@
 package ai.core.agent;
 
+import ai.core.session.permission.PermissionMode;
 import ai.core.tool.approval.AgentPauseState;
 import ai.core.tool.approval.ToolApprovalPolicy;
 
@@ -8,6 +9,7 @@ import ai.core.tool.approval.ToolApprovalPolicy;
  */
 abstract class ExecutionContextApprovalBase {
     private ToolApprovalPolicy toolApprovalPolicy = ToolApprovalPolicy.AUTO_ALL;
+    private volatile PermissionMode permissionMode = PermissionMode.DEFAULT;
     private volatile AgentPauseState pauseState;
 
     public ToolApprovalPolicy getToolApprovalPolicy() {
@@ -16,6 +18,14 @@ abstract class ExecutionContextApprovalBase {
 
     public void setToolApprovalPolicy(ToolApprovalPolicy toolApprovalPolicy) {
         this.toolApprovalPolicy = toolApprovalPolicy == null ? ToolApprovalPolicy.AUTO_ALL : toolApprovalPolicy;
+    }
+
+    public PermissionMode getPermissionMode() {
+        return permissionMode == null ? PermissionMode.DEFAULT : permissionMode;
+    }
+
+    public void setPermissionMode(PermissionMode permissionMode) {
+        this.permissionMode = permissionMode == null ? PermissionMode.DEFAULT : permissionMode;
     }
 
     public AgentPauseState getPauseState() {

@@ -46,6 +46,7 @@ public record AgentHarnessOptions(boolean decideFailClosed, Supplier<RunBudget> 
         if (parent.isSkillCapabilityScopeActive()) child.activateSkillCapabilityScope();
         child.setWaitEventListener(parent.getWaitEventListener());
         child.setToolApprovalPolicy(ownPolicy != null ? ownPolicy : parent.getToolApprovalPolicy());
+        child.setPermissionMode(parent.getPermissionMode());
         return child;
     }
 }

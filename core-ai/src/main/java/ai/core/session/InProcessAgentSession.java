@@ -22,6 +22,7 @@ import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.session.lifecycle.TaskRunCoordinator;
 import ai.core.session.lifecycle.TaskRunOutcome;
+import ai.core.session.permission.PermissionMode;
 import ai.core.session.transcript.TranscriptInput;
 import ai.core.session.transcript.TranscriptKinds;
 import ai.core.session.transcript.TranscriptRecorder;
@@ -169,6 +170,16 @@ public class InProcessAgentSession implements AgentSession {
     /** Reports tool calls and asks for approvals on behalf of a {@link ai.core.agent.TurnRunner}. */
     public ServerPermissionLifecycle permissions() {
         return permissions;
+    }
+
+    public PermissionMode permissionMode() {
+        return permissions.permissionMode();
+    }
+
+    public void setPermissionMode(PermissionMode mode) {
+        var resolved = mode == null ? PermissionMode.DEFAULT : mode;
+        permissions.setPermissionMode(resolved);
+        agent.getExecutionContext().setPermissionMode(resolved);
     }
 
     public TaskRunCoordinator taskRuns() {

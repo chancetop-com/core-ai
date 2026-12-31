@@ -12,6 +12,8 @@ import ai.core.api.server.session.ToolApprovalResolvedEvent;
 import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.llm.domain.FunctionCall;
+import ai.core.session.permission.PermissionMode;
+import ai.core.session.permission.PermissionModePolicy;
 import ai.core.session.permission.PermissionRule;
 import ai.core.tool.DiffGenerator;
 import ai.core.tool.ToolCallResult;
@@ -63,19 +65,27 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     private final String sessionId;
     private final Consumer<AgentEvent> dispatcher;
     private final PermissionGate permissionGate;
-    private final boolean autoApproveAll;
     private final ToolPermissionStore permissionStore;
     private final Set<String> sessionAllowedTools = ConcurrentHashMap.newKeySet();
     private final Function<String, String> toolTypeResolver;
+    private volatile PermissionMode permissionMode;
     private volatile Consumer<String> sessionAllowListener;
 
     public ServerPermissionLifecycle(String sessionId, Consumer<AgentEvent> dispatcher, PermissionGate permissionGate, boolean autoApproveAll, ToolPermissionStore permissionStore, Function<String, String> toolTypeResolver) {
         this.sessionId = sessionId;
         this.dispatcher = dispatcher;
         this.permissionGate = permissionGate;
-        this.autoApproveAll = autoApproveAll;
+        this.permissionMode = autoApproveAll ? PermissionMode.BYPASS : PermissionMode.DEFAULT;
         this.permissionStore = permissionStore;
         this.toolTypeResolver = toolTypeResolver;
+    }
+
+    public PermissionMode permissionMode() {
+        return permissionMode;
+    }
+
+    public void setPermissionMode(PermissionMode mode) {
+        this.permissionMode = mode == null ? PermissionMode.DEFAULT : mode;
     }
 
     public void allowToolsForSession(Collection<String> toolNames) {
@@ -102,6 +112,17 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
             if (taskId != null) return taskId;
         }
         return context.getTaskId();
+    }
+
+    @Override
+    public ToolCallResult interceptTool(FunctionCall functionCall, ExecutionContext executionContext) {
+        if (functionCall == null || functionCall.function == null) return null;
+        var mode = effectiveMode(executionContext);
+        if (!mode.isReadOnly()) return null;
+        var toolName = functionCall.function.name;
+        var argMap = parseArguments(functionCall.function.arguments);
+        if (PermissionModePolicy.isAllowedInReadOnlyMode(toolName, argMap, executionContext)) return null;
+        return ToolCallResult.failed(PermissionModePolicy.blockedMessage(mode, toolName)).withToolName(toolName);
     }
 
     @Override
@@ -133,8 +154,12 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     public boolean permitted(FunctionCall functionCall, ExecutionContext executionContext, boolean alwaysAsk) {
         var toolName = functionCall.function.name;
         var argMap = parseArguments(functionCall.function.arguments);
+        var mode = effectiveMode(executionContext);
+        if (mode.isReadOnly() && !PermissionModePolicy.isAllowedInReadOnlyMode(toolName, argMap, executionContext)) {
+            return false;
+        }
         try {
-            if ((autoApproveAll || !alwaysAsk) && shouldSkipApproval(toolName, argMap)) return true;
+            if ((mode == PermissionMode.BYPASS || !alwaysAsk) && shouldSkipApproval(toolName, argMap, executionContext)) return true;
             settle(functionCall, argMap, requestApproval(functionCall, argMap, executionContext, true));
             return true;
         } catch (ToolCallDeniedException e) {
@@ -157,7 +182,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     }
 
     private void authorize(FunctionCall functionCall, Map<String, Object> argMap, ExecutionContext executionContext) {
-        if (shouldSkipApproval(functionCall.function.name, argMap)) return;
+        if (shouldSkipApproval(functionCall.function.name, argMap, executionContext)) return;
         settle(functionCall, argMap, requestApproval(functionCall, argMap, executionContext, executionContext.isSubagent()));
     }
 
@@ -254,12 +279,28 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     }
 
 
-    private boolean shouldSkipApproval(String toolName, Map<String, Object> argMap) {
-        if (autoApproveAll) return true;
+    private PermissionMode effectiveMode(ExecutionContext executionContext) {
+        var local = permissionMode;
+        var ctx = executionContext != null ? executionContext.getPermissionMode() : null;
+        if (local == PermissionMode.READ_ONLY || ctx == PermissionMode.READ_ONLY) return PermissionMode.READ_ONLY;
+        if (local == PermissionMode.PLAN || ctx == PermissionMode.PLAN) return PermissionMode.PLAN;
+        if (local != null && local != PermissionMode.DEFAULT) return local;
+        if (ctx != null && ctx != PermissionMode.DEFAULT) return ctx;
+        return PermissionMode.DEFAULT;
+    }
+
+    private boolean shouldSkipApproval(String toolName, Map<String, Object> argMap, ExecutionContext executionContext) {
+        var mode = effectiveMode(executionContext);
+        if (mode == PermissionMode.BYPASS) return true;
         if (permissionStore != null) {
             var result = permissionStore.checkPermission(toolName, argMap);
             if (result.isPresent() && !result.get()) throw ToolCallDeniedException.savedRule(toolName);
             if (result.isPresent()) return true;
+        }
+        if (mode == PermissionMode.ACCEPT_EDITS
+                && PermissionModePolicy.isWorkspaceEditAllowed(toolName, argMap, executionContext)
+                && !needsOwnApproval(toolName, argMap)) {
+            return true;
         }
         return sessionAllowedTools.contains(toolName) && !needsOwnApproval(toolName, argMap);
     }

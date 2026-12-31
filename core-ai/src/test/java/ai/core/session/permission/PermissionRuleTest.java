@@ -157,4 +157,61 @@ class PermissionRuleTest {
                 "read_file(C:\\Users\\project\\a.txt)", "read_file",
                 Map.of("file_path", "C:/Users/project/a.txt")));
     }
+
+    @Test
+    void globMatchHandlesDoubleStarAloneWithoutCrashing() {
+        assertTrue(PermissionRule.globMatch("**", ""));
+        assertTrue(PermissionRule.globMatch("**", "file.txt"));
+        assertTrue(PermissionRule.globMatch("**", "src/main/java/Main.java"));
+        assertTrue(PermissionRule.matches("read_file(**)", "read_file", Map.of("file_path", "a/b/c.txt")));
+    }
+
+    @Test
+    void globMatchPrefixStarDoesNotStripPrecedingChar() {
+        assertTrue(PermissionRule.globMatch("foo*", "foobar"));
+        assertTrue(PermissionRule.globMatch("foo*", "foo"));
+        assertFalse(PermissionRule.globMatch("foo*", "fbar"));
+        assertFalse(PermissionRule.globMatch("foo*", "fo"));
+    }
+
+    @Test
+    void globMatchDirectorySingleAndDoubleStar() {
+        assertTrue(PermissionRule.globMatch("src/**", "src"));
+        assertTrue(PermissionRule.globMatch("src/**", "src/a.java"));
+        assertTrue(PermissionRule.globMatch("src/**", "src/a/b/c.java"));
+        assertFalse(PermissionRule.globMatch("src/**", "src2/a.java"));
+
+        assertTrue(PermissionRule.globMatch("src/*", "src/a.java"));
+        assertFalse(PermissionRule.globMatch("src/*", "src/a/b.java"));
+        assertFalse(PermissionRule.globMatch("src/*", "other/a.java"));
+    }
+
+    @Test
+    void globMatchCommandSpacesAndQuestionMark() {
+        assertTrue(PermissionRule.globMatch("git *", "git status"));
+        assertTrue(PermissionRule.globMatch("git *", "git log -n 5"));
+        assertTrue(PermissionRule.matches(
+                "run_bash_command(git *)", "run_bash_command",
+                Map.of("command", "git diff src/Main.java")));
+        assertTrue(PermissionRule.matches(
+                "run_bash_command(git *)", "run_bash_command",
+                Map.of("command", "git checkout feature/foo")));
+        assertFalse(PermissionRule.globMatch("git *", "gitstatus"));
+        assertFalse(PermissionRule.globMatch("git *", "git status\nrm -rf /"));
+
+        assertTrue(PermissionRule.globMatch("a?c", "abc"));
+        assertTrue(PermissionRule.globMatch("a?c", "a1c"));
+        assertFalse(PermissionRule.globMatch("a?c", "ac"));
+        assertFalse(PermissionRule.globMatch("a?c", "abbc"));
+        assertFalse(PermissionRule.globMatch("a?c", "a/c"));
+    }
+
+    @Test
+    void globMatchEscapesRegexMetacharactersAndNormalizesBackslashes() {
+        assertTrue(PermissionRule.globMatch("file.txt", "file.txt"));
+        assertFalse(PermissionRule.globMatch("file.txt", "filextxt"));
+        assertTrue(PermissionRule.globMatch("dir\\sub\\*", "dir/sub/file.txt"));
+        assertFalse(PermissionRule.globMatch("dir\\sub\\*", "dir/sub/nested/file.txt"));
+        assertTrue(PermissionRule.globMatch("dir\\**", "dir\\a\\b\\c"));
+    }
 }
