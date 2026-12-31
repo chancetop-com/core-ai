@@ -7,6 +7,12 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## 0.1.144 (2026-12-31)
+
+- **Chats that come in from WeChat, QQ and other channels now just dispatch the work.** A new channel chat talks to a dispatcher that finds or starts a worker session, hands over the task, can watch it and schedule follow-ups — it no longer runs long tasks itself, so the chat gets an acknowledgement right away instead of timing out. The worker's answer is sent back to the same chat when it finishes, and the worker session appears in the session list where you can open it.
+- **Channel routing bindings can pick the agent.** Each binding takes an optional agent name for new chats: leave it blank for the default `dispatcher`, or set `default` for the previous full-capability assistant. Chats already mapped to a channel keep their current role.
+- The bundled engine is updated to 2.0.127, with steadier prompt caching across turns, recovery when a reply is cut off at the length limit, a cheaper context cleanup for long chats, and background shell processes the agent can start and leave running.
+
 ## 0.1.143 (2026-12-31)
 
 - **Generated and submitted images show up right in the chat.** You no longer have to open the side panel to see a picture the agent produced or named in its reply — an inline preview card appears under the message, and non-image artifacts show as a clickable card to open in the panel.
