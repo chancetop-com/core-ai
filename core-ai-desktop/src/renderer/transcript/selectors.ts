@@ -29,10 +29,22 @@ export function hasOutput(turn: Turn): boolean {
     || item.kind === 'compression' || item.kind === 'task') || turn.summary !== null;
 }
 
+export function cancelHeadline(cancelReason?: string, cancelDetail?: string): string | null {
+  if (cancelReason === 'approval_timeout') {
+    return cancelDetail ? `approval timed out — ${cancelDetail}` : 'approval timed out (5m)';
+  }
+  if (cancelReason === 'approval_denied' || cancelReason === 'permission_denied') {
+    return cancelDetail ? `approval denied — ${cancelDetail}` : 'approval denied';
+  }
+  return cancelDetail || null;
+}
+
 export function summaryText(summary: TurnSummary | null): string[] {
   if (!summary) return [];
   const parts: string[] = [];
+  const cancelText = cancelHeadline(summary.cancelReason, summary.cancelDetail);
   if (summary.interrupted) parts.push('interrupted by a restart');
+  else if (cancelText) parts.push(cancelText);
   else if (summary.cancelled) parts.push('turn cancelled');
   if (summary.maxTurnsReached) parts.push('max turns reached');
   const bits: string[] = [];

@@ -70,7 +70,9 @@ public class InProcessAgentSession implements AgentSession {
     private static String terminalReason(AgentEvent turnEnd) {
         if (turnEnd instanceof TurnCompleteEvent turnComplete) {
             if (Boolean.TRUE.equals(turnComplete.maxTurnsReached)) return "max_turns_exceeded";
-            if (Boolean.TRUE.equals(turnComplete.cancelled)) return "user_cancelled";
+            if (Boolean.TRUE.equals(turnComplete.cancelled)) {
+                return turnComplete.cancelReason != null ? turnComplete.cancelReason : "user_cancelled";
+            }
             return null;
         }
         if (turnEnd instanceof ErrorEvent error) return error.message;
@@ -273,11 +275,7 @@ public class InProcessAgentSession implements AgentSession {
         try {
             dispatchBatch(batch, before, turnId);
         } catch (ToolCallDeniedException e) {
-            debug("tool call denied: " + e.getMessage());
-            var cancelled = SessionTurnUsage.cancelled(agent, sessionId, "", before);
-            cancelled.turnId = turnId;
-            dispatchTerminal(cancelled, SessionStatus.IDLE);
-            commandQueue.drainTaskNotifications();
+            handleToolCallDenied(e, before, turnId);
         } catch (Throwable e) {
             if (agent.isCancelled()) {
                 debug("agent run cancelled");
@@ -393,6 +391,37 @@ public class InProcessAgentSession implements AgentSession {
 
     private void persistCancelledTurn() {
         TurnPersistence.save(agent, sessionId, logger, "cancelled turn");
+    }
+
+    private void handleToolCallDenied(ToolCallDeniedException e, SessionTurnUsage.Before before, String turnId) {
+        Thread.interrupted();
+        debug("tool call denied: " + e.getMessage());
+        if (closed) {
+            var cancelled = SessionTurnUsage.cancelled(agent, sessionId, "", before);
+            cancelled.turnId = turnId;
+            dispatchTerminal(cancelled, SessionStatus.IDLE);
+            return;
+        }
+        agent.injectApprovalDeniedMarker(e);
+        if (e.reason() != ToolCallDeniedException.Reason.CANCELLED) {
+            persistCancelledTurn();
+        }
+        var cancelled = SessionTurnUsage.cancelled(agent, sessionId, "", before);
+        cancelled.turnId = turnId;
+        if (e.reason() != ToolCallDeniedException.Reason.CANCELLED) {
+            cancelled.cancelReason = cancelReasonOf(e.reason());
+            cancelled.cancelDetail = e.getMessage();
+        }
+        dispatchTerminal(cancelled, SessionStatus.IDLE);
+        commandQueue.drainTaskNotifications();
+    }
+
+    private String cancelReasonOf(ToolCallDeniedException.Reason reason) {
+        return switch (reason) {
+            case UNANSWERED -> "approval_timeout";
+            case SAVED_RULE -> "permission_denied";
+            default -> "approval_denied";
+        };
     }
 
     private void executeUserInput(List<SessionCommandQueue.QueuedMessage> values, SessionTurnUsage.Before before, String turnId) {
@@ -634,9 +663,16 @@ public class InProcessAgentSession implements AgentSession {
 
     @Override
     public void approveToolCall(String callId, ApprovalDecision decision) {
+        approveToolCall(callId, decision, null);
+    }
+
+    public boolean approveToolCall(String callId, ApprovalDecision decision, String approvalId) {
         logger.debug("approveToolCall: callId={}, decision={}, sessionId={}", callId, decision, sessionId);
-        permissionGate.respond(callId, decision);
-        if (recorder != null) recorder.approval(callId, decision);
+        boolean responded = permissionGate.tryRespond(callId, decision, approvalId);
+        if (responded && recorder != null) {
+            recorder.approval(callId, decision);
+        }
+        return responded;
     }
 
     /**

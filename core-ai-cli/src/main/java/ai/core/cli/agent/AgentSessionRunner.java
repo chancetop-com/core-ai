@@ -1,6 +1,7 @@
 package ai.core.cli.agent;
 
 import ai.core.agent.Agent;
+import ai.core.cli.appserver.ProtectedWorkspacePermissionStore;
 import ai.core.cli.appserver.WorkspaceDirs;
 import ai.core.cli.command.HandlerContext;
 import ai.core.cli.command.MemoryCommandHandler;
@@ -100,9 +101,9 @@ public class AgentSessionRunner {
         this.sessionId = config.sessionId;
         this.sessionManager = config.sessionManager;
         this.sessionPersistence = config.sessionPersistence;
-        this.permissionStore = config.permissionStore;
         ModelRegistry modelRegistry = config.modelRegistry;
         this.workspace = Path.of((String) agent.getExecutionContext().getCustomVariables().get("workspace"));
+        this.permissionStore = ProtectedWorkspacePermissionStore.protect(config.permissionStore, this.workspace);
         this.sessionsDir = WorkspaceDirs.ensure(this.workspace);
         this.memoryCommand = config.memoryEnabled
                 ? new MemoryCommandHandler(ui, config.memory, MemoryTriggerService.getInstance(workspace))

@@ -1,6 +1,6 @@
 // OS-native session-completion notifications shown while the desktop window is in the background.
 // Kept free of Electron imports so event filtering, deduplication, and formatting stay unit-testable.
-import { formatCompletionNotice, type CompletionNotice } from './CompletionNotifier';
+import { approvalStopStatus, formatCompletionNotice, isApprovalStopReason, type CompletionNotice } from './CompletionNotifier';
 
 export interface SystemNotice {
   title: string;
@@ -78,7 +78,10 @@ export class SystemNotifier {
     if (type !== 'turn_complete' && type !== 'error') return;
     const startedAt = this.turnStarted.get(turnKey);
     this.turnStarted.delete(turnKey);
-    if (type === 'turn_complete' && event.cancelled === true) return;
+    const cancelReason = typeof event.cancel_reason === 'string' ? event.cancel_reason : '';
+    const cancelDetail = typeof event.cancel_detail === 'string' ? event.cancel_detail : null;
+    const approvalStopped = type === 'turn_complete' && event.cancelled === true && isApprovalStopReason(cancelReason);
+    if (type === 'turn_complete' && event.cancelled === true && !approvalStopped) return;
     if (!this.options.isEnabled() || this.options.isWindowActive()) return;
 
     const turnId = typeof event.turn_id === 'string' ? event.turn_id : '';
@@ -102,13 +105,14 @@ export class SystemNotifier {
     const notice = formatSystemNotice({
       title,
       failed: type === 'error',
-      status: type === 'error' ? 'failed' : completionStatus(event),
+      stopped: approvalStopped,
+      status: type === 'error' ? 'failed' : approvalStopped ? approvalStopStatus(cancelReason) : completionStatus(event),
       durationMs,
       inputTokens: typeof event.input_tokens === 'number' ? event.input_tokens : null,
       outputTokens: typeof event.output_tokens === 'number' ? event.output_tokens : null,
       costUsd: typeof event.cost_usd === 'number' ? event.cost_usd : null,
       output: typeof event.output === 'string' ? event.output : null,
-      error: typeof event.message === 'string' ? event.message : null,
+      error: type === 'error' ? (typeof event.message === 'string' ? event.message : null) : cancelDetail,
     });
 
     try {

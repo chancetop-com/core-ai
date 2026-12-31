@@ -1,4 +1,5 @@
 import type { OcgInboundMessage } from './OcgCli';
+import { normalizeWorkspaceKey } from '../engine/EngineSupervisor';
 
 export interface WaitingSession {
   workspace: string;
@@ -76,5 +77,5 @@ export class ApprovalNotices {
 }
 
 function keyOf(session: WaitingSession): string {
-  return `${session.workspace}\n${session.sessionId}`;
+  return `${normalizeWorkspaceKey(session.workspace)}\n${session.sessionId}`;
 }

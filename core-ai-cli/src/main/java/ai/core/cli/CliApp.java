@@ -11,6 +11,7 @@ import ai.core.cli.agent.CliAgent;
 import ai.core.cli.agent.CliSubagentModelResolver;
 import ai.core.cli.agent.CliToolPolicy;
 import ai.core.cli.appserver.Housekeeping;
+import ai.core.cli.appserver.ProtectedWorkspacePermissionStore;
 import ai.core.cli.appserver.WorkspaceDirs;
 import ai.core.cli.auth.AuthConfig;
 import ai.core.cli.auth.AuthManager;
@@ -144,7 +145,7 @@ public class CliApp {
         Housekeeping.run(sessionsDir);
         var sessionPersistence = new FileSessionPersistence(sessionsDir.toString());
         var sessionManager = new SessionManager(sessionPersistence);
-        var permissionStore = CliAppHelper.whiteToolsPermissionStore(workspace);
+        var permissionStore = ProtectedWorkspacePermissionStore.protect(CliAppHelper.whiteToolsPermissionStore(workspace), workspace);
         var subAgentConfigs = CliAppHelper.parseSubAgentConfig(props, result.llmProviders);
         var helpers = HelperConfigStore.defaultStore().list();
         boolean a2aAutoDiscover = props.property("a2a.autoDiscover").map(Boolean::parseBoolean).orElse(Boolean.FALSE);

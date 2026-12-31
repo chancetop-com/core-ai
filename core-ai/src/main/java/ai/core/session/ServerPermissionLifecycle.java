@@ -25,9 +25,11 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -65,6 +67,7 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     private final ToolPermissionStore permissionStore;
     private final Set<String> sessionAllowedTools = ConcurrentHashMap.newKeySet();
     private final Function<String, String> toolTypeResolver;
+    private volatile Consumer<String> sessionAllowListener;
 
     public ServerPermissionLifecycle(String sessionId, Consumer<AgentEvent> dispatcher, PermissionGate permissionGate, boolean autoApproveAll, ToolPermissionStore permissionStore, Function<String, String> toolTypeResolver) {
         this.sessionId = sessionId;
@@ -73,6 +76,14 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         this.autoApproveAll = autoApproveAll;
         this.permissionStore = permissionStore;
         this.toolTypeResolver = toolTypeResolver;
+    }
+
+    public void allowToolsForSession(Collection<String> toolNames) {
+        if (toolNames != null) sessionAllowedTools.addAll(toolNames);
+    }
+
+    public void onSessionAllow(Consumer<String> listener) {
+        this.sessionAllowListener = listener;
     }
 
     @Override
@@ -166,9 +177,10 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
         var toolName = functionCall.function.name;
         var request = ToolApprovalRequestEvent.of(sessionId, functionCall.id, toolName, functionCall.function.arguments,
                 PermissionRule.buildPattern(toolName, argMap));
+        request.approvalId = UUID.randomUUID().toString();
         request.taskId = executionContext.getTaskId();
         request.taskName = executionContext.getTaskName();
-        if (!permissionGate.prepare(request.callId)) throw ToolCallDeniedException.cancelled(toolName);
+        if (!permissionGate.prepare(request.callId, request.approvalId)) throw ToolCallDeniedException.cancelled(toolName);
         logger.debug("dispatching approval request: tool={}, callId={}, taskId={}", toolName, request.callId, request.taskId);
         try {
             dispatcher.accept(request);
@@ -177,22 +189,25 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
             throw e;
         }
 
-        var decision = awaitDecision(request.callId, executionContext.getCancellationToken(), outlivesRefusal);
+        var outcome = awaitDecision(request.callId, executionContext.getCancellationToken(), outlivesRefusal);
         var interrupted = Thread.interrupted();
+        var decision = outcome.timedOut() ? null : outcome.decision();
         dispatcher.accept(ToolApprovalResolvedEvent.of(request, decision == null ? ApprovalDecision.DENY : decision));
-        if (executionContext.isSubagent() && (interrupted || executionContext.isCancelled())) {
+        boolean cancelledByCaller = !outcome.answered()
+                && (interrupted || executionContext.isSubagent() && executionContext.isCancelled());
+        if (outcome.cancelled() || cancelledByCaller) {
             throw ToolCallDeniedException.cancelled(toolName);
         }
         return decision;
     }
 
-    private ApprovalDecision awaitDecision(String callId, CancellationToken token, boolean outlivesRefusal) {
+    private PermissionGate.WaitOutcome awaitDecision(String callId, CancellationToken token, boolean outlivesRefusal) {
         long timeoutMs = TimeUnit.MINUTES.toMillis(APPROVAL_TIMEOUT_MINUTES);
-        if (token == null || !outlivesRefusal) return permissionGate.waitForApproval(callId, timeoutMs, token);
+        if (token == null || !outlivesRefusal) return permissionGate.await(callId, timeoutMs, token);
         // a refusal cancels the token it is given, so an agent that outlives it gets one for this request only
         var requestToken = token.createChild();
         try {
-            return permissionGate.waitForApproval(callId, timeoutMs, requestToken);
+            return permissionGate.await(callId, timeoutMs, requestToken);
         } finally {
             requestToken.disconnect();
         }
@@ -240,13 +255,12 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
 
     private boolean shouldSkipApproval(String toolName, Map<String, Object> argMap) {
         if (autoApproveAll) return true;
-        if (sessionAllowedTools.contains(toolName) && !needsOwnApproval(toolName, argMap)) return true;
         if (permissionStore != null) {
             var result = permissionStore.checkPermission(toolName, argMap);
-            if (result.isPresent() && result.get()) return true;
-            if (result.isPresent()) throw ToolCallDeniedException.savedRule(toolName);
+            if (result.isPresent() && !result.get()) throw ToolCallDeniedException.savedRule(toolName);
+            if (result.isPresent()) return true;
         }
-        return false;
+        return sessionAllowedTools.contains(toolName) && !needsOwnApproval(toolName, argMap);
     }
 
     private boolean needsOwnApproval(String toolName, Map<String, Object> argMap) {
@@ -263,9 +277,18 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
             case APPROVE_ALWAYS -> {
                 if (permissionStore != null) permissionStore.allow(pattern);
             }
-            case APPROVE_SESSION -> sessionAllowedTools.add(toolName);
+            case APPROVE_SESSION -> grantForSession(toolName);
             default -> {
             }
+        }
+    }
+
+    private void grantForSession(String toolName) {
+        var granted = DIFF_TOOLS.contains(toolName) ? DIFF_TOOLS : Set.of(toolName);
+        var listener = sessionAllowListener;
+        for (var tool : granted) {
+            sessionAllowedTools.add(tool);
+            if (listener != null) listener.accept(tool);
         }
     }
 

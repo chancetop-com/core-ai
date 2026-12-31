@@ -20,6 +20,7 @@ import ai.core.llm.domain.Tool;
 import ai.core.prompt.Prompts;
 import ai.core.rag.RagConfig;
 import ai.core.telemetry.AgentTracer;
+import ai.core.session.ToolCallDeniedException;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallResult;
 import ai.core.tool.ToolExecutor;
@@ -526,6 +527,10 @@ public class Agent extends Node<Agent> {
 
     public void injectUserMessage(String content) {
         addMessage(Message.of(RoleType.USER, content));
+    }
+
+    public void injectApprovalDeniedMarker(ToolCallDeniedException denied) {
+        AgentInterruptionHandler.injectApprovalDeniedMarker(this, denied);
     }
 
     // restore prior conversation messages on session rebuild — only user/assistant text, skip thinking/tools

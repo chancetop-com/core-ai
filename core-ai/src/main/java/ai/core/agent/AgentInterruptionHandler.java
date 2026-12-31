@@ -2,6 +2,7 @@ package ai.core.agent;
 
 import ai.core.llm.domain.Message;
 import ai.core.llm.domain.RoleType;
+import ai.core.session.ToolCallDeniedException;
 import ai.core.session.TurnPersistence;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,6 +73,22 @@ final class AgentInterruptionHandler {
                 ? "<system-reminder>The previous turn was replaced by a new request. The results above may be incomplete.</system-reminder>"
                 : "<system-reminder>The previous action was cancelled (reason: " + reason.name().toLowerCase(Locale.ENGLISH) + ").</system-reminder>";
 
+        agent.addMessage(Message.of(RoleType.USER, marker));
+    }
+
+    static void injectApprovalDeniedMarker(Agent agent, ToolCallDeniedException denied) {
+        if (denied == null || denied.reason() == ToolCallDeniedException.Reason.CANCELLED) return;
+        var tool = denied.toolName() != null ? denied.toolName() : "a tool";
+        var marker = switch (denied.reason()) {
+            case UNANSWERED -> "<system-reminder>The previous turn stopped because the approval request for "
+                    + tool + " timed out after nobody answered within 5 minutes. The call did not run. "
+                    + "If the user asks what happened, briefly explain that the approval timed out; "
+                    + "do not blindly repeat the same call without confirming or choosing a simpler approach.</system-reminder>";
+            case SAVED_RULE -> "<system-reminder>The previous turn stopped because " + denied.getMessage()
+                    + ". The call did not run. Do not repeat the blocked call.</system-reminder>";
+            default -> "<system-reminder>The previous turn stopped because approval for "
+                    + tool + " was denied. The call did not run. Do not repeat the denied call unless the user asks or grants approval.</system-reminder>";
+        };
         agent.addMessage(Message.of(RoleType.USER, marker));
     }
 

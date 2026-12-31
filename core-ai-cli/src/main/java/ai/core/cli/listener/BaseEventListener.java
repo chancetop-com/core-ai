@@ -17,6 +17,7 @@ import ai.core.api.server.session.ToolResultEvent;
 import ai.core.api.server.session.ToolStartEvent;
 import ai.core.api.server.session.TurnCompleteEvent;
 import ai.core.api.server.session.TaskStatusEvent;
+import ai.core.cli.ui.AnsiTheme;
 import ai.core.cli.ui.ApprovalQuestion;
 import ai.core.cli.ui.OutputPanel;
 import ai.core.cli.ui.TerminalUI;
@@ -217,6 +218,9 @@ public class BaseEventListener implements AgentEventListener {
         panel.endTurn();
         if (Boolean.TRUE.equals(event.cancelled)) {
             panel.cancelled();
+            if (event.cancelDetail != null && !event.cancelDetail.isBlank()) {
+                ui.printStreamingChunk("  " + AnsiTheme.WARNING + event.cancelDetail + AnsiTheme.RESET + "\n");
+            }
         }
         if (Boolean.TRUE.equals(event.maxTurnsReached)) {
             panel.maxTurnsReached();

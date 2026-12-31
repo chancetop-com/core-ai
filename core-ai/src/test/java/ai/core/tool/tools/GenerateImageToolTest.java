@@ -104,8 +104,10 @@ class GenerateImageToolTest {
                 "the edit must be made by the tool, whose result is used as is");
         assertTrue(description.contains("Do NOT make it with image-processing code"),
                 "hand-written pixel pipelines must be ruled out");
-        assertTrue(description.contains("is a mask, not a code composite"),
-                "a region-only edit must point at the mask parameter");
+        assertTrue(description.contains("try a direct input_images edit WITHOUT a\nmask first"),
+                "region-only edits should try direct input_images first before falling back to mask");
+        assertTrue(description.contains("Pass a\nmask ONLY as an optional fallback"),
+                "mask should be an optional fallback rather than a mandatory pixel-masking workflow");
     }
 
     @Test
@@ -348,6 +350,15 @@ class GenerateImageToolTest {
         assertTrue(result.getResult().contains("input_images[0] is 1024x1280"), result.getResult());
         assertTrue(result.getResult().contains("same pixel size as every input image"),
                 "the way back must be spelled out");
+        assertTrue(result.getResult().contains("omit `mask`"),
+                "the error hint should suggest omitting mask first for multi-reference edits");
+
+        var maskParam = tool.getParameters().stream()
+                .filter(param -> "mask".equals(param.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(maskParam.getDescription().contains("omit it on your first attempt"),
+                "mask parameter spec should align with direct-edit-first guidance");
     }
 
     @Test

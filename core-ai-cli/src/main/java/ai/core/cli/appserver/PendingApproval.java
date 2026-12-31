@@ -58,6 +58,7 @@ final class PendingApproval implements AgentEventListener {
         node.put("suggestedPattern", request.suggestedPattern);
         node.put("taskId", request.taskId);
         node.put("taskName", request.taskName);
+        if (request.approvalId != null) node.put("approval_id", request.approvalId);
         return node;
     }
 }

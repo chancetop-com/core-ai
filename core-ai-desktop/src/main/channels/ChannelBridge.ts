@@ -6,6 +6,7 @@
 // bindings/authorization/journaling.
 import type { StagedAttachment } from '../attachments/AttachmentStager';
 import { ApprovalNotices, type WaitingSession } from './ApprovalNotices';
+import { normalizeWorkspaceKey } from '../engine/EngineSupervisor';
 import { BridgeStore, type BridgeSessionRecord } from './BridgeStore';
 import { CHANNEL_REQUEST_PREFIX } from '../sessions/RunLedger';
 import type { OcgInboundMessage, OcgResult } from './OcgCli';
@@ -71,6 +72,7 @@ interface TurnOutcome {
   output?: string;
   error?: string;
   cancelled?: boolean;
+  cancelDetail?: string;
 }
 
 interface PendingTurn {
@@ -235,11 +237,12 @@ export class ChannelBridge {
     if (type !== 'turn_complete' && type !== 'error') return;
     const turnId = typeof event.turn_id === 'string' ? event.turn_id : '';
     const pending = turnId ? this.pending.get(turnId) : this.onlyPending(sessionId);
-    if (pending && pending.workspace === workspace) {
+    if (pending && normalizeWorkspaceKey(pending.workspace) === normalizeWorkspaceKey(workspace)) {
       if (type === 'turn_complete') {
         pending.settle({
           output: typeof event.output === 'string' ? event.output : '',
           cancelled: event.cancelled === true,
+          cancelDetail: typeof event.cancel_detail === 'string' ? event.cancel_detail : undefined,
         });
       } else {
         pending.settle({ error: typeof event.message === 'string' ? event.message : 'engine error' });
@@ -251,7 +254,11 @@ export class ChannelBridge {
     this.absorbed.delete(turnId);
     if (type === 'turn_complete') {
       const output = typeof event.output === 'string' ? event.output.trim() : '';
-      if (output || event.cancelled === true) void this.deliverAbsorbed(absorbed, output || CANCELLED_TEXT);
+      const cancelDetail = typeof event.cancel_detail === 'string' ? event.cancel_detail.trim() : '';
+      if (output || event.cancelled === true) {
+        const fallback = cancelDetail ? `已中止：${truncate(cancelDetail, 200)}` : CANCELLED_TEXT;
+        void this.deliverAbsorbed(absorbed, output || fallback);
+      }
     } else {
       const detail = typeof event.message === 'string' ? event.message : 'engine error';
       void this.deliverAbsorbed(absorbed, `处理失败：${truncate(detail, 200)}`);
@@ -480,7 +487,9 @@ export class ChannelBridge {
     }
     let reply = (outcome.output ?? '').trim();
     // the last text of a cancelled turn without output would be the answer to an earlier message
-    if (!reply && outcome.cancelled) reply = CANCELLED_TEXT;
+    if (!reply && outcome.cancelled) {
+      reply = outcome.cancelDetail ? `已中止：${truncate(outcome.cancelDetail, 200)}` : CANCELLED_TEXT;
+    }
     if (!reply) reply = await this.lastAssistantText(sessionId, workspace) || '这一轮没有产出。';
     await this.replyAndFinish(message, reply, false, workspace, sessionId, title);
   }
@@ -633,8 +642,10 @@ export class ChannelBridge {
   private awaitedMessage(workspace: string, sessionId: string): OcgInboundMessage | null {
     if (!this.running) return null;
     this.pruneAbsorbed();
+    const targetKey = normalizeWorkspaceKey(workspace);
     const waiting = [...this.pending.values(), ...[...this.absorbed.values()].filter((entry) => entry.awaitsTurn)];
-    return waiting.find((entry) => entry.sessionId === sessionId && entry.workspace === workspace)?.message ?? null;
+    return waiting.find((entry) =>
+      entry.sessionId === sessionId && normalizeWorkspaceKey(entry.workspace) === targetKey)?.message ?? null;
   }
 
   /** Follows the "processing" hint and, like it, is out before the answer is posted. */
@@ -677,7 +688,7 @@ export class ChannelBridge {
   private async resolveSession(message: OcgInboundMessage, workspace: string): Promise<{ sessionId: string; title: string }> {
     const sessionKey = this.sessionKeyOf(message);
     const existing = this.store.getSession(sessionKey);
-    if (existing && existing.workspace === workspace) {
+    if (existing && normalizeWorkspaceKey(existing.workspace) === normalizeWorkspaceKey(workspace)) {
       try {
         await this.options.callEngine(workspace, 'session/resume', { sessionId: existing.sessionId });
         return { sessionId: existing.sessionId, title: await this.retitleLegacySession(message, workspace, existing) };

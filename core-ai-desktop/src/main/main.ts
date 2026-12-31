@@ -54,8 +54,9 @@ import { UsageStore } from './usage/UsageStore';
 import { UsageTracker } from './usage/UsageTracker';
 import type { ToolUsageReport } from '../shared/toolUsage';
 import { cloudWindow, fillCloudDays, normalizeRange, rangeStart, type CloudUsage, type UsageEnvelope, type UsageQuery, type UsageReport } from '../shared/usage';
-import { CompletionNotifier, normalizeNotifySessions, normalizeNotifyTarget, notifyHandshakeText, notifySessionKey, type NotifyTarget } from './notifications/CompletionNotifier';
+import { CompletionNotifier, isNotifySessionEnabled, normalizeNotifySessions, normalizeNotifyTarget, notifyHandshakeText, withNotifySession, type NotifyTarget } from './notifications/CompletionNotifier';
 import { SystemNotifier } from './notifications/SystemNotifier';
+import { ApprovalNotifier } from './notifications/ApprovalNotifier';
 import { probeModels } from './providers/ProviderProbe';
 import {
   blankStore,
@@ -89,7 +90,7 @@ import { PluginHost } from './plugins/PluginHost';
 import { WorkspaceTrustStore } from './plugins/workspaceTrust';
 import { downloadRegistryPlugin, getRegistryPlugin } from './plugins/registryClient';
 import type { PluginView } from '../shared/pluginManifest';
-import { WaitingApprovals, type WaitingApproval } from './sessions/WaitingApprovals';
+import { WaitingApprovals, type OpenStateApproval, type WaitingApproval } from './sessions/WaitingApprovals';
 import { RunLedger } from './sessions/RunLedger';
 import { RunResumer } from './sessions/RunResumer';
 import { ScheduleWaker, scheduledWorkspaces } from './schedule/ScheduleWaker';
@@ -1125,6 +1126,7 @@ async function prepareForUpdateQuit(): Promise<void> {
     await browserManager?.stop();
     scheduleWaker?.stop();
     runResumer?.stop();
+    approvalNotifier.dispose();
     channelBridge?.stop();
     subscriptionService?.stop();
     await supervisor?.shutdownAll();
@@ -1237,7 +1239,11 @@ function createWindow(): void {
   mainWindow.on('move', scheduleWindowStateSave);
   mainWindow.on('maximize', scheduleWindowStateSave);
   mainWindow.on('unmaximize', scheduleWindowStateSave);
-  mainWindow.on('focus', triggerThrottledSilentUpdateCheck);
+  mainWindow.on('focus', () => {
+    approvalNotifier.onWindowFocus();
+    triggerThrottledSilentUpdateCheck();
+  });
+  mainWindow.on('blur', () => approvalNotifier.onWindowBlur());
   mainWindow.on('close', (event) => {
     flushWindowStateSave();
     // The X button parks the app in the system tray instead of quitting; the tray menu is the way out.
@@ -1384,9 +1390,39 @@ function configureBackgroundScheduling(): void {
     scheduleWaker.start();
   }
 }
+const approvalNotifier = new ApprovalNotifier({
+  isWindowFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()),
+  notify: (alert) => {
+    if (quitting || settings.systemNotifications === false || !Notification.isSupported()) return;
+    const notification = new Notification({ title: alert.title, body: alert.body });
+    const release = (): void => { shownSystemNotifications.delete(notification); };
+    shownSystemNotifications.add(notification);
+    if (shownSystemNotifications.size > 50) {
+      const oldest = shownSystemNotifications.values().next().value;
+      if (oldest) shownSystemNotifications.delete(oldest);
+    }
+    notification.on('close', release);
+    notification.on('failed', release);
+    notification.on('click', () => {
+      release();
+      showMainWindow();
+      send('approvals:focus', { approvalId: alert.approvalId, workspace: alert.workspace, sessionId: alert.sessionId });
+    });
+    notification.show();
+  },
+  flashFrame: (flag) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.flashFrame(flag);
+  },
+  bounceDock: () => {
+    if (process.platform === 'darwin') app.dock?.bounce('informational');
+  },
+});
+
 const waitingApprovals = new WaitingApprovals(() => {
+  const current = waitingApprovals.list();
   send('approvals:waiting', approvalsForWindow());
-  channelBridge?.onApprovalsWaiting(waitingApprovals.list());
+  approvalNotifier.update(current);
+  channelBridge?.onApprovalsWaiting(current);
 });
 
 function approvalsForWindow(): Array<WaitingApproval & { title: string | null }> {
@@ -2211,15 +2247,11 @@ function registerIpc(): void {
   });
   ipcMain.handle('notifications:sessionGet', (_event, workspace: string, sessionId: string): boolean => {
     if (typeof workspace !== 'string' || !workspace || typeof sessionId !== 'string' || !sessionId) return false;
-    return settings.notifySessions?.[notifySessionKey(workspace, sessionId)] === true;
+    return isNotifySessionEnabled(settings.notifySessions, workspace, sessionId);
   });
   ipcMain.handle('notifications:sessionSet', (_event, workspace: string, sessionId: string, enabled: boolean): boolean => {
     if (typeof workspace !== 'string' || !workspace || typeof sessionId !== 'string' || !sessionId) return false;
-    const key = notifySessionKey(workspace, sessionId);
-    const next = { ...(settings.notifySessions ?? {}) };
-    if (enabled === true) next[key] = true;
-    else delete next[key];
-    settings.notifySessions = next;
+    settings.notifySessions = withNotifySession(settings.notifySessions, workspace, sessionId, enabled === true);
     saveSettings();
     return enabled === true;
   });
@@ -2257,9 +2289,24 @@ function registerIpc(): void {
       // Deleting a session deletes its transcript; count what it used first.
       if (method === 'session/delete') await usageTracker?.sync().catch(() => undefined);
       const settleApproval = method === 'session/approve'
-        ? waitingApprovals.answering(workspace, String(params?.sessionId ?? ''), String(params?.callId ?? '')) : null;
+        ? waitingApprovals.answering(
+          workspace,
+          String(params?.sessionId ?? ''),
+          String(params?.callId ?? ''),
+          typeof params?.approvalId === 'string' ? params.approvalId : null,
+        ) : null;
+      const beforeApprovalRev = method === 'session/resume' ? waitingApprovals.revision() : 0;
       const result = await supervisor.call(workspace, method, params ?? {}, settings.approvalPolicy ?? 'ask');
       settleApproval?.();
+      if (method === 'session/resume' && result && typeof result === 'object') {
+        const openState = result as { pendingApprovals?: OpenStateApproval[]; pendingApproval?: OpenStateApproval };
+        const pending = Array.isArray(openState.pendingApprovals)
+          ? openState.pendingApprovals
+          : openState.pendingApproval ? [openState.pendingApproval] : null;
+        if (pending) {
+          waitingApprovals.syncFromOpenState(workspace, String(params?.sessionId ?? ''), pending, beforeApprovalRev);
+        }
+      }
       if (method === 'session/delete' && Array.isArray(params?.sessionIds)) {
         for (const id of params.sessionIds) {
           waitingApprovals.sessionDeleted(workspace, String(id));
@@ -2911,7 +2958,7 @@ else {
       usageTracker = null;
     }
     completionNotifier = new CompletionNotifier({
-      isEnabled: (workspace, sessionId) => settings.notifySessions?.[notifySessionKey(workspace, sessionId)] === true,
+      isEnabled: (workspace, sessionId) => isNotifySessionEnabled(settings.notifySessions, workspace, sessionId),
       target: () => settings.notifyTarget ?? null,
       send: async (target, text) => sendOcgNotification(target, text),
       sessionTitle: (workspace, sessionId) => readSessionTitle(workspace, sessionId),
@@ -3009,6 +3056,7 @@ else {
     panelIpc.shutdown();
     scheduleWaker?.stop();
     runResumer?.stop();
+    approvalNotifier.dispose();
     channelBridge?.stop();
     subscriptionService?.stop();
     const failsafe = setTimeout(() => {

@@ -20,6 +20,7 @@ import ai.core.cli.a2a.A2ARemoteAgentConfig;
 import ai.core.cli.a2a.A2ARemoteAgentConfigLoader;
 import ai.core.cli.a2a.A2ARemoteServerConfig;
 import ai.core.cli.appserver.Housekeeping;
+import ai.core.cli.appserver.ProtectedWorkspacePermissionStore;
 import ai.core.cli.appserver.WorkspaceDirs;
 import ai.core.cli.utils.PathUtils;
 import ai.core.context.CompressionConfig;
@@ -253,7 +254,7 @@ public class AcpAgentRunner {
             throw e;
         }
         return AcpSession.of(coreAgent, sessionPersistence, sessionLock, recorder, autoApproveAll,
-                CliAppHelper.whiteToolsPermissionStore(workspace));
+                ProtectedWorkspacePermissionStore.protect(CliAppHelper.whiteToolsPermissionStore(workspace), effectiveWorkspace));
     }
 
     private AcpSchema.PromptResponse handlePrompt(AcpSchema.PromptRequest req, SyncPromptContext promptCtx,

@@ -28,3 +28,14 @@ test('a turn a restart cut off does not read like one the user cancelled', () =>
   assert.deepEqual(summaryText({ cancelled: true, interrupted: true }), ['interrupted by a restart']);
   assert.deepEqual(summaryText({ cancelled: true }), ['turn cancelled']);
 });
+
+test('an approval timeout or denial states its cause instead of a bare cancellation', () => {
+  assert.deepEqual(
+    summaryText({ cancelled: true, cancelReason: 'approval_timeout', cancelDetail: 'denied: edit_file, nobody answered the approval request within 5 minutes' }),
+    ['approval timed out — denied: edit_file, nobody answered the approval request within 5 minutes'],
+  );
+  assert.deepEqual(
+    summaryText({ cancelled: true, cancelReason: 'approval_denied', cancelDetail: 'denied: edit_file' }),
+    ['approval denied — denied: edit_file'],
+  );
+});

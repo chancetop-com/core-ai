@@ -29,6 +29,8 @@ export interface TurnSummary {
   cancelled?: boolean;
   /** The app or its engine stopped, not the user. */
   interrupted?: boolean;
+  cancelReason?: string;
+  cancelDetail?: string;
   maxTurnsReached?: boolean;
   durationMs?: number;
   /** Sum of the turn's LLM first-token latencies (TTFT), when the engine measured them. */
@@ -687,6 +689,8 @@ function applyTurnComplete(model: TranscriptModel, record: TranscriptRecord): vo
   turn.summary = {
     cancelled: recordBool(record, 'cancelled'),
     interrupted: recordBool(record, 'interrupted'),
+    cancelReason: typeof record.cancel_reason === 'string' && record.cancel_reason ? record.cancel_reason : undefined,
+    cancelDetail: typeof record.cancel_detail === 'string' && record.cancel_detail ? record.cancel_detail : undefined,
     maxTurnsReached: recordBool(record, 'max_turns_reached'),
     durationMs: recordNumber(record, 'duration_ms'),
     waitingMs: recordNumber(record, 'waiting_ms'),

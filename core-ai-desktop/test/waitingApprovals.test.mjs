@@ -143,3 +143,54 @@ test('engine 2.0.115: a foreground subagent takes its request with it', () => {
   event('/a', { type: 'tool_result', callId: 'task-A', toolName: 'task', status: 'failure' });
   assert.deepEqual(approvals.list(), []);
 });
+
+test('syncFromOpenState restores missing approvals without duplicating or resurrecting settled ones', () => {
+  const { approvals, event } = fixture();
+  const revBefore = approvals.revision();
+
+  // Live request arrives and stays active.
+  event('/a', { type: 'tool_approval_request', callId: 'live-1', toolName: 'write_file' });
+  const liveId = approvals.list()[0].id;
+
+  // Another request arrives and is answered before the snapshot arrives.
+  event('/a', { type: 'tool_approval_request', callId: 'settled-1', toolName: 'edit_file' });
+  event('/a', { type: 'tool_approval_resolved', callId: 'settled-1', decision: 'APPROVE' });
+
+  approvals.syncFromOpenState('/a', 's1', [
+    { callId: 'live-1', toolName: 'write_file' },
+    { callId: 'settled-1', toolName: 'edit_file' },
+    { callId: 'missed-1', toolName: 'run_bash_command', arguments: '{"command":"ls"}' },
+  ], revBefore);
+
+  assert.deepEqual(approvals.list().map((item) => item.callId), ['live-1', 'missed-1']);
+  assert.equal(approvals.list()[0].id, liveId, 'existing live approval keeps its id so button arming is preserved');
+});
+
+test('syncFromOpenState before live event dedupes and keeps older snapshot items ahead of newer live items', () => {
+  const { approvals, event, changes } = fixture();
+  const revBefore = approvals.revision();
+
+  approvals.syncFromOpenState('/a', 's1', [
+    { callId: 'snap-1', approval_id: 'aid-1', toolName: 'edit_file' },
+  ], revBefore);
+  const countAfterSync = changes();
+  assert.deepEqual(approvals.list().map((item) => [item.callId, item.approvalId]), [['snap-1', 'aid-1']]);
+
+  // Late live event for the same approval does not duplicate or re-fire onChange.
+  event('/a', { type: 'tool_approval_request', callId: 'snap-1', approval_id: 'aid-1', toolName: 'edit_file' });
+  assert.equal(approvals.list().length, 1);
+  assert.equal(changes(), countAfterSync);
+
+  // Newer live item arrives while an even older snapshot item is restored: snapshot order stays first.
+  const revBeforeSecond = approvals.revision();
+  event('/a', { type: 'tool_approval_request', callId: 'live-2', approval_id: 'aid-2', toolName: 'write_file' });
+  approvals.syncFromOpenState('/a', 's1', [
+    { callId: 'older-0', approval_id: 'aid-0', toolName: 'run_bash_command' },
+    { callId: 'snap-1', approval_id: 'aid-1', toolName: 'edit_file' },
+  ], revBeforeSecond);
+  assert.deepEqual(approvals.list().map((item) => item.callId), ['older-0', 'snap-1', 'live-2']);
+
+  // Answering by approvalId settles only the matching entry.
+  approvals.answering('/a', 's1', 'snap-1', 'aid-1')();
+  assert.deepEqual(approvals.list().map((item) => item.callId), ['older-0', 'live-2']);
+});

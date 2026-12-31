@@ -55,8 +55,10 @@ const DEFAULT_MCP_RPC_TIMEOUT_MS = 10_000;
 const POLICY_FREE_METHODS = new Set(['session/rename', 'session/delete']);
 
 export function normalizeWorkspaceKey(workspace: string): string {
-  const resolved = path.resolve(workspace);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  if (process.platform === 'win32' || /^[a-zA-Z]:[\\/]/.test(workspace)) {
+    return path.win32.resolve(workspace).toLowerCase();
+  }
+  return path.resolve(workspace);
 }
 
 function isUnknownDesktopMcpOptionError(client: RpcClient, error: unknown): boolean {

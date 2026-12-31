@@ -166,8 +166,8 @@ public final class LlmContextLogRecorder implements AgentEventListener, Compress
                 return;
             }
             try {
-                // a turn the runtime cut off is unfinished work to continue, not work somebody gave up on
-                if (event != null && Boolean.TRUE.equals(event.cancelled) && !Boolean.TRUE.equals(event.interrupted)) {
+                // keep interrupted or approval-stopped turns so the next turn sees what happened
+                if (event != null && event.cancelReason == null && Boolean.TRUE.equals(event.cancelled) && !Boolean.TRUE.equals(event.interrupted)) {
                     discardTurn(turnId);
                 } else {
                     commitActiveTurn(turnId);

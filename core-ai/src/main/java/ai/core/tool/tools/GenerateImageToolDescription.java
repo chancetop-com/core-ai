@@ -18,7 +18,7 @@ final class GenerateImageToolDescription {
 
     // built at runtime so the description is not inlined into referencing class files (duplicated constant pools);
     // split in two because checkstyle counts a text block's lines against the method length limit
-    static final String TOOL_DESC = editingGuidance() + parameterDocs();
+    static final String TOOL_DESC = editingGuidance() + referenceGuidance() + parameterDocs();
 
     private static String editingGuidance() {
         return """
@@ -31,21 +31,34 @@ final class GenerateImageToolDescription {
                 composition the user asked you to keep.
 
                 The change is made by this tool, with input_images — what it returns is the deliverable.
-                Do NOT make it with image-processing code (PIL/OpenCV, ffmpeg, inpainting or matting
-                models, register/tone-match/feather/paste scripts): code with no model behind it cannot draw
-                what is not already in the pixels, and pasting a model render back into the original by hand
-                leaves a soft, blurry patch — one call to this tool beats any pixel pipeline. Code may touch
-                an image only for work that must be mechanical or exact (crop, resize, format conversion,
-                montage, text overlay, converting a camera format before passing it here) or when the image
-                itself came out of your own code (a chart, diagram or render you drew).
+                Do NOT make it with image-processing code (PIL/OpenCV, ffmpeg, homography/perspective
+                warping, flood-fill or finger/object segmentation, register/tone-match/feather/paste
+                scripts): even when placing one image onto a screen, sign, frame or surface in another
+                image while keeping the rest of the scene intact, call this tool directly with
+                input_images FIRST — one call handles perspective, lighting, reflections and foreground
+                occlusions (such as a hand or thumb over a phone screen) automatically. Never spend turns
+                writing pixel-detection, corner-fitting or masking scripts to composite photos by hand.
+                Code may touch an image only for simple mechanical prep (crop, resize, format conversion,
+                montage, text overlay, converting a camera format before passing it here) or when the
+                image itself came out of your own code (a chart, diagram or render you drew).
 
-                "ONLY CHANGE THIS PART, LEAVE THE REST ALONE" is a mask, not a code composite: draw or
-                pick the region, pass it in mask, and let the model repaint it — never fake it by pasting
-                the model's output back into the original yourself. (Not every editing model accepts a mask;
-                if this one refuses, use another.) A model edit re-renders the frame at the model's own
-                output size: if the user demands the untouched areas stay pixel-identical, say plainly what
-                a model edit can and cannot guarantee instead of hiding the difference behind code.
+                "ONLY CHANGE THIS PART, LEAVE THE REST ALONE" — try a direct input_images edit WITHOUT a
+                mask first, stating clearly in the prompt which region to change and that everything else
+                must stay unchanged. Modern editing models handle both single-image edits and multi-image
+                composites (including differently sized references) in one call without any mask. Pass a
+                mask ONLY as an optional fallback on a single-image edit if the direct edit drifted outside
+                the target area — and never craft a pixel-by-pixel mask or force differently sized
+                references onto a shared canvas just to use a mask. (Not every editing model accepts a
+                mask; if this one refuses, omit mask or use another model.) A model edit re-renders the
+                frame at the model's own output size: if the user demands byte-for-byte identical untouched
+                pixels, deliver the model edit and say plainly what a model edit can and cannot guarantee
+                instead of falling back to a hand-built pixel composite.
 
+                """.stripIndent();
+    }
+
+    private static String referenceGuidance() {
+        return """
                   1. pass input_images — see below. To reuse an image THIS tool produced, pass its media_id
                      (or "last"). Never copy an image URL out of an earlier tool result: a media_id is
                      shorter, is checked against the caller, and lets the server hand each provider a form
@@ -101,12 +114,12 @@ final class GenerateImageToolDescription {
                   role is one of first_frame, last_frame, subject, scene, camera, style, prop, audio and decides which references
                   are kept first if the model accepts fewer than you passed.
                   Omit input_images entirely for plain text-to-image — several models reject references.
-                - mask: Mask image for inpainting — the model repaints the transparent part of it and keeps
-                  the rest; use it when only a region may change. Same shape as ONE input_images item (a
-                  single object, not an array). The mask must have exactly the same pixel size as every
-                  input image — put every reference on a canvas of one size and build the mask at that
-                  size; a reference or mask of any other size fails the whole call with "mask size does
-                  not match image size".
+                - mask: Optional mask image for single-image inpainting — omit it on the first attempt and
+                  for multi-reference edits/composites; only use it as a fallback if a direct input_images
+                  edit drifted outside the target area. The model repaints the transparent part and keeps
+                  the rest. Same shape as ONE input_images item (a single object, not an array). When used,
+                  the mask must have the exact same pixel size as every input image, or the call fails with
+                  "mask size does not match image size".
                 - previous_interaction_id: Gemini Interactions API ID to continue a multi-turn image edit
                 - provider_extra: JSON string with provider-specific parameters forwarded as-is
 

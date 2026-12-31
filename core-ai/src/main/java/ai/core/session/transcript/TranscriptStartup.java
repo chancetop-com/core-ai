@@ -278,8 +278,9 @@ final class TranscriptStartup {
         var rewinds = TranscriptRewind.of(all);
         for (var record : all) {
             if (!TranscriptKinds.TURN_COMPLETE.equals(record.kind) || rewinds.covers(record.turnId)) continue;
-            // the log drops cancelled turns on purpose, so one of them never means that it is behind
-            if (!Boolean.TRUE.equals(record.bool("cancelled")) && record.seq > committed) return false;
+            // plain cancelled turns are dropped from the log; approval-stopped turns carry cancel_reason and are committed
+            boolean droppedCancel = Boolean.TRUE.equals(record.bool("cancelled")) && record.text("cancel_reason") == null;
+            if (!droppedCancel && record.seq > committed) return false;
         }
         return true;
     }

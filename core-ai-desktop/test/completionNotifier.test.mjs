@@ -9,10 +9,12 @@ const {
   CompletionNotifier,
   formatCompletionNotice,
   formatDuration,
+  isNotifySessionEnabled,
   normalizeNotifySessions,
   normalizeNotifyTarget,
   notifyHandshakeText,
   notifySessionKey,
+  withNotifySession,
 } = notifierModule;
 
 const {
@@ -308,4 +310,72 @@ test('opting in verifies warm-up channels and explains how to warm them', () => 
   assert.match(notifyVerifyFailureHint('qqbot'), /message the bot first/);
   assert.match(notifyVerifyFailureHint('telegram'), /Settings/);
   assert.doesNotMatch(notifyVerifyFailureHint('telegram'), /message the bot first/);
+});
+
+test('approval timeout cancelled turn sends a Session stopped notice instead of being swallowed', async () => {
+  const { notifier, sent } = makeNotifier();
+  notifier.onEngineEvent('/work', 'session/event', {
+    sessionId: 's1',
+    event: {
+      type: 'turn_complete',
+      turn_id: 't1',
+      cancelled: true,
+      cancel_reason: 'approval_timeout',
+      cancel_detail: 'denied: edit_file, nobody answered the approval request within 5 minutes',
+      duration_ms: 308_000,
+    },
+  });
+  await tick();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /^Session stopped — Fix build/);
+  assert.match(sent[0].text, /approval timed out/);
+  assert.doesNotMatch(sent[0].text, /Session finished|completed/);
+});
+
+test('approval denied and permission denied send Session stopped notices while plain cancel stays silent', async () => {
+  const { notifier, sent } = makeNotifier();
+  notifier.onEngineEvent('/work', 'session/event', {
+    sessionId: 's1',
+    event: {
+      type: 'turn_complete',
+      turn_id: 't-denied',
+      cancelled: true,
+      cancel_reason: 'approval_denied',
+      cancel_detail: 'denied: edit_file',
+    },
+  });
+  notifier.onEngineEvent('/work', 'session/event', {
+    sessionId: 's1',
+    event: {
+      type: 'turn_complete',
+      turn_id: 't-rule',
+      cancelled: true,
+      cancel_reason: 'permission_denied',
+      cancel_detail: 'denied: run_bash_command, a saved permission rule always denies it',
+    },
+  });
+  notifier.onEngineEvent('/work', 'session/event', {
+    sessionId: 's1',
+    event: {
+      type: 'turn_complete',
+      turn_id: 't-user-stop',
+      cancelled: true,
+    },
+  });
+  await tick();
+  assert.equal(sent.length, 2);
+  assert.match(sent[0].text, /approval denied/);
+  assert.match(sent[1].text, /blocked by permission rule/);
+});
+
+test('withNotifySession and isNotifySessionEnabled handle Windows path casing consistently', () => {
+  let map = withNotifySession({}, 'C:\\Users\\Liya\\Work', 's1', true);
+  assert.equal(isNotifySessionEnabled(map, 'c:/users/liya/work', 's1'), true);
+  assert.equal(isNotifySessionEnabled(map, 'C:\\Users\\Liya\\Work', 's1'), true);
+
+  // Turning off under a different casing removes the old key so nothing continues sending.
+  map = withNotifySession(map, 'c:/users/liya/work', 's1', false);
+  assert.equal(isNotifySessionEnabled(map, 'C:\\Users\\Liya\\Work', 's1'), false);
+  assert.equal(isNotifySessionEnabled(map, 'c:/users/liya/work', 's1'), false);
+  assert.deepEqual(map, {});
 });

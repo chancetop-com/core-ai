@@ -159,8 +159,8 @@ public class EngineSession {
         return node;
     }
 
-    void approve(String callId, ApprovalDecision decision) {
-        session.approveToolCall(callId, decision);
+    void approve(String callId, ApprovalDecision decision, String approvalId) {
+        session.approveToolCall(callId, decision, approvalId);
     }
 
     ObjectNode history(ObjectNode params) {

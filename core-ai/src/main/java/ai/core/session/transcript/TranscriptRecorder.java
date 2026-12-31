@@ -170,6 +170,8 @@ public class TranscriptRecorder implements AgentEventListener {
         TranscriptPayloads.putText(store, record, "output", event.output);
         record.put("cancelled", event.cancelled);
         record.put("interrupted", event.interrupted);
+        record.put("cancel_reason", event.cancelReason);
+        record.put("cancel_detail", event.cancelDetail);
         record.put("max_turns_reached", event.maxTurnsReached);
         record.put("duration_ms", event.durationMs);
         record.put("waiting_ms", event.waitingMs);
@@ -231,7 +233,8 @@ public class TranscriptRecorder implements AgentEventListener {
         Long latest = null;
         for (var record : records) {
             if (!TranscriptKinds.TURN_COMPLETE.equals(record.kind)) continue;
-            if (Boolean.TRUE.equals(record.bool("cancelled")) || rewinds.covers(record.turnId)) continue;
+            boolean droppedCancel = Boolean.TRUE.equals(record.bool("cancelled")) && record.text("cancel_reason") == null;
+            if (droppedCancel || rewinds.covers(record.turnId)) continue;
             if (latest == null || record.seq > latest) latest = record.seq;
         }
         return latest;

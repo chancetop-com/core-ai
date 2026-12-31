@@ -194,6 +194,13 @@ contextBridge.exposeInMainWorld('coreai', {
       ipcRenderer.removeListener('approvals:waiting', listener);
     };
   },
+  onApprovalFocus: (callback: (payload: unknown) => void) => {
+    const listener = (_event: unknown, payload: unknown) => callback(payload);
+    ipcRenderer.on('approvals:focus', listener);
+    return () => {
+      ipcRenderer.removeListener('approvals:focus', listener);
+    };
+  },
   runsLastResumed: () => ipcRenderer.invoke('runs:lastResumed'),
   onRunsResumed: (callback: (report: unknown) => void) => {
     const listener = (_event: unknown, payload: unknown) => callback(payload);

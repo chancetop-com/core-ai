@@ -131,7 +131,7 @@ public final class GenerateImageTool extends ToolCall {
         }
         return "\n\nMasked edit refused: the mask must have exactly the same pixel size as every input image"
                 + (sizes.isEmpty() ? "" : " (" + String.join(", ", sizes) + ")")
-                + " — rebuild the mask at that size and keep every reference on a canvas of the same size.";
+                + " — for most edits (including multi-reference edits with differing input sizes), omit `mask` and describe what to change and what to keep unchanged in `prompt`. If you still need a mask, rebuild it at that exact pixel size.";
     }
 
     private final GenerateVideoTool.ReferenceImageLoader referenceImageLoader;
@@ -430,7 +430,7 @@ public final class GenerateImageTool extends ToolCall {
                     ToolCallParameters.ParamSpec.of(String.class, "background", "Set to 'transparent' for transparent PNG backgrounds (requires output_format png)"),
                     ToolCallParameters.ParamSpec.of(String.class, "input_images", "Input images for image-to-image editing. Either the bare string \"attached\" — EVERY image attached to this message, use only when all of them are the subject — or a JSON ARRAY literal (square brackets required, e.g. [{\"media_id\":\"gateway-media-v1.img.abc\"}], [\"last\"], [{\"sandbox_path\":\"/workspace/attachments/a.jpg\"}] to name ONE attachment or a file you fixed locally, [{\"url\":\"https://...\"}] / [{\"b64Json\":\"data:...\"}] for external content); [] = no reference at all, omit for text-to-image. Send only the references that must be copied: an extra one changes the result and prompt wording cannot cancel it"),
                     ToolCallParameters.ParamSpec.of(String.class, "previous_interaction_id", "Gemini Interactions API ID to continue a multi-turn image edit"),
-                    ToolCallParameters.ParamSpec.of(String.class, "mask", "Mask image for region editing: the model repaints the transparent part of the mask and keeps the rest, so pass it when only a region may change. A single reference object (NOT an array), same item shape as input_images, e.g. {\"sandbox_path\":\"/tmp/mask.png\"} or \"data:image/png;base64,...\". Must have exactly the same pixel dimensions as every input image (keep all references on canvases of one size)."),
+                    ToolCallParameters.ParamSpec.of(String.class, "mask", "Optional mask image for region editing — omit it on your first attempt and for multi-reference edits with differing image sizes (describe what to edit and what to keep unchanged in prompt instead). Pass only as a fallback when a maskless edit drifted outside the target region. A single reference object (NOT an array), same item shape as input_images, e.g. {\"sandbox_path\":\"/tmp/mask.png\"} or \"data:image/png;base64,...\". Must have exactly the same pixel dimensions as every input image."),
                     ToolCallParameters.ParamSpec.of(String.class, "provider_extra", "Provider-specific JSON parameters")
             ));
             var tool = new GenerateImageTool(referenceImageLoader);

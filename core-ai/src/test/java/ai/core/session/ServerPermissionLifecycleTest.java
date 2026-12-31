@@ -233,9 +233,73 @@ class ServerPermissionLifecycleTest {
     @Test
     void unansweredRequestIsNotAnAnswer() {
         var gate = new PermissionGate();
-        assertTrue(gate.prepare("call-1"));
+        assertTrue(gate.prepare("call-1", "approval-1"));
         assertNull(gate.waitForApproval("call-1", 10, null));
-        assertTrue(gate.prepare("call-1"), "an expired request must free its id");
+        assertFalse(gate.tryRespond("call-1", ApprovalDecision.APPROVE, "approval-1"), "expired callId returns false");
+        assertTrue(gate.prepare("call-1", "approval-2"), "an expired request must free its id");
+        assertFalse(gate.tryRespond("call-1", ApprovalDecision.APPROVE, "approval-1"),
+                "stale approvalId from timed-out request must not approve a newer request reusing callId");
+        assertTrue(gate.tryRespond("call-1", ApprovalDecision.APPROVE, "approval-2"));
+        assertEquals(ApprovalDecision.APPROVE, gate.waitForApproval("call-1", 1000, null));
+    }
+
+    @Test
+    void sessionApprovalForWriteAlsoAllowsEditAndNotifiesListener() {
+        var gate = new PermissionGate();
+        var asked = new ArrayList<String>();
+        var granted = new ArrayList<String>();
+        var lifecycle = new ServerPermissionLifecycle("s-1", event -> {
+            if (event instanceof ToolApprovalRequestEvent request) {
+                asked.add(request.toolName);
+                gate.respond(request.callId, ApprovalDecision.APPROVE_SESSION);
+            }
+        }, gate, false, new FileRuleBasedPermissionStore(null), null);
+        lifecycle.onSessionAllow(granted::add);
+
+        lifecycle.beforeTool(FunctionCall.of("c1", "function", "write_file", "{\"file_path\":\"a.py\"}"), context());
+        lifecycle.beforeTool(FunctionCall.of("c2", "function", "edit_file", "{\"file_path\":\"a.py\"}"), context());
+
+        assertEquals(List.of("write_file"), asked);
+        assertTrue(granted.contains("write_file"));
+        assertTrue(granted.contains("edit_file"));
+    }
+
+    @Test
+    void explicitDenyRuleWinsOverSessionApproval() {
+        var store = new FileRuleBasedPermissionStore(null);
+        store.deny("edit_file(secret.txt)");
+        var lifecycle = new ServerPermissionLifecycle("s-1", event -> {
+        }, new PermissionGate(), false, store, null);
+        lifecycle.allowToolsForSession(List.of("write_file", "edit_file"));
+
+        var call = FunctionCall.of("c1", "function", "edit_file", "{\"file_path\":\"secret.txt\"}");
+        var denied = assertThrows(ToolCallDeniedException.class, () -> lifecycle.beforeTool(call, context()));
+        assertEquals(ToolCallDeniedException.Reason.SAVED_RULE, denied.reason());
+    }
+
+    @Test
+    void cancellingMainTurnWhileWaitingForApprovalThrowsCancelledReason() throws Exception {
+        var gate = new PermissionGate();
+        var requested = new CompletableFuture<String>();
+        var lifecycle = new ServerPermissionLifecycle("s-1", event -> {
+            if (event instanceof ToolApprovalRequestEvent request) requested.complete(request.callId);
+        }, gate, false, null, null);
+        var token = CancellationToken.create();
+        var ctx = ExecutionContext.builder().sessionId("s-1").cancellationToken(token).build();
+        var call = FunctionCall.of("c1", "function", "run_bash_command", "{\"command\":\"rm -rf tmp\"}");
+
+        var future = CompletableFuture.supplyAsync(() -> {
+            try {
+                lifecycle.beforeTool(call, ctx);
+                return null;
+            } catch (ToolCallDeniedException e) {
+                return e.reason();
+            }
+        }, Executors.newVirtualThreadPerTaskExecutor());
+
+        assertEquals("c1", requested.get(5, TimeUnit.SECONDS));
+        token.cancel();
+        assertEquals(ToolCallDeniedException.Reason.CANCELLED, future.get(5, TimeUnit.SECONDS));
     }
 
     @Test

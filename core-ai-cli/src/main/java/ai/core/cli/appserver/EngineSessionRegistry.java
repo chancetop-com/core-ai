@@ -71,11 +71,11 @@ public class EngineSessionRegistry {
     private final AntigravityChats antigravity;
     private final Map<String, EngineSession> sessions = new ConcurrentHashMap<>();
     private final SessionTitleResolver titleResolver;
+    private final SessionApprovalMemory approvalMemory = new SessionApprovalMemory();
     private final SessionLifecycle lifecycle;
     private volatile String approvalPolicy = "ask";
     private volatile String clientType = "cli";
     final EngineQuiesce intake = new EngineQuiesce();
-    private volatile WorkspaceAutoPermissionStore workspaceAutoStore;
     private volatile EngineScheduler scheduler;
     private volatile LocalSdkBroker sdkBroker;
 
@@ -87,7 +87,7 @@ public class EngineSessionRegistry {
         this.models = new EngineSessionModels(bootstrap.result.llmProviders, bootstrap.providerStore, bootstrap.sessionsDir);
         this.titleResolver = new SessionTitleResolver(titles, bootstrap.sessionManager, sessions);
         this.antigravity = new AntigravityChats(bootstrap.workspace, bootstrap.sessionsDir, bootstrap.sessionPersistence);
-        var sidecars = new SessionSidecars(titles, models, titleResolver, antigravity.sessions());
+        var sidecars = new SessionSidecars(titles, models, titleResolver, antigravity.sessions(), approvalMemory);
         this.lifecycle = new SessionLifecycle(bootstrap, sessions, sidecars, () -> scheduler, sinkSupplier);
         if (bootstrap.memoryEnabled) {
             MemoryTriggerService.getInstance(bootstrap.workspace).addActivityListener(
@@ -247,7 +247,8 @@ public class EngineSessionRegistry {
         } catch (IllegalArgumentException e) {
             throw RpcException.invalidParams("invalid decision: " + decisionText, e);
         }
-        session.approve(callId, decision);
+        var approvalId = Params.optionalText(params, "approvalId");
+        session.approve(callId, decision, approvalId);
         return Params.object();
     }
 
@@ -373,6 +374,7 @@ public class EngineSessionRegistry {
         var seed = recorder.sessionStart(agent.getMessages(), contextLog);
         agent.seedTokenUsage(seed.toUsage(), seed.costUsd());
         var inProcess = new InProcessAgentSession(sessionId, agent, "full".equals(approvalPolicy), permissionStore(), false, recorder);
+        approvalMemory.attach(sessionId, inProcess);
         var approval = PendingApproval.attach(inProcess);
         inProcess.onEvent(new EventBridge(sessionId, notification));
         inProcess.onEvent(recorder);
@@ -407,15 +409,7 @@ public class EngineSessionRegistry {
     }
 
     private ToolPermissionStore permissionStore() {
-        if (!"workspace-auto".equals(approvalPolicy)) {
-            return bootstrap.permissionStore;
-        }
-        var store = workspaceAutoStore;
-        if (store == null) {
-            store = new WorkspaceAutoPermissionStore(bootstrap.permissionStore, bootstrap.workspace);
-            workspaceAutoStore = store;
-        }
-        return store;
+        return ProtectedWorkspacePermissionStore.forPolicy(approvalPolicy, bootstrap.permissionStore, bootstrap.workspace);
     }
 
     EngineSession requireSession(ObjectNode params) {

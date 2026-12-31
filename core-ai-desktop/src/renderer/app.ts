@@ -128,7 +128,7 @@ import {
   type TranscriptModel,
   type Turn,
 } from './transcript/reducer';
-import { reasoningItems, summaryText, textItems } from './transcript/selectors';
+import { cancelHeadline, reasoningItems, summaryText, textItems } from './transcript/selectors';
 import { formatElapsed, messageTimeLabel } from './transcript/time';
 import { TracePane } from './trace/tracePane';
 import { choiceKey, modelSources, type ModelChoice } from './modelMenu';
@@ -773,6 +773,7 @@ stageAttachmentBuffers(sessionId: string, entries: Array<{ name: string; data: A
   onOpenSession(callback: (payload: { workspace: string; sessionId: string }) => void): () => void;
   approvalsWaiting(): Promise<WaitingApproval[]>;
   onApprovalsWaiting(callback: (approvals: WaitingApproval[]) => void): () => void;
+  onApprovalFocus(callback: (payload: { approvalId: number; workspace: string; sessionId: string }) => void): () => void;
   runsLastResumed(): Promise<ResumeReport | null>;
   onRunsResumed(callback: (report: ResumeReport) => void): () => void;
   updateStatus(): Promise<UpdateState | null>;
@@ -844,8 +845,10 @@ declare global {
 interface WaitingApproval {
   id: number;
   workspace: string;
+  workspaceKey?: string;
   sessionId: string;
   callId: string;
+  approvalId?: string | null;
   toolName: string;
   arguments: string | null;
   suggestedPattern: string | null;
@@ -1561,6 +1564,20 @@ function renderTurnStatus(view: SessionView): void {
   clock.chip.textContent = `Running · ${formatElapsed(Date.now() - clock.startedAt)}${waiting}`;
 }
 
+function normalizeWorkspaceForMatch(workspace: string): string {
+  const isWin = state.info?.platform === 'win32' || /^[a-zA-Z]:[\\/]/.test(workspace);
+  const slashes = isWin ? workspace.replace(/\\/g, '/') : workspace;
+  const normalized = slashes.replace(/\/+$/, '');
+  const withRoot = isWin && /^[a-zA-Z]:$/.test(normalized) ? `${normalized}/` : normalized || '/';
+  return isWin ? withRoot.toLowerCase() : withRoot;
+}
+
+function sameWorkspacePath(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return a === b;
+  if (a === b) return true;
+  return normalizeWorkspaceForMatch(a) === normalizeWorkspaceForMatch(b);
+}
+
 /** Freezes the chip on the same total the turn summary reports. */
 function finishTurnStatus(view: SessionView, event: any): void {
   const clock = view.turnClock;
@@ -1570,7 +1587,17 @@ function finishTurnStatus(view: SessionView, event: any): void {
   const reported = typeof event?.waiting_ms === 'number' && event.waiting_ms > 0 ? event.waiting_ms : clock.waitingMs;
   const waiting = reported > 0 ? ` · Waiting · ${formatElapsed(reported)}` : '';
   const cancelled = Boolean(event?.cancelled);
-  clock.chip.textContent = `${event?.interrupted ? 'Interrupted' : cancelled ? 'Cancelled' : 'Done'} · ${formatElapsed(elapsed)}${waiting}`;
+  const cancelReason = typeof event?.cancel_reason === 'string' ? event.cancel_reason : '';
+  const label = event?.interrupted
+    ? 'Interrupted'
+    : cancelReason === 'approval_timeout'
+      ? 'Timed out'
+      : cancelReason === 'approval_denied' || cancelReason === 'permission_denied'
+        ? 'Denied'
+        : cancelled
+          ? 'Cancelled'
+          : 'Done';
+  clock.chip.textContent = `${label} · ${formatElapsed(elapsed)}${waiting}`;
   clock.chip.classList.remove('busy');
   clock.chip.classList.add(cancelled ? 'cancelled' : 'done');
 }
@@ -3975,7 +4002,13 @@ function openComposerMenu(anchor: HTMLElement, select: HTMLSelectElement, label:
 
 function notifyEnabledForCurrentSession(): boolean {
   if (!state.sessionId || !state.workspace) return state.notifyPending;
-  return state.notifySessions[notifySessionKey(state.workspace, state.sessionId)] === true;
+  const exact = notifySessionKey(state.workspace, state.sessionId);
+  if (state.notifySessions[exact] === true) return true;
+  return Object.entries(state.notifySessions).some(([key, enabled]) => {
+    if (enabled !== true) return false;
+    const sep = key.lastIndexOf('::');
+    return sep > 0 && key.slice(sep + 2) === state.sessionId && sameWorkspacePath(key.slice(0, sep), state.workspace);
+  });
 }
 
 async function setSessionNotify(enabled: boolean): Promise<boolean> {
@@ -3985,15 +4018,20 @@ async function setSessionNotify(enabled: boolean): Promise<boolean> {
     state.notifyPending = enabled;
     return true;
   }
+  const previous = { ...state.notifySessions };
+  for (const key of Object.keys(state.notifySessions)) {
+    const sep = key.lastIndexOf('::');
+    if (sep > 0 && key.slice(sep + 2) === sessionId && sameWorkspacePath(key.slice(0, sep), workspace)) {
+      delete state.notifySessions[key];
+    }
+  }
   const key = notifySessionKey(workspace, sessionId);
   if (enabled) state.notifySessions[key] = true;
-  else delete state.notifySessions[key];
   const applied = await window.coreai
     .notificationsSessionSet(workspace, sessionId, enabled)
     .catch(() => !enabled);
   if (applied !== enabled) {
-    if (enabled) delete state.notifySessions[key];
-    else state.notifySessions[key] = true;
+    state.notifySessions = previous;
     toast('Could not save the notification switch', 'error');
     return false;
   }
@@ -4432,7 +4470,7 @@ function knownSessionTitle(sessionId: string): string | undefined {
 
 /** Opens the session right away instead of showing a blank chat until the workspace's engine is up. */
 async function openWorkspaceSession(workspace: string, sessionId: string): Promise<void> {
-  const connecting = workspace === state.workspace ? null : connect(workspace);
+  const connecting = sameWorkspacePath(workspace, state.workspace) ? null : connect(workspace);
   await openSession(sessionId);
   await connecting;
   // An older session is missing from the cached rows, so its title is only known once they are listed.
@@ -7812,6 +7850,12 @@ function renderTranscriptTurn(view: SessionView, turn: Turn): void {
   if (turn.plan) view.transcript.append(planBlockEl(turn.plan));
   for (const custom of customs) renderTranscriptCustom(view, custom);
   for (const notice of notices) renderTranscriptNotice(view, notice);
+  const cancelBanner = cancelHeadline(turn.summary?.cancelReason, turn.summary?.cancelDetail);
+  if (cancelBanner) {
+    const banner = el('div', 'notice approval-cancel-notice', cancelBanner);
+    if (assistantWrapper) assistantWrapper.append(banner);
+    else view.transcript.append(banner);
+  }
   const summary = summaryText(turn.summary);
   if (summary.length) {
     if (assistantWrapper) appendTurnSummary(assistantWrapper, summary.join(' · '));
@@ -9033,7 +9077,7 @@ function appendToolThumbnail(tool: UiTool, entry: ArtifactEntry): void {
 }
 
 function approvalsOf(sessionId: string | null): WaitingApproval[] {
-  return waitingApprovals.filter((approval) => approval.workspace === state.workspace && approval.sessionId === sessionId);
+  return waitingApprovals.filter((approval) => sameWorkspacePath(approval.workspace, state.workspace) && approval.sessionId === sessionId);
 }
 
 /** Shows the session's oldest waiting approval, one at a time; answering it brings up the next. */
@@ -9060,9 +9104,12 @@ function buildApprovalBar(approval: WaitingApproval): NonNullable<SessionView['a
   const setDisabled = (disabled: boolean): void => {
     for (const button of actions.querySelectorAll('button')) button.disabled = disabled;
   };
+  const sessionLabel = approval.toolName === 'write_file' || approval.toolName === 'edit_file'
+    ? 'Allow file edits for session'
+    : `Allow ${approval.toolName} for session`;
   const choices: Array<[string, string]> = [
     ['Allow once', 'APPROVE'],
-    ['Allow for session', 'APPROVE_SESSION'],
+    [sessionLabel, 'APPROVE_SESSION'],
     ['Always allow', 'APPROVE_ALWAYS'],
     ['Deny', 'DENY'],
     ['Always deny', 'DENY_ALWAYS'],
@@ -9071,7 +9118,9 @@ function buildApprovalBar(approval: WaitingApproval): NonNullable<SessionView['a
     const button = el('button', `btn small${decision.startsWith('DENY') ? ' danger' : ''}`, label);
     button.onclick = async () => {
       setDisabled(true);
-      const answered = await call('session/approve', { sessionId: approval.sessionId, callId: approval.callId, decision });
+      const payload: Record<string, unknown> = { sessionId: approval.sessionId, callId: approval.callId, decision };
+      if (approval.approvalId) payload.approvalId = approval.approvalId;
+      const answered = await call('session/approve', payload);
       if (!answered) setDisabled(false);
     };
     actions.append(button);
@@ -9220,7 +9269,7 @@ const APPROVAL_ARM_MS = 500;
 /** An unanswered approval ends its turn after a few minutes, so sessions that are not on screen stay listed. */
 function renderApprovalNotice(): void {
   const chatVisible = state.nav === 'sessions' && state.sessionsTab === 'local';
-  const waiting = waitingApprovals.filter((approval) => !chatVisible || approval.workspace !== state.workspace
+  const waiting = waitingApprovals.filter((approval) => !chatVisible || !sameWorkspacePath(approval.workspace, state.workspace)
     || approval.sessionId !== state.sessionId);
   document.getElementById('approval-notice')?.remove();
   if (!waiting.length) return;
@@ -9228,11 +9277,13 @@ function renderApprovalNotice(): void {
   notice.id = 'approval-notice';
   const listed = new Set<string>();
   for (const approval of waiting) {
-    const session = `${approval.workspace}\n${approval.sessionId}`;
+    const wsKey = approval.workspaceKey ?? normalizeWorkspaceForMatch(approval.workspace);
+    const session = `${wsKey}\n${approval.sessionId}`;
     if (listed.has(session)) continue;
     listed.add(session);
-    const others = waiting.filter((other) => other.workspace === approval.workspace && other.sessionId === approval.sessionId).length - 1;
-    const local = approval.workspace === state.workspace;
+    const others = waiting.filter((other) => sameWorkspacePath(other.workspace, approval.workspace)
+      && other.sessionId === approval.sessionId).length - 1;
+    const local = sameWorkspacePath(approval.workspace, state.workspace);
     const row = el('button', 'approval-notice-row') as HTMLButtonElement;
     row.type = 'button';
     row.append(el('span', 'approval-notice-title', approval.title || 'A session'),
@@ -9321,8 +9372,17 @@ function applySessionEvent(view: SessionView, event: any): void {
       // and its summary (if any) falls back to a transcript line.
       if (assistantWrapper && !hasContent) assistantWrapper.remove();
       const keptWrapper = hasContent ? assistantWrapper : null;
+      const cancelReason = typeof event.cancel_reason === 'string' && event.cancel_reason ? event.cancel_reason : undefined;
+      const cancelDetail = typeof event.cancel_detail === 'string' && event.cancel_detail ? event.cancel_detail : undefined;
+      const cancelText = cancelHeadline(cancelReason, cancelDetail);
+      if (cancelText) {
+        const banner = el('div', 'notice approval-cancel-notice', cancelText);
+        if (keptWrapper) keptWrapper.append(banner);
+        else view.transcript.append(banner);
+      }
       const parts: string[] = [];
       if (event.interrupted) parts.push('interrupted by a restart');
+      else if (cancelText) parts.push(cancelText);
       else if (event.cancelled) parts.push('turn cancelled');
       if (event.max_turns_reached) parts.push('max turns reached');
       const bits: string[] = [];
@@ -14976,6 +15036,15 @@ async function bootstrap(): Promise<void> {
   };
   window.coreai.onApprovalsWaiting(showApprovals);
   void window.coreai.approvalsWaiting().then(showApprovals).catch(() => undefined);
+  window.coreai.onApprovalFocus((payload) => {
+    if (!payload) return;
+    if (!waitingApprovals.some((approval) => approval.id === payload.approvalId)) return;
+    dismissPluginPage();
+    setDockFullscreen(false);
+    state.nav = 'sessions';
+    renderSidebar();
+    void openWorkspaceSession(payload.workspace, payload.sessionId);
+  });
   window.coreai.onRunsResumed((report) => showResumeReport(report));
   void window.coreai.runsLastResumed().then((report) => showResumeReport(report)).catch(() => undefined);
 
@@ -14989,7 +15058,7 @@ async function bootstrap(): Promise<void> {
       }
       return;
     }
-    if (payload.workspace !== state.workspace) return;
+    if (!sameWorkspacePath(payload.workspace, state.workspace)) return;
     if (payload.method === 'session/event') {
       handleSessionEvent(payload.params?.event);
     } else if (payload.method === 'session/record') {
@@ -15009,11 +15078,11 @@ async function bootstrap(): Promise<void> {
 
   window.coreai.onSessionUnarchived((payload) => {
     void loadSummaries().then(() => {
-      if (payload?.workspace === state.workspace) void refreshSessionList();
+      if (sameWorkspacePath(payload?.workspace, state.workspace)) void refreshSessionList();
     });
   });
   window.coreai.onChannelSession((payload) => {
-    if (!payload || payload.workspace !== state.workspace) return;
+    if (!payload || !sameWorkspacePath(payload.workspace, state.workspace)) return;
     // The bridge persists a session only after its first turn; keep its row visible meanwhile.
     if (payload.kind === 'created' && payload.sessionId && !state.sessions.some((row) => row.sessionId === payload.sessionId)) {
       state.pendingSessionIds.add(payload.sessionId);
@@ -15044,7 +15113,7 @@ async function bootstrap(): Promise<void> {
     void openWorkspaceSession(payload.workspace, payload.sessionId);
   });
   window.coreai.onEngineReloaded((payload) => {
-    if (payload?.workspace && state.workspace && payload.workspace !== state.workspace) return;
+    if (payload?.workspace && state.workspace && !sameWorkspacePath(payload.workspace, state.workspace)) return;
     if (state.workspace) {
       void window.coreai.workspaceTrust(state.workspace).then((trust) => {
         state.workspaceTrust = trust;

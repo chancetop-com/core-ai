@@ -86,7 +86,7 @@ This differs from the other sources. Google allows other apps to be a window for
 
 1. Choose a folder as the workspace. If you skip this, the app uses a dated folder, `~/.core-ai/workspaces/<date>`.
 2. Select **New chat** (<kbd>⌘N</kbd> or <kbd>Ctrl+N</kbd>) and describe the task.
-3. When the agent needs your permission, an approval bar appears in the conversation and shows what it wants to do. You can allow it once, for this session or always, or deny it. Subagents ask as well, even after the reply has ended; the bar names the subagent, and several requests are shown one after another. When you deny a subagent, or nobody answers within 5 minutes, it skips that action, finishes the rest and says what it left out; denying the main agent ends the reply.
+3. When the agent needs your permission, an approval bar appears in the conversation and shows what it wants to do (and notifies you if the window is in the background). You can allow it once, for this session (allowing file edits covers both creating and editing files for the session, while sensitive workspace config files still ask), or always, or deny it. Subagents ask as well, even after the reply has ended; the bar names the subagent, and several requests are shown one after another. When you deny a subagent, or nobody answers within 5 minutes, it skips that action, finishes the rest and says what it left out; denying the main agent (or letting it time out) ends the reply and explains why.
 
 Expand **Thinking** and **Tool use** at the top of a reply to see each tool call with its arguments, duration and result.
 
@@ -101,7 +101,7 @@ If a folder contains `.core-ai` settings, the app asks whether you trust it. Tho
 | Option | Effect |
 | --- | --- |
 | **Ask** | Every action that needs permission asks first |
-| **Workspace auto** | Files in the workspace can be edited directly. Running commands, writing files elsewhere and changing the permission rules in `.core-ai/tool-permissions.json` still ask first |
+| **Workspace auto** | Files in the workspace can be edited directly. Running commands, writing files elsewhere and changing sensitive workspace config files (`.core-ai/tool-permissions.json` and `.core-ai/hooks.json`) still ask first |
 | **Full access** | Everything runs directly. Use it only for tasks you fully trust |
 
 Start with **Ask**, then move to **Workspace auto** once you know how it behaves.

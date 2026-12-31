@@ -63,6 +63,17 @@ public class TurnCompleteEvent implements AgentEvent {
     @Property(name = "interrupted")
     public Boolean interrupted;
 
+    /**
+     * Structured cause when {@link #cancelled} is true and the stop was not a plain user ESC
+     * (e.g. {@code approval_timeout}, {@code approval_denied}, {@code permission_denied}).
+     */
+    @Property(name = "cancel_reason")
+    public String cancelReason;
+
+    /** Human-readable explanation paired with {@link #cancelReason}, shown in the client UI. */
+    @Property(name = "cancel_detail")
+    public String cancelDetail;
+
     @NotNull
     @Property(name = "max_turns_reached")
     public Boolean maxTurnsReached = Boolean.FALSE;
