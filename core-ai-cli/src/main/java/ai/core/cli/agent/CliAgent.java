@@ -7,6 +7,8 @@ import ai.core.agent.ExecutionContext;
 import ai.core.agent.SubAgentConfig;
 import ai.core.agent.subagent.SubagentModelResolver;
 import ai.core.agent.budget.RunBudget;
+import ai.core.agent.hook.HookEvent;
+import ai.core.agent.hook.StopHookCompletionGuard;
 import ai.core.agent.profile.AgentProfile;
 import ai.core.agent.profile.AgentProfileRegistry;
 import ai.core.agent.profile.BuiltinAgentProfileProvider;
@@ -100,14 +102,17 @@ public class CliAgent {
         applySessionProfileToTools(config, toolRegistry);
 
         var hookConfig = restricted ? null : HookConfig.load(config.workspace, pluginManager);
-        var hookLifecycle = hookConfig == null || hookConfig.isEmpty() ? null
-                : new ScriptHookLifecycle(hookConfig, new ScriptHookRunner(config.workspace));
+        var hookRunner = hookConfig == null || hookConfig.isEmpty() ? null : new ScriptHookRunner(config.workspace);
+        var hookLifecycle = hookRunner == null ? null : new ScriptHookLifecycle(hookConfig, hookRunner);
         String hookOutput = hookLifecycle != null ? hookLifecycle.runSessionStartHooks() : "";
         var builder = Agent.builder()
                 .llmProvider(config.providers.getDefaultProvider())
                 .maxTurn(effectiveMaxTurn(config))
                 .toolRegistry(toolRegistry)
                 .temperature(0.8);
+        if (hookConfig != null && hookRunner != null && hookConfig.hasHooks(HookEvent.STOP)) {
+            builder.completionGuard(new StopHookCompletionGuard(hookConfig.toCoreConfig(), hookRunner));
+        }
         if (config.sessionProfile() != null) {
             builder.turnTimeoutSeconds(config.sessionProfile().turnTimeoutSeconds());
         }

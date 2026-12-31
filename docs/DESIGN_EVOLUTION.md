@@ -60,3 +60,12 @@
   - `ToolCallFingerprint` 接入 `CanonicalToolArguments.canonicalizeJson`（非 JSON 优雅回落）；
   - `RepetitiveCallStrategy` 默认窗口升至 `6` 并支持 `blockThreshold = threshold + 2` 连续/循环熔断；新增 `ErrorStreakStrategy` 捕获同工具跨参数连续报错（忽略 `WAIT_TIMEOUT:`），与 `DoomLoopLifecycle`（`inheritInSubagent() = false` + 不可变警告追加）联动实现二级熔断并在新回合/成功调用后重置。
 - **Files**：`core-ai/src/main/java/ai/core/agent/lifecycle/AbstractLifecycle.java`、`core-ai/src/main/java/ai/core/tool/{ToolCallChecks,ToolExecutor}.java`、`core-ai/src/main/java/ai/core/agent/internal/ToolCallFingerprint.java`、`core-ai/src/main/java/ai/core/agent/doomloop/{DoomLoopLifecycle,DoomLoopStrategy,RepetitiveCallStrategy,ErrorStreakStrategy}.java`、`core-ai/src/main/java/ai/core/agent/{AgentBuilder,AgentAssembler}.java`
+
+### EVO-006（2026-12-31）：方向 B / 课题 2.2 — 核心层可阻断/可改写声明式 Hook 协议与 CLI 迁移
+- **Why / Root Cause**：原有 `ScriptHookLifecycle` 仅存在于 `core-ai-cli`，`PreToolUse` 丢弃 stdout 与退出码无法阻断或改参，`ScriptHookRunner` 硬编码 `sh -c` 在 Windows 不可用，`HookConfig.resolveCommand` 会把普通 shell 命令错拼成工作区路径，且缺失 `Stop`、`PreCompact`/`PostCompact` 事件。
+- **Goal**：将声明式 Hook 协议下沉至 `core-ai` 核心层，兼容 Claude Code 风格 `stdin JSON → stdout 决策 JSON + exit code 2 阻断` 协议与跨平台子进程执行，在不破坏 CLI 实时流式吐字的前提下支持确定性 `PreToolUse` 与 `Stop` 门禁。
+- **Solution & Trade-offs**：
+  - 在 `core-ai/agent/hook/` 新建 `HookEvent`、`HookEntry`、`HookConfig`（修复命令路径解析与 `|` 匹配）、`HookDecision`（支持 `decision`/`updatedInput`/`additionalContext`/`hookSpecificOutput` 及 exit code 2 确定性阻断，非 0/2 故障开放）、`HookRunner`（Windows `cmd.exe /c` / POSIX `sh -c`、虚拟线程并发排空 stdout/stderr、超时销毁整棵进程树）、`HookLifecycle`（`PreToolUse` 走 `interceptTool` 阻断与改参，`PreCompact`/`PostCompact` 挂接 `CompressionListener`）与 `StopHookCompletionGuard`（有界 `maxStopHookRetries = 3`）；
+  - 在 `CompletionGuard` 增加 `requiresBufferedOutput()`（`TodoCompletionGuard` 与 `StopHookCompletionGuard` 返回 `false`），确保挂接 `Stop` Hook 时不触发 `GuardedStreamingCallback` 吞掉实时流式输出；
+  - 将 `core-ai-cli/hook/` 迁移委托至核心层，并在 `CliAgent` 中按需装配 `StopHookCompletionGuard`。
+- **Files**：`core-ai/src/main/java/ai/core/agent/hook/{HookEvent,HookEntry,HookConfig,HookDecision,HookRunner,HookLifecycle,StopHookCompletionGuard}.java`、`core-ai/src/main/java/ai/core/agent/guard/{CompletionGuard,GuardVerdict}.java`、`core-ai/src/main/java/ai/core/agent/todo/TodoCompletionGuard.java`、`core-ai/src/main/java/ai/core/agent/Agent.java`、`core-ai-cli/src/main/java/ai/core/cli/hook/{HookConfig,CliHookConfigLoader,ScriptHookRunner,ScriptHookLifecycle}.java`、`core-ai-cli/src/main/java/ai/core/cli/agent/CliAgent.java`

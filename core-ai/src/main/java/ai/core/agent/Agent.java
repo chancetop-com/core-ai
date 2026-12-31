@@ -545,7 +545,7 @@ public class Agent extends Node<Agent> {
     }
 
     public boolean hasStructuredOrOutcomeGuard() {
-        return responseFormat != null || completionGuards.stream().anyMatch(guard -> !(guard instanceof TodoCompletionGuard));
+        return responseFormat != null || completionGuards.stream().anyMatch(CompletionGuard::requiresBufferedOutput);
     }
 
     public void setAuthenticated(boolean authenticated) {

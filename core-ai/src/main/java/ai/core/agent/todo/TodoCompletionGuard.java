@@ -119,6 +119,11 @@ public final class TodoCompletionGuard implements CompletionGuard {
     }
 
     @Override
+    public boolean requiresBufferedOutput() {
+        return false;
+    }
+
+    @Override
     public GuardVerdict evaluate(CompletionGuardContext context) {
         var run = context.executionContext().getCustomVariable(LOOP, RunState.class);
         if (run == null) run = new RunState(null, newLoopState());

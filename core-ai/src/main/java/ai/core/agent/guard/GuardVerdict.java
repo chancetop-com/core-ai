@@ -16,6 +16,10 @@ public record GuardVerdict(GuardStatus status, String feedbackMessage, Map<Strin
         return new GuardVerdict(GuardStatus.SATISFIED, null, Map.of());
     }
 
+    public static GuardVerdict needsRevision(String feedbackMessage) {
+        return new GuardVerdict(GuardStatus.NEEDS_REVISION, feedbackMessage, Map.of());
+    }
+
     public String normalizedOutput() {
         return metadata.get("normalized_output");
     }
