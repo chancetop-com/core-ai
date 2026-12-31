@@ -7,6 +7,12 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## 0.1.143 (2026-12-31)
+
+- **Generated and submitted images show up right in the chat.** You no longer have to open the side panel to see a picture the agent produced or named in its reply — an inline preview card appears under the message, and non-image artifacts show as a clickable card to open in the panel.
+- **Zoom and pan images to inspect details.** In the side panel, Files panel, or full-window viewer, use the mouse wheel, double-click, or the zoom toolbar (up to 800%) and drag to pan around.
+- **Copy and save images directly.** Right-click any image in the chat, side panel, Files panel, or full-window viewer to copy the picture itself, save it as a file, copy its path, reveal it in your folder, or open it in your default app. The side panel header and inline cards also include one-click Copy image and Save buttons.
+
 ## 0.1.142 (2026-12-31)
 
 - **Approvals alert you when core-ai is in the background.** When a tool waits for your permission while the window is unfocused, minimized or hidden, core-ai sends a system notification and flashes the taskbar (or bounces the Dock icon); click the notification to jump straight to that chat.
