@@ -757,6 +757,8 @@ public class InProcessAgentSession implements AgentSession {
         interruptForClose();
         // subagent threads persist after every run; this covers a session closed before that
         var context = agent.getExecutionContext();
+        var taskManager = context.getTaskManager();
+        if (taskManager != null) taskManager.cancelAllDaemons();
         if (context.hasSubagentThreads()) context.getSubagentThreads().persistAll();
         // A forced close (idle cleanup, explicit close, pod shutdown) interrupts the turn thread
         // mid-flight and it may never reach its own terminal dispatch. Emit one here so listeners —

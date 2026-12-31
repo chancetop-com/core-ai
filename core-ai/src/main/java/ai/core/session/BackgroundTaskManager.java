@@ -10,6 +10,7 @@ import ai.core.tool.ToolCallResult;
 import ai.core.tool.async.AsyncToolTaskExecutor;
 import ai.core.tool.wait.TaskCompletionRegistry;
 import ai.core.tool.wait.TaskRef;
+import ai.core.tool.subagent.SubagentOutputSink;
 import ai.core.tool.subagent.SubagentOutputSinkFactory;
 import io.opentelemetry.context.Context;
 import org.slf4j.Logger;
@@ -38,9 +39,14 @@ public class BackgroundTaskManager {
     private static final int MAX_TERMINAL_TASKS = 100;
 
     private static volatile int maxTasksPerSession = 5;
+    private static volatile int maxDaemonsPerSession = 10;
 
     public static void configureMaxTasks(int max) {
         maxTasksPerSession = max > 0 ? max : 5;
+    }
+
+    public static void configureMaxDaemons(int max) {
+        maxDaemonsPerSession = max > 0 ? max : 10;
     }
 
     private static TaskRunOutcome outcomeOfStatus(String status) {
@@ -52,7 +58,7 @@ public class BackgroundTaskManager {
     private static SharedTaskState newSharedState(TaskRunCoordinator taskRuns, BackgroundTaskStore taskStore) {
         return new SharedTaskState(new ConcurrentHashMap<>(), new ConsumedTasks(),
                 new TaskCompletionRegistry("background", null), taskRuns, new AtomicInteger(),
-                new BackgroundTaskPersistence(taskStore));
+                new AtomicInteger(), new BackgroundTaskPersistence(taskStore));
     }
 
     private final List<Task> tasks = new CopyOnWriteArrayList<>();
@@ -67,6 +73,7 @@ public class BackgroundTaskManager {
     private final Consumer<AgentEvent> dispatcher;
     private final TaskRunCoordinator taskRuns;
     private final AtomicInteger activeTaskCount;
+    private final AtomicInteger activeDaemonCount;
     private final BackgroundTaskPersistence persistence;
 
     public BackgroundTaskManager(SessionCommandQueue commandQueue, SubagentOutputSinkFactory sinkFactory, String sessionId, Consumer<AgentEvent> dispatcher) {
@@ -99,6 +106,7 @@ public class BackgroundTaskManager {
         this.completions = sharedState.completions();
         this.taskRuns = sharedState.taskRuns();
         this.activeTaskCount = sharedState.activeTaskCount();
+        this.activeDaemonCount = sharedState.activeDaemonCount();
         this.persistence = sharedState.persistence();
         commandQueue.setTaskNotificationFilter(this::isNotificationSuperseded);
         commandQueue.setNotificationDroppedListener((taskId, generation) -> {
@@ -119,39 +127,21 @@ public class BackgroundTaskManager {
      * @param notify whether the terminal state should start a notification turn. Fire-and-forget
      *               side effects can opt out and still be polled through async_task_output.
      */
-    @SuppressWarnings("PMD.UseTryWithResources")
     public TaskHandle submit(String taskId, Supplier<String> agentRunner, CancellationToken token, Runnable onNeverStarted, boolean notify) {
         LOGGER.debug("submitting background task, taskId={}", taskId);
         if (activeTaskCount.get() >= maxTasksPerSession) {
             throw new IllegalStateException("background task limit reached (" + maxTasksPerSession + ")");
         }
-        // A reused id must not answer with the previous run's result while the new one starts.
         terminalTasks.remove(taskId);
         var sink = sinkFactory.create(taskId);
         var outputRef = sink.getReference();
-        // Both registrations precede the executor submit: a waiter can never miss a completion, and
-        // the worker always observes its running entry (a later order could leave a stale entry).
         var completion = completions.register(taskId, sessionId);
         var running = new RunningTask(outputRef, onNeverStarted, notify, completion);
         activeTaskCount.incrementAndGet();
         persistence.recordRunning(taskId, sessionId, outputRef);
         if (taskRuns != null) taskRuns.taskLaunched(taskId, completion.ref().generation());
-        // From here on another thread can cancel the task, even before its future exists. The launch is on
-        // record by now, so the terminal state such a cancel publishes is never overwritten by it.
         runningTasks.put(taskId, running);
-        var otelContext = Context.current();
-        var future = submitTask(taskId, running, () -> {
-            if (!running.claimStart()) return;
-            var scope = otelContext.makeCurrent();
-            try {
-                var runResult = BackgroundTaskRunner.run(agentRunner, sink, taskId);
-                LOGGER.debug("background task finished, taskId={}, status={}", taskId, runResult.status());
-                notifyTerminal(taskId, runResult.status(), runResult.result(), runResult.error(), running);
-            } finally {
-                scope.close();
-            }
-        });
-        running.attachFuture(future);
+        var future = startTaskWorker(taskId, running, () -> BackgroundTaskRunner.run(agentRunner, sink, taskId));
         if (token != null) {
             token.onCancel(() -> {
                 LOGGER.debug("token cancelled for background task, taskId={}", taskId);
@@ -161,13 +151,54 @@ public class BackgroundTaskManager {
         return new TaskHandle(outputRef, future);
     }
 
+    public SubagentOutputSink createOutputSink(String taskId) {
+        return sinkFactory.create(taskId);
+    }
+
+    public boolean hasDaemonCapacity() {
+        return activeDaemonCount.get() < maxDaemonsPerSession;
+    }
+
+    public TaskHandle submitDaemon(String taskId, SubagentOutputSink sink, Supplier<String> daemonRunner, Runnable onCancel) {
+        LOGGER.debug("submitting daemon process, taskId={}", taskId);
+        if (activeDaemonCount.get() >= maxDaemonsPerSession) {
+            throw new IllegalStateException("daemon limit reached (" + maxDaemonsPerSession + ")");
+        }
+        terminalTasks.remove(taskId);
+        var outputRef = sink.getReference();
+        var completion = completions.register(taskId, sessionId);
+        var running = new RunningTask(outputRef, null, false, completion, true, onCancel);
+        activeDaemonCount.incrementAndGet();
+        runningTasks.put(taskId, running);
+        var future = startTaskWorker(taskId, running, () -> BackgroundTaskRunner.runDaemon(daemonRunner, sink, taskId));
+        return new TaskHandle(outputRef, future);
+    }
+
+    @SuppressWarnings("PMD.UseTryWithResources")
+    private Future<?> startTaskWorker(String taskId, RunningTask running, Supplier<TaskRunResult> worker) {
+        var otelContext = Context.current();
+        var future = submitTask(taskId, running, () -> {
+            if (!running.claimStart()) return;
+            var scope = otelContext.makeCurrent();
+            try {
+                var runResult = worker.get();
+                LOGGER.debug("background task finished, taskId={}, status={}", taskId, runResult.status());
+                notifyTerminal(taskId, runResult.status(), runResult.result(), runResult.error(), running);
+            } finally {
+                scope.close();
+            }
+        });
+        running.attachFuture(future);
+        return future;
+    }
+
     private Future<?> submitTask(String taskId, RunningTask running, Runnable work) {
         try {
             return executor.submit(work);
         } catch (RuntimeException e) {
             // a cancel that came first has already settled the task
             if (running.notified.compareAndSet(false, true)) {
-                if (taskRuns != null) {
+                if (!running.daemon && taskRuns != null) {
                     taskRuns.taskSettled(taskId, running.completion.ref().generation(), TaskRunOutcome.FAILED, false, "task_not_started");
                 }
                 endRunning(taskId, running);
@@ -181,17 +212,9 @@ public class BackgroundTaskManager {
         tasks.add(task);
     }
 
-    /**
-     * Cancels a running background task by task id, notifying the session so the
-     * main agent learns about the cancellation.
-     *
-     * @return true if the task was found and cancelled, false if it is not running
-     */
     public boolean cancel(String taskId) {
         var running = runningTasks.get(taskId);
-        if (running == null) {
-            return false;
-        }
+        if (running == null) return false;
         LOGGER.debug("cancelling background task, taskId={}", taskId);
         return cancelRunning(taskId, running);
     }
@@ -208,25 +231,33 @@ public class BackgroundTaskManager {
         return activeTaskCount.get();
     }
 
+    public boolean hasRunningDaemons() {
+        return activeDaemonCount.get() > 0;
+    }
+
+    public int runningDaemonCount() {
+        return activeDaemonCount.get();
+    }
+
     public boolean hasTask(String taskId) {
         return runningTasks.containsKey(taskId) || terminalTasks.containsKey(taskId)
                 || persistence.hasStored(sessionId, taskId);
     }
 
-    /** A fast status read for a background task; the terminal result stays available for later readers. */
     public ToolCallResult pollTask(String taskId) {
-        boolean running = runningTasks.containsKey(taskId);
+        var running = runningTasks.get(taskId);
         var terminal = terminalTasks.get(taskId);
         if (terminal != null) return terminal.toResult();
-        if (running) return ToolCallResult.pending(taskId, "Background task is still running");
+        if (running != null) {
+            var message = running.daemon
+                    ? "Daemon process is still running (output: " + running.outputRef + ")"
+                    : "Background task is still running";
+            return ToolCallResult.pending(taskId, message);
+        }
         return persistence.pollStored(sessionId, taskId)
                 .orElseGet(() -> ToolCallResult.failed("Task not found: " + taskId));
     }
 
-    /**
-     * Blocks until the task reaches a terminal state or the timeout expires. The caller consumes the
-     * result, so its completion notification is suppressed when the session drains the queue.
-     */
     public ToolCallResult awaitTask(String taskId, long timeoutMs) {
         var running = runningTasks.get(taskId);
         var terminal = terminalTasks.get(taskId);
@@ -295,45 +326,41 @@ public class BackgroundTaskManager {
         });
     }
 
-    private void recordTerminal(String taskId, String status, String result, String error, String outputRef,
-                                TaskCompletionRegistry.Entry completion) {
-        var terminalResult = TaskNotificationText.terminalResult(result, outputRef);
-        // the durable row lands before any reader can see the settled task: a pod that only has the store
-        // (a restarted one, or a sibling) would otherwise find the row still open and answer SERVER_TASK_LOST
-        persistence.recordTerminal(new BackgroundTaskStore.StoredTask(
-                taskId, sessionId, status, terminalResult, error, outputRef, true));
-        var terminal = new TerminalTask(status, terminalResult, error, outputRef);
+    private void recordTerminal(String taskId, String status, String result, String error, RunningTask running) {
+        var terminalResult = TaskNotificationText.terminalResult(result, running.outputRef);
+        if (!running.daemon) {
+            persistence.recordTerminal(new BackgroundTaskStore.StoredTask(
+                    taskId, sessionId, status, terminalResult, error, running.outputRef, true));
+        }
+        var terminal = new TerminalTask(status, terminalResult, error, running.outputRef);
         terminalTasks.put(taskId, terminal);
         trimTerminalTasks();
-        completion.complete(terminal.toResult().withStats("taskStatus", status));
+        running.completion.complete(terminal.toResult().withStats("taskStatus", status));
     }
 
     private void trimTerminalTasks() {
         while (terminalTasks.size() > MAX_TERMINAL_TASKS) {
             terminalTasks.entrySet().stream()
                     .min(Comparator.comparingLong(entry -> entry.getValue().completedAtMs()))
-                    // Notification suppression and consumption are generation tombstones and deliberately
-                    // outlive the terminal result, so an already-queued notification cannot resurrect.
                     .ifPresent(entry -> terminalTasks.remove(entry.getKey()));
         }
     }
 
     private boolean cancelRunning(String taskId, RunningTask running) {
         if (!running.notified.compareAndSet(false, true)) return false;
-        // The claim comes first: once this cancel holds it, the runnable returns without doing any work.
         boolean neverStarts = running.claimStart();
-        running.cancelFuture();
+        try {
+            running.cancelFuture();
+        } catch (RuntimeException e) {
+            LOGGER.warn("background task cancel callback failed, taskId={}, error={}", taskId, e.getMessage());
+        }
         if (neverStarts) runNeverStarted(taskId, running);
-        recordTerminal(taskId, "cancelled", null, "cancelled by user", running.outputRef, running.completion);
+        recordTerminal(taskId, "cancelled", null, "cancelled by user", running);
         endRunning(taskId, running);
-        publishTerminal(taskId, "cancelled", running.outputRef, null, "cancelled by user", running);
+        publishTerminal(taskId, "cancelled", null, "cancelled by user", running);
         return true;
     }
 
-    /**
-     * A task cancelled before its runnable began never executes, so the caller's cleanup would never
-     * run; hand it the release instead of leaving the armed state behind.
-     */
     private void runNeverStarted(String taskId, RunningTask running) {
         if (running.onNeverStarted == null) return;
         try {
@@ -345,29 +372,27 @@ public class BackgroundTaskManager {
 
     private void notifyTerminal(String taskId, String status, String result, String error, RunningTask running) {
         if (!running.notified.compareAndSet(false, true)) return;
-        // the terminal record lands before the running entry disappears, so a poll/await arriving at the
-        // completion boundary reads the settled result instead of "task not found"
-        recordTerminal(taskId, status, result, error, running.outputRef, running.completion);
+        recordTerminal(taskId, status, result, error, running);
         endRunning(taskId, running);
-        publishTerminal(taskId, status, running.outputRef, result, error, running);
+        publishTerminal(taskId, status, result, error, running);
     }
 
-    /** Drops the in-flight entry once its terminal record exists: who reads the entry first, then the record, finds one. */
     private void endRunning(String taskId, RunningTask running) {
-        runningTasks.remove(taskId, running);
-        activeTaskCount.decrementAndGet();
+        if (runningTasks.remove(taskId, running)) {
+            if (running.daemon) activeDaemonCount.decrementAndGet();
+            else activeTaskCount.decrementAndGet();
+        }
     }
 
-    private void publishTerminal(String taskId, String status, String outputRef, String result, String error,
-                                 RunningTask running) {
+    private void publishTerminal(String taskId, String status, String result, String error, RunningTask running) {
         var generation = running.completion.ref().generation();
         boolean continuationExpected = running.notify && !running.completion.isNotificationSuppressed();
-        if (taskRuns != null) {
+        if (!running.daemon && taskRuns != null) {
             taskRuns.taskSettled(taskId, generation, outcomeOfStatus(status), continuationExpected, status);
         }
         if (continuationExpected) {
             deliverNotification(taskId, generation,
-                    TaskNotificationText.buildNotificationXml(taskId, status, outputRef, result, error, generation));
+                    TaskNotificationText.buildNotificationXml(taskId, status, running.outputRef, result, error, generation));
         }
         dispatcher.accept(TaskStatusEvent.of(sessionId, taskId, status));
     }
@@ -391,16 +416,26 @@ public class BackgroundTaskManager {
     }
 
     public void cancelAllRunning() {
-        LOGGER.debug("cancelling all running tasks, count={}", runningTasks.size());
+        cancelAllMatching(false);
+    }
+
+    public void cancelAllDaemons() {
+        cancelAllMatching(true);
+    }
+
+    private void cancelAllMatching(boolean daemon) {
+        LOGGER.debug("cancelling all running {}, count={}", daemon ? "daemons" : "tasks",
+                daemon ? activeDaemonCount.get() : activeTaskCount.get());
         for (var taskId : List.copyOf(runningTasks.keySet())) {
             var running = runningTasks.get(taskId);
-            if (running != null) cancelRunning(taskId, running);
+            if (running != null && running.daemon == daemon) cancelRunning(taskId, running);
         }
     }
 
     public BackgroundTaskManager createChild() {
         return new BackgroundTaskManager(commandQueue, sinkFactory, sessionId, dispatcher, executor,
-                new SharedTaskState(terminalTasks, consumedTasks, completions, taskRuns, activeTaskCount, persistence));
+                new SharedTaskState(terminalTasks, consumedTasks, completions, taskRuns, activeTaskCount,
+                        activeDaemonCount, persistence));
     }
 
     public List<Task> getTasks() {

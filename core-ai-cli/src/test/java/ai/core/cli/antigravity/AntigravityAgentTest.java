@@ -412,6 +412,57 @@ class AntigravityAgentTest {
         assertFalse(params.at("/prompt/1").has("resource"));
     }
 
+    @Test
+    void daemonCallEndsAsAsyncLaunchedWhenTurnFinishes() throws InterruptedException {
+        var daemon = "'toolCallId':'call-daemon','name':'run_command','kind':'execute','title':'start server',"
+                + "'rawInput':{'CommandLine':'uv run python server.py','IsDaemon':true,'WaitMsBeforeAsync':500,'toolSummary':'Start server'}";
+        var verify = "'toolCallId':'call-verify','name':'run_command','kind':'execute','title':'check health',"
+                + "'rawInput':{'CommandLine':'curl http://127.0.0.1:8780','WaitMsBeforeAsync':5000,'toolSummary':'Check server'}";
+        agy.script = fake -> {
+            fake.update("{'sessionUpdate':'tool_call','status':'in_progress'," + daemon + "}");
+            fake.update("{'sessionUpdate':'tool_call','status':'in_progress'," + verify + "}");
+            fake.update("{'sessionUpdate':'tool_call_update','status':'completed','rawOutput':{'output':'ok','exit_code':0}," + verify + "}");
+            fake.update("{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Server is up.'},'messageId':'step-2'}");
+            fake.endPrompt("end_turn");
+        };
+
+        session.sendMessage("start server");
+
+        var daemonStart = next(ToolStartEvent.class);
+        assertEquals("run_bash_command", daemonStart.toolName);
+        assertEquals(Boolean.TRUE, daemonStart.runInBackground);
+        assertEquals(FakeAgy.json("{'command':'uv run python server.py','description':'Start server','is_daemon':true}").toString(), daemonStart.arguments);
+        assertEquals("call-verify", next(ToolStartEvent.class).callId);
+        assertEquals("success", next(ToolResultEvent.class).status);
+        assertEquals("Server is up.", next(TextChunkEvent.class).chunk);
+        var daemonResult = next(ToolResultEvent.class);
+        assertEquals("call-daemon", daemonResult.callId);
+        assertEquals("async_launched", daemonResult.status);
+        next(TurnCompleteEvent.class);
+    }
+
+    @Test
+    void daemonCallThatFailsDuringTurnStillReportsFailure() throws InterruptedException {
+        var daemon = "'toolCallId':'call-daemon-fail','name':'run_command','kind':'execute','title':'start server',"
+                + "'rawInput':{'CommandLine':'uv run python server.py','IsDaemon':true,'WaitMsBeforeAsync':500,'toolSummary':'Start server'}";
+        agy.script = fake -> {
+            fake.update("{'sessionUpdate':'tool_call','status':'in_progress'," + daemon + "}");
+            fake.update("{'sessionUpdate':'tool_call_update','status':'failed','rawOutput':'port 8780 already in use'," + daemon + "}");
+            fake.update("{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'Failed to bind.'},'messageId':'step-2'}");
+            fake.endPrompt("end_turn");
+        };
+
+        session.sendMessage("start server");
+
+        next(ToolStartEvent.class);
+        var result = next(ToolResultEvent.class);
+        assertEquals("call-daemon-fail", result.callId);
+        assertEquals("failure", result.status);
+        assertEquals("port 8780 already in use", result.result);
+        next(TextChunkEvent.class);
+        next(TurnCompleteEvent.class);
+    }
+
     private record Listener(BlockingQueue<AgentEvent> events) implements AgentEventListener {
         @Override
         public void onTextChunk(TextChunkEvent event) {

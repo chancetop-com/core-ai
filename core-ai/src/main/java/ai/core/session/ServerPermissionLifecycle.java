@@ -249,7 +249,8 @@ public class ServerPermissionLifecycle extends AbstractLifecycle {
     }
 
     private Boolean isBackground(Map<String, Object> argMap) {
-        return Boolean.TRUE.equals(argMap.get("run_in_background"));
+        return Boolean.TRUE.equals(argMap.get("run_in_background"))
+                || Boolean.TRUE.equals(argMap.get("is_daemon"));
     }
 
 

@@ -14,5 +14,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 record SharedTaskState(Map<String, TerminalTask> terminalTasks, ConsumedTasks consumedTasks,
                        TaskCompletionRegistry completions, TaskRunCoordinator taskRuns,
-                       AtomicInteger activeTaskCount, BackgroundTaskPersistence persistence) {
+                       AtomicInteger activeTaskCount, AtomicInteger activeDaemonCount,
+                       BackgroundTaskPersistence persistence) {
+    SharedTaskState(Map<String, TerminalTask> terminalTasks, ConsumedTasks consumedTasks,
+                    TaskCompletionRegistry completions, TaskRunCoordinator taskRuns,
+                    AtomicInteger activeTaskCount, BackgroundTaskPersistence persistence) {
+        this(terminalTasks, consumedTasks, completions, taskRuns, activeTaskCount, new AtomicInteger(), persistence);
+    }
 }

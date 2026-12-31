@@ -57,6 +57,11 @@ final class AgyTools {
                 (mapped != null ? tools.withOther() : ownArguments).toString());
     }
 
+    static boolean isDaemon(JsonNode toolCall) {
+        var input = toolCall.path("rawInput").isObject() ? toolCall.path("rawInput") : toolCall.path("args");
+        return input.path("IsDaemon").asBoolean(false);
+    }
+
     /** What a finished call returned, as text. */
     static String result(JsonNode update) {
         var output = update.path("rawOutput");
@@ -85,6 +90,11 @@ final class AgyTools {
         copy("workspace", "Cwd", "WorkingDirectory");
         var summary = input.path("toolSummary").asText("");
         if (!summary.isBlank()) arguments.put("description", summary);
+        var daemon = input.path("IsDaemon");
+        if (daemon.isBoolean()) {
+            used.add("IsDaemon");
+            if (daemon.asBoolean()) arguments.put("is_daemon", true);
+        }
         return ShellCommandTool.TOOL_NAME;
     }
 

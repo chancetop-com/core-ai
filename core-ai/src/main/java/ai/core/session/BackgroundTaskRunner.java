@@ -41,6 +41,30 @@ final class BackgroundTaskRunner {
         return new TaskRunResult(status, result, error);
     }
 
+    static TaskRunResult runDaemon(Supplier<String> daemonRunner, SubagentOutputSink sink, String taskId) {
+        String status;
+        String result = null;
+        String error = null;
+        try {
+            result = daemonRunner.get();
+            status = "completed";
+        } catch (Exception e) {
+            if (Thread.currentThread().isInterrupted()) {
+                status = "cancelled";
+                error = e.getMessage();
+                LOGGER.debug("daemon process interrupted, taskId={}", taskId);
+            } else {
+                status = "failed";
+                error = e.getMessage();
+                LOGGER.warn("daemon process failed, taskId={}, error={}", taskId, e.getMessage());
+            }
+            writeTerminalNote(sink, status, error);
+        } finally {
+            safeClose(sink);
+        }
+        return new TaskRunResult(status, result, error);
+    }
+
     private static void safeWrite(SubagentOutputSink sink, String content) {
         try {
             sink.write(content);

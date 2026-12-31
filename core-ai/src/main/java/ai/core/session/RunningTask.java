@@ -20,12 +20,21 @@ final class RunningTask {
     final Runnable onNeverStarted;
     final boolean notify;
     final TaskCompletionRegistry.Entry completion;
+    final boolean daemon;
+    final Runnable onCancel;
 
     RunningTask(String outputRef, Runnable onNeverStarted, boolean notify, TaskCompletionRegistry.Entry completion) {
+        this(outputRef, onNeverStarted, notify, completion, false, null);
+    }
+
+    RunningTask(String outputRef, Runnable onNeverStarted, boolean notify, TaskCompletionRegistry.Entry completion,
+                boolean daemon, Runnable onCancel) {
         this.outputRef = outputRef;
         this.onNeverStarted = onNeverStarted;
         this.notify = notify;
         this.completion = completion;
+        this.daemon = daemon;
+        this.onCancel = onCancel;
     }
 
     /** Won by exactly one side: the runnable, which then does the work, or the cancel, which then knows it never will. */
@@ -44,6 +53,9 @@ final class RunningTask {
 
     void cancelFuture() {
         cancelled = true;
+        if (onCancel != null) {
+            onCancel.run();
+        }
         var submitted = future;
         if (submitted != null) submitted.cancel(true);
     }

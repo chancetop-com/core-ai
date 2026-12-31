@@ -300,6 +300,49 @@ class BackgroundTaskManagerTest {
         assertEquals(TaskRunOutcome.RETURNED, coordinator.snapshot().outcome());
     }
 
+    @Test
+    void daemonDoesNotCountAsPendingWorkAndSurvivesCancelAllRunning() throws Exception {
+        var queue = new SessionCommandQueue();
+        var coordinator = new TaskRunCoordinator("test-session", "inc-1");
+        coordinator.openRoot("request-1");
+        coordinator.executionStarted("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, java.util.List.of());
+        var manager = new BackgroundTaskManager(queue, taskId -> new InMemorySink(taskId), "test-session",
+                event -> { }, coordinator);
+        var started = new CountDownLatch(1);
+        var gate = new CountDownLatch(1);
+        var cancelledCallback = new AtomicBoolean(false);
+        var sink = manager.createOutputSink("daemon-1");
+
+        manager.submitDaemon("daemon-1", sink, () -> {
+            started.countDown();
+            awaitQuietly(gate);
+            return "exited";
+        }, () -> {
+            cancelledCallback.set(true);
+            gate.countDown();
+        });
+
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        assertFalse(manager.hasRunningTasks());
+        assertEquals(0, manager.runningTaskCount());
+        assertTrue(manager.hasRunningDaemons());
+        assertEquals(1, manager.runningDaemonCount());
+        assertTrue(manager.pollTask("daemon-1").isPending());
+
+        coordinator.executionEnded("turn-1", TaskRunCoordinator.ExecutionKind.ROOT, TaskRunOutcome.RETURNED, null);
+        assertEquals(TaskRunOutcome.RETURNED, coordinator.snapshot().outcome());
+
+        manager.cancelAllRunning();
+        assertTrue(manager.hasRunningDaemons());
+        assertFalse(cancelledCallback.get());
+
+        manager.cancelAllDaemons();
+        assertTrue(cancelledCallback.get());
+        assertFalse(manager.hasRunningDaemons());
+        assertEquals(0, manager.runningDaemonCount());
+        assertTrue(queue.drainSameMode().isEmpty());
+    }
+
     private static final class InMemorySink implements SubagentOutputSink {
         private final String taskId;
 

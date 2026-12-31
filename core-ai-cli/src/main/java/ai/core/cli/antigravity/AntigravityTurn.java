@@ -139,14 +139,22 @@ final class AntigravityTurn {
             reply.setLength(0);
             replyId = null;
             var call = AgyTools.toFunctionCall(toolCall);
-            openCalls.put(id, new OpenCall(call, System.currentTimeMillis()));
+            openCalls.put(id, new OpenCall(call, System.currentTimeMillis(), AgyTools.isDaemon(toolCall)));
             permissions.toolStarted(call, context);
         }
         var open = openCalls.get(id);
         if (open == null) return null;
+        if (!open.daemon() && AgyTools.isDaemon(toolCall)) {
+            open = new OpenCall(open.call(), open.startedAt(), true);
+            openCalls.put(id, open);
+        }
         var status = toolCall.path("status").asText();
         if ("completed".equals(status)) end(id, ToolCallResult.completed(AgyTools.result(toolCall)));
         else if ("failed".equals(status)) end(id, ToolCallResult.failed(AgyTools.result(toolCall)));
+        else if ("cancelled".equals(status)) {
+            var detail = AgyTools.result(toolCall);
+            end(id, ToolCallResult.failed(detail.isBlank() ? "cancelled" : "cancelled: " + detail));
+        }
         return open.call();
     }
 
@@ -184,7 +192,14 @@ final class AntigravityTurn {
     Result finish(JsonNode answer) {
         synchronized (openCalls) {
             endReasoning();
-            for (var id : List.copyOf(openCalls.keySet())) end(id, ToolCallResult.failed("The turn ended before this call did."));
+            boolean normalEnd = answer != null && !context.isCancelled();
+            for (var id : List.copyOf(openCalls.keySet())) {
+                var open = openCalls.get(id);
+                var result = normalEnd && open != null && open.daemon()
+                        ? ToolCallResult.asyncLaunched(null, "Running in background (daemon).")
+                        : ToolCallResult.failed("The turn ended before this call did.");
+                end(id, result);
+            }
             over = true;
             var total = answer != null && answer.path("usage").isObject() ? answer.path("usage") : counts;
             return new Result(reply.toString(), quotaNotice, total == null ? null : usage(total));
@@ -194,6 +209,6 @@ final class AntigravityTurn {
     record Result(String reply, String quotaNotice, Usage usage) {
     }
 
-    private record OpenCall(FunctionCall call, long startedAt) {
+    private record OpenCall(FunctionCall call, long startedAt, boolean daemon) {
     }
 }

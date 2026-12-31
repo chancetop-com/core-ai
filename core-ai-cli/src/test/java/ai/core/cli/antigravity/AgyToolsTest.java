@@ -27,6 +27,10 @@ class AgyToolsTest {
     void keepsWhatItDoesNotKnowVisible() {
         assertMapped("run_bash_command", "{'command':'ls','other':{'path':'x','Unsandboxed':true}}", "run_command",
                 "{'CommandLine':'ls','path':'x','Unsandboxed':true,'WaitMsBeforeAsync':1}");
+        assertMapped("run_bash_command", "{'command':'npm run dev','description':'Start dev server','is_daemon':true}", "run_command",
+                "{'CommandLine':'npm run dev','toolSummary':'Start dev server','IsDaemon':true,'WaitMsBeforeAsync':500}");
+        assertMapped("run_bash_command", "{'command':'ls'}", "run_command",
+                "{'CommandLine':'ls','IsDaemon':false,'WaitMsBeforeAsync':5000}");
         assertMapped("run_command", "{'Script':'ls'}", "run_command", "{'Script':'ls'}");
         assertMapped("call_mcp_tool", "{'ServerName':'s'}", "call_mcp_tool", "{'ServerName':'s'}");
         assertMapped("Title", "{}", "", "{}");

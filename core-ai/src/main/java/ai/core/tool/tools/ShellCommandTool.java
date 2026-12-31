@@ -2,15 +2,12 @@ package ai.core.tool.tools;
 
 import ai.core.AgentRuntimeException;
 import ai.core.agent.ExecutionContext;
-import ai.core.agent.Task;
 import ai.core.agent.budget.BudgetProfile;
 import ai.core.tool.ToolCall;
 import ai.core.tool.ToolCallParameters;
 import ai.core.tool.ToolCallResult;
 import ai.core.tool.async.AsyncToolTaskExecutor;
 import ai.core.utils.BashReadOnlyChecker;
-import ai.core.utils.ShellUtil;
-import ai.core.utils.SystemUtil;
 import core.framework.util.Strings;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -22,10 +19,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -60,6 +55,7 @@ public class ShellCommandTool extends ToolCall {
              - Try to maintain your current working directory throughout the session by using absolute paths and avoiding usage of `cd`. You may use `cd` if the User explicitly requests it. In particular, never prepend `cd <current-directory>` to a `git` command — `git` already operates on the current working tree, and the compound triggers a permission prompt.
              - You may specify an optional timeout in milliseconds: synchronous commands default to ${default_timeout_ms}ms (${default_timeout_minutes} minutes) and are capped at 600000ms (10 minutes). When `run_in_background=true`, the job budget is negotiated with the sandbox runtime up to its policy cap (typically 7200000ms / 2 hours).
              - You can use the `run_in_background` parameter to run a long command as an async sandbox job. If the job will take more than a few minutes, finish your turn and inform the user — you will be notified automatically when it completes or reaches its budget limit. For short bounded waits (up to 300000ms / 5 minutes), use `async_task_output(action='wait', task_id=...)`; for immediate non-blocking progress checks, use `async_task_output(action='poll', task_id=...)`. Never use `sleep` to poll a background job, and do not append '&' to the command when using `run_in_background=true`.
+             - For long-running support processes that are meant to stay alive indefinitely (dev servers, file watchers, tunnels), set `is_daemon=true` instead of `run_in_background=true`. Daemons run without a timeout, stream output live to their output file, survive turn cancellation, and are cleaned up when explicitly stopped via `async_task_output(action='cancel', task_id=...)` or when the session closes.
              - When issuing multiple commands:
               - If the commands are independent and can run in parallel, make multiple Bash tool calls in a single message. Example: if you need to run "git status" and "git diff", send a single message with two Bash tool calls in parallel.
               - If the commands depend on each other and must run sequentially, use a single Bash call with '&&' to chain them together.
@@ -214,7 +210,7 @@ public class ShellCommandTool extends ToolCall {
         }
     }
 
-    private static Process startProcess(List<String> commands, File workDir, Map<String, String> environment) throws IOException {
+    static Process startProcess(List<String> commands, File workDir, Map<String, String> environment) throws IOException {
         var pb = new ProcessBuilder(commands);
         pb.directory(workDir);
         pb.redirectErrorStream(true);
@@ -243,16 +239,16 @@ public class ShellCommandTool extends ToolCall {
         try {
             future.get(timeout, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            process.destroyForcibly();
+            ShellToolSupport.destroyProcessTree(process);
             waitFor(process);
             return "Command timed out after " + timeout + " seconds\nPlease check your command and workspace dir\n" + String.join("\n", outputLines);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            process.destroyForcibly();
+            ShellToolSupport.destroyProcessTree(process);
             waitFor(process);
             return "Command cancelled\n" + String.join("\n", outputLines);
         } catch (Exception e) {
-            process.destroyForcibly();
+            ShellToolSupport.destroyProcessTree(process);
             var cause = e.getCause();
             return "Command IO error: " + (cause != null ? cause.getMessage() : e.getMessage()) + "\n" + String.join("\n", outputLines);
         }
@@ -288,6 +284,12 @@ public class ShellCommandTool extends ToolCall {
         return onChunk;
     }
 
+    private long daemonStartupProbeMs = ShellToolSupport.DEFAULT_DAEMON_STARTUP_PROBE_MS;
+
+    void setDaemonStartupProbeMs(long daemonStartupProbeMs) {
+        this.daemonStartupProbeMs = daemonStartupProbeMs;
+    }
+
     @Override
     public ToolCallResult execute(String text, ExecutionContext context) {
         return doExecute(text, context);
@@ -307,7 +309,7 @@ public class ShellCommandTool extends ToolCall {
     public long getRequestedTimeoutMs(String arguments) {
         try {
             var argsMap = parseArguments(arguments);
-            if (Boolean.TRUE.equals(argsMap.get("run_in_background"))) {
+            if (Boolean.TRUE.equals(argsMap.get("run_in_background")) || Boolean.TRUE.equals(argsMap.get("is_daemon"))) {
                 return 10_000L;
             }
             var requested = argsMap.get("timeout");
@@ -324,7 +326,7 @@ public class ShellCommandTool extends ToolCall {
     public BudgetProfile budgetProfile(String arguments, ExecutionContext context) {
         try {
             var argsMap = parseArguments(arguments);
-            if (Boolean.TRUE.equals(argsMap.get("run_in_background"))) {
+            if (Boolean.TRUE.equals(argsMap.get("run_in_background")) || Boolean.TRUE.equals(argsMap.get("is_daemon"))) {
                 return BudgetProfile.cheap(10_000L);
             }
             var requested = getRequestedTimeoutMs(arguments);
@@ -340,53 +342,49 @@ public class ShellCommandTool extends ToolCall {
     }
 
     protected ToolCallResult doExecute(String text, ExecutionContext context) {
-        Consumer<String> onChunk = getOnOutPutConsumer(context);
         long startTime = System.currentTimeMillis();
         try {
             var argsMap = parseArguments(text);
             var command = getStringValue(argsMap, "command");
+            var isDaemon = Boolean.TRUE.equals(argsMap.get("is_daemon"));
             var requested = argsMap.get("timeout");
-            long timeMilliseconds = requested instanceof Number number
-                    ? number.longValue()
-                    : DEFAULT_TIMEOUT_MILLISECONDS;
-            long requestedTimeout = timeMilliseconds;
-            var admission = ShellToolSupport.admit(context.getRunBudget(), budgetProfile(text, context), timeMilliseconds);
+            long requestedTimeout = isDaemon
+                    ? 10_000L
+                    : requested instanceof Number number ? number.longValue() : DEFAULT_TIMEOUT_MILLISECONDS;
+            var admission = ShellToolSupport.admit(context.getRunBudget(), budgetProfile(text, context), requestedTimeout);
             if (!admission.accepted()) return ToolCallResult.failed(admission.reason()).withDuration(System.currentTimeMillis() - startTime);
-            timeMilliseconds = admission.timeoutMs();
-            var timeoutSeconds = Math.max(1, (int) (timeMilliseconds / 1000));
-            var runInBackground = Boolean.TRUE.equals(argsMap.get("run_in_background"));
+            var commands = ShellToolSupport.buildShellCommands(command);
             var workspaceDir = context.getCustomVariable("workspace") == null ? getStringValue(argsMap, "workspace") : (String) context.getCustomVariable("workspace");
-            var shellPrefix = ShellUtil.getPreferredShellCommandPrefix(SystemUtil.detectPlatform()).trim();
-            var prefixParts = shellPrefix.split(" ");
-            var taskManager = context.getTaskManager();
-            var processEnvironment = context.getProcessEnvironment();
-            var commands = new ArrayList<>(Arrays.asList(prefixParts));
-            commands.add(ShellUtil.wrapCommand(prefixParts[0], command));
-            if (runInBackground && taskManager != null) {
-                var taskId = UUID.randomUUID().toString().replace("-", "");
-                var description = getStringValue(argsMap, "description");
-                var notify = !Boolean.FALSE.equals(argsMap.get("notify"));
-                var handle = taskManager.submit(taskId, () -> exec(commands, workspaceDir, timeoutSeconds, null, processEnvironment), context.getCancellationToken(), null, notify);
-                taskManager.register(new Task(taskId, description, context.getTaskId(), handle.future(), context));
-                return ShellToolSupport.withTimeoutNotice(ToolCallResult.asyncLaunched(taskId,
-                                ShellToolSupport.asyncLaunchedNotificationXml(taskId, handle.outputRef(), description, notify))
-                        .withDuration(System.currentTimeMillis() - startTime), requestedTimeout, timeMilliseconds);
-            } else {
-                var result = ShellToolSupport.withTimeoutNotice(ToolCallResult.completed(exec(commands, workspaceDir, timeoutSeconds, onChunk, processEnvironment))
-                        .withDuration(System.currentTimeMillis() - startTime)
-                        .withStats("command", command != null ? (command.length() > 50 ? command.substring(0, 50) + "..." : command) : null),
-                        requestedTimeout, timeMilliseconds);
-                if (runInBackground) {
-                    return result.withResult((result.getResult() == null ? "" : result.getResult()) + "\n\n"
-                            + "[background execution is unavailable for this session; the command ran synchronously]");
-                }
-                return result;
+            if (isDaemon) {
+                var spec = new ShellToolSupport.DaemonSpec(commands, workspaceDir, context.getProcessEnvironment(),
+                        getStringValue(argsMap, "description"), daemonStartupProbeMs);
+                return ShellToolSupport.launchDaemon(spec, context.getTaskManager(), startTime);
             }
+            var runInBackground = Boolean.TRUE.equals(argsMap.get("run_in_background"));
+            if (runInBackground && context.getTaskManager() != null) {
+                return ShellToolSupport.launchBackgroundTask(commands, workspaceDir, argsMap, context, admission, startTime);
+            }
+            return executeSync(argsMap, commands, workspaceDir, context, admission, startTime);
         } catch (RuntimeException e) {
-            var error = "Failed to parse shell command arguments: " + e.getMessage();
-            return ToolCallResult.failed(error, e)
+            return ToolCallResult.failed("Failed to parse shell command arguments: " + e.getMessage(), e)
                     .withDuration(System.currentTimeMillis() - startTime);
         }
+    }
+
+    private ToolCallResult executeSync(Map<String, Object> argsMap, List<String> commands, String workspaceDir,
+                                       ExecutionContext context, ShellToolSupport.Admission admission, long startTime) {
+        var command = getStringValue(argsMap, "command");
+        var timeoutSeconds = Math.max(1, (int) (admission.timeoutMs() / 1000));
+        var output = exec(commands, workspaceDir, timeoutSeconds, getOnOutPutConsumer(context), context.getProcessEnvironment());
+        var result = ShellToolSupport.withTimeoutNotice(ToolCallResult.completed(output)
+                .withDuration(System.currentTimeMillis() - startTime)
+                .withStats("command", command != null ? (command.length() > 50 ? command.substring(0, 50) + "..." : command) : null),
+                admission.requestedMs(), admission.timeoutMs());
+        if (Boolean.TRUE.equals(argsMap.get("run_in_background"))) {
+            return result.withResult((result.getResult() == null ? "" : result.getResult()) + "\n\n"
+                    + "[background execution is unavailable for this session; the command ran synchronously]");
+        }
+        return result;
     }
 
     @Override
@@ -424,14 +422,14 @@ public class ShellCommandTool extends ToolCall {
             this.parameters(ToolCallParameters.of(
                     ToolCallParameters.ParamSpec.of(String.class, "workspace", "Working directory for command execution"),
                     ToolCallParameters.ParamSpec.of(Integer.class, "timeout",
-                            "Optional timeout in milliseconds (sync commands: default 120000, max 600000; "
-                                    + "run_in_background=true: negotiated up to the sandbox async job cap, typically 7200000 / 2h)"),
+                            "Optional timeout in milliseconds (sync commands: default 120000, max 600000; run_in_background=true: negotiated up to the sandbox async job cap, typically 7200000 / 2h)"),
                     ToolCallParameters.ParamSpec.of(String.class, "command", "The command to execute").required(),
-                    ToolCallParameters.ParamSpec.of(String.class, "description", "Clear, concise description of what this command does in active voice. Never use words like \\\"complex\\\" or \\\"risk\\\" in the description - just describe what it does.\\n\\nFor simple commands (git, npm, standard CLI tools), keep it brief (5-10 words):\\n- ls \\u2192 \\\"List files in current directory\\\"\\n- git status \\u2192 \\\"Show working tree status\\\"\\n- npm install \\u2192 \\\"Install package dependencies\\\"\\n\\nFor commands that are harder to parse at a glance (piped commands, obscure flags, etc.), add enough context to clarify what it does:\\n- find . -name \\\"*.tmp\\\" -exec rm {} \\\\; \\u2192 \\\"Find and delete all .tmp files recursively\\\"\\n- git reset --hard origin/main \\u2192 \\\"Discard all local changes and match remote main\\\"\\n- curl -s url | jq '.data[]' \\u2192 \\\"Fetch JSON from URL and extract data array elements\\"),
+                    ToolCallParameters.ParamSpec.of(String.class, "description", "Clear, concise description of what this command does in active voice."),
                     ToolCallParameters.ParamSpec.of(Boolean.class, "run_in_background", "Set to true to run this command in the background. Use Read to read the output later."),
+                    ToolCallParameters.ParamSpec.of(Boolean.class, "is_daemon",
+                            "Set to true for long-running support processes meant to stay alive indefinitely (dev servers, file watchers, tunnels). Runs without a timeout, streams logs live, survives turn cancellation, and is cleaned up on cancel or session close."),
                     ToolCallParameters.ParamSpec.of(Boolean.class, "notify",
-                            "Only for run_in_background=true. Set to false when you only need this command's side effect and will not act on its completion; "
-                                    + "you can still poll it with async_task_output. Defaults to true.")
+                            "Only for run_in_background=true. Set to false when you only need this command's side effect; you can still poll it with async_task_output. Defaults to true.")
             ));
             var tool = new ShellCommandTool();
             build(tool);
