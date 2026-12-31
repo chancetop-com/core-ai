@@ -25,9 +25,33 @@ final class SessionToolSupport {
     static String errorText(RuntimeException e) {
         if (e instanceof RpcException rpc && rpc.data() != null) {
             var code = rpc.data().path("code").asText(null);
-            if (code != null) return code + ": " + rpc.getMessage();
+            if (code != null) return code + ": " + e.getMessage();
         }
         return e.getMessage() == null ? e.toString() : e.getMessage();
+    }
+
+    /**
+     * Asks the desktop host to send a worker session's final answer for one turn back to the
+     * calling session's original channel. Returns {@code registered}, or an {@code unavailable*}
+     * reason when the caller has no channel origin or the host cannot take the registration.
+     */
+    static String registerResultDelivery(EngineSessionRegistry registry, ExecutionContext context,
+                                         String workerSessionId, String turnId, String workerTitle, String taskRunRef) {
+        var hostRequests = registry.hostRequests();
+        if (hostRequests == null) return "unavailable_no_host";
+        var payload = Params.object();
+        payload.put("workerSessionId", workerSessionId);
+        payload.put("turnId", turnId);
+        if (workerTitle != null && !workerTitle.isBlank()) payload.put("workerTitle", workerTitle);
+        if (taskRunRef != null && !taskRunRef.isBlank()) payload.put("taskRunRef", taskRunRef);
+        try {
+            var result = hostRequests.request("deliver_result", hostContext(context, registry), payload,
+                    HostRequestBridge.DEFAULT_TIMEOUT_MILLIS);
+            return result.path("status").asText("registered");
+        } catch (RuntimeException e) {
+            var message = e.getMessage() == null ? "" : e.getMessage();
+            return message.contains("NO_ORIGIN") ? "unavailable_no_origin" : "unavailable";
+        }
     }
 
     static EngineSession requireSession(EngineSessionRegistry registry, String sessionId) {

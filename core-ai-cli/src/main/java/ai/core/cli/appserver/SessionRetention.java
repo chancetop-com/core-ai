@@ -17,11 +17,12 @@ final class SessionRetention {
     private static final Logger LOGGER = LoggerFactory.getLogger(SessionRetention.class);
 
     static void retain(EngineBootstrap bootstrap, SessionTitleStore titles, EngineSessionModels models,
-                       AntigravitySessions antigravity) {
+                       AntigravitySessions antigravity, SessionAgentStore agents) {
         var infos = bootstrap.sessionManager.listSessions();
         var titleIds = titles.ids();
         var modelIds = models.ids();
-        Set<String> liveIds = new HashSet<>(infos.size() + titleIds.size() + modelIds.size());
+        var agentIds = agents.ids();
+        Set<String> liveIds = new HashSet<>(infos.size() + titleIds.size() + modelIds.size() + agentIds.size());
         for (var info : infos) {
             liveIds.add(info.id());
         }
@@ -31,8 +32,12 @@ final class SessionRetention {
         for (var id : modelIds) {
             if (SessionLock.isHeld(bootstrap.sessionsDir, id)) liveIds.add(id);
         }
+        for (var id : agentIds) {
+            if (SessionLock.isHeld(bootstrap.sessionsDir, id)) liveIds.add(id);
+        }
         titles.retainOnly(liveIds);
         models.retainOnly(liveIds);
+        agents.retainOnly(liveIds);
         antigravity.retainOnly(liveIds);
         retainTranscripts(bootstrap);
     }

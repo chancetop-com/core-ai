@@ -238,7 +238,7 @@ public class AcpAgentRunner {
                     Map.of(), false, ctx.mediaProvider, imageMediaProvider, videoMediaProvider,
                     ctx.defaultImageModel, ctx.defaultVideoModel, ctx.defaultImageEditModel, null,
                     ctx.compressionConfig(), "cli", HelperConfigStore.defaultStore().list(), ctx.mediaCatalog, null,
-                    ctx.disabledTools, subagentModelResolver);
+                    ctx.disabledTools, subagentModelResolver, null);
 
         Agent coreAgent;
         AcpSessionRecorder recorder;

@@ -30,7 +30,7 @@ function message(overrides = {}) {
   };
 }
 
-function makeBridge(t, { messages, engine, progressDelayMs, approvalNoticeIntervalMs, store, sessionTitle, firstUserText, stageMedia, history = [], onSend }) {
+function makeBridge(t, { messages, engine, progressDelayMs, approvalNoticeIntervalMs, store, sessionTitle, firstUserText, stageMedia, agent, history = [], onSend }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'coreai-bridge-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const queue = [...messages];
@@ -98,6 +98,7 @@ function makeBridge(t, { messages, engine, progressDelayMs, approvalNoticeInterv
   const states = [];
   const bridge = new ChannelBridge({
     workspace: () => 'D:/work',
+    ...(agent ? { agent } : {}),
     callEngine,
     ocg,
     storeFile: path.join(dir, 'bridge.json'),
@@ -149,10 +150,43 @@ test('direct message creates a session and replies with the turn output', async 
   bridge.stop();
   assert.equal(created.length, 1);
   assert.equal(created[0].title, '微信 · 你好');
+  assert.equal(created[0].agent, undefined, 'no agent option: session/create has no agent field');
   assert.equal(engineSends[0].turnId, 'm_1');
   assert.equal(engineSends[0].requestId, 'channel:m_1');
   assert.equal(engineSends[0].replyOnly, true, 'a phone chat gets no reply of a later turn');
   assert.deepEqual(replies[0], { id: 'm_1', text: '你好，我是助手', isError: false });
+});
+
+test('a new channel session is created with the configured agent role', async (t) => {
+  const { bridge, replies, created } = makeBridge(t, {
+    messages: [message()],
+    engine: { output: '已派发' },
+    agent: () => 'dispatcher',
+  });
+  bridge.start();
+  await waitFor(() => replies.length === 1);
+  bridge.stop();
+  assert.equal(created.length, 1);
+  assert.equal(created[0].agent, 'dispatcher');
+});
+
+test('an existing mapped session is resumed without changing its role', async (t) => {
+  const { bridge, replies, created } = makeBridge(t, {
+    messages: [message()],
+    engine: { output: '继续' },
+    agent: () => 'dispatcher',
+    store: {
+      sessions: {
+        'agent:main:openclaw-weixin:acct:direct:peer@im.wechat': {
+          sessionId: 's_existing', workspace: 'D:/work', title: '旧会话', updatedAt: 1,
+        },
+      },
+    },
+  });
+  bridge.start();
+  await waitFor(() => replies.length === 1);
+  bridge.stop();
+  assert.equal(created.length, 0, 'existing session is resumed, not created');
 });
 
 test('group message without a mention is acknowledged without running a turn', async (t) => {

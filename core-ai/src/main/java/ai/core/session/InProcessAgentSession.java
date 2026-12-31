@@ -268,7 +268,7 @@ public class InProcessAgentSession implements AgentSession {
         turnActive.set(true);
         turnStartedAtMs = System.currentTimeMillis();
         turnWaitingMs.set(0);
-        var turnDeadline = SessionTurnWatchdog.schedule(turnToken, sessionId, turnActive::get);
+        var turnDeadline = SessionTurnWatchdog.schedule(turnToken, sessionId, turnActive::get, agent.getTurnTimeoutSeconds());
         announceTurn();
 
         var before = SessionTurnUsage.before(agent);

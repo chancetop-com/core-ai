@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /** Closing, deleting and idle-evicting live sessions, including their sidecars and locks. */
@@ -45,6 +46,18 @@ final class SessionLifecycle {
         var holder = busy.holder();
         var description = holder == null ? "another process" : holder.describe();
         return RpcException.business("SESSION_BUSY", "session is in use by " + description);
+    }
+
+    static List<EngineSession> resolveModelTargets(String sessionId, Map<String, EngineSession> liveSessions,
+                                                   Predicate<String> persisted) {
+        if (sessionId == null) return List.copyOf(liveSessions.values());
+        SessionIds.check(sessionId);
+        var session = liveSessions.get(sessionId);
+        if (session != null) return List.of(session);
+        if (!persisted.test(sessionId)) {
+            throw RpcException.business("SESSION_NOT_FOUND", "session not found: " + sessionId, "sessionId", sessionId);
+        }
+        return List.of();
     }
 
     private final EngineBootstrap bootstrap;
@@ -94,6 +107,7 @@ final class SessionLifecycle {
             try {
                 sidecars.titles().remove(id);
                 sidecars.models().remove(id);
+                sidecars.agents().remove(id);
                 sidecars.antigravity().remove(id);
                 sidecars.approvals().remove(id);
                 sidecars.titleResolver().invalidate(id);

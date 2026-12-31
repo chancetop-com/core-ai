@@ -45,7 +45,8 @@ final class AgentAssembler {
         agent.systemPrompt = builder.systemPrompt;
         agent.systemPromptAppendix = builder.systemPromptAppendix;
         agent.promptTemplate = builder.promptTemplate == null ? "" : builder.promptTemplate;
-        agent.maxTurnNumber = builder.maxTurnNumber != null ? builder.maxTurnNumber : 100;
+        agent.maxTurnNumber = normalizeMaxTurnNumber(builder.maxTurnNumber);
+        agent.turnTimeoutSeconds = builder.turnTimeoutSeconds;
         agent.temperature = builder.temperature;
         agent.model = builder.model;
         agent.multiModalModel = builder.multiModalModel;
@@ -76,6 +77,11 @@ final class AgentAssembler {
             agent.ragConfig = new RagConfig();
         }
         agent.getSystemVariables().putAll(builder.extraSystemVariables);
+    }
+
+    private static int normalizeMaxTurnNumber(Integer maxTurnNumber) {
+        if (maxTurnNumber == null) return 100;
+        return maxTurnNumber <= 0 ? Integer.MAX_VALUE : maxTurnNumber;
     }
 
     private static void configureGuards(AgentBuilder builder, Agent agent) {

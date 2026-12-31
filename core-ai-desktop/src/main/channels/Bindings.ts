@@ -10,15 +10,22 @@ export interface ChannelBinding {
     peer?: { kind?: string; id?: string };
   };
   workspace: string;
+  /** Session role for new sessions of this binding; omitted/blank means the channel default. */
+  agent?: string;
 }
 
-export function resolveBindingWorkspace(
+export interface ResolvedBinding {
+  workspace: string;
+  agent: string | null;
+}
+
+export function resolveBinding(
   bindings: ChannelBinding[] | undefined,
   message: Pick<OcgInboundMessage, 'channel' | 'accountId' | 'chatType' | 'target'>,
-): string | null {
+): ResolvedBinding | null {
   if (!bindings?.length) return null;
   let bestScore = -1;
-  let bestWorkspace: string | null = null;
+  let best: ResolvedBinding | null = null;
 
   for (const binding of bindings) {
     const match = binding?.match;
@@ -26,7 +33,7 @@ export function resolveBindingWorkspace(
     if (!binding.workspace?.trim()) continue;
 
     let score = 10;
-    if (match.accountId === "*") {
+    if (match.accountId === '*') {
       score += 5;
     } else if (match.accountId && match.accountId !== message.accountId) {
       continue;
@@ -35,7 +42,7 @@ export function resolveBindingWorkspace(
     }
 
     if (match.peer) {
-      if (match.peer.kind && match.peer.kind !== "*" && match.peer.kind !== message.chatType) continue;
+      if (match.peer.kind && match.peer.kind !== '*' && match.peer.kind !== message.chatType) continue;
       const peerId = message.target ?? "";
       if (match.peer.id && match.peer.id !== "*") {
         if (match.peer.id !== peerId) continue;
@@ -47,9 +54,17 @@ export function resolveBindingWorkspace(
 
     if (score > bestScore) {
       bestScore = score;
-      bestWorkspace = binding.workspace;
+      const agent = typeof binding.agent === 'string' && binding.agent.trim() ? binding.agent.trim() : null;
+      best = { workspace: binding.workspace, agent };
     }
   }
 
-  return bestWorkspace;
+  return best;
+}
+
+export function resolveBindingWorkspace(
+  bindings: ChannelBinding[] | undefined,
+  message: Pick<OcgInboundMessage, 'channel' | 'accountId' | 'chatType' | 'target'>,
+): string | null {
+  return resolveBinding(bindings, message)?.workspace ?? null;
 }

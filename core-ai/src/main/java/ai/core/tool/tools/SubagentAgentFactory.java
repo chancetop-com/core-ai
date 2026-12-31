@@ -33,6 +33,9 @@ final class SubagentAgentFactory {
             if (profile == null) {
                 throw new RuntimeException("Unknown subagent type: " + subagentType);
             }
+            if (profile.isSession()) {
+                throw new RuntimeException("Not a subagent type: " + subagentType);
+            }
             return buildFromProfile(profile, llmProvider, model, maxTurnNumber, toolRegistry, context);
         }
         return createBuiltin(subagentType, llmProvider, model, maxTurnNumber, toolRegistry, context);

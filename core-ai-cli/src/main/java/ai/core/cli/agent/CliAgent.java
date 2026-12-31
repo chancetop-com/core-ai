@@ -7,8 +7,10 @@ import ai.core.agent.ExecutionContext;
 import ai.core.agent.SubAgentConfig;
 import ai.core.agent.subagent.SubagentModelResolver;
 import ai.core.agent.budget.RunBudget;
+import ai.core.agent.profile.AgentProfile;
 import ai.core.agent.profile.AgentProfileRegistry;
 import ai.core.agent.profile.BuiltinAgentProfileProvider;
+import ai.core.agent.profile.BuiltinSessionProfileProvider;
 import ai.core.tool.wait.WaitCapability;
 import ai.core.cli.agent.profile.FilesystemAgentProfileProvider;
 import ai.core.cli.auth.AuthConfig;
@@ -95,6 +97,7 @@ public class CliAgent {
                 skillTelemetry != null ? skillTelemetry.uploader() : null,
                 skillTelemetry != null ? skillTelemetry.resolver() : null);
         var toolRegistry = buildToolRegistry(config, auth, decisionSupport, skillProvider);
+        applySessionProfileToTools(config, toolRegistry);
 
         var hookConfig = restricted ? null : HookConfig.load(config.workspace, pluginManager);
         var hookLifecycle = hookConfig == null || hookConfig.isEmpty() ? null
@@ -102,9 +105,12 @@ public class CliAgent {
         String hookOutput = hookLifecycle != null ? hookLifecycle.runSessionStartHooks() : "";
         var builder = Agent.builder()
                 .llmProvider(config.providers.getDefaultProvider())
-                .maxTurn(config.maxTurn)
+                .maxTurn(effectiveMaxTurn(config))
                 .toolRegistry(toolRegistry)
                 .temperature(0.8);
+        if (config.sessionProfile() != null) {
+            builder.turnTimeoutSeconds(config.sessionProfile().turnTimeoutSeconds());
+        }
         configureSystemPrompt(builder, config, hookOutput);
         configureLifecycles(builder, config, hookLifecycle);
         var pluginGuards = PluginGuards.fromEnvironment();
@@ -127,6 +133,25 @@ public class CliAgent {
         }
         configureExecutionContext(agent, config, auth, decisionSupport, hookOutput);
         return agent;
+    }
+
+    /**
+     * A session profile's tool allowlist is enforced at materialization time, so tools added after
+     * this method (e.g. the desktop session tools) are filtered by the same rule.
+     */
+    private static void applySessionProfileToTools(Config config, ToolRegistry toolRegistry) {
+        var profile = config.sessionProfile();
+        if (profile == null || !profile.isSession()) return;
+        var tools = profile.effectiveTools();
+        if (tools != null) {
+            toolRegistry.restrictTo(Set.copyOf(tools));
+        }
+    }
+
+    private static int effectiveMaxTurn(Config config) {
+        var profile = config.sessionProfile();
+        if (profile != null && profile.maxTurnNumber() != null) return profile.maxTurnNumber();
+        return config.maxTurn;
     }
 
     /** Login-gated, best-effort trace upload. Not logged in -> not attached -> zero overhead. */
@@ -244,7 +269,7 @@ public class CliAgent {
         execCtx.setDecisionProvider(decisionSupport.provider());
         execCtx.setSubAgentConfigs(config.subAgentConfigs);
         execCtx.setSubagentModelResolver(config.subagentModelResolver);
-        execCtx.setAgentProfileRegistry(buildAgentProfileRegistry(config));
+        execCtx.setAgentProfileRegistry(agentProfiles(config.workspace));
         agent.setExecutionContext(execCtx);
     }
 
@@ -435,6 +460,10 @@ public class CliAgent {
     private static List<PromptInject> constructPromptSection(Config config, String hookOutput) {
         List<PromptInject> sections = new ArrayList<>();
         sections.add(identityPrompt(config.coding, config.clientType));
+        var profile = config.sessionProfile();
+        if (profile != null && profile.systemPrompt() != null && !profile.systemPrompt().isBlank()) {
+            sections.add(new CliAgentRolePrompt(profile.systemPrompt()));
+        }
         sections.add(new CliAgentWorkingRulesPrompt());
         sections.add(new CliAgentPersonalityPrompt());
         sections.add(new CliAgentEnvironmentPrompt(config.workspace, config.clientType));
@@ -480,7 +509,8 @@ public class CliAgent {
         return "1".equals(System.getenv("CORE_AI_COMPUTER_USE"));
     }
 
-    private static AgentProfileRegistry buildAgentProfileRegistry(Config config) {
+    /** Subagent profiles: built-in types plus the user and workspace agent directories. */
+    public static AgentProfileRegistry agentProfiles(Path workspace) {
         var registry = new AgentProfileRegistry();
         registry.addProvider(new BuiltinAgentProfileProvider());
 
@@ -489,9 +519,25 @@ public class CliAgent {
             registry.addProvider(new FilesystemAgentProfileProvider(userAgentsDir, 50));
         }
 
-        Path workspaceAgentsDir = config.workspace.resolve(".core-ai").resolve("agents");
+        Path workspaceAgentsDir = workspace.resolve(".core-ai").resolve("agents");
         if (Files.isDirectory(workspaceAgentsDir)) {
             registry.addProvider(new FilesystemAgentProfileProvider(workspaceAgentsDir, 100));
+        }
+
+        return registry;
+    }
+
+    /**
+     * Session roles: built-in session roles plus user-global agent files only. Workspace files are
+     * untrusted and must not widen a session role's tool allowlist.
+     */
+    public static AgentProfileRegistry sessionAgentProfiles() {
+        var registry = new AgentProfileRegistry();
+        registry.addProvider(new BuiltinSessionProfileProvider());
+
+        Path userAgentsDir = Path.of(System.getProperty("user.home"), ".core-ai", "agents");
+        if (Files.isDirectory(userAgentsDir)) {
+            registry.addProvider(new FilesystemAgentProfileProvider(userAgentsDir, 50));
         }
 
         return registry;
@@ -522,7 +568,8 @@ public class CliAgent {
                              MediaModelCatalog mediaCatalog,
                              RunBudget runBudget,
                              Set<String> disabledTools,
-                             SubagentModelResolver subagentModelResolver) {
+                             SubagentModelResolver subagentModelResolver,
+                             AgentProfile sessionProfile) {
     }
 
     private record SkillTelemetryWiring(CliSkillTelemetryUploader uploader, CliSkillIdentityResolver resolver) {

@@ -14216,6 +14216,7 @@ async function renderChannelsSection(): Promise<HTMLElement> {
   const bindings = (settings?.channelBindings ?? []) as Array<{
     match?: { channel?: string; accountId?: string; peer?: { kind?: string; id?: string } };
     workspace?: string;
+    agent?: string;
   }>;
   const saveBindings = async (next: typeof bindings): Promise<void> => {
     await window.coreai.setSettings({ channelBindings: next });
@@ -14235,7 +14236,7 @@ async function renderChannelsSection(): Promise<HTMLElement> {
       match.accountId ? `account=${match.accountId}` : 'account=*',
       match.peer?.kind ? `peer=${match.peer.kind}${match.peer.id ? `:${match.peer.id}` : ':*'}` : 'peer=*',
     ];
-    row.append(el('span', undefined, `${parts.join(' · ')} → ${binding.workspace ?? ''}`));
+    row.append(el('span', undefined, `${parts.join(' · ')} → ${binding.workspace ?? ''}${binding.agent ? ` (agent: ${binding.agent})` : ''}`));
     const remove = el('button', 'btn small', 'Remove');
     remove.onclick = () => void saveBindings(bindings.filter((_, position) => position !== index));
     row.append(remove);
@@ -14264,6 +14265,9 @@ async function renderChannelsSection(): Promise<HTMLElement> {
   workspaceInput.placeholder = 'workspace';
   workspaceInput.style.flex = '1';
   workspaceInput.style.minWidth = '180px';
+  const agentInput = el('input') as HTMLInputElement;
+  agentInput.placeholder = 'agent (default dispatcher)';
+  agentInput.style.width = '170px';
   const choose = el('button', 'btn small', 'Choose');
   choose.onclick = async () => {
     const workspace = await window.coreai.chooseWorkspace();
@@ -14283,9 +14287,10 @@ async function renderChannelsSection(): Promise<HTMLElement> {
     const kind = kindSelect.value;
     const peerId = peerInput.value.trim();
     if (kind || peerId) match.peer = { ...(kind ? { kind } : {}), ...(peerId ? { id: peerId } : {}) };
-    await saveBindings([...bindings, { match, workspace }]);
+    const agent = agentInput.value.trim();
+    await saveBindings([...bindings, { match, workspace, ...(agent ? { agent } : {}) }]);
   };
-  addForm.append(channelInput, accountInput, kindSelect, peerInput, workspaceInput, choose, add);
+  addForm.append(channelInput, accountInput, kindSelect, peerInput, workspaceInput, agentInput, choose, add);
   section.append(addForm);
 
   const actions = el('div');

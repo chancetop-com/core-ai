@@ -37,7 +37,18 @@ public final class SessionTurnWatchdog {
      *         does not have to branch (an unbounded turn gets an already-cancelled placeholder).
      */
     public static ScheduledFuture<?> schedule(CancellationToken turnToken, String sessionId, BooleanSupplier turnRunning) {
-        var timeoutSeconds = SessionRuntimeLimits.current().turnTimeoutSeconds;
+        return schedule(turnToken, sessionId, turnRunning, null);
+    }
+
+    /**
+     * Per-session override of the host's wall-clock limit (a session role may set its own). A null
+     * override falls back to {@link SessionRuntimeLimits}; a non-positive override means no deadline.
+     */
+    public static ScheduledFuture<?> schedule(CancellationToken turnToken, String sessionId, BooleanSupplier turnRunning,
+                                              Integer timeoutSecondsOverride) {
+        var timeoutSeconds = timeoutSecondsOverride != null
+                ? timeoutSecondsOverride
+                : SessionRuntimeLimits.current().turnTimeoutSeconds;
         if (timeoutSeconds <= 0) return WATCHDOG.schedule(() -> { }, 0, TimeUnit.MILLISECONDS);
         return WATCHDOG.schedule(() -> {
             if (!turnRunning.getAsBoolean()) return;

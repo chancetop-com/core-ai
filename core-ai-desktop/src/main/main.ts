@@ -36,7 +36,7 @@ import {
 import { waitForBrowserCallback } from './auth/LoginCallback';
 import { BrowserManager } from './browser/BrowserManager';
 import { ChannelBridge, type ChannelBridgeState } from './channels/ChannelBridge';
-import { type ChannelBinding, resolveBindingWorkspace } from './channels/Bindings';
+import { type ChannelBinding, resolveBinding, resolveBindingWorkspace } from './channels/Bindings';
 import { channelsFromStatus, createOcgPort, type OcgChannel, OcgHttpPort } from './channels/OcgClient';
 import { ensureOcgSendSecret } from './channels/OcgConfig';
 import { routeChannelToDesktop } from './channels/OcgRouting';
@@ -387,6 +387,14 @@ function resolveBridgeWorkspace(message?: OcgInboundMessage): string {
   const last = settings.lastWorkspace;
   if (last && existsSync(last)) return last;
   return defaultWorkspace();
+}
+/** Every channel-created session talks to the dispatcher role unless a binding overrides it. */
+const DEFAULT_CHANNEL_AGENT = 'dispatcher';
+/** Session role for an IM-created session: binding override, else the channel default; null = normal agent. */
+function resolveBridgeAgent(message?: OcgInboundMessage): string | null {
+  const bound = message ? resolveBinding(settings.channelBindings, message)?.agent ?? null : null;
+  if (bound === 'default') return null;
+  return bound ?? DEFAULT_CHANNEL_AGENT;
 }
 /** The bridge is only a client: OCG's daemon does not survive a reboot, so recover it before polling. */
 let ocgDaemonTask: Promise<void> | null = null;
@@ -2905,6 +2913,7 @@ else {
         mcpService?.onEngineEvent(workspace, method, params);
         if (method === 'host/request') void handleHostRequest(workspace, params);
         if (method === 'session/lifecycle' && !quitting) subscriptionService?.onEngineEvent(workspace, method, params);
+        if (method === 'session/event' && !quitting) subscriptionService?.onSessionEvent(workspace, params);
         send('engine:event', { workspace, method, params });
       },
       onStopped: (workspace) => {
@@ -3070,6 +3079,7 @@ else {
     });
     channelBridge = new ChannelBridge({
       workspace: (message) => resolveBridgeWorkspace(message),
+      agent: (message) => resolveBridgeAgent(message),
       callEngine: (workspace, method, params) => {
         if (!supervisor) return Promise.reject(new Error('engine supervisor not ready'));
         return supervisor.call(workspace, method, params, settings.approvalPolicy ?? 'ask');

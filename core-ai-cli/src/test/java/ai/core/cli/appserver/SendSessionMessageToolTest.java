@@ -95,4 +95,39 @@ class SendSessionMessageToolTest {
         assertTrue(result.isFailed());
         assertEquals("send_session_message requires execution context", result.getResult());
     }
+
+    @Test
+    void deliverResultRegistersTheForwardedTurnWhenRequested() {
+        var captured = new AtomicReference<String>();
+        var tool = SendSessionMessageTool.create((sessionId, message, turnId) ->
+                        new SendSessionMessageTool.Forwarded(sessionId, "idle", false, turnId, "run-9#2"),
+                (ctx, sessionId, turnId, title, taskRunRef) -> {
+                    captured.set(ctx.getSessionId() + "|" + sessionId + "|" + taskRunRef);
+                    return "registered";
+                });
+
+        var result = tool.execute("""
+                {"session_id":"cli-target","message":"go","deliver_result":true}
+                """, context("cli-current"));
+
+        assertTrue(result.isCompleted());
+        assertTrue(result.getResult().contains("result_delivery: registered"));
+        assertEquals("cli-current|cli-target|run-9#2", captured.get());
+    }
+
+    @Test
+    void deliverResultIsNotRegisteredUnlessRequested() {
+        var tool = SendSessionMessageTool.create((sessionId, message, turnId) ->
+                        new SendSessionMessageTool.Forwarded(sessionId, "idle", false, turnId),
+                (ctx, sessionId, turnId, title, taskRunRef) -> {
+                    throw new AssertionError("deliver_result was not requested");
+                });
+
+        var result = tool.execute("""
+                {"session_id":"cli-target","message":"go"}
+                """, context("cli-current"));
+
+        assertTrue(result.isCompleted());
+        assertFalse(result.getResult().contains("result_delivery"));
+    }
 }

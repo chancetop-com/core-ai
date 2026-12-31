@@ -28,10 +28,16 @@ final class SendSessionMessageTool extends ToolCall {
 
             Do not use this for the current session (reply normally) and do not use it to reach a
             session in another workspace. The target session's answer appears in that session; this
-            tool does not wait for it.
+            tool does not wait for it. Set deliver_result to true when the target session has a
+            channel origin and its final answer for this turn should be sent back to the user's
+            original channel automatically.
             """;
 
     static SendSessionMessageTool create(Forwarder forwarder) {
+        return create(forwarder, null);
+    }
+
+    static SendSessionMessageTool create(Forwarder forwarder, DeliveryRegistrar deliveryRegistrar) {
         var builder = new Builder();
         builder.name(TOOL_NAME);
         builder.description(TOOL_DESC);
@@ -39,13 +45,17 @@ final class SendSessionMessageTool extends ToolCall {
                 ToolCallParameters.ParamSpec.of(String.class, "session_id",
                         "Target session id in this workspace, e.g. \"cli-20261030-164801\".").required(),
                 ToolCallParameters.ParamSpec.of(String.class, "message",
-                        "The user message to forward verbatim.").required()
+                        "The user message to forward verbatim.").required(),
+                ToolCallParameters.ParamSpec.of(Boolean.class, "deliver_result",
+                        "When the target session's final answer for this turn should be sent back to the "
+                                + "user's original channel automatically. Only works when the caller has a channel origin. Defaults to false.")
+                        .optional()
         ));
         builder.needAuth(Boolean.FALSE);
         builder.directReturn(Boolean.FALSE);
         builder.llmVisible(Boolean.TRUE);
         builder.discoverable(Boolean.FALSE);
-        var tool = new SendSessionMessageTool(forwarder);
+        var tool = new SendSessionMessageTool(forwarder, deliveryRegistrar);
         builder.build(tool);
         return tool;
     }
@@ -57,9 +67,11 @@ final class SendSessionMessageTool extends ToolCall {
     }
 
     private final Forwarder forwarder;
+    private final DeliveryRegistrar deliveryRegistrar;
 
-    private SendSessionMessageTool(Forwarder forwarder) {
+    private SendSessionMessageTool(Forwarder forwarder, DeliveryRegistrar deliveryRegistrar) {
         this.forwarder = forwarder;
+        this.deliveryRegistrar = deliveryRegistrar;
     }
 
     @Override
@@ -83,9 +95,16 @@ final class SendSessionMessageTool extends ToolCall {
         var turnId = UUID.randomUUID().toString();
         try {
             var forwarded = forwarder.forward(sessionId, message, turnId);
-            return ToolCallResult.completed(String.format(
+            var text = String.format(
                     "Message forwarded to session %s.%nstatus: %s%nqueued: %s%nturn_id: %s",
-                    forwarded.sessionId(), forwarded.status(), forwarded.queued(), forwarded.turnId()));
+                    forwarded.sessionId(), forwarded.status(), forwarded.queued(), forwarded.turnId());
+            if (Boolean.TRUE.equals(args.get("deliver_result"))) {
+                var delivery = deliveryRegistrar == null
+                        ? "unavailable"
+                        : deliveryRegistrar.register(context, forwarded.sessionId(), forwarded.turnId(), null, forwarded.taskRunRef());
+                text += "\nresult_delivery: " + delivery;
+            }
+            return ToolCallResult.completed(text);
         } catch (RpcException e) {
             return ToolCallResult.failed(errorText(e));
         } catch (RuntimeException e) {
@@ -97,7 +116,14 @@ final class SendSessionMessageTool extends ToolCall {
         Forwarded forward(String sessionId, String message, String turnId);
     }
 
-    record Forwarded(String sessionId, String status, boolean queued, String turnId) {
+    interface DeliveryRegistrar {
+        String register(ExecutionContext context, String workerSessionId, String turnId, String workerTitle, String taskRunRef);
+    }
+
+    record Forwarded(String sessionId, String status, boolean queued, String turnId, String taskRunRef) {
+        Forwarded(String sessionId, String status, boolean queued, String turnId) {
+            this(sessionId, status, queued, turnId, null);
+        }
     }
 
     private static final class Builder extends ToolCall.Builder<Builder, SendSessionMessageTool> {

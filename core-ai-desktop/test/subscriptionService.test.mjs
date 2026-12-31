@@ -237,3 +237,71 @@ test('a watch follows its run through a restart and reports how the work really 
   await waitFor(() => sent.length === 1);
   assert.match(sent[0].text, /已正常收尾/);
 });
+
+test('a registered worker result is relayed to the original channel when its turn completes', async (t) => {
+  const { store, origins, service, sent } = harness(t, async () => ({ status: 'bound' }));
+  origin(origins);
+  const registered = await service.handleHostRequest('ws-1', {
+    operation: 'deliver_result',
+    sessionId: 'channel-session',
+    payload: { workerSessionId: 'worker-1', turnId: 'turn-1', workerTitle: '[task] 跑测试' },
+  });
+  assert.equal(registered.status, 'registered');
+  assert.equal(store.findResultDelivery('ws-1', 'worker-1', 'turn-1').state, 'registered');
+
+  service.onSessionEvent('ws-1', {
+    sessionId: 'worker-1',
+    event: { type: 'turn_complete', turn_id: 'turn-1', output: '测试全部通过', cancelled: false },
+  });
+  await waitFor(() => sent.length === 1);
+  assert.equal(sent[0].text, '测试全部通过', 'the worker output is delivered verbatim');
+  assert.equal(sent[0].target.channel, 'openclaw-weixin');
+  assert.equal(store.findResultDelivery('ws-1', 'worker-1', 'turn-1').state, 'matched');
+
+  service.onSessionEvent('ws-1', { sessionId: 'worker-1', event: { type: 'turn_complete', turn_id: 'turn-1', output: 'again', cancelled: false } });
+  service.onSessionEvent('ws-1', { sessionId: 'worker-2', event: { type: 'turn_complete', turn_id: 'turn-1', output: 'other', cancelled: false } });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(sent.length, 1);
+});
+
+test('a failed worker turn reports a short failure to the original channel', async (t) => {
+  const { origins, service, sent } = harness(t, async () => ({ status: 'bound' }));
+  origin(origins);
+  await service.handleHostRequest('ws-1', {
+    operation: 'deliver_result', sessionId: 'channel-session',
+    payload: { workerSessionId: 'worker-1', turnId: 'turn-2', workerTitle: '跑测试' },
+  });
+  service.onSessionEvent('ws-1', { sessionId: 'worker-1', event: { type: 'error', turn_id: 'turn-2', message: 'model unavailable' } });
+  await waitFor(() => sent.length === 1);
+  assert.match(sent[0].text, /运行失败/);
+  assert.match(sent[0].text, /model unavailable/);
+});
+
+test('deliver_result without an inbound origin is rejected', async (t) => {
+  const { service } = harness(t, async () => ({ status: 'bound' }));
+  await assert.rejects(() => service.handleHostRequest('ws-1', {
+    operation: 'deliver_result', sessionId: 'channel-session',
+    payload: { workerSessionId: 'worker-1', turnId: 'turn-1' },
+  }), (error) => error.code === 'NO_ORIGIN');
+});
+
+test('startup reconciliation relays an already-ended worker turn once', async (t) => {
+  const { store, service, sent } = harness(t, async (_workspace, method) => {
+    if (method === 'lifecycle/inspect') {
+      return { lastEndedTaskRun: { run: { taskRunId: 'run-7', runGeneration: 2 }, ended: { taskRunId: 'run-7', runGeneration: 2, outcome: 'returned' } } };
+    }
+    if (method === 'session/history') {
+      return { messages: [{ role: 'assistant', text: '恢复后的结果' }] };
+    }
+    return {};
+  });
+  store.createResultDelivery({
+    deliveryId: 'result-recovered', targetWorkspace: 'ws-1', workerSessionId: 'worker-7', workerTurnId: 'turn-7',
+    workerTitle: '[task] 恢复', taskRunId: 'run-7', runGeneration: 2,
+    target: { channel: 'openclaw-weixin', accountId: 'acct', target: 'peer', chatType: 'direct' },
+  });
+  service.start();
+  await waitFor(() => sent.length === 1);
+  assert.equal(sent[0].text, '恢复后的结果');
+  assert.equal(store.getResultDelivery('result-recovered').state, 'matched');
+});

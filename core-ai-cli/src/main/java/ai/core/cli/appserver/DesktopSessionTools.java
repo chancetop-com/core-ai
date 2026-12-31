@@ -29,11 +29,14 @@ final class DesktopSessionTools {
         var artifactSink = new LocalArtifactSink(workspace, context);
         context.getCustomVariables().put(GenerateImageTool.IMAGE_OUTPUT_SINK_CONTEXT_KEY, artifactSink);
         context.getCustomVariables().put(GetVideoStatusTool.VIDEO_OUTPUT_SINK_CONTEXT_KEY, artifactSink);
+        SendSessionMessageTool.DeliveryRegistrar deliveryRegistrar = (callContext, workerSessionId, turnId, workerTitle, taskRunRef) ->
+                SessionToolSupport.registerResultDelivery(registry, callContext, workerSessionId, turnId, workerTitle, taskRunRef);
         agent.addTools(List.of(
                 LocalSubmitArtifactsTool.create(workspace),
                 SendCustomEventTool.builder().build(),
                 PresentChoicesTool.builder().build(),
-                SendSessionMessageTool.create(new EngineSessionMessageForwarder(registry)),
+                SendSessionMessageTool.create(new EngineSessionMessageForwarder(registry), deliveryRegistrar),
+                StartSessionTool.create(registry),
                 FindSessionsTool.create(registry),
                 InspectSessionTool.create(registry),
                 WatchSessionTool.create(registry),

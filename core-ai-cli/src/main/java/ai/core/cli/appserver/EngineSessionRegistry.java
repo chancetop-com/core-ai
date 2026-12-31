@@ -49,18 +49,7 @@ public class EngineSessionRegistry {
 
     static List<EngineSession> resolveModelTargets(String sessionId, Map<String, EngineSession> liveSessions,
                                                    Predicate<String> persisted) {
-        if (sessionId == null) {
-            return List.copyOf(liveSessions.values());
-        }
-        SessionIds.check(sessionId);
-        var session = liveSessions.get(sessionId);
-        if (session != null) {
-            return List.of(session);
-        }
-        if (!persisted.test(sessionId)) {
-            throw sessionNotFound(sessionId);
-        }
-        return List.of();
+        return SessionLifecycle.resolveModelTargets(sessionId, liveSessions, persisted);
     }
 
     private final EngineBootstrap bootstrap;
@@ -68,6 +57,7 @@ public class EngineSessionRegistry {
     private final HostRequestBridge hostRequests;
     private final SessionTitleStore titles;
     private final EngineSessionModels models;
+    private final SessionAgentStore agents;
     private final AntigravityChats antigravity;
     private final Map<String, EngineSession> sessions = new ConcurrentHashMap<>();
     private final SessionTitleResolver titleResolver;
@@ -85,15 +75,16 @@ public class EngineSessionRegistry {
         this.hostRequests = hostRequests;
         this.titles = new SessionTitleStore(bootstrap.sessionsDir);
         this.models = new EngineSessionModels(bootstrap.result.llmProviders, bootstrap.providerStore, bootstrap.sessionsDir);
-        this.titleResolver = new SessionTitleResolver(titles, bootstrap.sessionManager, sessions);
+        this.agents = new SessionAgentStore(bootstrap.sessionsDir);
+        this.titleResolver = new SessionTitleResolver(titles, agents, bootstrap.sessionManager, sessions);
         this.antigravity = new AntigravityChats(bootstrap.workspace, bootstrap.sessionsDir, bootstrap.sessionPersistence);
-        var sidecars = new SessionSidecars(titles, models, titleResolver, antigravity.sessions(), approvalMemory);
+        var sidecars = new SessionSidecars(titles, models, titleResolver, antigravity.sessions(), approvalMemory, agents);
         this.lifecycle = new SessionLifecycle(bootstrap, sessions, sidecars, () -> scheduler, sinkSupplier);
         if (bootstrap.memoryEnabled) {
             MemoryTriggerService.getInstance(bootstrap.workspace).addActivityListener(
-                new MemoryActivityReporter(sessions::values)::publish);
+                    new MemoryActivityReporter(sessions::values)::publish);
         }
-        SessionRetention.retain(bootstrap, titles, models, antigravity.sessions());
+        SessionRetention.retain(bootstrap, titles, models, antigravity.sessions(), agents);
     }
 
     public void setApprovalPolicy(String policy) {
@@ -127,14 +118,22 @@ public class EngineSessionRegistry {
         var requestedConnection = Params.optionalText(params, "connectionId");
         if (requestedConnection == null) requestedConnection = Params.optionalText(params, "provider");
         var requestedModel = Params.optionalText(params, "model");
+        var requestedAgent = Params.optionalText(params, "agent");
+        if (requestedAgent != null && requestedAgent.isBlank()) requestedAgent = null;
+        if (requestedAgent != null) SessionAgentRoles.resolve(requestedAgent);
         for (int attempt = 0; attempt < 3; attempt++) {
             var id = CliAppHelper.defaultSessionId("cli-");
             var acquire = SessionLock.tryAcquire(bootstrap.sessionsDir, id, "engine");
             if (!(acquire instanceof SessionLock.AcquireResult.Acquired acquired)) continue;
             var lock = acquired.lock();
             EngineSession session = null;
+            var agentStored = false;
             try {
                 if (models.isAntigravity(requestedConnection)) models.pin(id, requestedConnection, requestedModel);
+                if (requestedAgent != null) {
+                    agents.set(id, requestedAgent);
+                    agentStored = true;
+                }
                 session = build(id, false, lock);
                 if (!session.runsOwnAgent() && (requestedConnection != null || requestedModel != null)) {
                     models.pinInitialModel(session, id, requestedConnection, requestedModel);
@@ -142,6 +141,7 @@ public class EngineSessionRegistry {
             } catch (RuntimeException e) {
                 if (session != null) session.close();
                 else lock.close();
+                if (agentStored) agents.remove(id);
                 throw e;
             }
             if (sessions.putIfAbsent(id, session) == null) {
@@ -150,9 +150,11 @@ public class EngineSessionRegistry {
                 }
                 var node = Params.object();
                 node.put("sessionId", id);
+                if (requestedAgent != null) node.put("agent", requestedAgent);
                 return node;
             }
             session.close();
+            if (agentStored) agents.remove(id);
         }
         throw RpcException.business("SESSION_ID_EXHAUSTED", "could not allocate a unique session id");
     }
@@ -302,13 +304,13 @@ public class EngineSessionRegistry {
 
     /** Applies a model switch to one session (or all unpinned live sessions) and returns the affected ids. */
     public List<String> applyModel(String model, LLMProviderType type, String sessionId) {
-        var targets = resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
+        var targets = SessionLifecycle.resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
         return models.applyModel(targets, model, type, sessionId);
     }
 
-    /** Applies a model switch by connection id to one session (or unpinned live sessions). */
+    /** Applies a model switch by connection id to one session (or all unpinned live sessions). */
     public List<String> applyModel(String model, String connectionId, String sessionId) {
-        var targets = resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
+        var targets = SessionLifecycle.resolveModelTargets(sessionId, sessions, bootstrap.sessionPersistence::exists);
         if (sessionId != null && models.usesAntigravity(sessionId) != models.isAntigravity(connectionId)) {
             return changeAgent(targets, model, connectionId, sessionId);
         }
@@ -395,7 +397,9 @@ public class EngineSessionRegistry {
         // Helpers are re-read per session, not from the bootstrap snapshot: on a live engine a
         // helper change in helpers.json must apply to the next session (design-agent-helpers §4.1).
         var helpers = HelperConfigStore.defaultStore().list();
-        return new CliAgent.Config(bootstrap.result.llmProviders, null, bootstrap.maxTurn,
+        var profile = agents.agent(sessionId).map(SessionAgentRoles::resolve).orElse(null);
+        var maxTurn = profile != null && profile.maxTurnNumber() != null ? profile.maxTurnNumber() : bootstrap.maxTurn;
+        return new CliAgent.Config(bootstrap.result.llmProviders, null, maxTurn,
                 bootstrap.sessionPersistence, bootstrap.workspace, NO_INTERACTIVE_USER,
                 bootstrap.memoryEnabled, bootstrap.dailyLogsEnabled, bootstrap.coding, bootstrap.todoV2Enabled,
                 sessionId, bootstrap.remoteAgents, bootstrap.remoteServers, bootstrap.subAgentConfigs,
@@ -405,7 +409,7 @@ public class EngineSessionRegistry {
                 bootstrap.defaultImageModel, bootstrap.defaultVideoModel,
                 bootstrap.props.property("media.image.edit.model").orElse(null),
                 bootstrap.scheduledTaskStore, bootstrap.compressionConfig, clientType, helpers,
-                bootstrap.mediaModelCatalog, null, bootstrap.disabledTools, bootstrap.subagentModelResolver);
+                bootstrap.mediaModelCatalog, null, bootstrap.disabledTools, bootstrap.subagentModelResolver, profile);
     }
 
     private ToolPermissionStore permissionStore() {

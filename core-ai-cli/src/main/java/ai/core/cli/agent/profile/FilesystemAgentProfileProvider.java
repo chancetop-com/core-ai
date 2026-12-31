@@ -1,6 +1,7 @@
 package ai.core.cli.agent.profile;
 
 import ai.core.agent.profile.AgentProfile;
+import ai.core.agent.profile.AgentProfileKind;
 import ai.core.agent.profile.AgentProfileProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +26,24 @@ import java.util.regex.Pattern;
 public class FilesystemAgentProfileProvider implements AgentProfileProvider {
     private static final Logger LOGGER = LoggerFactory.getLogger(FilesystemAgentProfileProvider.class);
     private static final Pattern FRONTMATTER_PATTERN = Pattern.compile("^---\\s*\\r?\\n(.*?)\\r?\\n---\\s*\\r?\\n", Pattern.DOTALL);
+
+    private static List<String> toolNames(Object value) {
+        if (value instanceof List<?> tools) {
+            List<String> toolList = new ArrayList<>();
+            for (Object t : tools) {
+                if (t instanceof String s && !s.isBlank()) toolList.add(s.trim());
+            }
+            return toolList;
+        }
+        if (value instanceof String text) {
+            List<String> toolList = new ArrayList<>();
+            for (String token : text.split(",")) {
+                if (!token.isBlank()) toolList.add(token.trim());
+            }
+            return toolList;
+        }
+        return null;
+    }
 
     private final Path agentsDir;
     private final int priority;
@@ -134,17 +153,25 @@ public class FilesystemAgentProfileProvider implements AgentProfileProvider {
         if (temperature != null) {
             profile.temperature(temperature.doubleValue());
         }
-        var maxTurnNumber = (Integer) data.get("maxTurnNumber");
-        if (maxTurnNumber != null) {
-            profile.maxTurnNumber(maxTurnNumber);
+        var maxTurnNumber = data.get("maxTurnNumber");
+        if (maxTurnNumber instanceof Number number) {
+            profile.maxTurnNumber(number.intValue());
         }
-        Object toolsValue = data.get("tools");
-        if (toolsValue instanceof List<?> tools) {
-            List<String> toolList = new ArrayList<>();
-            for (Object t : tools) {
-                if (t instanceof String s) toolList.add(s);
-            }
-            profile.tools(toolList);
+        var turnTimeoutSeconds = data.get("turnTimeoutSeconds");
+        if (turnTimeoutSeconds instanceof Number number) {
+            profile.turnTimeoutSeconds(number.intValue());
+        }
+        var kind = data.get("kind");
+        if (kind instanceof String text) {
+            profile.kind(AgentProfileKind.from(text));
+        }
+        var tools = toolNames(data.get("tools"));
+        if (tools != null) {
+            profile.tools(tools);
+        }
+        var disallowedTools = toolNames(data.get("disallowedTools"));
+        if (disallowedTools != null) {
+            profile.disallowedTools(disallowedTools);
         }
     }
 

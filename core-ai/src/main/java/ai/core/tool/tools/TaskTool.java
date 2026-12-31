@@ -95,7 +95,9 @@ public class TaskTool extends ToolCall {
 
     private String resolveAgentTypes(ExecutionContext context) {
         if (context != null && context.getAgentProfileRegistry() != null) {
-            var profiles = context.getAgentProfileRegistry().listAll();
+            var profiles = context.getAgentProfileRegistry().listAll().stream()
+                    .filter(profile -> !profile.isSession())
+                    .toList();
             if (!profiles.isEmpty()) {
                 return TaskToolPrompt.profileAgentTypes(profiles);
             }

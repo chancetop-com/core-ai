@@ -68,6 +68,6 @@ class CliAgentVideoUnderstandingTest {
         when(providers.getDefaultProvider()).thenReturn(llmProvider);
         return new CliAgent.Config(providers, null, 0, null, Path.of("."), null, false, false, false, false,
                 "session-1", List.of(), List.of(), Map.of(), false, null, null, null,
-                null, null, null, null, null, "cli", List.of(), null, null, Set.of(), null);
+                null, null, null, null, null, "cli", List.of(), null, null, Set.of(), null, null);
     }
 }

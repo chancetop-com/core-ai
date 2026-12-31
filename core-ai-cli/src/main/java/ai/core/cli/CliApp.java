@@ -326,7 +326,7 @@ public class CliApp {
                 ctx.mediaProvider(), imageMediaProvider, videoMediaProvider, ctx.defaultImageModel(), ctx.defaultVideoModel(),
                 ctx.defaultImageEditModel(), scheduledTaskStore,
                 CliAppHelper.compressionConfig(ctx.props()), "cli", ctx.helpers(), ctx.mediaCatalog(), ctx.runBudget(),
-                ctx.disabledTools(), subagentModelResolver);
+                ctx.disabledTools(), subagentModelResolver, null);
         var agent = CliAgent.of(agentConfig);
         var registry = agent.getExecutionContext().getAgentProfileRegistry();
         if (registry != null) {

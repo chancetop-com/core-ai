@@ -40,7 +40,30 @@ public class ToolRegistry {
     private final Map<String, ToolProvider> providers = new ConcurrentHashMap<>();
     private final Map<String, Map<String, ToolCall>> providerCache = new ConcurrentHashMap<>();
     private volatile Set<String> excludedToolNames = Set.of();
+    private volatile Set<String> allowedToolNames;
     private volatile ToolMaterialization latest;
+
+    /**
+     * Restricts every later materialization to the named tools (default deny). A null argument
+     * removes the restriction; an empty set allows nothing. Names are matched case-insensitively;
+     * the filter also covers providers registered after this call and does not propagate to other registries.
+     */
+    public void restrictTo(Set<String> toolNames) {
+        if (toolNames == null) {
+            this.allowedToolNames = null;
+            return;
+        }
+        this.allowedToolNames = toolNames.stream()
+                .filter(Objects::nonNull)
+                .map(name -> name.trim().toLowerCase(Locale.ROOT))
+                .filter(name -> !name.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
+        LOGGER.debug("restricted tools, names={}", allowedToolNames);
+    }
+
+    public Set<String> allowedToolNames() {
+        return allowedToolNames;
+    }
 
     /**
      * Hides the named tools from every materialization, including providers registered later and
@@ -137,7 +160,7 @@ public class ToolRegistry {
                 var toolMap = resolveToolMap(provider);
                 for (var entry : orderedEntries(toolMap)) {
                     var name = entry.getKey();
-                    if (isExcluded(name)) {
+                    if (isExcluded(name) || !isAllowed(name)) {
                         continue;
                     }
                     if (tools.putIfAbsent(name, entry.getValue()) == null) {
@@ -174,6 +197,11 @@ public class ToolRegistry {
 
     private boolean isExcluded(String toolName) {
         return !excludedToolNames.isEmpty() && excludedToolNames.contains(toolName.toLowerCase(Locale.ROOT));
+    }
+
+    private boolean isAllowed(String toolName) {
+        var allowed = allowedToolNames;
+        return allowed == null || allowed.contains(toolName.toLowerCase(Locale.ROOT));
     }
 
     public ToolProvider getProvider(String providerId) {

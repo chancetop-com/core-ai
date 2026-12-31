@@ -41,6 +41,11 @@ export interface ChannelSessionEvent {
 
 export interface ChannelBridgeOptions {
   workspace: (message: OcgInboundMessage) => string | null;
+  /**
+   * Session role given to newly created sessions ("dispatcher" by default). A null/empty result
+   * creates a normal full-capability session. Existing mapped sessions keep their own role.
+   */
+  agent?: (message: OcgInboundMessage) => string | null;
   callEngine: (workspace: string, method: string, params: Record<string, unknown>) => Promise<unknown>;
   ocg: OcgPort;
   storeFile: string;
@@ -703,7 +708,8 @@ export class ChannelBridge {
       }
     }
     const title = this.titleFor(message);
-    const created = await this.options.callEngine(workspace, 'session/create', { title }) as { sessionId?: unknown };
+    const agent = this.options.agent?.(message)?.trim() || null;
+    const created = await this.options.callEngine(workspace, 'session/create', agent ? { title, agent } : { title }) as { sessionId?: unknown };
     const sessionId = typeof created?.sessionId === 'string' ? created.sessionId : '';
     if (!sessionId) throw new Error('session/create returned no sessionId');
     this.store.setSession(sessionKey, { sessionId, workspace, title, updatedAt: Date.now() });

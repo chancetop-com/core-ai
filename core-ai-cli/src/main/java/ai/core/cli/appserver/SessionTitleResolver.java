@@ -29,12 +29,15 @@ final class SessionTitleResolver {
     }
 
     private final SessionTitleStore titles;
+    private final SessionAgentStore agents;
     private final SessionManager sessionManager;
     private final Map<String, EngineSession> sessions;
     private final Map<String, CachedTitle> titleCache = new ConcurrentHashMap<>();
 
-    SessionTitleResolver(SessionTitleStore titles, SessionManager sessionManager, Map<String, EngineSession> sessions) {
+    SessionTitleResolver(SessionTitleStore titles, SessionAgentStore agents, SessionManager sessionManager,
+                         Map<String, EngineSession> sessions) {
         this.titles = titles;
+        this.agents = agents;
         this.sessionManager = sessionManager;
         this.sessions = sessions;
     }
@@ -48,6 +51,7 @@ final class SessionTitleResolver {
         node.put("updatedAt", info.lastModified().toString());
         var live = sessions.get(info.id());
         node.put("status", live != null && live.running() ? "running" : "idle");
+        agents.agent(info.id()).ifPresent(agent -> node.put("agent", agent));
         return node;
     }
 

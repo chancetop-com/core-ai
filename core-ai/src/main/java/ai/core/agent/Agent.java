@@ -68,6 +68,7 @@ public class Agent extends Node<Agent> {
     boolean preferCaptionPath;
     Boolean useGroupContext;
     Integer maxTurnNumber;
+    Integer turnTimeoutSeconds;
     Boolean authenticated = Boolean.FALSE;
     ToolExecutor toolExecutor;
     Compression compression;
@@ -467,6 +468,14 @@ public class Agent extends Node<Agent> {
 
     public Boolean isUseGroupContext() {
         return this.useGroupContext;
+    }
+
+    public Integer getTurnTimeoutSeconds() {
+        return turnTimeoutSeconds;
+    }
+
+    public void setTurnTimeoutSeconds(Integer turnTimeoutSeconds) {
+        this.turnTimeoutSeconds = turnTimeoutSeconds;
     }
 
     public List<ToolCall> getToolCalls() {

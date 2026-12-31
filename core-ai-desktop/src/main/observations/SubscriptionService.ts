@@ -52,8 +52,78 @@ export class SubscriptionService {
         return this.listWatches(origin, payload);
       case 'cancel_session_watch':
         return this.cancelWatch(origin, payload);
+      case 'deliver_result':
+        return this.registerResultDelivery(origin, payload);
       default:
         throw new SubscriptionError('UNKNOWN_OPERATION', `unknown host operation: ${operation}`);
+    }
+  }
+
+  /**
+   * Registers a durable promise to send a worker session's final answer for one turn back to the
+   * calling session's original channel. The worker session and turn id are matched exactly.
+   */
+  private registerResultDelivery(origin: OriginGrant, payload: Record<string, unknown>): Record<string, unknown> {
+    const workerSessionId = String(payload.workerSessionId ?? '').trim();
+    const turnId = String(payload.turnId ?? '').trim();
+    if (!workerSessionId || !turnId) {
+      throw new SubscriptionError('INVALID_DELIVERY', 'worker session and turn id are required');
+    }
+    const existing = this.options.store.findResultDelivery(origin.workspace, workerSessionId, turnId);
+    if (existing) {
+      return { status: existing.state === 'registered' ? 'registered' : existing.state, deliveryId: existing.deliveryId };
+    }
+    const deliveryId = `result-${randomUUID()}`;
+    const workerTitle = typeof payload.workerTitle === 'string' && payload.workerTitle.trim() ? payload.workerTitle.trim() : null;
+    const ref = parseTaskRunRef(typeof payload.taskRunRef === 'string' ? payload.taskRunRef : '');
+    const target: WatchTarget = {
+      channel: origin.channel,
+      accountId: origin.accountId,
+      target: origin.target,
+      chatType: origin.chatType,
+    };
+    this.options.store.createResultDelivery({
+      deliveryId,
+      targetWorkspace: origin.workspace,
+      workerSessionId,
+      workerTurnId: turnId,
+      workerTitle,
+      taskRunId: ref?.taskRunId ?? null,
+      runGeneration: ref?.runGeneration ?? null,
+      target,
+    });
+    this.options.log(`result delivery ${deliveryId} registered for ${workerSessionId}/${turnId}`);
+    return { status: 'registered', deliveryId };
+  }
+
+  /** Called for every engine session event; a registered worker turn completes and is relayed. */
+  onSessionEvent(workspace: string, params: Record<string, unknown>): void {
+    if (!this.running) return;
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : '';
+    const event = (params.event ?? {}) as Record<string, unknown>;
+    const type = typeof event.type === 'string' ? event.type : '';
+    if (!sessionId || (type !== 'turn_complete' && type !== 'error')) return;
+    const turnId = typeof event.turn_id === 'string' ? event.turn_id : '';
+    if (!turnId) return;
+    let delivery;
+    try {
+      delivery = this.options.store.findResultDelivery(workspace, sessionId, turnId);
+    } catch (error) {
+      this.options.log(`result delivery lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    if (!delivery || delivery.state !== 'registered') return;
+    const body = type === 'turn_complete'
+      ? renderResultOutput(event, delivery.workerTitle)
+      : renderResultError(event, delivery.workerTitle);
+    try {
+      const queued = this.options.store.matchResultDelivery(delivery.deliveryId, body);
+      if (queued) {
+        this.options.log(`result delivery ${delivery.deliveryId} matched ${turnId}`);
+        this.schedule();
+      }
+    } catch (error) {
+      this.options.log(`result delivery ${delivery.deliveryId} match failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -256,6 +326,7 @@ export class SubscriptionService {
   /** Catches watches whose ended event was emitted while the host process was not running. */
   private async reconcile(): Promise<void> {
     if (!this.running) return;
+    void this.reconcileResultDeliveries();
     const now = this.options.now?.() ?? Date.now();
     for (const watch of this.options.store.listActiveWatches(50)) {
       if (!this.running) return;
@@ -278,6 +349,61 @@ export class SubscriptionService {
         if (delivery) this.options.log(`watch ${watch.watchId} recovered ended fact after restart`);
       } catch (error) {
         this.options.log(`watch ${watch.watchId} reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  /**
+   * Result deliveries registered before a host restart: a worker whose task run already ended has
+   * its last assistant answer sent once; older registrations expire instead of firing late.
+   */
+  private async reconcileResultDeliveries(): Promise<void> {
+    const now = this.options.now?.() ?? Date.now();
+    let registered;
+    try {
+      registered = this.options.store.listRegisteredResultDeliveries(50);
+    } catch {
+      return;
+    }
+    for (const delivery of registered) {
+      if (!this.running) return;
+      if (now - delivery.createdAt > RECOVERY_WINDOW_MS) {
+        this.options.store.expireResultDelivery(delivery.deliveryId);
+        this.options.log(`result delivery ${delivery.deliveryId} expired without a matching event`);
+        continue;
+      }
+      if (!delivery.taskRunId) continue;
+      try {
+        const inspected = await this.options.callEngine(delivery.targetWorkspace, 'lifecycle/inspect', {
+          sessionId: delivery.workerSessionId,
+        }) as Record<string, unknown>;
+        const ended = endedOf(inspected);
+        const runId = String(ended.taskRunId ?? ended.task_run_id ?? '');
+        const generation = Number(ended.runGeneration ?? ended.run_generation ?? 0);
+        if (runId !== delivery.taskRunId || (delivery.runGeneration != null && generation !== delivery.runGeneration)) continue;
+        const history = await this.options.callEngine(delivery.targetWorkspace, 'session/history', {
+          sessionId: delivery.workerSessionId, limit: 20,
+        }) as { messages?: Array<{ role?: string; text?: string }> };
+        const messages = history?.messages ?? [];
+        let output = '';
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index];
+          if (message.role === 'assistant' && typeof message.text === 'string' && message.text.trim()) {
+            output = message.text.trim();
+            break;
+          }
+        }
+        const outcome = String(ended.outcome ?? '');
+        const fallback = outcome === 'cancelled'
+          ? '任务已取消。'
+          : `「${delivery.workerTitle ?? delivery.workerSessionId}」已结束，但没有输出。`;
+        const queued = this.options.store.matchResultDelivery(delivery.deliveryId, output || fallback);
+        if (queued) {
+          this.options.log(`result delivery ${delivery.deliveryId} recovered after restart`);
+          this.schedule();
+        }
+      } catch (error) {
+        this.options.log(`result delivery ${delivery.deliveryId} reconciliation failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
@@ -374,6 +500,30 @@ export class SubscriptionService {
         return `你关注的${name}这次任务运行已结束，但结果状态无法确认。\n任务运行：${taskRunId}。关注编号：${watchId}。`;
     }
   }
+}
+
+function parseTaskRunRef(value: string): { taskRunId: string; runGeneration: number } | null {
+  const text = value.trim();
+  if (!text) return null;
+  const hash = text.lastIndexOf('#');
+  if (hash <= 0 || hash >= text.length - 1) return null;
+  const generation = Number(text.slice(hash + 1));
+  if (!Number.isFinite(generation) || generation <= 0) return null;
+  return { taskRunId: text.slice(0, hash), runGeneration: generation };
+}
+
+function renderResultOutput(event: Record<string, unknown>, workerTitle: string | null): string {
+  const output = typeof event.output === 'string' ? event.output.trim() : '';
+  if (event.cancelled !== true) return output || (workerTitle ? `「${workerTitle}」已结束，但没有输出。` : '任务已结束，但没有输出。');
+  const cancelDetail = typeof event.cancel_detail === 'string' ? event.cancel_detail.trim() : '';
+  if (output) return output;
+  return cancelDetail ? `已中止：${cancelDetail}` : '任务已取消。';
+}
+
+function renderResultError(event: Record<string, unknown>, workerTitle: string | null): string {
+  const message = typeof event.message === 'string' ? event.message : 'engine error';
+  const name = workerTitle ? `「${workerTitle}」` : '任务';
+  return `${name}运行失败：${message}`;
 }
 
 function endedOf(result: Record<string, unknown>): Record<string, unknown> {

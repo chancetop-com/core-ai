@@ -52,6 +52,23 @@ export interface DeliveryRecord {
   updatedAt: number;
 }
 
+export interface CreateResultDeliveryInput {
+  deliveryId: string;
+  targetWorkspace: string;
+  workerSessionId: string;
+  workerTurnId: string;
+  workerTitle: string | null;
+  taskRunId: string | null;
+  runGeneration: number | null;
+  target: WatchTarget;
+}
+
+export interface ResultDeliveryRecord extends CreateResultDeliveryInput {
+  state: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 type Row = Record<string, unknown>;
 
 export class WatchStore {
@@ -113,6 +130,24 @@ export class WatchStore {
       );
       CREATE UNIQUE INDEX IF NOT EXISTS deliveries_watch_event ON deliveries(watch_id, event_id);
       CREATE INDEX IF NOT EXISTS deliveries_state ON deliveries(state, created_at);
+      CREATE TABLE IF NOT EXISTS result_deliveries (
+        delivery_id TEXT PRIMARY KEY,
+        target_workspace TEXT NOT NULL,
+        worker_session_id TEXT NOT NULL,
+        worker_turn_id TEXT NOT NULL,
+        worker_title TEXT,
+        task_run_id TEXT,
+        run_generation INTEGER,
+        channel TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        target TEXT NOT NULL,
+        chat_type TEXT NOT NULL,
+        state TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS result_deliveries_turn ON result_deliveries(target_workspace, worker_session_id, worker_turn_id);
+      CREATE INDEX IF NOT EXISTS result_deliveries_state ON result_deliveries(state, created_at);
     `);
   }
 
@@ -249,6 +284,65 @@ export class WatchStore {
     return this.getDelivery(deliveryId)!;
   }
 
+  createResultDelivery(input: CreateResultDeliveryInput): ResultDeliveryRecord {
+    const now = Date.now();
+    this.db.prepare(`
+      INSERT INTO result_deliveries (delivery_id, target_workspace, worker_session_id, worker_turn_id, worker_title,
+        task_run_id, run_generation, channel, account_id, target, chat_type, state, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'registered', ?, ?)
+    `).run(input.deliveryId, input.targetWorkspace, input.workerSessionId, input.workerTurnId, input.workerTitle,
+      input.taskRunId, input.runGeneration, input.target.channel, input.target.accountId, input.target.target,
+      input.target.chatType, now, now);
+    return this.getResultDelivery(input.deliveryId)!;
+  }
+
+  getResultDelivery(deliveryId: string): ResultDeliveryRecord | null {
+    const row = this.db.prepare('SELECT * FROM result_deliveries WHERE delivery_id = ?').get(deliveryId) as Row | undefined;
+    return row ? toResultDelivery(row) : null;
+  }
+
+  findResultDelivery(targetWorkspace: string, workerSessionId: string, workerTurnId: string): ResultDeliveryRecord | null {
+    const row = this.db.prepare(`
+      SELECT * FROM result_deliveries
+      WHERE target_workspace = ? AND worker_session_id = ? AND worker_turn_id = ?
+      ORDER BY created_at DESC LIMIT 1
+    `).get(targetWorkspace, workerSessionId, workerTurnId) as Row | undefined;
+    return row ? toResultDelivery(row) : null;
+  }
+
+  listRegisteredResultDeliveries(limit: number): ResultDeliveryRecord[] {
+    const rows = this.db.prepare(
+      "SELECT * FROM result_deliveries WHERE state = 'registered' ORDER BY created_at ASC LIMIT ?",
+    ).all(limit) as Row[];
+    return rows.map(toResultDelivery);
+  }
+
+  /** Marks a registered result delivery as matched and queues its body into the shared outbox. */
+  matchResultDelivery(deliveryId: string, body: string): DeliveryRecord | null {
+    const now = Date.now();
+    return this.tx(() => {
+      const changed = this.db.prepare(
+        "UPDATE result_deliveries SET state = 'matched', updated_at = ? WHERE delivery_id = ? AND state = 'registered'",
+      ).run(now, deliveryId);
+      if (Number(changed.changes) === 0) return null;
+      const record = this.getResultDelivery(deliveryId);
+      if (!record) return null;
+      const deliveryIdRow = `delivery-${randomUUID()}`;
+      this.db.prepare(`
+        INSERT INTO deliveries (delivery_id, watch_id, event_id, channel, account_id, target, chat_type, body,
+          state, attempts, next_attempt_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)
+      `).run(deliveryIdRow, `result:${deliveryId}`, record.workerTurnId, record.target.channel, record.target.accountId,
+        record.target.target, record.target.chatType, body, now, now, now);
+      return this.getDelivery(deliveryIdRow);
+    });
+  }
+
+  expireResultDelivery(deliveryId: string): void {
+    this.db.prepare("UPDATE result_deliveries SET state = 'expired', updated_at = ? WHERE delivery_id = ? AND state = 'registered'")
+      .run(Date.now(), deliveryId);
+  }
+
   getDelivery(deliveryId: string): DeliveryRecord | null {
     const row = this.db.prepare('SELECT * FROM deliveries WHERE delivery_id = ?').get(deliveryId) as Row | undefined;
     return row ? toDelivery(row) : null;
@@ -322,6 +416,27 @@ function toWatch(row: Row): WatchRecord {
     matchedAt: row.matched_at == null ? null : Number(row.matched_at),
     lastError: row.last_error == null ? null : String(row.last_error),
     deliveryState: row.delivery_state == null ? null : String(row.delivery_state),
+  };
+}
+
+function toResultDelivery(row: Row): ResultDeliveryRecord {
+  return {
+    deliveryId: String(row.delivery_id),
+    targetWorkspace: String(row.target_workspace),
+    workerSessionId: String(row.worker_session_id),
+    workerTurnId: String(row.worker_turn_id),
+    workerTitle: row.worker_title == null ? null : String(row.worker_title),
+    taskRunId: row.task_run_id == null ? null : String(row.task_run_id),
+    runGeneration: row.run_generation == null ? null : Number(row.run_generation),
+    target: {
+      channel: String(row.channel),
+      accountId: String(row.account_id),
+      target: String(row.target),
+      chatType: String(row.chat_type),
+    },
+    state: String(row.state),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
   };
 }
 

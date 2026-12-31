@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import bindingsModule from '../dist/test/bindings.js';
 
-const { resolveBindingWorkspace } = bindingsModule;
+const { resolveBinding, resolveBindingWorkspace } = bindingsModule;
 
 function message(overrides = {}) {
   return {
@@ -51,4 +51,15 @@ test('the first binding wins a score tie', () => {
     { match: { channel: 'openclaw-weixin' }, workspace: 'second' },
   ];
   assert.equal(resolveBindingWorkspace(tied, message()), 'first');
+});
+
+test('the winning binding carries its agent override', () => {
+  const withAgent = [
+    { match: { channel: 'openclaw-weixin' }, workspace: 'channel-ws', agent: 'default' },
+    { match: { channel: 'openclaw-weixin', peer: { kind: 'direct', id: 'peer1' } }, workspace: 'peer-ws', agent: 'dispatcher' },
+  ];
+  assert.deepEqual(resolveBinding(withAgent, message()), { workspace: 'peer-ws', agent: 'dispatcher' });
+  assert.deepEqual(resolveBinding(withAgent, message({ target: 'other' })), { workspace: 'channel-ws', agent: 'default' });
+  assert.deepEqual(resolveBinding([{ match: { channel: 'openclaw-weixin' }, workspace: 'ws' }], message()), { workspace: 'ws', agent: null });
+  assert.equal(resolveBinding(undefined, message()), null);
 });

@@ -52,6 +52,7 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
     boolean preferCaptionPath;
     Boolean useGroupContext = Boolean.FALSE;
     Integer maxTurnNumber;
+    Integer turnTimeoutSeconds;
     Compression compression;
     boolean compressionEnabled = true;
     boolean toolCallPruningEnabled = false;
@@ -78,6 +79,12 @@ public class AgentBuilder extends NodeBuilder<AgentBuilder, Agent> {
 
     public AgentBuilder maxTurn(Integer maxTurnNumber) {
         this.maxTurnNumber = maxTurnNumber;
+        return this;
+    }
+
+    /** Per-turn wall-clock limit in seconds; null falls back to the host limit. */
+    public AgentBuilder turnTimeoutSeconds(Integer turnTimeoutSeconds) {
+        this.turnTimeoutSeconds = turnTimeoutSeconds;
         return this;
     }
 
