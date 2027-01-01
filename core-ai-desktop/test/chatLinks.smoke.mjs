@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { launch, MOD, throwawayHome, until } from './fixtures/desktopApp.mjs';
+import { pathToFileURL } from 'node:url';
+import { launch, MOD, sleep, throwawayHome, until } from './fixtures/desktopApp.mjs';
 
 const listen = (server) => new Promise((resolve) => { server.listen(0, '127.0.0.1', () => resolve(server.address().port)); });
 
@@ -25,11 +26,24 @@ async function openChat(site, browserPort) {
   const mainScript = path.join(home, 'system-browser.cjs');
   writeFileSync(mainScript, `require('electron').shell.openExternal = async (url) => require('node:fs').appendFileSync(${JSON.stringify(opened)}, url + '\\n');\n`);
   const card = { title: 'Report', blocks: [{ type: 'actions', options: [{ label: 'Open report', url: `${site}/card` }] }] };
+  const put = (file, text) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  };
+  const doc = path.join(workspace, 'docs', 'GLOSSARY_AUDIT_BACKLOG.md');
+  const notes = path.join(workspace, 'docs', 'notes.md');
+  const lines = path.join(workspace, 'src', 'lines.txt');
+  const outside = path.join(home, 'outside.md');
+  put(doc, '# Glossary audit\n\nBacklog **items**.\n');
+  put(notes, '# Notes\n');
+  put(lines, 'one\ntwo\nthree\n');
+  put(outside, '# Outside\n');
   const records = [
     { v: 1, seq: 1, ts: 1, turn_id: 't1', kind: 'turn_start', source: 'user', inputs: [{ text: 'Find sources' }] },
     { v: 1, seq: 2, ts: 2, turn_id: 't1', kind: 'assistant_text', text: `Sources:\n\n- [First](${site}/first)\n- [Second](${site}/second)\n- [Third](${site}/third)\n- [Mail](mailto:a@example.com)` },
-    { v: 1, seq: 3, ts: 3, turn_id: 't1', kind: 'custom', name: 'report', card: JSON.stringify(card), data: '{}' },
-    { v: 1, seq: 4, ts: 4, turn_id: 't1', kind: 'turn_complete' },
+    { v: 1, seq: 3, ts: 3, turn_id: 't1', kind: 'assistant_text', text: `巡检清单已写入 [GLOSSARY_AUDIT_BACKLOG.md](${pathToFileURL(doc).href})，代码没有改动。\n\n- [notes](docs/notes.md)\n- [lines](${pathToFileURL(lines).href}#L2)\n- [outside](${pathToFileURL(outside).href})` },
+    { v: 1, seq: 4, ts: 4, turn_id: 't1', kind: 'custom', name: 'report', card: JSON.stringify(card), data: '{}' },
+    { v: 1, seq: 5, ts: 5, turn_id: 't1', kind: 'turn_complete' },
   ];
   const app = await launch({
     home,
@@ -39,7 +53,7 @@ async function openChat(site, browserPort) {
     answers: {
       'session/list': { sessions: [{ sessionId: 's1', title: 'Find sources', status: 'idle', updatedAt: new Date().toISOString() }] },
       'session/resume': { sessionId: 's1', status: 'idle' },
-      'session/records': { records, total_turns: 1, max_seq: 4, next_before_seq: null, source: 'transcript' },
+      'session/records': { records, total_turns: 1, max_seq: 5, next_before_seq: null, source: 'transcript' },
     },
   });
   const { run, send, text } = app;
@@ -141,13 +155,40 @@ async function noBrowser(site) {
   }
 }
 
+async function localFiles(site) {
+  const chat = await openChat(site, await freePort());
+  const { clickLink, text, tabs, system } = chat;
+  try {
+    await clickLink('GLOSSARY_AUDIT_BACKLOG.md');
+    await until(async () => (await text('.files-title'))[0] === 'docs/GLOSSARY_AUDIT_BACKLOG.md', 'the file:// link to open in the Files panel');
+    await until(async () => (await text('.files-markdown h1'))[0] === 'Glossary audit', 'the markdown preview');
+    assert.ok((await tabs()).includes('Files'));
+
+    await clickLink('lines');
+    await until(async () => (await text('.files-title'))[0] === 'src/lines.txt', 'a file:// link with a line fragment');
+    await until(async () => (await text('.files-text'))[0]?.includes('three'), 'the text preview');
+
+    await clickLink('notes');
+    await until(async () => (await text('.files-title'))[0] === 'docs/notes.md', 'a workspace-relative link');
+    await until(async () => (await text('.files-markdown h1'))[0] === 'Notes', 'the relative link preview');
+
+    await clickLink('outside');
+    await sleep(200);
+    assert.equal((await text('.files-title'))[0], 'docs/notes.md', 'a file outside the folder is left alone');
+    assert.deepEqual(system(), []);
+    assert.deepEqual(chat.failures, []);
+  } finally {
+    await chat.close();
+  }
+}
+
 const server = http.createServer((request, response) => {
   response.setHeader('content-type', 'text/html');
   response.end(`<title>${request.url}</title><h1>${request.url}</h1>`);
 });
 const site = `http://127.0.0.1:${await listen(server)}`;
 try {
-  const results = await Promise.allSettled([sidePanel(site), noBrowser(site)]);
+  const results = await Promise.allSettled([sidePanel(site), noBrowser(site), localFiles(site)]);
   for (const result of results) if (result.status === 'rejected') throw result.reason;
   console.log('chat links smoke passed');
 } finally {

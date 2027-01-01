@@ -30,7 +30,7 @@ import {
   parseArtifactCustomData,
 } from './inlineArtifacts';
 import { pastedFiles, type PastedFiles } from './pastedFiles';
-import { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } from './localPaths';
+import { decodePathRef, localFileLinkPath, protectDestinationBackslashes, workspaceRelativePath } from './localPaths';
 import {
   defaultNotifyTarget,
   maskNotifyTarget,
@@ -1331,11 +1331,11 @@ function createSessionView(sessionId: string | null, backend: 'local' | 'remote'
   });
   transcript.addEventListener('click', (event) => {
     const anchor = (event.target as HTMLElement).closest('a');
-    if (!anchor) return;
+    if (!anchor || event.defaultPrevented) return;
     event.preventDefault();
     const rawHref = anchor.getAttribute('href');
     const resolved = resolveRemoteUrl(rawHref, activeRemoteServerUrl() ?? state.auth?.serverUrl) ?? anchor.href;
-    void openChatLink(resolved, event);
+    void openChatLink(resolved, event, rawHref);
   });
   // A message's line count depends on the transcript width (window or sidebar resize), and a view
   // can be built off-screen; re-fold long messages whenever the mounted box gets laid out.
@@ -5730,8 +5730,11 @@ async function openUrlInBrowserTab(raw: string): Promise<void> {
   }
 }
 
-async function openChatLink(url: string, event: MouseEvent): Promise<void> {
-  if (!/^https?:\/\//i.test(url)) return;
+async function openChatLink(url: string, event: MouseEvent, rawHref?: string | null): Promise<void> {
+  if (!/^https?:\/\//i.test(url)) {
+    openChatFileLink(rawHref ?? url);
+    return;
+  }
   const target = chatLinkTargetFor({
     preferred: chatLinkTarget,
     panelAvailable: state.nav === 'sessions' && state.sessionsTab === 'local',
@@ -5739,6 +5742,16 @@ async function openChatLink(url: string, event: MouseEvent): Promise<void> {
   });
   if (target === 'panel' && await openInBrowserPane(url)) return;
   await window.coreai.openExternal(url);
+}
+
+/**
+ * A chat link naming a file in the open folder (`file:///D:/ws/x.md`, `D:\ws\x.md` or `docs/x.md`)
+ * opens in the read-only Files panel. Other non-web links, and files outside the folder, do nothing.
+ */
+function openChatFileLink(rawHref: string | null): void {
+  if (state.nav !== 'sessions' || state.sessionsTab !== 'local') return;
+  const relative = localFileLinkPath(state.workspace, rawHref);
+  if (relative) void openWorkspaceFile(relative);
 }
 
 /** Opens a tab of its own, so a page the user or the agent is working on stays. False when there is no browser. */

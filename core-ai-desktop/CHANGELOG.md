@@ -7,6 +7,10 @@ Write for the people who use the app: what they can do now, or what no longer go
 refactors, tests and CI. Collect notes under `## Unreleased`; when bumping `VERSION`, rename that
 heading to `## <version> (<yyyy-mm-dd>)`. A release without a section fails its checks.
 
+## Unreleased
+
+- **Links to files in your folder now open.** A chat link to a file inside the open folder — written as `file:///…`, a full path or a relative path — opens the file in the side panel's read-only Files view instead of doing nothing when you click it. Links with a line suffix, such as `labor.py#L651-L685`, open the same file.
+
 ## 0.1.144 (2026-12-31)
 
 - **Chats that come in from WeChat, QQ and other channels now just dispatch the work.** A new channel chat talks to a dispatcher that finds or starts a worker session, hands over the task, can watch it and schedule follow-ups — it no longer runs long tasks itself, so the chat gets an acknowledgement right away instead of timing out. The worker's answer is sent back to the same chat when it finishes, and the worker session appears in the session list where you can open it.

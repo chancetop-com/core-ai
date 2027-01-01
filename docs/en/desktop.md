@@ -123,6 +123,8 @@ In a folder that is not a git repository, This chat is shown first. The panel on
 
 **Files** lists the current folder. Find files by name, and preview code, Markdown and images. **Mention in chat** above the preview adds the file's path to your message. Files are read-only here.
 
+A chat link to a file inside the current folder — `file:///…`, a full path or a relative path — opens that file here too; a line suffix such as `#L120` opens the same file.
+
 ### Use the terminal {#terminal}
 
 **Terminal** opens your own shell in the current folder. Commands keep running when you switch tabs or sessions, or close the panel. They end when you close the terminal's tab or quit the app.
@@ -133,7 +135,7 @@ The terminal is yours: the agent cannot see it. Copy output into the conversatio
 
 Select **Browser** in the side panel to open the embedded browser. It is real Chromium with multiple tabs, and you can sign in to websites. The agent works on the page you see, and you can take over at any time.
 
-A link in a local conversation opens there too, in a new tab. Hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows and Linux) while you click to open it in your default browser, for example when you are already signed in to the site there. To use your default browser every time, set **Settings → General → Open chat links in** to **Default browser**. Links in Cloud conversations always open in your default browser.
+A web link in a local conversation opens there too, in a new tab. Hold <kbd>⌘</kbd> (<kbd>Ctrl</kbd> on Windows and Linux) while you click to open it in your default browser, for example when you are already signed in to the site there. To use your default browser every time, set **Settings → General → Open chat links in** to **Default browser**. Links in Cloud conversations always open in your default browser.
 
 ## View artifacts {#artifacts}
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { marked } from 'marked';
 import localPaths from '../dist/test/localPaths.js';
 
-const { decodePathRef, protectDestinationBackslashes, workspaceRelativePath } = localPaths;
+const { decodePathRef, localFileLinkPath, protectDestinationBackslashes, workspaceRelativePath } = localPaths;
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -54,6 +54,40 @@ test('the root keeps its boundary: a sibling with the same prefix is not inside 
   assert.equal(workspaceRelativePath('D:\\core-ai', 'D:\\core-ai-evil\\x.png'), null);
   assert.equal(workspaceRelativePath('D:\\core-ai\\', 'D:\\core-ai\\x.png'), 'x.png');
   assert.equal(workspaceRelativePath('D:/core-ai', 'D:\\core-ai\\x.png'), 'x.png');
+});
+
+const link = (value) => localFileLinkPath(workspace, value);
+
+test('a chat link to a workspace file resolves through file URLs, native paths and relative paths', () => {
+  assert.equal(link('file:///D:/core-ai/docs/GLOSSARY_AUDIT_BACKLOG.md'), 'docs/GLOSSARY_AUDIT_BACKLOG.md');
+  assert.equal(link('file:///d:/core-ai/docs/x.md'), 'docs/x.md');
+  assert.equal(link('D:\\core-ai\\docs\\x.md'), 'docs/x.md');
+  assert.equal(link('D:/core-ai/docs/x.md'), 'docs/x.md');
+  assert.equal(link('docs/x.md'), 'docs/x.md');
+  assert.equal(link('./docs/x.md'), 'docs/x.md');
+  assert.equal(link('file:///D:/core-ai/out/my%20image.png'), 'out/my image.png');
+  assert.equal(link('D:%5Ccore-ai%5Cdocs%5Cx.md'), 'docs/x.md');
+});
+
+test('a line or section fragment is dropped before the path is matched', () => {
+  assert.equal(link('file:///D:/core-ai/python/aiworld/systems/labor.py#L651-L685'), 'python/aiworld/systems/labor.py');
+  assert.equal(link('docs/x.md#section'), 'docs/x.md');
+  assert.equal(link('file:///D:/core-ai/docs/x.md?plain=1#L2'), 'docs/x.md');
+  assert.equal(link('#section'), null);
+});
+
+test('web links, other schemes and files outside the workspace are not local file links', () => {
+  assert.equal(link('https://example.com/docs/x.md'), null);
+  assert.equal(link('http://example.com/x'), null);
+  assert.equal(link('mailto:a@example.com'), null);
+  assert.equal(link('coreai-artifact://artifacts/token/x.md'), null);
+  assert.equal(link('file:///E:/core-ai/docs/x.md'), null);
+  assert.equal(link('file:///D:/core-ai-evil/docs/x.md'), null);
+  assert.equal(link('D:\\other\\x.md'), null);
+  assert.equal(link('../outside.md'), null);
+  assert.equal(link(''), null);
+  assert.equal(link(null), null);
+  assert.equal(localFileLinkPath(null, 'docs/x.md'), null);
 });
 
 const hrefOf = (markdown) => /(?:src|href)="([^"]*)"/.exec(marked.parse(markdown, { async: false }))[1];

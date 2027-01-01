@@ -185,6 +185,19 @@ export function workspaceRelativePath(workspace: string | null, value: string | 
   return normalizeRelative(relative);
 }
 
+/**
+ * Workspace-relative path a markdown link points at when it names a local file — `file:///D:/ws/x.md`,
+ * `D:\ws\x.md` or `docs/x.md` — after decoding what marked percent-encodes (`%20`, `%5C`). A `#L10` /
+ * `#section` fragment or a `?query` is dropped before matching: the link opens that file, not a
+ * different name. Web links, other schemes and paths outside the workspace return null.
+ */
+export function localFileLinkPath(workspace: string | null, value: string | null): string | null {
+  if (!workspace || !value) return null;
+  const trimmed = value.trim();
+  const suffix = trimmed.search(/[?#]/);
+  return workspaceRelativePath(workspace, decodePathRef(suffix < 0 ? trimmed : trimmed.slice(0, suffix)));
+}
+
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 /**

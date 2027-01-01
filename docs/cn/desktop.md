@@ -123,6 +123,8 @@ Windows 安装包还没有签名。出现 SmartScreen 提示时，点"更多信�
 
 **Files** 列出当前文件夹里的文件，可以按名字查找，预览代码、Markdown 和图片。点预览上方的 **Mention in chat**，会把文件路径加到输入框里。文件在这里是只读的。
 
+对话里指向当前文件夹内文件的链接（`file:///…`、完整路径或相对路径）点开后也在这里预览；带行号后缀的链接（如 `#L120`）打开同一个文件。
+
 ### 使用终端 {#terminal}
 
 **Terminal** 在当前文件夹里打开你自己的 shell。切换标签页、会话或关掉面板时，命令会继续运行；关闭终端的标签页或退出应用时，命令随之结束。
@@ -133,7 +135,7 @@ Windows 安装包还没有签名。出现 SmartScreen 提示时，点"更多信�
 
 在右侧面板里点 **Browser** 打开内嵌浏览器。它是真实的 Chromium，支持多个标签页，可以登录网站。Agent 操作的就是你看到的页面，你随时可以接手。
 
-本地对话里的链接也在这里打开，每次新开一个标签页。按住 <kbd>⌘</kbd>（Windows 和 Linux 上是 <kbd>Ctrl</kbd>）再点，会改用系统默认浏览器打开，适合你已经在那里登录过的网站。想每次都用系统默认浏览器，把 **Settings → General → Open chat links in** 改成 **Default browser**。Cloud 对话里的链接始终用系统默认浏览器打开。
+本地对话里的网页链接也在这里打开，每次新开一个标签页。按住 <kbd>⌘</kbd>（Windows 和 Linux 上是 <kbd>Ctrl</kbd>）再点，会改用系统默认浏览器打开，适合你已经在那里登录过的网站。想每次都用系统默认浏览器，把 **Settings → General → Open chat links in** 改成 **Default browser**。Cloud 对话里的链接始终用系统默认浏览器打开。
 
 ## 查看产物 {#artifacts}
 

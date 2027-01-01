@@ -55,16 +55,28 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (method === 'initialize') send({ method: 'engine/ready', params: {} });
 });
 `);
-  const engine = path.join(home, 'engine.sh');
-  writeFileSync(engine, `#!/bin/sh
+  const engineScript = path.join(home, 'engine.mjs');
+  const engine = path.join(home, process.platform === 'win32' ? 'engine.cmd' : 'engine.sh');
+  writeFileSync(engine, process.platform === 'win32'
+    ? `@echo off\r\nif "%~2"=="--help" (echo Usage: core-ai-cli app-server & exit /b 0)\r\n"${process.execPath}" "${engineScript}" %*\r\n`
+    : `#!/bin/sh
 case "$*" in *--help*) echo "Usage: core-ai-cli app-server"; exit 0;; esac
-exec "${process.execPath}" "${path.join(home, 'engine.mjs')}" "$@"
+exec "${process.execPath}" "${engineScript}" "$@"
 `);
-  chmodSync(engine, 0o755);
+  if (process.platform !== 'win32') chmodSync(engine, 0o755);
   writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ autoUpdate: false, computerUse: false, browserSkillEnabled: false, releaseNotesSeenVersion: '9999', ...settings }));
 
   const app = spawn(electron, [...(mainScript ? ['-r', mainScript] : []), path.join(here, '..', '..'), '--remote-debugging-port=0'], {
-    env: { ...process.env, HOME: home, ZDOTDIR: home, SHELL: isMac ? '/bin/zsh' : process.env.SHELL, CORE_AI_DESKTOP_USER_DATA: userData, CORE_AI_ENGINE_PATH: enginePath ?? engine, ...env },
+    env: {
+      ...process.env,
+      HOME: home,
+      ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
+      ZDOTDIR: home,
+      SHELL: isMac ? '/bin/zsh' : process.env.SHELL,
+      CORE_AI_DESKTOP_USER_DATA: userData,
+      CORE_AI_ENGINE_PATH: enginePath ?? engine,
+      ...env,
+    },
     stdio: 'ignore',
   });
   const close = async () => {
